@@ -64,7 +64,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 tray-icon = { version = "0.28.0", default-features = false }
 windows-native-keyring-store = "1.1.0"
 windows-service = "0.8.1"
-windows-sys = "0.101.0"
+windows-sys = "0.61.2"
 # Plugins and fonts are delivered as archives. Deflate only: what every zip
 # tool writes.
 zip = { version = "9.7.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
