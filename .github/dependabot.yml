@@ -14,6 +14,17 @@ updates:
       - dependency-name: windows-sys
         update-types: ['version-update:semver-minor', 'version-update:semver-major']
 
+  # The window is its own Cargo workspace. Its tauri crate must stay on the
+  # same minor version as @tauri-apps/api in /ui, or `tauri build` refuses
+  # to run: merge the two PRs together.
+  - package-ecosystem: cargo
+    directory: /ui/src-tauri
+    schedule:
+      interval: weekly
+    groups:
+      window:
+        patterns: ['*']
+
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:
