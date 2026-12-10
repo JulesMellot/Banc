@@ -18,6 +18,8 @@ The procedures are in `docs/prototypes/pN/README.md`, the shared scripts in `doc
 | P8 | Replacing a file held open by Resolve on Windows | unanswered |
 | P9 | Silent installation of the team's plugins | unanswered |
 | P10 | Stability of `iroh-blobs`, Python version, "External scripting" | unanswered |
+| P11 | A project on another disk behind the Banc path (junction, nested mount, link) | unanswered |
+| P12 | Placeholders like Dropbox, read by Resolve | parked, see `docs/on-demand-files.md` |
 
 ## Answer template
 
