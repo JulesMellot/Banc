@@ -6,12 +6,12 @@ Context: Banc is an internal tool for a company's salaried editors and colorists
 
 ## Where we are
 
-Updated 2026-11-19.
+Updated 2026-12-10.
 
 | Step (section 14) | Status |
 |---|---|
 | Phase 0, skeleton | Done (PRs #1 to #3). Acceptance criteria met; the protection of `main` is imported by hand (`docs/ci.md`). |
-| Prototypes P1 and P2 | Procedures and scripts ready (PR #4), waiting to be run on real machines. No answer in `docs/prototypes.md` yet. |
+| Prototypes P1 and P2 | Answered 2026-12-10 on a Mac and a Windows PC (`docs/prototypes.md`): the volume and the `B:` letter work, the Mapped Mount makes clips online in both directions, the preferences are per-user text files Banc can write, a workstation edits on proxies alone, rendering needs the originals. |
 | Prototypes P3 to P10 | Not started. |
 | Phase 1, server side | Done (PR #5): enrollment, invitations, machines, admin accounts, admin key registration, iroh endpoint with the control channel, relay restricted to the team, minimal web admin. See `docs/server.md`. |
 | Phase 1, workstation side | Coded and tested in CI: agent (machine key, enrollment, connection, heartbeat, inventory, Resolve detection, system service), window (`banc://` link, joining, workstation state, admin key with recovery code), session helper (tray icon on macOS and Windows), `idle-bench` extended. See `docs/workstation.md`. **Hand test on the three OSes pending**: `docs/phase1-checklist.md`. |
@@ -170,6 +170,13 @@ Resolve stores absolute paths. Banc creates a dedicated volume, visible as a dis
 
 Mac and Linux share the same path. That leaves a single mapping, `/Volumes/Banc` to `B:\`, because Resolve only accepts one Mapped Mount per location. Banc writes it into Resolve's Media Storage preferences (Resolve closed, backup copy before writing).
 
+Confirmed by P1 (`docs/prototypes.md`):
+
+- Creating the APFS volume takes one administrator prompt. It mounts again by itself at startup. Its default owner is `root:admin` with `drwxrwxr-x`, so Banc must set the owner or turn ownership off for editor accounts that are not administrators.
+- The `B:` letter takes one administrator prompt and a restart. The system service sees it.
+- The Media Storage preferences are two text files per user, `config.dat` (`Site.1.FS.N.Root`, `MappedRoot`) and `.config.data` (`IoFsMount_N`, `IoFsMappedMount_N`), in the user's Resolve preferences folder (section 11). No administrator rights are needed: the session helper writes both, Resolve closed. Excerpts in `docs/prototypes/p1/preferences.md`.
+- With the Mapped Mount, the API returns the local form of each path. A project or `.drp` holds each clip's path in the form of the OS that imported it, so both forms coexist.
+
 ### Folder tree, created and maintained by Banc
 
 Nobody creates a folder by hand.
@@ -316,7 +323,7 @@ Someone who copies rushes by hand into the Banc volume, or imports them from an 
 - Where they are generated, chosen by the admin per project: the ingesting workstation (default), or a render machine if there is one.
 - Tool to be chosen in prototype P4: Blackmagic Proxy Generator, Resolve's render queue as individual clips, or ffmpeg for the formats it reads.
 - Folder watching is allowed during generation, and only during generation.
-- Proxy-to-original link: automatic when the proxy is in the `Proxy` subfolder. Fallback: `MediaPoolItem.LinkProxyMedia`.
+- Proxy-to-original link: automatic when the proxy is in the `Proxy` subfolder with the same name, confirmed by P2, also on a workstation that has never had the originals. Fallback: `MediaPoolItem.LinkProxyMedia`.
 - Proxy format to be chosen in the prototype, with one constraint: readable and generatable on all three OSes.
 
 ### Automatic consolidation
@@ -399,6 +406,8 @@ A render machine is a bonus. Everything works without one.
 - **Deferred render.** "Render later" queues the render on the user's workstation. It starts at a chosen time or when the workstation is idle.
 - **Delegated render.** A workstation can declare itself available for other people's renders (at night, or when idle). Banc first fetches the timeline's originals there, then starts the render.
 - **Dedicated machine**, if there is one: same mechanism, always preferred.
+- **Originals first.** Resolve refuses to render from proxies (P2). Before any render, on any machine, Banc fetches the originals of the timeline.
+- The render job status is translated in Resolve's interface language (`Terminer`, `Échec` in French). Banc never compares it with an English word.
 - Order of choice: free dedicated machine, idle volunteer workstation, otherwise the user's workstation.
 - A machine only receives a render if it has the right Resolve version and all required packages.
 - `render_job.py` script: open the project, `LoadRenderPreset`, `SetRenderSettings`, `AddRenderJob`, `StartRendering`, track progress.
@@ -427,6 +436,7 @@ To be checked on a real machine and frozen in `banc-platform`.
 | LUT | `/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT` | `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\LUT` | `/opt/resolve/LUT` or `~/.local/share/DaVinciResolve/LUT` |
 | Fusion templates | `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Templates` | `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Templates` | `~/.local/share/DaVinciResolve/Fusion/Templates` |
 | Scripts | `/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts` | `%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Fusion\Scripts` | `/opt/resolve/Fusion/Scripts` |
+| Resolve preferences (Media Storage) | `~/Library/Preferences/Blackmagic Design/DaVinci Resolve/` (`config.dat`, `.config.data`) | `%APPDATA%\Blackmagic Design\DaVinci Resolve\Preferences\` (same files) | not checked |
 | Scripting API | `/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules` | `%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting\Modules` | `/opt/resolve/Developer/Scripting/Modules` |
 
 The `README.txt` in the `Developer/Scripting` folder of the installed version is authoritative.
