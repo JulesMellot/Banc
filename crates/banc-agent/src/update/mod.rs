@@ -12,7 +12,7 @@ pub mod apply;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context};
@@ -153,7 +153,7 @@ enum Checked {
 }
 
 /// Checks for a new version until the agent stops.
-pub async fn watch(settings: Settings, monitor: std::sync::Arc<Monitor>) {
+pub async fn watch(settings: Settings, monitor: Arc<Monitor>) {
     monitor.wait(settings.first_check).await;
     loop {
         monitor.set(UpdatePhase::Checking, None, None);
@@ -257,8 +257,8 @@ fn read_failure_reason(failed: &Path) -> Option<String> {
 /// No read limit on the whole request: a slow connection may take minutes to
 /// bring a file, as long as data keeps arriving.
 fn http_client() -> anyhow::Result<reqwest::Client> {
-    // Already installed by an earlier call: fine.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // The same provider as iroh's. Already installed by an earlier call: fine.
+    let _ = Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))

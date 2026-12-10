@@ -1,5 +1,6 @@
 //! Enrollment, agent side: one signed HTTPS request.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use banc_proto::enroll::{EnrollRequest, EnrollResponse, ENROLL_PATH};
@@ -36,10 +37,10 @@ impl EnrollError {
     }
 }
 
-/// The HTTP client, with rustls and ring.
+/// The HTTP client, with rustls and the crypto provider iroh uses.
 pub fn http_client() -> Result<reqwest::Client, EnrollError> {
-    // Already installed by an earlier call: fine.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // The same provider as iroh's. Already installed by an earlier call: fine.
+    let _ = Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
     reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .user_agent(format!("banc-agent/{}", banc_proto::VERSION))

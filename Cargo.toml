@@ -43,10 +43,9 @@ iroh-relay = { version = "1.4.1", default-features = false, features = ["server"
 keyring-core = "1.0.1"
 lexopt = "0.3.2"
 positioned-io = { version = "0.3.5", default-features = false }
-# HTTPS client of the agent, with rustls and the ring provider that iroh
-# already brings.
+# HTTPS client of the agent, with rustls and the crypto provider iroh already
+# brings (`iroh::tls::default_provider`, installed by the agent).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 # rusqlite follows the version accepted by rusqlite_migration.
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 rusqlite_migration = "2.7.0"
