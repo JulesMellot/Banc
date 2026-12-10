@@ -26,10 +26,10 @@
 <section>
   <h2>{t('login.title')}</h2>
   <form onsubmit={submit}>
-    <label
-      >{t('login.name')}
-      <input bind:value={name} required autocomplete="username" spellcheck="false" /></label
-    >
+    <label>
+      {t('login.name')}
+      <input bind:value={name} required autocomplete="username" spellcheck="false" />
+    </label>
     <label>
       {t('login.password')}
       <input type="password" bind:value={password} required autocomplete="current-password" />

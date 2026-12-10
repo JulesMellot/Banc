@@ -151,9 +151,9 @@
 
 <div class="status">
   {#if view.published}
-    <span class="pill ok"
-      >{t('packages.status_published', { version: view.published.version })}</span
-    >
+    <span class="pill ok">
+      {t('packages.status_published', { version: view.published.version })}
+    </span>
   {:else}
     <span class="pill">{t('packages.none_published')}</span>
   {/if}
