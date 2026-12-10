@@ -8,6 +8,11 @@ updates:
     groups:
       rust:
         patterns: ['*']
+    ignore:
+      # banc-platform follows the windows-sys that tokio and iroh use: a
+      # newer one would only be a second copy (cargo deny, multiple-versions).
+      - dependency-name: windows-sys
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
 
   - package-ecosystem: rust-toolchain
     directory: /

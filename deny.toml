@@ -18,8 +18,6 @@ yanked = "deny"
 # vulnerability. To be removed as soon as iroh drops them.
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono: via iroh-relay (tokio-rustls-acme) and netwatch (wmi)" },
-  { id = "RUSTSEC-2024-0436", reason = "paste: via iroh (netwatch, netlink-packet-core)" },
-  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: via tao's Linux dependencies (gtk), never built, see skip-tree" },
 ]
 
 [licenses]
@@ -49,7 +47,7 @@ ignore = true
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
-# iroh 1.4 brings two versions of these crates. Each entry names the older
+# iroh 1.6 brings two versions of these crates. Each entry names the older
 # one; remove it when iroh catches up (cargo deny warns about unused skips).
 skip = [
   { crate = "base64@0.22.1", reason = "iroh-relay (pem, tokio-rustls-acme)" },
@@ -57,11 +55,8 @@ skip = [
   { crate = "cpufeatures@0.2.17", reason = "iroh (noq-proto, aes-gcm)" },
   { crate = "crypto-common@0.1.7", reason = "iroh (noq-proto, aes-gcm)" },
   { crate = "getrandom@0.2.17", reason = "iroh (ring)" },
-  { crate = "netdev@0.45.1", reason = "iroh (netwatch)" },
-  { crate = "netlink-packet-core@0.8.2", reason = "iroh (netwatch)" },
-  { crate = "netlink-packet-route@0.31.0", reason = "iroh (netwatch)" },
-  { crate = "netlink-sys@0.8.8", reason = "iroh (netwatch)" },
-  { crate = "pem@3.0.6", reason = "iroh-relay (tokio-rustls-acme)" },
+  { crate = "lru@0.18.5", reason = "iroh-dns (n0-dns-resolver)" },
+  { crate = "simple-dns@0.12.0", reason = "iroh-dns (n0-dns-resolver)" },
   { crate = "synstructure@0.13.2", reason = "follows syn 2" },
   { crate = "miniz_oxide@0.8.9", reason = "tray-icon (muda, png)" },
 ]
@@ -69,7 +64,7 @@ skip = [
 # but cargo deny still walks its Linux dependencies (GTK 3) and their older
 # crate versions. Nothing under gtk is ever built.
 skip-tree = [
-  { crate = "gtk@0.18.2", reason = "tao on Linux, not built: tao is only a macOS and Windows dependency" },
+  { crate = "gtk@0.19.0", reason = "tao on Linux, not built: tao is only a macOS and Windows dependency" },
 ]
 # OpenSSL complicates cross-compiling the five targets: TLS goes through rustls.
 deny = [

@@ -43,10 +43,9 @@ iroh-relay = { version = "1.4.1", default-features = false, features = ["server"
 keyring-core = "1.0.1"
 lexopt = "0.3.2"
 positioned-io = { version = "0.3.5", default-features = false }
-# HTTPS client of the agent, with rustls and the ring provider that iroh
-# already brings.
+# HTTPS client of the agent, with rustls and the crypto provider iroh already
+# brings (`iroh::tls::default_provider`, installed by the agent).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 # rusqlite follows the version accepted by rusqlite_migration.
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 rusqlite_migration = "2.7.0"
@@ -54,7 +53,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-tao = { version = "0.37.2", default-features = false }
+tao = { version = "0.38.0", default-features = false }
 tokio = { version = "1.54.1", default-features = false }
 toml = "1.2.1"
 tower = { version = "0.5.3", default-features = false }
@@ -62,7 +61,7 @@ tower = { version = "0.5.3", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-tray-icon = { version = "0.26.1", default-features = false }
+tray-icon = { version = "0.28.0", default-features = false }
 windows-native-keyring-store = "1.1.0"
 windows-service = "0.8.1"
 windows-sys = "0.61.2"

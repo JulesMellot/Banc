@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tao::event::{Event, StartCause};
@@ -36,9 +37,9 @@ where
 
     let proxy = event_loop.create_proxy();
     let menu_proxy = proxy.clone();
-    MenuEvent::set_event_handler(Some(move |event| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         let _ = menu_proxy.send_event(UserEvent::Menu(event));
-    }));
+    })));
     watch(proxy, interval, status);
 
     let icon =
