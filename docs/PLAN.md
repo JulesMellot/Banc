@@ -278,6 +278,8 @@ A file in these classes must never change. If its content differs from the publi
 
 - Proxies and media of a project not opened for N days (adjustable, 30 by default) are offered for freeing. Banc only frees what the depot has confirmed.
 - An alert warns when a workstation's Banc volume drops below 10% free space.
+- The window shows, per project, the space used on this workstation against the total, with "free up space" per project and per class.
+- The user chooses the disk that holds the Banc volume when it is created. A project can later live on another disk behind the same path, once P11 has answered. Dropbox-style placeholders are parked. Both ideas are in `docs/on-demand-files.md`.
 
 ### VPS cache
 
@@ -455,6 +457,8 @@ These are throwaway scripts, run by hand. Each one answers a question that part 
 - **P8. Open file.** On Windows, replace a file that Resolve is using. Find out how to make it reload the clip.
 - **P9. Plugins.** Test silent installation of the plugins the team actually uses.
 - **P10. Technical.** Stability of `iroh-blobs`. Python version accepted by Resolve. Resolve's "External scripting" setting.
+- **P11. A project on another disk.** A junction (Windows), a nested APFS mount or a symbolic link (macOS) under the Banc volume: does Resolve record the `/Volumes/Banc` path, and does the Mapped Mount still translate? See `docs/on-demand-files.md`.
+- **P12. Placeholders** (parked). Does Resolve hydrate a File Provider or Cloud Files placeholder of an original when it opens the project, shows a thumbnail or plays with proxies?
 
 ## 13. Phases
 
