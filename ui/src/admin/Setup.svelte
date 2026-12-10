@@ -28,14 +28,14 @@
   <h2>{t('setup.title')}</h2>
   <p>{t('setup.intro')}</p>
   <form onsubmit={submit}>
-    <label
-      >{t('setup.token')}
-      <input bind:value={token} required autocomplete="off" spellcheck="false" /></label
-    >
-    <label
-      >{t('login.name')}
-      <input bind:value={name} required autocomplete="username" spellcheck="false" /></label
-    >
+    <label>
+      {t('setup.token')}
+      <input bind:value={token} required autocomplete="off" spellcheck="false" />
+    </label>
+    <label>
+      {t('login.name')}
+      <input bind:value={name} required autocomplete="username" spellcheck="false" />
+    </label>
     <label>
       {t('login.password')}
       <input
