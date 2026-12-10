@@ -73,7 +73,7 @@ Details, with the tools to install, are in `docs/development.md`.
 
 ## Status and decisions
 
-Phase 0 is done. Prototypes P1 and P2 have their procedure, waiting to be run by hand. Phase 1 is coded and tested in CI; its acceptance criteria still need the hand test on a Mac, a Windows PC and a Linux workstation (`docs/phase1-checklist.md`). The detailed status is at the top of `docs/PLAN.md`; the server is described in `docs/server.md`, the workstation side in `docs/workstation.md`.
+Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac and Windows, 2026-12-10). Phase 1 is coded and tested in CI; its acceptance criteria still need the hand test on a Mac, a Windows PC and a Linux workstation (`docs/phase1-checklist.md`). The detailed status is at the top of `docs/PLAN.md`; the server is described in `docs/server.md`, the workstation side in `docs/workstation.md`.
 
 - **Rust toolchain pinned** in `rust-toolchain.toml`, so that clippy does not change its mind between two runs. Dependabot proposes version bumps.
 - **Dependency versions** declared once, in `[workspace.dependencies]` of the root `Cargo.toml`.

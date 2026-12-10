@@ -1,0 +1,85 @@
+{
+  "clips": [
+    {
+      "name": "A001.mov",
+      "file_present_here": true,
+      "proxy_present_here": false,
+      "File Path": "B:\\P1\\Rushes\\D01\\CamA\\A001.mov",
+      "Online Status": "Online",
+      "Proxy": "None",
+      "Proxy Media Path": "",
+      "Resolution": "3840x2160",
+      "Type": "Vidéo + Audio"
+    },
+    {
+      "name": "A002.mov",
+      "file_present_here": true,
+      "proxy_present_here": false,
+      "File Path": "B:\\P1\\Rushes\\D01\\CamA\\A002.mov",
+      "Online Status": "Online",
+      "Proxy": "None",
+      "Proxy Media Path": "",
+      "Resolution": "3840x2160",
+      "Type": "Vidéo + Audio"
+    },
+    {
+      "name": "P1 timeline",
+      "file_present_here": false,
+      "proxy_present_here": false,
+      "File Path": "",
+      "Online Status": "",
+      "Proxy": "",
+      "Proxy Media Path": "",
+      "Resolution": "1920x1080",
+      "Type": "Timeline"
+    }
+  ],
+  "database": {
+    "DbName": "Local Database",
+    "DbType": "Disk"
+  },
+  "media_storage_volumes": [
+    "E:\\DaVinci Cache",
+    "C:\\",
+    "D:\\",
+    "E:\\",
+    "G:\\",
+    "X:\\",
+    "Y:\\",
+    "Z:\\",
+    "B:\\"
+  ],
+  "project": "Banc-P1",
+  "resolve": {
+    "product": "DaVinci Resolve Studio",
+    "version": "21.1.0.14"
+  },
+  "timelines": [
+    {
+      "name": "P1 timeline",
+      "video_tracks": [
+        {
+          "items": [
+            {
+              "clip": "3b7c674f-727b-49d4-bb07-dfab5ece8476",
+              "end": 86640,
+              "name": "A001.mov",
+              "start": 86400
+            },
+            {
+              "clip": "c9a0ea11-6ead-47a7-8bf7-fb23876afe40",
+              "end": 86880,
+              "name": "A002.mov",
+              "start": 86640
+            }
+          ],
+          "track": "V1"
+        }
+      ]
+    }
+  ],
+  "workstation": {
+    "system": "Windows",
+    "version": "11"
+  }
+}
