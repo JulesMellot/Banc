@@ -7,7 +7,7 @@ COPY ui/ ./
 RUN corepack enable && pnpm install --frozen-lockfile && pnpm build
 
 # Same version as rust-toolchain.toml: the build stops if they differ.
-FROM rust:1.99.1-slim-trixie AS server
+FROM rust:1.100.1-slim-trixie AS server
 WORKDIR /src
 COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 RUN test "$(rustc -V | cut -d' ' -f2)" = \
