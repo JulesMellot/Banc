@@ -37,6 +37,9 @@ use banc_session::sync::Conflicts;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[path = "agent/ingest.rs"]
+mod ingest;
+
 const NOW: i64 = 1_800_000_000;
 
 struct Server {
@@ -1053,15 +1056,24 @@ impl Studio {
         self.agents.pop().unwrap().stop().await;
     }
 
+    /// For as long as the depot receives files: a slow machine is not an
+    /// error, a depot that stops before the end is.
     async fn wait_depot(&self, files: i64) {
         let state = &self.server.running.state;
-        for _ in 0..200 {
-            if banc_server::catalog::summary(&state.db()).unwrap().at_depot == files {
+        let started = std::time::Instant::now();
+        let mut held = 0;
+        let mut idle = 0;
+        while idle < 200 {
+            let now = banc_server::catalog::summary(&state.db()).unwrap().at_depot;
+            if now == files {
                 return;
             }
+            idle = if now == held { idle + 1 } else { 0 };
+            held = now;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("the depot never held {files} files");
+        let elapsed = started.elapsed();
+        panic!("the depot stopped at {held} of {files} files, after {elapsed:?}");
     }
 
     fn depot(&self) -> PathBuf {

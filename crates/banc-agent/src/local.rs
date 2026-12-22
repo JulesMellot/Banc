@@ -135,7 +135,10 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             }
         }
         Request::PrepareVolume => prepare_volume().await,
-        Request::Register { .. } | Request::Held { .. } | Request::KeepRevision { .. } => {
+        Request::Register { .. }
+        | Request::Held { .. }
+        | Request::KeepRevision { .. }
+        | Request::AtDepot { .. } => {
             let files = crate::lock(&shared.files).clone();
             match files {
                 Some(files) => files.answer_in_place(request).await,

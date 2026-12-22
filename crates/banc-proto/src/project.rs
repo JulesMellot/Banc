@@ -21,6 +21,9 @@ pub const LAST_SYNC: &str = "last.json";
 /// In [`LOCAL_DIR`], what the workstation knows of the project. A project
 /// folder without it was never synchronized here.
 pub const INDEX: &str = "index.json";
+/// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
+/// being copied.
+pub const INGESTS: &str = "ingest";
 /// Longest comment of a version, in characters.
 pub const MAX_COMMENT: usize = 500;
 /// Versions per page: with the longest comments, a page still fits in a

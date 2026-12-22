@@ -89,6 +89,27 @@ pub enum Request {
         #[serde(default)]
         after: Option<Position>,
     },
+    /// Whether the depot holds these contents at this very moment. It is
+    /// asked for a proof: what the server believes is not enough to format a
+    /// card. [`DEPOT_PAGE`] files at most. Answers after `wait_ms`, or
+    /// [`DEPOT_WAIT`], with what is known by then.
+    AtDepot {
+        files: Vec<Content>,
+        wait_ms: u64,
+    },
+}
+
+/// Most files in a [`Request::AtDepot`]. They fit in one frame.
+pub const DEPOT_PAGE: usize = 256;
+
+/// Longest wait of a [`Request::AtDepot`].
+pub const DEPOT_WAIT: Duration = Duration::from_secs(30);
+
+/// A content, by its hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Content {
+    pub hash: crate::hash::Hash,
+    pub size: u64,
 }
 
 /// Longest wait of a [`Request::NextChange`].
@@ -177,6 +198,10 @@ pub enum Response {
     },
     LibraryPassword {
         password: crate::library::Password,
+    },
+    /// In the order of the request. `None`: nobody could tell in time.
+    AtDepot {
+        held: Vec<Option<bool>>,
     },
 }
 

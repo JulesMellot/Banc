@@ -27,6 +27,8 @@ use banc_proto::project::{
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+pub mod ingest;
+
 /// Files received at the same time.
 const PARALLEL: usize = 4;
 /// Conflicts call for another look at the list. Someone who publishes faster
@@ -289,6 +291,21 @@ impl Index {
         }
     }
 
+    /// The one of this project, new if there is none.
+    fn of(project: &Project, root: &Path) -> Result<Self> {
+        let index = Self::load(&root.join(LOCAL_DIR).join(INDEX))?.unwrap_or_default();
+        if !index.uid.is_empty() && index.uid != project.uid {
+            return Err(ProjectError::new(
+                "project_folder_taken",
+                format!("{} belongs to another project", root.display()),
+            ));
+        }
+        Ok(Self {
+            uid: project.uid.clone(),
+            ..index
+        })
+    }
+
     fn save(&self, path: &Path) -> anyhow::Result<()> {
         let temporary = path.with_extension("tmp");
         fs::write(&temporary, serde_json::to_vec(self)?)?;
@@ -445,15 +462,9 @@ pub struct Progress {
     pub path: String,
 }
 
-/// Publishes what is new here and fetches what is new elsewhere, once.
-pub async fn sync(
-    socket: &Path,
-    volume: &Path,
-    project: &Project,
-    options: &Options,
-    mut progress: impl FnMut(Progress),
-) -> Result<Report> {
-    if !valid_name(&project.name) {
+/// The folder of a project, there or not.
+fn folder_of(volume: &Path, name: &str) -> Result<PathBuf> {
+    if !valid_name(name) {
         return Err(ProjectError::refused(Refusal::BadName));
     }
     // An unplugged disk is not an empty project.
@@ -463,7 +474,18 @@ pub async fn sync(
             format!("{} is not there", volume.display()),
         ));
     }
-    let root = volume.join(&project.name);
+    Ok(volume.join(name))
+}
+
+/// Publishes what is new here and fetches what is new elsewhere, once.
+pub async fn sync(
+    socket: &Path,
+    volume: &Path,
+    project: &Project,
+    options: &Options,
+    mut progress: impl FnMut(Progress),
+) -> Result<Report> {
+    let root = folder_of(volume, &project.name)?;
     let private = root.join(LOCAL_DIR);
     fs::create_dir_all(&private).context("creating the project folder")?;
     let lock = fs::File::create(private.join("lock")).context("locking the project")?;
@@ -479,13 +501,7 @@ pub async fn sync(
             return Err(anyhow::Error::from(error).into());
         }
     }
-    let index = Index::load(&private.join(INDEX))?.unwrap_or_default();
-    if !index.uid.is_empty() && index.uid != project.uid {
-        return Err(ProjectError::new(
-            "project_folder_taken",
-            format!("{} belongs to another project", root.display()),
-        ));
-    }
+    let index = Index::of(project, &root)?;
     for folder in FOLDERS {
         fs::create_dir_all(root.join(folder)).context("creating the project folders")?;
     }
@@ -503,10 +519,7 @@ pub async fn sync(
         socket,
         project,
         options,
-        index: Index {
-            uid: project.uid.clone(),
-            ..index
-        },
+        index,
         report: Report {
             folder: root.clone(),
             ..Report::default()
@@ -842,6 +855,7 @@ impl Run<'_> {
             );
         }
         let mut files = BTreeMap::new();
+        let mut copied = None;
         for (path, stamp) in found.files {
             if let Some(known) = self.index.here.get(&path).filter(|k| k.stamp == stamp) {
                 let local = Local {
@@ -849,6 +863,13 @@ impl Run<'_> {
                     hash: known.version.hash,
                 };
                 files.insert(path, local);
+                continue;
+            }
+            // Copied from a card, and read back then. The service still
+            // reads it before it goes to the team.
+            let copied = copied.get_or_insert_with(|| ingest::copied(&self.root));
+            if let Some((_, hash)) = copied.get(&path).filter(|(then, _)| *then == stamp) {
+                files.insert(path, Local { stamp, hash: *hash });
                 continue;
             }
             let full = place(&self.root, &path)?;
@@ -1014,7 +1035,14 @@ impl Run<'_> {
         match shared {
             Ok(()) => {}
             Err(Unshared::Different) => {
-                self.issue(path, IssueKind::Busy, "changed while being read");
+                // Copied from a card and verified, then another content under
+                // the same size and date.
+                let same = Stamp::of(&place(&self.root, path)?).ok() == Some(file.stamp);
+                if same && !Class::of(path).is_mutable() {
+                    self.issue(path, IssueKind::Damaged, "differs from what was copied");
+                } else {
+                    self.issue(path, IssueKind::Busy, "changed while being read");
+                }
                 return Ok(());
             }
             Err(Unshared::Failed(error)) => {

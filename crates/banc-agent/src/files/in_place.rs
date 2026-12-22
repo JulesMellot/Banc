@@ -6,6 +6,9 @@
 //! is the one the caller gave the hash of: someone who cannot read a file
 //! cannot have it shared either.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use anyhow::{ensure, Context};
 use banc_blobs::{Hash, Holding, StoreError};
 use banc_proto::diagnostics::item_tag;
@@ -16,7 +19,7 @@ use banc_proto::services::{Reply, Request as Service, MAX_SIZE};
 use super::Files;
 
 impl Files {
-    pub(crate) async fn answer_in_place(&self, request: Request) -> Response {
+    pub(crate) async fn answer_in_place(self: &Arc<Self>, request: Request) -> Response {
         let answer = match request {
             Request::Register {
                 file,
@@ -31,6 +34,10 @@ impl Files {
                 .keep_revision(hash)
                 .await
                 .map(|()| Response::RevisionKept),
+            Request::AtDepot { files, wait_ms } => self
+                .at_depot(&files, Duration::from_millis(wait_ms))
+                .await
+                .map(|held| Response::AtDepot { held }),
             _ => Err(anyhow::anyhow!("unexpected request")),
         };
         answer.unwrap_or_else(|error| {

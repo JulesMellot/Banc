@@ -1,0 +1,77 @@
+//! Copying a camera card into a project, through the agent program run as the
+//! user (`banc-agent ingest`). The copy goes on when the window closes, and
+//! the reports it leaves tell the next window where it stands.
+
+use serde_json::{json, Value};
+use tauri::Emitter;
+use tauri_plugin_dialog::DialogExt;
+
+use crate::error::{CommandError, CommandResult};
+use crate::project::run;
+
+/// Progress of the copy, for the page.
+const PROGRESS: &str = "banc-ingest";
+
+/// The system's own window to choose a folder. `None`: the person gave up.
+#[tauri::command]
+pub async fn ingest_choose(app: tauri::AppHandle) -> CommandResult<Option<String>> {
+    let (answer, chosen) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |folder| {
+        let _ = answer.send(folder);
+    });
+    let Some(folder) = chosen
+        .await
+        .map_err(|error| CommandError::new("internal", error))?
+    else {
+        return Ok(None);
+    };
+    let path = folder
+        .into_path()
+        .map_err(|error| CommandError::new("ingest_source", error))?;
+    // The rest of the way is text.
+    match path.into_os_string().into_string() {
+        Ok(path) => Ok(Some(path)),
+        Err(_) => Err(CommandError::new("ingest_source", "unreadable name")),
+    }
+}
+
+#[tauri::command]
+pub async fn ingest_copy(
+    app: tauri::AppHandle,
+    project: String,
+    source: String,
+    day: u16,
+    camera: String,
+) -> CommandResult<Value> {
+    let args = vec![
+        "--day".to_owned(),
+        day.to_string(),
+        // In one piece: the camera is what someone typed.
+        format!("--camera={camera}"),
+        "--".to_owned(),
+        project.clone(),
+        source,
+    ];
+    let answer = run("ingest", args, "ingest", move |line| {
+        let progress = json!({
+            "project": project,
+            "step": line["step"],
+            "progress": line["progress"],
+        });
+        let _ = app.emit(PROGRESS, progress);
+    })
+    .await?;
+    if answer["stopped"] == false {
+        tracing::info!(name: "rushes_copied", "a card was copied");
+    } else {
+        tracing::warn!(name: "rushes_not_copied", "a card was not copied whole");
+    }
+    Ok(answer)
+}
+
+/// Where the last cards of a project stand. Asks the depot.
+#[tauri::command]
+pub async fn ingest_check(project: String) -> CommandResult<Value> {
+    let args = vec!["--check".to_owned(), "--".to_owned(), project];
+    run("ingest", args, "ingests", |_| {}).await
+}

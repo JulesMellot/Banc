@@ -10,6 +10,7 @@
 mod admin;
 mod agent;
 mod error;
+mod ingest;
 mod library;
 mod links;
 mod preferences;
@@ -35,6 +36,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(admin::PendingKey::default())
         .manage(admin::PendingManifest::default())
         .manage(links::Links::default())
@@ -66,6 +68,9 @@ fn main() {
             admin::manifest_prepare,
             admin::manifest_publish,
             admin::manifest_cancel,
+            ingest::ingest_choose,
+            ingest::ingest_copy,
+            ingest::ingest_check,
             library::library_step,
             library::library_values,
             links::pending_link,

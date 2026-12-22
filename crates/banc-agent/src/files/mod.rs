@@ -1,6 +1,7 @@
 //! Team file transport. A service can serve only its own announced hashes.
 //! The catalog never supplies a local path, command or relay URL.
 
+mod depot;
 mod in_place;
 mod local;
 
@@ -16,6 +17,7 @@ use banc_proto::diagnostics::item_tag;
 use banc_proto::machine::MachineRole;
 use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
+use iroh::endpoint::{RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
@@ -31,6 +33,8 @@ pub(crate) use local::{receive, send};
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);
 const PARALLEL: usize = 4;
+/// Files asked at once over one connection.
+const STREAMS: usize = 16;
 
 pub(crate) struct Files {
     store: Store,
@@ -115,12 +119,49 @@ impl Files {
         }
     }
 
-    async fn serve(&self, connection: &iroh::endpoint::Connection) -> anyhow::Result<()> {
+    /// One request per stream, until the peer has no other.
+    async fn serve(
+        self: &Arc<Self>,
+        connection: &iroh::endpoint::Connection,
+    ) -> anyhow::Result<()> {
         ensure!(
             connection.alpn() == transfer::ALPN,
             "unexpected file protocol"
         );
-        let (mut send, mut recv) = timeout(HANDSHAKE, connection.accept_bi()).await??;
+        let mut requests = JoinSet::new();
+        let mut open = true;
+        while open || !requests.is_empty() {
+            tokio::select! {
+                Some(served) = requests.join_next(), if !requests.is_empty() => {
+                    if let Err(error) = served? {
+                        tracing::warn!(name: "peer_failed", "serving a peer: {error:#}");
+                    }
+                }
+                stream = connection.accept_bi(), if open && requests.len() < STREAMS => {
+                    match stream {
+                        Ok((send, recv)) => {
+                            let (files, connection) = (self.clone(), connection.clone());
+                            requests.spawn(async move {
+                                files.serve_file(&connection, send, recv).await
+                            });
+                        }
+                        // The peer is done. What it asked still ends here: a
+                        // file found missing has to be withdrawn.
+                        Err(_) => open = false,
+                    }
+                }
+                () = tokio::time::sleep(HANDSHAKE), if requests.is_empty() => open = false,
+            }
+        }
+        Ok(())
+    }
+
+    async fn serve_file(
+        &self,
+        connection: &iroh::endpoint::Connection,
+        mut send: SendStream,
+        mut recv: RecvStream,
+    ) -> anyhow::Result<()> {
         let request = timeout(HANDSHAKE, read_frame::<_, transfer::Request>(&mut recv))
             .await??
             .context("no request")?;
@@ -137,9 +178,14 @@ impl Files {
         }
         let size = request.size;
         let started = Instant::now();
-        tracing::debug!(name: "upload_started", item, size, "serving a file");
+        // Thousands of them for a card: no line in the log for each.
+        let proof = request.is_proof();
+        if !proof {
+            tracing::debug!(name: "upload_started", item, size, "serving a file");
+        }
         let result = transfer::serve_request(&self.store, request, &mut send).await;
         match &result {
+            Ok(Served::Sent { .. }) if proof => {}
             Ok(Served::Sent { .. }) => {
                 tracing::info!(name: "upload_finished", item, size, elapsed_ms = started.elapsed().as_millis() as u64,
                     relayed = relayed(connection), "served a file");
@@ -211,11 +257,7 @@ impl Files {
         peers.sort_by_key(|peer| (peer.addresses.is_empty(), peer.role != MachineRole::Depot));
         for relay in [false, true] {
             for source in &peers {
-                if source.key == self.endpoint.id()
-                    || source.addresses.len() > MAX_ADDRS
-                    || (relay && self.relay.is_none())
-                    || (!relay && source.addresses.is_empty())
-                {
+                if !self.reachable(source, relay) {
                     continue;
                 }
                 let mut permissions = self.link.permissions.subscribe();
@@ -243,13 +285,11 @@ impl Files {
         anyhow::bail!("no available source")
     }
 
-    async fn download(
+    async fn connect(
         &self,
         source: &Source,
         relay: bool,
-        hash: Hash,
-        size: u64,
-    ) -> anyhow::Result<Entry> {
+    ) -> anyhow::Result<iroh::endpoint::Connection> {
         let mut addr = EndpointAddr::new(source.key);
         for address in &source.addresses {
             addr = addr.with_ip_addr(*address);
@@ -257,14 +297,35 @@ impl Files {
         if let Some(url) = self.relay.as_ref().filter(|_| relay) {
             addr = addr.with_relay_url(url.clone());
         }
-        let item = item_tag(hash.as_bytes());
-        let started = Instant::now();
         let wait = if !relay && self.relay.is_some() {
             Duration::from_secs(2)
         } else {
             HANDSHAKE
         };
-        let connection = timeout(wait, self.endpoint.connect(addr, transfer::ALPN)).await??;
+        Ok(timeout(wait, self.endpoint.connect(addr, transfer::ALPN)).await??)
+    }
+
+    /// Whether this source can be tried this way.
+    fn reachable(&self, source: &Source, relay: bool) -> bool {
+        source.key != self.endpoint.id()
+            && source.addresses.len() <= MAX_ADDRS
+            && if relay {
+                self.relay.is_some()
+            } else {
+                !source.addresses.is_empty()
+            }
+    }
+
+    async fn download(
+        &self,
+        source: &Source,
+        relay: bool,
+        hash: Hash,
+        size: u64,
+    ) -> anyhow::Result<Entry> {
+        let item = item_tag(hash.as_bytes());
+        let started = Instant::now();
+        let connection = self.connect(source, relay).await?;
         let (mut send, mut recv) = timeout(HANDSHAKE, connection.open_bi()).await??;
         tracing::debug!(name: "download_started", item, size, relayed = relayed(&connection), "receiving a file");
         let entry = tokio::select! {

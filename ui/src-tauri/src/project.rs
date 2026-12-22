@@ -18,12 +18,13 @@ const PROGRESS: &str = "banc-sync";
 
 #[tauri::command]
 pub async fn project_list() -> CommandResult<Value> {
-    run(vec!["list".to_owned()], "projects", |_| {}).await
+    run("project", vec!["list".to_owned()], "projects", |_| {}).await
 }
 
 #[tauri::command]
 pub async fn project_create(name: String) -> CommandResult<Value> {
     run(
+        "project",
         vec!["create".to_owned(), "--".to_owned(), name],
         "project",
         |_| {},
@@ -42,8 +43,8 @@ pub async fn project_sync(
         args.push("--originals".to_owned());
     }
     args.extend(["--".to_owned(), name]);
-    run(args, "report", move |progress| {
-        let _ = app.emit(PROGRESS, progress);
+    run("project", args, "report", move |mut line| {
+        let _ = app.emit(PROGRESS, line["progress"].take());
     })
     .await
 }
@@ -69,9 +70,10 @@ fn states(volume: &Path, names: Vec<String>) -> Map<String, Value> {
         .collect()
 }
 
-/// Runs `banc-agent project ...` and returns the `wanted` field of its last
-/// line.
-async fn run(
+/// Runs `banc-agent <subcommand> ...` and returns the `wanted` field of its
+/// last line. `progress` gets the lines before it.
+pub async fn run(
+    subcommand: &'static str,
     args: Vec<String>,
     wanted: &'static str,
     progress: impl Fn(Value) + Send + 'static,
@@ -82,7 +84,7 @@ async fn run(
         command
             .arg("--socket")
             .arg(endpoint())
-            .arg("project")
+            .arg(subcommand)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -115,7 +117,7 @@ fn read(output: impl BufRead, wanted: &str, progress: impl Fn(Value)) -> Command
             return Err(CommandError::new(&text("code"), text("message")));
         }
         if line["type"] == "progress" {
-            progress(line["progress"].take());
+            progress(line);
         } else if let Some(answer) = line.get_mut(wanted) {
             return Ok(answer.take());
         }
@@ -141,7 +143,7 @@ mod tests {
         let report = read(output.as_bytes(), "report", |p| seen.borrow_mut().push(p)).unwrap();
         assert_eq!(report["published"], 2);
         assert_eq!(seen.borrow().len(), 1);
-        assert_eq!(seen.borrow()[0]["total"], 2);
+        assert_eq!(seen.borrow()[0]["progress"]["total"], 2);
     }
 
     #[test]

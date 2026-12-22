@@ -17,6 +17,10 @@ Usage:
   banc-agent project create <name>         create a project
   banc-agent project sync [--originals] [--automatic] [--volume <dir>] <name>
                                            publish and fetch its files
+  banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
+                                           copy a card into its rushes
+  banc-agent ingest --check [--volume <dir>] <project>
+                                           show which cards can be formatted
   banc-agent update                        install the latest version now
   banc-agent service install|uninstall     register or remove the system service
   banc-agent update-apply <file>           install a downloaded update (started by the agent)
@@ -65,6 +69,16 @@ pub enum ProjectAction {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum IngestAction {
+    Copy {
+        source: PathBuf,
+        day: u16,
+        camera: String,
+    },
+    Check,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
     Enroll {
@@ -86,6 +100,12 @@ pub enum Command {
     },
     Project {
         action: ProjectAction,
+        socket: Option<PathBuf>,
+    },
+    Ingest {
+        project: String,
+        volume: Option<PathBuf>,
+        action: IngestAction,
         socket: Option<PathBuf>,
     },
     Update {
@@ -114,6 +134,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut volume: Option<PathBuf> = None;
     let mut originals = false;
     let mut automatic = false;
+    let mut day: Option<u16> = None;
+    let mut camera = None;
+    let mut check = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -127,6 +150,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("volume") => volume = Some(parser.value()?.into()),
             Long("originals") => originals = true,
             Long("automatic") => automatic = true,
+            Long("day") => day = Some(parser.value()?.parse()?),
+            Long("camera") => camera = Some(text(parser.value()?)?),
+            Long("check") => check = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             Value(value) if subcommand.is_none() => subcommand = Some(text(value)?),
@@ -137,8 +163,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let socket = options.socket.clone();
     let syncs = subcommand.as_deref() == Some("project")
         && positional.first().is_some_and(|action| action == "sync");
-    if (volume.is_some() || originals || automatic) && !syncs {
-        return Err("--volume, --originals and --automatic go with `project sync`".into());
+    let ingests = subcommand.as_deref() == Some("ingest");
+    if (originals || automatic) && !syncs {
+        return Err("--originals and --automatic go with `project sync`".into());
+    }
+    if volume.is_some() && !syncs && !ingests {
+        return Err("--volume goes with `project sync` and `ingest`".into());
+    }
+    if (day.is_some() || camera.is_some() || check) && !ingests {
+        return Err("--day, --camera and --check go with `ingest`".into());
     }
     match (subcommand.as_deref(), positional.as_slice()) {
         (None, []) => {
@@ -190,6 +223,27 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             },
             socket,
         }),
+        (Some("ingest"), [project]) if check && day.is_none() && camera.is_none() => {
+            Ok(Command::Ingest {
+                project: project.clone(),
+                volume,
+                action: IngestAction::Check,
+                socket,
+            })
+        }
+        (Some("ingest"), [project, source]) if !check => match (day, camera) {
+            (Some(day), Some(camera)) => Ok(Command::Ingest {
+                project: project.clone(),
+                volume,
+                action: IngestAction::Copy {
+                    source: source.into(),
+                    day,
+                    camera,
+                },
+                socket,
+            }),
+            _ => Err("ingest needs --day and --camera, or --check".into()),
+        },
         (Some("service"), [action]) if action == "install" => Ok(Command::InstallService),
         (Some("service"), [action]) if action == "uninstall" => Ok(Command::UninstallService),
         (Some(banc_agent::update::APPLY_COMMAND), [file]) => {
@@ -346,6 +400,44 @@ mod tests {
         assert!(parse_args(&["project", "list", "--originals"]).is_err());
         assert!(parse_args(&["project", "list", "--automatic"]).is_err());
         assert!(parse_args(&["--volume", "/v"]).is_err());
+    }
+
+    #[test]
+    fn ingests() {
+        assert_eq!(
+            parse_args(&["ingest", "--day", "3", "--camera", "A", "Film", "/card"]).unwrap(),
+            Command::Ingest {
+                project: "Film".to_owned(),
+                volume: None,
+                action: IngestAction::Copy {
+                    source: "/card".into(),
+                    day: 3,
+                    camera: "A".to_owned()
+                },
+                socket: None
+            }
+        );
+        assert_eq!(
+            parse_args(&["ingest", "--check", "--volume", "/v", "Film"]).unwrap(),
+            Command::Ingest {
+                project: "Film".to_owned(),
+                volume: Some("/v".into()),
+                action: IngestAction::Check,
+                socket: None
+            }
+        );
+        for args in [
+            &["ingest", "Film", "/card"][..],
+            &["ingest", "--day", "3", "Film", "/card"],
+            &["ingest", "--day", "x", "--camera", "A", "Film", "/card"],
+            &["ingest", "--day", "3", "--camera", "A", "Film"],
+            &["ingest", "--check", "--day", "3", "Film"],
+            &["ingest", "--check", "Film", "/card"],
+            &["project", "list", "--check"],
+            &["status", "--camera", "A"],
+        ] {
+            assert!(parse_args(args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

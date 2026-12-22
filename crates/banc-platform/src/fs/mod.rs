@@ -1,7 +1,8 @@
 //! Files that only the owner of the process may read.
 
-use std::io::Write;
-use std::path::Path;
+use std::fs::File;
+use std::io::{Error, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
@@ -97,9 +98,131 @@ pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     os::symlink(target, link)
 }
 
+/// Bytes that this user can still write on the disk that holds `path`.
+pub fn available_space(path: &Path) -> std::io::Result<u64> {
+    os::available_space(path)
+}
+
+/// Gives a file its final name in a single step, on the same disk. Unlike
+/// [`std::fs::rename`], never replaces what is there: the error is then of
+/// kind `AlreadyExists`.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    os::rename_new(from, to)
+}
+
+/// A path from [`std::fs::canonicalize`], as a person writes it: Windows
+/// answers `\\?\E:\DCIM` for `E:\DCIM`. Left alone if the short form is not
+/// the same place.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    os::plain_path(path)
+}
+
+/// Read at once by [`read_back`].
+const PIECE: usize = 1024 * 1024;
+/// No disk has larger sectors.
+const ALIGNMENT: usize = 4096;
+
+/// Reads a file that was just written and synced, from the disk rather than
+/// from the memory of the system, as far as the system lets a program ask
+/// for that. The disk may still answer from a memory of its own.
+pub fn read_back(path: &Path, mut each: impl FnMut(&[u8])) -> std::io::Result<()> {
+    let mut file = os::open_uncached(path)?;
+    let size = file.metadata()?.len();
+    // Windows wants whole sectors, in memory as on the disk.
+    let mut memory = vec![0; PIECE + ALIGNMENT];
+    let start = memory.as_ptr().align_offset(ALIGNMENT);
+    let buffer = memory
+        .get_mut(start..start + PIECE)
+        .ok_or_else(|| Error::other("no aligned memory"))?;
+    let mut done = 0;
+    while done < size {
+        let read = file.read(buffer)?;
+        if read == 0 {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        each(&buffer[..read]);
+        done += read as u64;
+    }
+    Ok(())
+}
+
+/// Tells the system not to keep in memory what goes through this file, when
+/// it knows how to. Only a hint.
+pub fn avoid_cache(file: &File) {
+    os::avoid_cache(file);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_name_never_replaces_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (from, to) = (tmp.path().join("from"), tmp.path().join("to"));
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        let error = rename_new(&from, &to).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
+        assert_eq!(std::fs::read(&from).unwrap(), b"new");
+        std::fs::remove_file(&to).unwrap();
+        rename_new(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+    }
+
+    /// Above the 260 characters of Windows, with names that every system
+    /// takes.
+    #[test]
+    fn a_long_path_is_like_any_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join(vec!["d".repeat(60); 6].join("/"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (from, to) = (tmp.path().join("from"), folder.join("a.mov"));
+        std::fs::write(&from, b"new").unwrap();
+        rename_new(&from, &to).unwrap();
+        let mut read = Vec::new();
+        read_back(&to, |piece| read.extend_from_slice(piece)).unwrap();
+        assert_eq!(read, b"new");
+        assert!(available_space(&folder).unwrap() > 0);
+        std::fs::write(&from, b"other").unwrap();
+        let error = rename_new(&from, &to).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_plain_path_is_the_same_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        let plain = plain_path(real.clone());
+        assert!(!plain.to_string_lossy().contains('?'), "{plain:?}");
+        assert_eq!(plain.canonicalize().unwrap(), real);
+    }
+
+    #[test]
+    fn a_file_is_read_back_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.mov");
+        for size in [0, 1, 4096, PIECE, 2 * PIECE + 5] {
+            let content: Vec<u8> = (0..size).map(|i| (i * 31 + i / 997) as u8).collect();
+            let mut file = File::create(&path).unwrap();
+            avoid_cache(&file);
+            file.write_all(&content).unwrap();
+            file.sync_all().unwrap();
+            let mut read = Vec::new();
+            read_back(&path, |piece| read.extend_from_slice(piece)).unwrap();
+            assert!(read == content, "{size}");
+        }
+    }
+
+    #[test]
+    fn a_disk_has_some_space_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(available_space(tmp.path()).unwrap() > 0);
+        assert!(available_space(&tmp.path().join("missing")).is_err());
+    }
 
     #[test]
     fn a_private_folder_starts_empty() {

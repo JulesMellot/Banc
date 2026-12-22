@@ -1,0 +1,200 @@
+//! The report of an ingest, kept in `.banc/ingest/`.
+//!
+//! One JSON object per line, only ever added to: a power cut costs the last
+//! line at most, and a card of 100,000 images does not rewrite its report at
+//! each file. Each line starts with the line break, so that one cut in the
+//! middle does not take the next with it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use banc_blobs::Hash;
+use serde::{Deserialize, Serialize};
+
+use super::super::Stamp;
+
+const EXTENSION: &str = "jsonl";
+
+/// What an ingest was asked, and what it is about to do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Started {
+    /// Unix time.
+    pub at: i64,
+    pub source: PathBuf,
+    pub day: u16,
+    pub camera: String,
+    /// In the project: `Rushes/D03/CamA`.
+    pub folder: String,
+    pub files: usize,
+    pub bytes: u64,
+    /// On the card, but not copied: hidden files, links.
+    pub left_out: Vec<String>,
+}
+
+/// A file of the card, present and verified in the project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Copied {
+    /// In the project.
+    pub path: String,
+    /// Of what was read from the card.
+    pub hash: Hash,
+    /// Of the file in the project, once verified.
+    pub stamp: Stamp,
+}
+
+/// Why an ingest stopped before its end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    /// See `error.<code>` in the interface.
+    pub code: String,
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Line {
+    Started(Started),
+    File(Copied),
+    /// Every file of the card is here.
+    Complete {
+        at: i64,
+    },
+    Stopped(Stopped),
+    /// The depot proved that it holds this content.
+    AtDepot {
+        hash: Hash,
+        at: i64,
+    },
+}
+
+/// A report being written.
+pub struct Journal(File);
+
+impl Journal {
+    pub fn create(folder: &Path, started: &Started) -> io::Result<Self> {
+        let (day, name) = (started.day, &started.camera);
+        for number in 0.. {
+            // In order of time once sorted by name.
+            let file = format!("{:012}-{number:03}-D{day:02}-Cam{name}", started.at);
+            let path = folder.join(file).with_extension(EXTENSION);
+            match File::options().append(true).create_new(true).open(&path) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                file => {
+                    let mut journal = Self(file?);
+                    journal.add(&Line::Started(started.clone()))?;
+                    return Ok(journal);
+                }
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self(File::options().append(true).open(path)?))
+    }
+
+    pub fn add(&mut self, line: &Line) -> io::Result<()> {
+        let mut text = b"\n".to_vec();
+        serde_json::to_writer(&mut text, line)?;
+        self.0.write_all(&text)
+    }
+
+    pub fn sync(&self) -> io::Result<()> {
+        self.0.sync_all()
+    }
+}
+
+/// A report read again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ingest {
+    pub file: PathBuf,
+    pub started: Started,
+    pub files: Vec<Copied>,
+    pub complete: Option<i64>,
+    pub stopped: Option<Stopped>,
+    pub at_depot: BTreeSet<Hash>,
+    /// When the depot last confirmed a file.
+    pub confirmed: Option<i64>,
+}
+
+impl Ingest {
+    fn read(file: &Path) -> Option<Self> {
+        let text = fs::read(file).ok()?;
+        let mut lines = text
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice::<Line>(line).ok());
+        let Some(Line::Started(started)) = lines.next() else {
+            return None;
+        };
+        let mut ingest = Self {
+            file: file.to_owned(),
+            started,
+            files: Vec::new(),
+            complete: None,
+            stopped: None,
+            at_depot: BTreeSet::new(),
+            confirmed: None,
+        };
+        for line in lines {
+            match line {
+                Line::Started(_) => {}
+                Line::File(copied) => ingest.files.push(copied),
+                Line::Complete { at } => ingest.complete = Some(at),
+                Line::Stopped(stopped) => ingest.stopped = Some(stopped),
+                Line::AtDepot { hash, at } => {
+                    ingest.at_depot.insert(hash);
+                    ingest.confirmed = ingest.confirmed.max(Some(at));
+                }
+            }
+        }
+        // A damaged line in the middle must not make a card look complete.
+        if ingest.files.len() != ingest.started.files {
+            ingest.complete = None;
+        }
+        Some(ingest)
+    }
+
+    /// Whether `later` is the same card, copied whole. Cards are often
+    /// plugged in at the same place and have small files in common: one that
+    /// was not copied whole must stay in sight.
+    pub fn is_covered_by(&self, later: &Self) -> bool {
+        let (this, then) = (&self.started, &later.started);
+        if later.complete.is_none()
+            || (&this.source, &this.folder) != (&then.source, &then.folder)
+            || this.files > then.files
+            || this.bytes > then.bytes
+        {
+            return false;
+        }
+        let there: BTreeSet<_> = later.files.iter().map(|f| (&f.path, f.hash)).collect();
+        self.files
+            .iter()
+            .all(|file| there.contains(&(&file.path, file.hash)))
+    }
+}
+
+/// Every report of a folder, the oldest first.
+pub fn read_all(folder: &Path) -> Vec<Ingest> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|found| found == EXTENSION))
+        .collect();
+    files.sort();
+    files.iter().filter_map(|file| Ingest::read(file)).collect()
+}
+
+/// What each file had in it when it was copied, the latest report first.
+pub fn contents(folder: &Path) -> BTreeMap<String, (Stamp, Hash)> {
+    read_all(folder)
+        .into_iter()
+        .flat_map(|ingest| ingest.files)
+        .map(|file| (file.path, (file.stamp, file.hash)))
+        .collect()
+}

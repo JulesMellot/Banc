@@ -1,0 +1,311 @@
+//! From a card to "two verified copies", with a real server and a real
+//! depot. Someone formats a card on this word: most tests check that it does
+//! not come.
+
+use banc_agent::project::ingest::{self, Order, Outcome, State, Summary};
+
+use super::*;
+
+const CLIPS: [(&str, &[u8]); 3] = [
+    ("CLIP/A001.mov", &[1; 400_000]),
+    ("CLIP/A002.mov", b"second"),
+    ("CLIP/A003.mov", b"third"),
+];
+const FOLDER: &str = "Rushes/D03/CamA";
+
+impl Studio {
+    fn card(&self) -> PathBuf {
+        self.dir.path().join("card")
+    }
+
+    fn fill_card(&self) {
+        std::fs::create_dir_all(self.card().join("CLIP")).unwrap();
+        for (path, content) in CLIPS {
+            std::fs::write(self.card().join(path), content).unwrap();
+        }
+    }
+
+    fn copy_card(&self) {
+        assert_eq!(self.try_copy(), Outcome::Copied);
+    }
+
+    fn try_copy(&self) -> Outcome {
+        let order = Order {
+            source: self.card(),
+            day: 3,
+            camera: "A".to_owned(),
+        };
+        ingest::copy(&self.volume(0), &self.project, &order, |_| {}).unwrap()
+    }
+
+    /// What the window shows, asked the way it asks: from the disk, by a
+    /// program that remembers nothing.
+    async fn card_state(&self) -> Summary {
+        let mut found = ingest::check(&self.agents[0].socket, &self.volume(0), "Film")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    }
+
+    async fn wait_state(&self, state: State) -> Summary {
+        for _ in 0..200 {
+            let found = self.card_state().await;
+            if found.state == state {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("never {state:?}: {:?}", self.card_state().await);
+    }
+
+    /// Where the depot keeps a content.
+    fn depot_file(&self, content: &[u8]) -> PathBuf {
+        let identities = self.depot().join("state/identities");
+        let identity = std::fs::read_dir(identities).unwrap().next().unwrap();
+        let hash = banc_blobs::Hash::of(content).to_string();
+        identity.unwrap().path().join("store/data").join(hash)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_card_is_safe_once_the_depot_has_every_file() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card();
+    let found = studio.card_state().await;
+    assert_eq!((found.state, found.at_depot), (State::Waiting, 0));
+    assert_eq!((found.copied, found.published), (3, 0));
+    assert_eq!(counts(&studio.sync(0, false).await), (3, 0, 0));
+    let found = studio.wait_state(State::Safe).await;
+    assert_eq!((found.files, found.at_depot), (3, 3));
+    assert!(found.confirmed_at.is_some());
+    // The other workstation gets what was on the card.
+    assert_eq!(counts(&studio.sync(1, true).await), (0, 3, 0));
+    for (path, content) in CLIPS {
+        assert_eq!(studio.read(1, &format!("{FOLDER}/{path}")), content);
+    }
+
+    // The word is taken back when a copy here goes away or changes.
+    let first = format!("{FOLDER}/{}", CLIPS[1].0);
+    studio.write(0, &first, b"edited");
+    let found = studio.card_state().await;
+    assert_eq!(found.state, State::Changed);
+    assert_eq!(found.changed, std::slice::from_ref(&first));
+    std::fs::remove_file(studio.file(0, &first)).unwrap();
+    assert_eq!(studio.card_state().await.state, State::Changed);
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_depot_that_goes_offline_midway_leaves_the_card_waiting() {
+    let mut studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card();
+    // One clip reaches the depot, then it goes off.
+    let held = [banc_blobs::Hash::of(CLIPS[0].1)];
+    let first = studio.file(0, &format!("{FOLDER}/{}", CLIPS[0].0));
+    let hash = banc_agent::files::publish(&studio.agents[0].socket, &first)
+        .await
+        .unwrap();
+    assert_eq!([hash], held);
+    studio.wait_depot(1).await;
+    studio.stop_depot().await;
+    assert_eq!(studio.sync(0, false).await.published, 3);
+    for _ in 0..3 {
+        let found = studio.card_state().await;
+        assert_eq!((found.state, found.at_depot), (State::Waiting, 0));
+    }
+    // Back, it proves what it has and takes the rest.
+    let depot = Agent::start(&studio.depot());
+    studio.wait_state(State::Safe).await;
+    depot.stop().await;
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_file_the_depot_lost_is_not_counted_until_it_has_it_again() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card();
+    studio.sync(0, false).await;
+    studio.wait_depot(3).await;
+    // The server still believes that the depot has everything.
+    let lost = studio.depot_file(CLIPS[1].1);
+    std::fs::remove_file(&lost).unwrap();
+    let found = studio.card_state().await;
+    assert_eq!((found.state, found.at_depot), (State::Waiting, 2));
+    // Being asked, the depot noticed, and takes it again from here.
+    studio.wait_state(State::Safe).await;
+    assert_eq!(std::fs::read(lost).unwrap(), CLIPS[1].1);
+    studio.close().await;
+}
+
+/// Damaged between the copy and its publication, under the same size and
+/// date: neither copy is the card's any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_copy_damaged_before_it_is_published_never_makes_a_card_safe() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card();
+    damage(&studio.file(0, &format!("{FOLDER}/{}", CLIPS[1].0)));
+    let report = studio.sync(0, false).await;
+    assert_eq!(report.published, 2);
+    assert_eq!(report.issues.len(), 1, "{report:?}");
+    assert_eq!(report.issues[0].kind, IssueKind::Damaged);
+    studio.wait_depot(2).await;
+    for _ in 0..3 {
+        let found = studio.card_state().await;
+        assert_eq!(found.state, State::Waiting);
+        assert!(found.at_depot <= 2);
+    }
+    // The damaged content was not shared in the place of the good one.
+    let summary = banc_server::catalog::summary(&studio.server.running.state.db()).unwrap();
+    assert_eq!(summary.files, 2);
+
+    // Copying the card again finds it, whatever its date says. Once it is
+    // out of the way, the card gives the good one.
+    let damaged = studio.file(0, &format!("{FOLDER}/{}", CLIPS[1].0));
+    assert_eq!(studio.try_copy(), Outcome::Stopped);
+    std::fs::remove_file(damaged).unwrap();
+    studio.copy_card();
+    assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+    for _ in 0..200 {
+        let cards = ingest::check(&studio.agents[0].socket, &studio.volume(0), "Film")
+            .await
+            .unwrap();
+        if cards[0].state == State::Safe {
+            return studio.close().await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never safe");
+}
+
+/// The helper synchronizes while a large file is being copied: it must not
+/// see it before it is whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_synchronization_during_the_copy_sees_whole_files_only() {
+    let studio = Studio::open().await;
+    studio.sync(0, false).await;
+    studio.fill_card();
+    let large = vec![5u8; 48_000_000];
+    std::fs::write(studio.card().join("CLIP/A000.mov"), &large).unwrap();
+    let handle = tokio::runtime::Handle::current();
+    let mut published = Vec::new();
+    let order = Order {
+        source: studio.card(),
+        day: 3,
+        camera: "A".to_owned(),
+    };
+    // The copy waits in the middle of the large file for a synchronization.
+    tokio::task::block_in_place(|| {
+        ingest::copy(&studio.volume(0), &studio.project, &order, |progress| {
+            let report = handle.block_on(studio.sync(0, false));
+            assert_eq!(report.issues, []);
+            published.push((progress.done, report.published));
+        })
+        .unwrap()
+    });
+    assert_eq!(
+        published[0],
+        (0, 0),
+        "nothing while the first one is written"
+    );
+    studio.sync(0, false).await;
+    let projects = project::list(&studio.agents[0].socket).await.unwrap();
+    assert_eq!(projects[0].files, 4);
+    let summary = banc_server::catalog::summary(&studio.server.running.state.db()).unwrap();
+    assert_eq!(summary.files, 4, "no other content was ever announced");
+    studio.wait_state(State::Safe).await;
+    studio.close().await;
+}
+
+/// What the window runs. It may close at any moment: here it does not even
+/// read the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn the_command_goes_on_without_its_window() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    let command = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_banc-agent"));
+        command
+            .arg("--socket")
+            .arg(&studio.agents[0].socket)
+            .args(["ingest", "--volume"])
+            .arg(studio.volume(0))
+            .args(args);
+        command
+    };
+    let card = studio.card();
+    let card = card.to_str().unwrap();
+    let mut child = command(&["--day", "3", "--camera", "a", "--", "film", card])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    studio.wait_state(State::Safe).await;
+
+    let run = |mut command: std::process::Command| async move {
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap());
+        let output = output.await.unwrap().stdout;
+        let text = String::from_utf8(output).unwrap();
+        serde_json::from_str::<serde_json::Value>(text.lines().last().unwrap()).unwrap()
+    };
+    let answer = run(command(&["--check", "--", "Film"])).await;
+    assert_eq!(answer["ingests"][0]["state"], "safe");
+    std::fs::write(studio.card().join(CLIPS[2].0), b"longer than before").unwrap();
+    let answer = run(command(&["--day", "3", "--camera", "a", "Film", card])).await;
+    assert_eq!(answer["ingest"]["refused"][0]["kind"], "taken");
+    assert_eq!(answer["ingest"]["next_camera"], "A2");
+    let answer = run(command(&["--day", "0", "--camera", "a", "Film", card])).await;
+    assert_eq!(answer["code"], "ingest_place");
+    studio.close().await;
+}
+
+/// A look answers in time, whatever is left to ask, and the next one goes on
+/// from there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_card_of_many_files_is_confirmed_over_several_looks() {
+    const FILES: usize = 400;
+    let studio = Studio::open().await;
+    std::fs::create_dir_all(studio.card()).unwrap();
+    for number in 0..FILES {
+        let name = format!("{number:05}.dng");
+        std::fs::write(studio.card().join(&name), name).unwrap();
+    }
+    studio.copy_card();
+    studio.sync(0, false).await;
+    studio.wait_depot(FILES as i64).await;
+    let look = async |budget| {
+        let socket = &studio.agents[0].socket;
+        let volume = studio.volume(0);
+        let cards = ingest::check_within(socket, &volume, "Film", budget).await;
+        cards.unwrap().remove(0)
+    };
+    let found = look(Duration::ZERO).await;
+    assert_eq!((found.state, found.at_depot), (State::Waiting, 0));
+    // Short looks, as long as this machine needs to connect and ask a few.
+    let mut budget = Duration::from_millis(20);
+    let mut known = 0;
+    loop {
+        let found = look(budget).await;
+        assert!(found.at_depot >= known, "{} < {known}", found.at_depot);
+        assert_eq!(found.state == State::Safe, found.at_depot == FILES);
+        if found.state == State::Safe {
+            break;
+        }
+        if found.at_depot == known {
+            budget *= 2;
+            assert!(budget < Duration::from_secs(60), "stuck at {known}");
+        }
+        known = found.at_depot;
+    }
+    // The proofs are written down: nothing is asked again.
+    assert_eq!(look(Duration::ZERO).await.state, State::Safe);
+    studio.close().await;
+}

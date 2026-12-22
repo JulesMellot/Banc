@@ -14,6 +14,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45) | Restore, freeing space |
+| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (4.3) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
@@ -424,7 +425,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 3.9 VPS cache
 - [x] 4.1 Resolve bridge
 - [x] 4.2 Project versions, server side
-- [ ] 4.3 Ingest: verified copy of a card
+- [x] 4.3 Ingest: verified copy of a card
 - [ ] 4.4 Create and open a project in Resolve
 - [ ] 4.5 Project versions on the workstation
 - [ ] 4.6 Consolidation
