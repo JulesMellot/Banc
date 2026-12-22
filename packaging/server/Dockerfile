@@ -21,7 +21,9 @@ RUN cargo build --release --locked -p banc-server --bin banc-server
 
 FROM debian:trixie-slim
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
-RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin banc \
+# The group has its number too: PostgreSQL's image gives it the password to read.
+RUN groupadd --gid 10001 banc \
+    && useradd --system --uid 10001 --gid banc --no-create-home --shell /usr/sbin/nologin banc \
     && install -d -o banc -g banc -m 0700 /var/lib/banc /run/banc
 # The volume of the library's password takes its rights from the first container
 # that mounts it, this one or PostgreSQL's: the same in both images. The owner
