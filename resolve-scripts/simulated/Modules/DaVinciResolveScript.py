@@ -262,7 +262,7 @@ class ProjectManager(Remote):
         return None
 
     def SaveProject(self):
-        if FAULT == "unsaved":
+        if FAULT == "unsaved" or WORLD["unsaved"]:
             return False
         changed("SaveProject")
         return True
@@ -308,12 +308,32 @@ class ProjectManager(Remote):
     def GetProjectListInCurrentFolder(self):
         return [project["name"] for project in WORLD["projects"]]
 
-    def GetCurrentDatabase(self):
-        database = WORLD["database"]
+    def describe(self, database):
         described = {"DbType": database["type"], "DbName": database["name"]}
         # P1 saw no address for a local database.
         if database["address"] is not None:
             described["IpAddress"] = database["address"]
+        return described
+
+    def GetDatabaseList(self):
+        return [self.describe(item) for item in [WORLD["database"], *WORLD["other_databases"]]]
+
+    def SetCurrentDatabase(self, wanted):
+        # Documented to close the open project.
+        WORLD["current_project"] = None
+        found = False
+        for index, database in enumerate(WORLD["other_databases"]):
+            if self.describe(database) == wanted and not WORLD["library_unreachable"]:
+                WORLD["other_databases"][index] = WORLD["database"]
+                WORLD["database"] = database
+                found = True
+                break
+        found = found or self.describe(WORLD["database"]) == wanted
+        changed("SetCurrentDatabase")
+        return found
+
+    def GetCurrentDatabase(self):
+        described = self.describe(WORLD["database"])
         if FAULT == "database_switched" and self.reads > 0:
             described["DbName"] = "another"
         return described

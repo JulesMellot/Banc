@@ -19,6 +19,45 @@ pub trait Bridge: Send {
     /// The state of Resolve, its database, the open project, and what
     /// `watch` adds, in one process. Changes nothing in Resolve.
     fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError>;
+
+    /// Connects Resolve to the library `wanted` if it is declared there.
+    /// Selecting a library closes the open project, whichever library it
+    /// belongs to: `how` says what is allowed. The answer never tells which
+    /// other libraries this workstation has.
+    fn join(&mut self, wanted: &Database, how: Join) -> Result<Joining, BridgeError>;
+}
+
+/// What [`Bridge::join`] may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Join {
+    /// Only look.
+    Look,
+    /// Select the library if no project is open.
+    WhenIdle,
+    /// The person agreed: save the open project, then select the library.
+    /// A project that cannot be saved stays open.
+    CloseProject,
+}
+
+/// Where the workstation stands with the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Joining {
+    /// Resolve is connected to it. Read back, not assumed.
+    Joined,
+    /// Resolve does not know it: a person must declare it.
+    NotDeclared,
+    /// A PostgreSQL library has this name, but Resolve does not say where it
+    /// is. It was left alone.
+    Unrecognized,
+    /// Declared. A project is open, so nothing was done.
+    ProjectOpen,
+    /// Declared. The open project could not be saved, so it stays open.
+    ProjectNotSaved,
+    /// Declared, and Resolve is on another library: only looked, or Resolve
+    /// did not select it.
+    NotSelected,
 }
 
 /// What [`Bridge::observe`] reads besides the state and the open project.
@@ -79,6 +118,26 @@ pub enum DatabaseKind {
 }
 
 impl Database {
+    /// The same library. Resolve may add PostgreSQL's port to the address.
+    pub fn is(&self, wanted: &Self) -> bool {
+        self.is_named_like(wanted) && self.host().is_some() && self.host() == wanted.host()
+    }
+
+    /// Perhaps the same library: Resolve gave no address to compare.
+    pub(crate) fn may_be(&self, wanted: &Self) -> bool {
+        self.is_named_like(wanted) && self.host().is_none()
+    }
+
+    fn is_named_like(&self, wanted: &Self) -> bool {
+        self.kind == wanted.kind && self.name == wanted.name
+    }
+
+    fn host(&self) -> Option<&str> {
+        let address = self.address.as_deref()?.trim();
+        let host = address.strip_suffix(":5432").unwrap_or(address);
+        (!host.is_empty()).then_some(host)
+    }
+
     /// A PostgreSQL server that is not at this workstation's own address.
     /// `127.0.0.2` is Banc's tunnel to the team's server. In doubt, the
     /// database counts as local. It does not say that the server is the
@@ -283,6 +342,34 @@ mod tests {
         assert!(!shared(DatabaseKind::Disk, None));
         assert!(!shared(DatabaseKind::Disk, Some("192.168.1.10")));
         assert!(!shared(DatabaseKind::Other, Some("192.168.1.10")));
+    }
+
+    #[test]
+    fn the_same_library() {
+        let library = |name: &str, address: Option<&str>| Database {
+            kind: DatabaseKind::PostgreSql,
+            name: name.to_owned(),
+            address: address.map(str::to_owned),
+        };
+        let ours = library("banc", Some("127.0.0.2"));
+        assert!(library("banc", Some("127.0.0.2")).is(&ours));
+        assert!(library("banc", Some("127.0.0.2:5432")).is(&ours));
+        for other in [
+            library("banc", Some("127.0.0.1")),
+            library("banc", Some("127.0.0.2:5433")),
+            library("Banc", Some("127.0.0.2")),
+            library("banc", None),
+            Database {
+                kind: DatabaseKind::Disk,
+                ..ours.clone()
+            },
+        ] {
+            assert!(!other.is(&ours), "{other:?}");
+        }
+        assert!(library("banc", None).may_be(&ours));
+        assert!(library("banc", Some("")).may_be(&ours));
+        assert!(!library("films", None).may_be(&ours));
+        assert!(!library("banc", Some("127.0.0.1")).may_be(&ours));
     }
 
     #[test]

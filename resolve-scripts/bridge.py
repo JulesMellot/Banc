@@ -149,14 +149,18 @@ def describe_timeline(project):
     }
 
 
-def current_database(manager):
-    """The database Resolve is connected to: type, name, and address if it is a server."""
-    database = need(manager, "GetCurrentDatabase")
+def describe_database(database):
+    """Type, name, and address if it is a server."""
     return {
         "type": database.get("DbType"),
         "name": database.get("DbName") or "",
         "address": database.get("IpAddress") or None,
     }
+
+
+def current_database(manager):
+    """The database Resolve is connected to."""
+    return describe_database(need(manager, "GetCurrentDatabase"))
 
 
 def is_shared(database):
@@ -212,6 +216,64 @@ def observe(resolve, request):
     return answer
 
 
+def database_host(database):
+    """The address without PostgreSQL's port, None if Resolve gives no address."""
+    address = (database["address"] or "").strip()
+    if address.endswith(":5432"):
+        address = address[: -len(":5432")]
+    return address or None
+
+
+def same_library(database, wanted):
+    """True, False, or None when only the address is missing to tell.
+
+    `Database::is` says the same in Rust.
+    """
+    if (database["type"], database["name"]) != (wanted["type"], wanted["name"]):
+        return False
+    host = database_host(database)
+    return None if host is None else host == database_host(wanted)
+
+
+def find_library(manager, wanted):
+    """The entry of Resolve's list for this library, and whether another may be it.
+
+    The names of the other libraries are the user's own business: they are
+    compared here, and go nowhere.
+    """
+    doubt = same_library(current_database(manager), wanted) is None
+    for entry in call(manager, "GetDatabaseList") or []:
+        same = same_library(describe_database(entry), wanted)
+        if same:
+            return entry, False
+        doubt = doubt or same is None
+    return None, doubt
+
+
+def join(resolve, request):
+    """Connects Resolve to the team's library if it is declared. Returns where that stands."""
+    manager = need(resolve, "GetProjectManager")
+    wanted = request["library"]
+    how = request["how"]
+    if same_library(current_database(manager), wanted):
+        return "joined"
+    entry, doubt = find_library(manager, wanted)
+    if entry is None:
+        return "unrecognized" if doubt else "not_declared"
+    if how == "look":
+        return "not_selected"
+    # SetCurrentDatabase closes the open project, whichever library it is in.
+    if call(manager, "GetCurrentProject") is not None:
+        if how != "close_project":
+            return "project_open"
+        if not call(manager, "SaveProject"):
+            return "project_not_saved"
+    # The entry as Resolve gave it, whatever its fields are.
+    call(manager, "SetCurrentDatabase", entry)
+    joined = same_library(current_database(manager), wanted)
+    return "joined" if joined else "not_selected"
+
+
 def probe():
     """Whether this Python loads Resolve's module. Does not talk to Resolve."""
     load_module()
@@ -224,6 +286,8 @@ def handle(request):
         return probe()
     if command == "observe":
         return observe(connect(), request)
+    if command == "join":
+        return join(connect(), request)
     raise BridgeError(FAILED, f"unknown command: {command}")
 
 
