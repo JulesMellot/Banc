@@ -74,6 +74,24 @@ pub fn wait_for_resolve_exit() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Starts DaVinci Resolve as the user, without waiting for it. The caller
+/// first looks whether it is running. Resolve outlives this program.
+pub fn start_resolve() -> std::io::Result<()> {
+    os::start_resolve()
+}
+
+/// Starts a program that owes nothing to this one.
+#[cfg(not(target_os = "macos"))]
+fn start_detached(program: &std::path::Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(program);
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::process::detach(&mut command);
+    command.spawn().map(|_| ())
+}
+
 /// The Python 3 interpreters found on this machine, the preferred one first.
 /// None was run: one of them may be broken.
 pub fn python_interpreters() -> Vec<PathBuf> {

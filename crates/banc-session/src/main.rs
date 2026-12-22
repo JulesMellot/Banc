@@ -8,6 +8,7 @@
 mod args;
 mod bridge_check;
 mod library;
+mod open;
 mod preferences;
 mod text;
 
@@ -43,6 +44,7 @@ static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 enum Task {
     BridgeCheck,
     Library(library::Step),
+    Open { name: String, agreed: bool },
     Preferences { confirm: bool },
 }
 
@@ -67,6 +69,11 @@ fn run() -> anyhow::Result<ExitCode> {
         args::Command::Run(options) => (options, None),
         args::Command::BridgeCheck(options) => (options, Some(Task::BridgeCheck)),
         args::Command::Library { options, step } => (options, Some(Task::Library(step))),
+        args::Command::Open {
+            options,
+            name,
+            agreed,
+        } => (options, Some(Task::Open { name, agreed })),
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
         }
@@ -91,6 +98,10 @@ fn run() -> anyhow::Result<ExitCode> {
         }
         Some(Task::Library(step)) => {
             library::run(step, rx, socket)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some(Task::Open { name, agreed }) => {
+            open::run(&name, agreed, rx, socket, options.volume)?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Preferences { confirm }) => {

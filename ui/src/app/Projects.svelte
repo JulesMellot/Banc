@@ -2,8 +2,17 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
 
-  import type { Commands, SyncProgress, SyncState } from '../lib/agent';
-  import type { Project } from '../lib/api';
+  import {
+    openBlock,
+    openNotes,
+    openProgress,
+    type Commands,
+    type OpenProgress,
+    type OpenResult,
+    type SyncProgress,
+    type SyncState,
+  } from '../lib/agent';
+  import type { Project, ProjectTemplate } from '../lib/api';
   import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
@@ -18,8 +27,15 @@
   let name = $state('');
   let error = $state('');
   let creating = $state(false);
+  let templates = $state<ProjectTemplate[]>([]);
+  let template = $state<number | null>(null);
   let syncing = $state<number | null>(null);
   let progress = $state<SyncProgress | null>(null);
+  let opening = $state<number | null>(null);
+  let openingState = $state<OpenProgress | null>(null);
+  /** How the last opening ended, and of which project. */
+  let opened = $state<{ project: number; result: OpenResult } | null>(null);
+  const busy = $derived(syncing !== null || opening !== null);
   let states = $state<Record<string, SyncState>>({});
   let now = $state(nowSeconds());
 
@@ -29,6 +45,11 @@
       error = '';
     } catch (e) {
       error = errorMessage(e);
+    }
+    // An older server has none.
+    templates = await banc.projectTemplates().catch(() => []);
+    if (!templates.some((one) => one.id === template)) {
+      template = templates[0]?.id ?? null;
     }
     await look();
   }
@@ -51,7 +72,7 @@
     event.preventDefault();
     creating = true;
     try {
-      await banc.createProject(name.trim());
+      await banc.createProject(name.trim(), template);
       name = '';
       await load();
     } catch (e) {
@@ -74,8 +95,28 @@
     onSynced();
   }
 
+  async function open(project: Project, closeProject: boolean) {
+    opening = project.id;
+    openingState = null;
+    opened = null;
+    error = '';
+    try {
+      const result = await banc.openProject(project.name, closeProject);
+      opened = { project: project.id, result };
+    } catch (e) {
+      error = errorMessage(e);
+    }
+    opening = null;
+    await look();
+    onSynced();
+  }
+
   onMount(() => {
     let stop: (() => void) | undefined;
+    let stopOpening: (() => void) | undefined;
+    void listen<OpenProgress>('banc-open', (event) => (openingState = event.payload)).then(
+      (unlisten) => (stopOpening = unlisten),
+    );
     void listen<SyncProgress>('banc-sync', (event) => (progress = event.payload)).then(
       (unlisten) => (stop = unlisten),
     );
@@ -84,6 +125,7 @@
     return () => {
       clearInterval(timer);
       stop?.();
+      stopOpening?.();
     };
   });
 </script>
@@ -93,7 +135,7 @@
   {#if error}
     <p role="alert">
       {error}
-      <button onclick={load} disabled={syncing !== null}>{t('common.retry')}</button>
+      <button onclick={load} disabled={busy}>{t('common.retry')}</button>
     </p>
   {/if}
   {#if projects?.length === 0}<p>{t('projects.empty')}</p>{/if}
@@ -106,9 +148,40 @@
         <small>
           {t('projects.content', { files: project.files, size: fileSize(project.bytes) })}
         </small>
-        <button onclick={() => sync(project, false)} disabled={syncing !== null}>
+        <button onclick={() => open(project, false)} disabled={busy}>
+          {t('open.action')}
+        </button>
+        <button class="ghost" onclick={() => sync(project, false)} disabled={busy}>
           {t('projects.sync')}
         </button>
+        {#if opening === project.id}
+          {@const step = openProgress(openingState)}
+          <p aria-live="polite">{t(step.key, step.values)}</p>
+        {:else if opened?.project === project.id}
+          {@const result = opened.result}
+          {#if result.state === 'opened'}
+            <p aria-live="polite">{t('open.done')}</p>
+            {#each openNotes(result, project.name) as note (note.key)}
+              <p>{t(note.key, note.values)}</p>
+            {/each}
+            {#if result.refused.length > 0}
+              <p>{t('open.refused')}</p>
+              <ul class="settings">
+                {#each result.refused as setting (setting)}
+                  <li>{t(`open.setting.${setting}`)}</li>
+                {/each}
+              </ul>
+            {/if}
+          {:else}
+            {@const why = openBlock(result)}
+            <p role="alert">{t(why.key, why.values)}</p>
+            {#if result.reason === 'project_open'}
+              <button onclick={() => open(project, true)} disabled={busy}>
+                {t('open.close_project')}
+              </button>
+            {/if}
+          {/if}
+        {/if}
         {#if syncing === project.id}
           <p aria-live="polite">
             {progress ? t('projects.progress', { ...progress }) : t('projects.syncing')}
@@ -135,7 +208,7 @@
             <br /><small>{t('projects.folder', { folder: report.folder })}</small>
           </p>
           {#if report.on_demand > 0}
-            <button onclick={() => sync(project, true)} disabled={syncing !== null}>
+            <button onclick={() => sync(project, true)} disabled={busy}>
               {t('projects.originals', {
                 files: report.on_demand,
                 size: fileSize(report.on_demand_bytes),
@@ -155,6 +228,16 @@
       {t('projects.name')}
       <input bind:value={name} required maxlength="100" autocomplete="off" />
     </label>
+    {#if templates.length > 0}
+      <label>
+        {t('projects.template')}
+        <select bind:value={template}>
+          {#each templates as one (one.id)}
+            <option value={one.id}>{one.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     <button type="submit" disabled={creating || name.trim() === ''}>{t('projects.create')}</button>
   </form>
 </section>
@@ -166,6 +249,13 @@
   }
   li {
     padding: 0.5rem 0;
+  }
+  .settings {
+    list-style: disc;
+    padding-left: 1.5rem;
+  }
+  .settings li {
+    padding: 0;
   }
   li p {
     margin: 0.4rem 0;

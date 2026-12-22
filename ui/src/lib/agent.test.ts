@@ -9,6 +9,9 @@ import {
   libraryOffered,
   needsPerson,
   nextLibraryStep,
+  openBlock,
+  openNotes,
+  openProgress,
   RESTART_MS,
   silence,
   UPDATE_MS,
@@ -54,9 +57,13 @@ describe('commands', () => {
     });
     await client.syncProject('Film', true);
     await client.projectStates(['Film']);
+    await client.createProject('Film', 3);
+    await client.openProject('Film', true);
     expect(calls).toEqual([
       ['project_sync', { name: 'Film', originals: true }],
       ['project_states', { names: ['Film'] }],
+      ['project_create', { name: 'Film', template: 3 }],
+      ['project_open', { name: 'Film', closeProject: true }],
     ]);
   });
 
@@ -176,5 +183,57 @@ describe('versions', () => {
     expect(isOlder('0.9.0', '0.10.0')).toBe(true);
     expect(isOlder('0.4.0', '0.4.0')).toBe(false);
     expect(isOlder('1.0.0', '0.9.9')).toBe(false);
+  });
+});
+
+describe('opening in Resolve', () => {
+  const blocked = (reason: string, ...detail: string[]) =>
+    openBlock({ state: 'blocked', reason, detail });
+
+  it('says what blocks', () => {
+    expect(blocked('packages', 'lut', 'plugin')).toEqual({
+      key: 'open.blocked.packages',
+      values: { detail: 'lut, plugin' },
+    });
+    expect(blocked('error', 'volume_missing').key).toBe('error.volume_missing');
+    expect(blocked('library', 'port_taken').key).toBe('library.blocked.port_taken');
+    for (const unknown of [blocked('new_reason'), blocked('error', 'x'), blocked('error')]) {
+      expect(unknown.key).toBe('error.unknown');
+    }
+  });
+
+  it('follows the opening', () => {
+    expect(openProgress(null).key).toBe('open.progress.synchronizing');
+    expect(openProgress({ state: 'synchronizing', done: 0, total: 0 }).key).toBe(
+      'open.progress.synchronizing',
+    );
+    expect(openProgress({ state: 'synchronizing', done: 1, total: 2 })).toEqual({
+      key: 'open.progress.files',
+      values: { done: 1, total: 2 },
+    });
+    expect(openProgress({ state: 'waiting', by: 'Léa' }).values).toEqual({ by: 'Léa' });
+    expect(openProgress({ state: 'starting_resolve' }).key).toBe('open.progress.starting_resolve');
+  });
+
+  it('only tells what is worth telling', () => {
+    const opened = {
+      state: 'opened' as const,
+      name: 'Film',
+      created: false,
+      refused: [],
+      unchecked: false,
+      duplicate: null,
+    };
+    expect(openNotes(opened, 'Film')).toEqual([]);
+    const notes = openNotes(
+      { ...opened, name: 'Film v2', created: true, unchecked: true, duplicate: 'Film (3f2a9c1b)' },
+      'Film',
+    );
+    expect(notes.map((note) => note.key)).toEqual([
+      'open.duplicate',
+      'open.other_name',
+      'open.unchecked',
+      'open.by_hand',
+    ]);
   });
 });

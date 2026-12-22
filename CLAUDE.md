@@ -168,6 +168,7 @@ Phase 4 decisions:
 - **Resolve's preferences** (`banc_resolve::preferences`): written by `banc-session` only, both files or none. An unknown format writes nothing and shows the settings to make by hand. See [the preferences](docs/resolve-preferences.md).
 - **Shared database only** (2026-12-22): Banc ignores the projects of a local Resolve database. The bridge withholds them (`Database::is_shared`).
 - **Adding rushes** (`banc_agent::project::ingest`): as the user, a file gets its final name only once verified. "Two verified copies" is worked out at each look, never stored, and needs a live proof from the depot (`Request::AtDepot`), not the server's catalog. See [adding rushes](docs/ingest.md).
+- **Opening in Resolve** (`banc-session open`): the server keeps Resolve's identifier of each project and lets one machine at a time create it. A project of Resolve is recognized by its identifier, never by its name. See [projects](docs/projects.md#opening-in-resolve).
 
 Phase 5 decisions:
 

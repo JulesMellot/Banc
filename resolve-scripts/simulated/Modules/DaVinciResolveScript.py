@@ -6,7 +6,8 @@ of `banc_resolve::fake::World`, in the file BANC_SIMULATED_WORLD. Changes are
 written back to it, and each changing call is added to `<file>.calls`.
 
 BANC_SIMULATED_FAULT adds what only a script can meet: `not_loadable`,
-`noise`, `crash`, `project_switched`, `database_switched`, `unsaved`, `timeline_moves`.
+`noise`, `crash`, `project_switched`, `database_switched`, `unsaved`,
+`timeline_moves`, `created_by_another`, `library_leaves`.
 """
 
 import json
@@ -196,6 +197,27 @@ class MediaPool(Remote):
 class Project(Remote):
     render = {}
 
+    def GetTimelineCount(self):
+        return len(self.data["timelines"])
+
+    def SetName(self, name):
+        if any(one["name"] == name for one in WORLD["projects"]):
+            return False
+        self.data["name"] = name
+        changed("SetName")
+        return True
+
+    def GetSetting(self, name):
+        return self.data["settings"].get(name, "")
+
+    def SetSetting(self, name, value):
+        # As the documentation says, only text.
+        if not isinstance(value, str) or name in WORLD["fixed_settings"]:
+            return False
+        self.data["settings"][name] = value
+        changed("SetSetting")
+        return True
+
     def GetMediaPool(self):
         return MediaPool(self.data, self.data)
 
@@ -224,7 +246,13 @@ class Project(Remote):
         return True
 
     def SetRenderSettings(self, settings):
+        if "TargetDir" in WORLD["fixed_settings"]:
+            return False
         self.render["settings"] = settings
+        if len(settings) == 1:
+            # Not during the self-test, which gives more of them.
+            self.data["settings"].update(settings)
+            changed("SetRenderSettings")
         return True
 
     def AddRenderJob(self):
@@ -248,9 +276,34 @@ class ProjectManager(Remote):
     GetName = None
     GetUniqueId = None
     reads = 0
+    libraries = 0
+    # Where Resolve is in its project manager.
+    folder = ""
+
+    def here(self):
+        listed = (item for item in WORLD["projects"] if item["saved"])
+        return [item for item in listed if item["folder"] == ProjectManager.folder]
 
     def by_name(self, name):
-        return next((item for item in WORLD["projects"] if item["name"] == name), None)
+        return next((item for item in self.here() if item["name"] == name), None)
+
+    def GetFolderListInCurrentFolder(self):
+        if ProjectManager.folder:
+            return []
+        return sorted({item["folder"] for item in WORLD["projects"] if item["folder"]})
+
+    def OpenFolder(self, name):
+        if name not in self.GetFolderListInCurrentFolder():
+            return False
+        ProjectManager.folder = name
+        return True
+
+    def GotoRootFolder(self):
+        ProjectManager.folder = ""
+        return True
+
+    def GotoParentFolder(self):
+        return bool(ProjectManager.folder) and self.GotoRootFolder()
 
     def GetCurrentProject(self):
         self.reads += 1
@@ -273,11 +326,18 @@ class ProjectManager(Remote):
         project = {
             "id": str(uuid.uuid4()),
             "name": name,
+            "folder": ProjectManager.folder,
+            "saved": True,
+            "locked": False,
+            "settings": {},
             "root": {"name": "Master", "clips": [], "bins": []},
             "timelines": [],
             "current_timeline": None,
         }
         WORLD["projects"].append(project)
+        if FAULT == "created_by_another":
+            changed("CreatedByAnother")
+            return None
         WORLD["current_project"] = project["id"]
         changed("CreateProject")
         return Project(project)
@@ -291,7 +351,7 @@ class ProjectManager(Remote):
 
     def LoadProject(self, name):
         project = self.by_name(name)
-        if project is None:
+        if project is None or project["locked"]:
             return None
         WORLD["current_project"] = project["id"]
         changed("LoadProject")
@@ -306,7 +366,7 @@ class ProjectManager(Remote):
         return True
 
     def GetProjectListInCurrentFolder(self):
-        return [project["name"] for project in WORLD["projects"]]
+        return [project["name"] for project in self.here()]
 
     def describe(self, database):
         described = {"DbType": database["type"], "DbName": database["name"]}
@@ -335,6 +395,10 @@ class ProjectManager(Remote):
     def GetCurrentDatabase(self):
         described = self.describe(WORLD["database"])
         if FAULT == "database_switched" and self.reads > 0:
+            described["DbName"] = "another"
+        # The person goes to another library after the first look.
+        self.libraries += 1
+        if FAULT == "library_leaves" and self.libraries > 1:
             described["DbName"] = "another"
         return described
 

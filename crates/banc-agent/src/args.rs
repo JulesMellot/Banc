@@ -14,7 +14,9 @@ Usage:
   banc-agent publish <file>                share a file and print its hash
   banc-agent fetch <hash> <destination>    fetch a shared file under a new name
   banc-agent project list                  show the team's projects
-  banc-agent project create <name>         create a project
+  banc-agent project templates             show the templates for new projects
+  banc-agent project create [--template <id>] <name>
+                                           create a project
   banc-agent project sync [--originals] [--automatic] [--volume <dir>] <name>
                                            publish and fetch its files
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
@@ -57,8 +59,10 @@ pub enum Invite {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProjectAction {
     List,
+    Templates,
     Create {
         name: String,
+        template: Option<i64>,
     },
     Sync {
         name: String,
@@ -137,6 +141,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut day: Option<u16> = None;
     let mut camera = None;
     let mut check = false;
+    let mut template: Option<i64> = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -153,6 +158,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("day") => day = Some(parser.value()?.parse()?),
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
+            Long("template") => template = Some(parser.value()?.parse()?),
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             Value(value) if subcommand.is_none() => subcommand = Some(text(value)?),
@@ -161,17 +167,22 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }
     }
     let socket = options.socket.clone();
-    let syncs = subcommand.as_deref() == Some("project")
-        && positional.first().is_some_and(|action| action == "sync");
+    let project = |wanted: &str| {
+        subcommand.as_deref() == Some("project")
+            && positional.first().is_some_and(|action| action == wanted)
+    };
     let ingests = subcommand.as_deref() == Some("ingest");
-    if (originals || automatic) && !syncs {
+    if (originals || automatic) && !project("sync") {
         return Err("--originals and --automatic go with `project sync`".into());
     }
-    if volume.is_some() && !syncs && !ingests {
+    if volume.is_some() && !project("sync") && !ingests {
         return Err("--volume goes with `project sync` and `ingest`".into());
     }
     if (day.is_some() || camera.is_some() || check) && !ingests {
         return Err("--day, --camera and --check go with `ingest`".into());
+    }
+    if template.is_some() && !project("create") {
+        return Err("--template goes with `project create`".into());
     }
     match (subcommand.as_deref(), positional.as_slice()) {
         (None, []) => {
@@ -210,8 +221,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             action: ProjectAction::List,
             socket,
         }),
+        (Some("project"), [action]) if action == "templates" => Ok(Command::Project {
+            action: ProjectAction::Templates,
+            socket,
+        }),
         (Some("project"), [action, name]) if action == "create" => Ok(Command::Project {
-            action: ProjectAction::Create { name: name.clone() },
+            action: ProjectAction::Create {
+                name: name.clone(),
+                template,
+            },
             socket,
         }),
         (Some("project"), [action, name]) if action == "sync" => Ok(Command::Project {
@@ -378,11 +396,31 @@ mod tests {
             parse_args(&["project", "create", "--", "-Film"]).unwrap(),
             Command::Project {
                 action: ProjectAction::Create {
-                    name: "-Film".to_owned()
+                    name: "-Film".to_owned(),
+                    template: None,
                 },
                 socket: None
             }
         );
+        assert_eq!(
+            parse_args(&["project", "create", "--template", "3", "Film"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::Create {
+                    name: "Film".to_owned(),
+                    template: Some(3),
+                },
+                socket: None
+            }
+        );
+        assert_eq!(
+            parse_args(&["project", "templates"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::Templates,
+                socket: None
+            }
+        );
+        assert!(parse_args(&["project", "create", "--template", "x", "Film"]).is_err());
+        assert!(parse_args(&["project", "sync", "--template", "3", "Film"]).is_err());
         assert_eq!(
             parse_args(&["project", "sync", "--originals", "--volume", "/v", "Film"]).unwrap(),
             Command::Project {

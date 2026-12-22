@@ -13,6 +13,7 @@ mod error;
 mod ingest;
 mod library;
 mod links;
+mod open;
 mod preferences;
 mod project;
 mod server;
@@ -76,7 +77,9 @@ fn main() {
             links::pending_link,
             preferences::resolve_settings,
             preferences::resolve_settings_confirm,
+            open::project_open,
             project::project_list,
+            project::project_templates,
             project::project_create,
             project::project_sync,
             project::project_states,

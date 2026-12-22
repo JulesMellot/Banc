@@ -371,6 +371,10 @@ async fn the_package_routes_need_a_session() {
         (Method::GET, "/api/v1/admin/packages/grid"),
         (Method::GET, "/api/v1/admin/manifest"),
         (Method::GET, "/api/v1/admin/projects"),
+        (Method::POST, "/api/v1/admin/projects/1/forget-resolve"),
+        (Method::GET, "/api/v1/admin/templates"),
+        (Method::POST, "/api/v1/admin/templates"),
+        (Method::DELETE, "/api/v1/admin/templates/1"),
     ] {
         let request = Request::builder().method(method).uri(path);
         let (status, _, _) = send(&harness.server, request, Body::empty()).await;
@@ -380,4 +384,43 @@ async fn the_package_routes_need_a_session() {
         .json(Method::GET, "/api/v1/admin/projects", None)
         .await;
     assert_eq!((status, projects), (StatusCode::OK, json!([])));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn templates_are_a_closed_list_of_settings() {
+    const TEMPLATES: &str = "/api/v1/admin/templates";
+    let harness = Harness::start().await;
+    let hd = json!({
+        "name": " Pub ", "width": 1920, "height": 1080, "frame_rate": "25",
+        "color": "davinci_yrgb", "proxy": "dnxhr_lb",
+    });
+    let (status, _) = harness
+        .json(Method::POST, TEMPLATES, Some(hd.clone()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, saved) = harness.json(Method::GET, TEMPLATES, None).await;
+    assert_eq!(saved[0]["name"], "Pub");
+    assert_eq!(saved[0]["frame_rate"], "25");
+
+    for (field, value, code) in [
+        ("frame_rate", json!("26"), "bad_request"),
+        ("color", json!("import os"), "bad_request"),
+        ("width", json!(1921), "bad_template"),
+        ("name", json!("  "), "bad_name"),
+    ] {
+        let mut bad = hd.clone();
+        bad[field] = value;
+        let (status, answer) = harness.json(Method::POST, TEMPLATES, Some(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}");
+        assert_eq!(answer["error"], code);
+    }
+
+    let one = format!("{TEMPLATES}/{}", saved[0]["id"]);
+    let (status, _) = harness.json(Method::DELETE, &one, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = harness.json(Method::DELETE, &one, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let forget = "/api/v1/admin/projects/1/forget-resolve";
+    let (status, _) = harness.json(Method::POST, forget, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

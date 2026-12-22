@@ -4,14 +4,17 @@
 //! (`tests/contract.rs`). A test arranges [`FakeBridge::world`] directly,
 //! as a user would in Resolve.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{
-    self, Bridge, BridgeError, Clip, Database, DatabaseKind, Join, Joining, Observation,
-    ResolveInfo, TrackKind, Watch, CLIPS_PER_CALL,
+    self, Bridge, BridgeError, Clip, Database, DatabaseKind, Join, Joining, Leave, Observation,
+    Opening, Order, ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Target, TrackKind,
+    Watch, CLIPS_PER_CALL,
 };
+use crate::settings::{self, Key, Setting};
 
 /// The time limit the fake says it reached, without waiting.
 pub const FAKE_LIMIT: Duration = Duration::from_secs(1);
@@ -33,6 +36,8 @@ pub struct World {
     pub projects: Vec<Project>,
     /// Identifier of the open project.
     pub current_project: Option<String>,
+    /// Names of the settings that Resolve does not change.
+    pub fixed_settings: Vec<String>,
 }
 
 /// Why this Resolve does not answer.
@@ -50,6 +55,13 @@ pub enum Fault {
 pub struct Project {
     pub id: String,
     pub name: String,
+    /// Folder of the project manager, empty for the first level.
+    pub folder: String,
+    /// False for the project without a name that Resolve starts with.
+    pub saved: bool,
+    /// Resolve does not open it.
+    pub locked: bool,
+    pub settings: BTreeMap<String, String>,
     /// The Media Pool.
     pub root: Bin,
     pub timelines: Vec<Timeline>,
@@ -107,6 +119,7 @@ impl Default for World {
             fault: None,
             projects: Vec::new(),
             current_project: None,
+            fixed_settings: Vec::new(),
         }
     }
 }
@@ -118,6 +131,10 @@ impl World {
         self.projects.push(Project {
             id: id.to_owned(),
             name: name.to_owned(),
+            folder: String::new(),
+            saved: true,
+            locked: false,
+            settings: BTreeMap::new(),
             root: Bin::default(),
             timelines: Vec::new(),
             current_timeline: None,
@@ -136,6 +153,27 @@ impl World {
             Some(Fault::Refuses) => BridgeError::Refused("fake".to_owned()),
             Some(Fault::Hangs) => BridgeError::TimedOut(FAKE_LIMIT),
         })
+    }
+
+    fn saved_as(&self, name: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| p.saved && p.name == name)
+    }
+
+    /// Leaves the open project if `agreed` or if there is nothing in it.
+    /// Otherwise returns the answer to give.
+    fn leave(&mut self, agreed: bool) -> Option<Left> {
+        let unsaved = self.unsaved;
+        if let Some(project) = self.open_project() {
+            if project.saved || !project.is_blank() {
+                if !agreed {
+                    return Some(Left::Open);
+                }
+                if unsaved || !project.saved {
+                    return Some(Left::NotSaved);
+                }
+            }
+        }
+        None
     }
 
     fn open_project(&self) -> Option<&Project> {
@@ -163,7 +201,45 @@ impl Bin {
     }
 }
 
+/// Why the open project stays open.
+enum Left {
+    Open,
+    NotSaved,
+}
+
 impl Project {
+    fn is_blank(&self) -> bool {
+        self.timelines.is_empty() && self.root.all_clips().is_empty()
+    }
+
+    fn describe(&self) -> bridge::Project {
+        bridge::Project {
+            id: self.id.clone(),
+            name: self.name.clone(),
+        }
+    }
+
+    fn apply(&mut self, setting: &Setting, fixed: &[String]) -> SettingResult {
+        let key = setting.key;
+        let name = key.name();
+        let found = self.settings.get(name);
+        let outcome = if fixed.iter().any(|one| one == name) {
+            // A setting that cannot change may have the right value.
+            match found {
+                Some(found) if settings::same(found, &setting.value) => SettingOutcome::Applied,
+                _ => SettingOutcome::Refused,
+            }
+        } else {
+            self.settings.insert(name.to_owned(), setting.value.clone());
+            if key == Key::RenderFolder {
+                SettingOutcome::Accepted
+            } else {
+                SettingOutcome::Applied
+            }
+        };
+        SettingResult { key, outcome }
+    }
+
     fn new_clips(&self, index: &bridge::ClipIndex) -> (Vec<Clip>, bool) {
         let mut clips: Vec<_> = self
             .root
@@ -273,13 +349,10 @@ impl Bridge for FakeBridge {
         if how == Join::Look {
             return Ok(Joining::NotSelected);
         }
-        if world.open_project().is_some() {
-            if how == Join::WhenIdle {
-                return Ok(Joining::ProjectOpen);
-            }
-            if world.unsaved {
-                return Ok(Joining::ProjectNotSaved);
-            }
+        match world.leave(how == Join::CloseProject) {
+            Some(Left::Open) => return Ok(Joining::ProjectOpen),
+            Some(Left::NotSaved) => return Ok(Joining::ProjectNotSaved),
+            None => {}
         }
         world.current_project = None;
         if world.library_unreachable {
@@ -287,5 +360,85 @@ impl Bridge for FakeBridge {
         }
         std::mem::swap(&mut world.database, &mut world.other_databases[index]);
         Ok(Joining::Joined)
+    }
+
+    fn open(&mut self, order: &Order) -> Result<Opening, BridgeError> {
+        self.calls += 1;
+        let world = &mut self.world;
+        world.answers()?;
+        if !world.database.is(&order.library) {
+            return Ok(Opening::OtherLibrary);
+        }
+        let mut agreed = order.leave == Leave::Agreed;
+        if let Some(open) = world.open_project() {
+            let wanted = match &order.target {
+                Target::Known { id, .. } => open.id == *id,
+                Target::New { name } => open.saved && open.name == *name,
+            };
+            if wanted {
+                let project = open.describe();
+                let created = false;
+                return Ok(Opening::Opened { project, created });
+            }
+            agreed |= matches!(&order.leave, Leave::Only { id } if *id == open.id);
+        }
+        match world.leave(agreed) {
+            Some(Left::Open) => return Ok(Opening::ProjectOpen),
+            Some(Left::NotSaved) => return Ok(Opening::ProjectNotSaved),
+            None => {}
+        }
+        let (found, name) = match &order.target {
+            Target::Known { id, name } => {
+                let mut saved = world.projects.iter().filter(|one| one.saved);
+                (saved.find(|one| one.id == *id), name)
+            }
+            Target::New { name } => (world.saved_as(name), name),
+        };
+        if let Some(project) = found.filter(|project| !project.locked) {
+            let project = project.describe();
+            world.current_project = Some(project.id.clone());
+            let created = false;
+            return Ok(Opening::Opened { project, created });
+        }
+        if world.saved_as(name).is_some_and(|project| project.locked) {
+            return Ok(Opening::NotLoaded);
+        }
+        if matches!(order.target, Target::Known { .. }) {
+            // The search opened others, and closed the last one.
+            world.current_project = None;
+            return Ok(Opening::NotFound);
+        }
+        let id = format!("new-{}", world.projects.len() + 1);
+        let project = world.open_new(&id, name).describe();
+        let created = true;
+        Ok(Opening::Opened { project, created })
+    }
+
+    fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError> {
+        self.calls += 1;
+        let world = &mut self.world;
+        world.answers()?;
+        let open = world.current_project.as_ref() == Some(&setup.project);
+        if !open || !world.database.is(&setup.library) {
+            return Ok(Settled::OtherProject);
+        }
+        let taken = world.saved_as(&setup.name).is_some();
+        let fixed = world.fixed_settings.clone();
+        let mut projects = world.projects.iter_mut();
+        let Some(project) = projects.find(|one| one.id == setup.project) else {
+            return Ok(Settled::OtherProject);
+        };
+        let new = project.name == setup.provisional && project.is_blank();
+        let first = if new { &setup.first[..] } else { &[] };
+        let settings = first
+            .iter()
+            .chain(&setup.always)
+            .map(|setting| project.apply(setting, &fixed))
+            .collect();
+        if new && !taken {
+            project.name.clone_from(&setup.name);
+        }
+        let name = project.name.clone();
+        Ok(Settled::Done { name, settings })
     }
 }

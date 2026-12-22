@@ -18,8 +18,10 @@ const FILES: &[&str] = &[
     "/opt/resolve/docs/DaVinci Resolve ReadMe.html",
 ];
 
+const PROGRAM: &str = "/opt/resolve/bin/resolve";
+
 pub(super) fn resolve_facts() -> Vec<ResolveFact> {
-    if !std::path::Path::new("/opt/resolve/bin/resolve").exists() {
+    if !Path::new(PROGRAM).exists() {
         return Vec::new();
     }
     FILES
@@ -55,6 +57,10 @@ fn named(name: &str) -> Option<bool> {
     }
     // Not even this process: the list cannot be read.
     seen.then_some(false)
+}
+
+pub(super) fn start_resolve() -> std::io::Result<()> {
+    super::start_detached(Path::new(PROGRAM))
 }
 
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {

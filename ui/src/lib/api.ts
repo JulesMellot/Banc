@@ -125,6 +125,8 @@ export interface PackageReport {
   state: PackageState;
   error: string | null;
   instructions: string | null;
+  /** Absent from an older agent. */
+  required?: boolean;
 }
 
 export interface WorkstationReport {
@@ -149,6 +151,33 @@ export interface Project {
   bytes: number;
   at_depot: number;
   created_at: number;
+}
+
+/** A project as the admin sees it. */
+export interface AdminProject extends Project {
+  /** Name of its project in Resolve, once someone opened it. */
+  resolve: string | null;
+}
+
+/** The closed lists of `banc_proto::template`. */
+export const frameRates = ['23.976', '24', '25', '29.97', '30', '50', '59.94', '60'] as const;
+export const colorManagements = ['davinci_yrgb', 'davinci_yrgb_color_managed', 'aces_cct'] as const;
+export const proxyFormats = ['dnxhr_lb', 'dnxhr_sq'] as const;
+
+export interface TemplateSettings {
+  width: number;
+  height: number;
+  frame_rate: (typeof frameRates)[number];
+  color: (typeof colorManagements)[number];
+  proxy: (typeof proxyFormats)[number];
+}
+
+export interface NewTemplate extends TemplateSettings {
+  name: string;
+}
+
+export interface ProjectTemplate extends NewTemplate {
+  id: number;
 }
 
 export const components = ['server', 'agent', 'session', 'window', 'updater'] as const;
@@ -264,7 +293,13 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
     diagnostics: (filter: DiagnosticFilter) => request<Journal>('GET', diagnosticsUrl(filter)),
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
-    projects: () => request<Project[]>('GET', '/api/v1/admin/projects'),
+    projects: () => request<AdminProject[]>('GET', '/api/v1/admin/projects'),
+    forgetResolveProject: (id: number) =>
+      request<void>('POST', `/api/v1/admin/projects/${id}/forget-resolve`),
+    templates: () => request<ProjectTemplate[]>('GET', '/api/v1/admin/templates'),
+    saveTemplate: (template: NewTemplate) =>
+      request<void>('POST', '/api/v1/admin/templates', template),
+    deleteTemplate: (id: number) => request<void>('DELETE', `/api/v1/admin/templates/${id}`),
     invites: () => request<InviteRow[]>('GET', '/api/v1/admin/invites'),
     createInvite: (invite: NewInvite) =>
       request<InviteCreated>('POST', '/api/v1/admin/invites', invite),

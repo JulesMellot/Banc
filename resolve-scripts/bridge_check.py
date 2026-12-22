@@ -37,7 +37,9 @@ RATE = 48000
 
 NOT_TRIED_HERE = (
     ("locked_bin", "needs a second workstation in a collaborative project"),
+    ("start_resolve", "Resolve is already open"),
     ("start_resolve_for_render", "Resolve is already open"),
+    ("create_at_the_same_time", "needs a second workstation in a shared library"),
     ("collaboration_latency", "needs a shared library (lot 5.4)"),
     ("silent_package_installation", "does not involve Resolve"),
 )
@@ -132,6 +134,29 @@ def check_project_id(bench):
     current = bridge.need(bench.manager, "GetCurrentProject")
     facts = {"saved": saved, "id_kept": bridge.need(current, "GetUniqueId") == before}
     return verdict(facts, "saved", "id_kept")
+
+
+def check_project_settings(bench):
+    """What Banc gives a new project, while it holds nothing."""
+    cache = os.path.dirname(bench.path("cache", "file"))
+    settings = (
+        ("colorScienceMode", "davinciYRGBColorManagedv2"),
+        ("colorScienceMode", "acescct"),
+        ("colorScienceMode", "davinciYRGB"),
+        ("timelineFrameRate", "23.976"),
+        ("timelineFrameRate", "25"),
+        ("timelineResolutionWidth", "3840"),
+        ("timelineResolutionHeight", "2160"),
+        ("perfCacheClipsLocation", cache),
+        ("colorGalleryStillsLocation", cache),
+        ("videoCaptureLocation", cache),
+        (bridge.RENDER_FOLDER, cache),
+    )
+    facts = {"blank": bridge.is_blank(bench.project)}
+    for key, value in settings:
+        name = key if value == cache else f"{key}={value}"
+        facts[name] = bridge.apply_setting(bench.project, key, value) != "refused"
+    return verdict(facts, *facts)
 
 
 def check_new_clips(bench):
@@ -309,6 +334,57 @@ def check_current_database(bench):
     return verdict(facts, "type_known", "named", "address_as_expected")
 
 
+def check_settings_with_a_timeline(bench):
+    """Recorded only: Banc does not touch these once a project holds something."""
+    before = bridge.call(bench.project, "GetSetting", "timelineFrameRate")
+    facts = {
+        "has_timeline": int(bridge.need(bench.project, "GetTimelineCount")) > 0,
+        "blank": bridge.is_blank(bench.project),
+        "frame_rate": bridge.apply_setting(bench.project, "timelineFrameRate", "24"),
+    }
+    if before:
+        bridge.call(bench.project, "SetSetting", "timelineFrameRate", str(before))
+    return (WORKS if facts["has_timeline"] and not facts["blank"] else DIFFERS), facts
+
+
+def check_project_name(bench):
+    """A name belongs to one project, and a renamed project keeps its identifier."""
+    name = bridge.need(bench.project, "GetName")
+    identifier = bridge.need(bench.project, "GetUniqueId")
+    other = name + " renamed"
+    facts = {"listed": bridge.is_in_library(bench.manager, name)}
+    facts["renamed"] = bool(bridge.call(bench.project, "SetName", other))
+    facts["name_read_back"] = bridge.call(bench.project, "GetName") == other
+    facts["listed_under_new_name"] = other in bridge.project_names(bench.manager)
+    facts["id_kept"] = bridge.call(bench.project, "GetUniqueId") == identifier
+    # Banc counts on it to notice a project created twice.
+    facts["same_name_refused"] = bridge.call(bench.manager, "CreateProject", other) is None
+    current = bridge.need(bench.manager, "GetCurrentProject")
+    facts["still_open"] = bridge.call(current, "GetUniqueId") == identifier
+    facts["renamed_back"] = bool(bridge.call(bench.project, "SetName", name))
+    return verdict(facts, *facts)
+
+
+def check_open_project(bench):
+    """Leaves the temporary project and opens it again, found by its identifier."""
+    name = bridge.need(bench.project, "GetName")
+    identifier = bridge.need(bench.project, "GetUniqueId")
+    if not bridge.call(bench.manager, "SaveProject"):
+        return NOT_TRIED, {"reason": "the temporary project could not be saved"}
+    facts = {
+        "closed": bool(bridge.call(bench.manager, "CloseProject", bench.project)),
+        "blank_when_closed": bridge.keep_open(bench.manager, False) is None,
+    }
+    project = bridge.call(bench.manager, "LoadProject", name)
+    facts["loaded"] = project is not None
+    if project is None:
+        return DIFFERS, facts
+    bench.project = project
+    bench.pool = bridge.need(project, "GetMediaPool")
+    facts["id_kept"] = bridge.need(project, "GetUniqueId") == identifier
+    return verdict(facts, *facts)
+
+
 def address_form(entry):
     """How Resolve writes the address of a library, without the address."""
     address = entry.get("IpAddress")
@@ -348,6 +424,7 @@ def check_select_library(bench):
 # In this order: some use what an earlier one left in the workbench.
 CHECKS = (
     ("project_id", check_project_id),
+    ("project_settings", check_project_settings),
     ("new_clips", check_new_clips),
     ("timeline_items", check_timeline_items),
     ("replace_clip", check_replace_clip),
@@ -356,6 +433,9 @@ CHECKS = (
     ("render", check_render),
     ("proxy_link", check_proxy_link),
     ("current_database", check_current_database),
+    ("settings_with_a_timeline", check_settings_with_a_timeline),
+    ("project_name", check_project_name),
+    ("open_project", check_open_project),
     ("select_library", check_select_library),
 )
 

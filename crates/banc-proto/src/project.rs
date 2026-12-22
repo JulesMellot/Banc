@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hash::Hash;
+use crate::template::{NamedTemplate, Template};
 
 /// Longest relative path, in bytes: a full page fits in a control frame.
 pub const MAX_PATH: usize = 512;
@@ -24,6 +25,11 @@ pub const INDEX: &str = "index.json";
 /// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
 /// being copied.
 pub const INGESTS: &str = "ingest";
+/// In [`LOCAL_DIR`], the project of Resolve that goes with this one.
+pub const RESOLVE_PROJECT: &str = "resolve.json";
+/// Longest identifier and name of a project of Resolve, in bytes.
+pub const MAX_RESOLVE_ID: usize = 64;
+pub const MAX_RESOLVE_NAME: usize = 512;
 /// Longest comment of a version, in characters.
 pub const MAX_COMMENT: usize = 500;
 /// Versions per page: with the longest comments, a page still fits in a
@@ -112,6 +118,47 @@ pub fn valid_comment(comment: &str) -> bool {
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
+/// The project of Resolve that goes with a project of Banc.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveProject {
+    /// Resolve's own identifier: the only thing that tells it apart.
+    pub id: String,
+    /// Its name when it was last opened from Banc. People may rename it.
+    pub name: String,
+}
+
+impl ResolveProject {
+    pub fn is_valid(&self) -> bool {
+        (1..=MAX_RESOLVE_ID).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && (1..=MAX_RESOLVE_NAME).contains(&self.name.len())
+            && !self.name.chars().any(char::is_control)
+    }
+}
+
+/// What a machine that opens a project in Resolve has to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ResolveLink {
+    /// It exists: open this one, and no other.
+    Linked { project: ResolveProject },
+    /// It does not exist, and this machine alone may create it for now.
+    Create,
+    /// Someone else is creating it.
+    Creating { by: String },
+}
+
+/// The name a project of Resolve has until it is set up. Two machines that
+/// would create it all the same give it the same name, which Resolve does
+/// not allow twice. It also serves when another project has the wanted name.
+pub fn provisional_name(name: &str, uid: &str) -> String {
+    let short: String = uid.chars().take(8).collect();
+    format!("{name} ({short})")
+}
+
 /// A published `.drp`. It never changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Version {
@@ -161,6 +208,9 @@ pub enum Request {
     },
     Create {
         name: String,
+        /// Its settings are copied: the template may change later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<i64>,
     },
     /// The files changed after this position, one page.
     Files {
@@ -193,6 +243,17 @@ pub enum Request {
         #[serde(default)]
         before: Option<u32>,
     },
+    Templates,
+    /// This machine is about to open the project in Resolve.
+    OpenInResolve {
+        project: i64,
+    },
+    /// The project of Resolve this machine created, or its new name. The
+    /// first one recorded stays: the answer says which one it is.
+    LinkResolve {
+        project: i64,
+        resolve: ResolveProject,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +269,7 @@ pub enum Refusal {
     Immutable,
     NotAllowed,
     BadComment,
+    UnknownTemplate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +300,14 @@ pub enum Reply {
     },
     Versions {
         versions: Vec<Version>,
+    },
+    Templates {
+        templates: Vec<NamedTemplate>,
+    },
+    Resolve {
+        link: ResolveLink,
+        /// The settings the project was created with.
+        template: Option<Template>,
     },
 }
 
@@ -338,7 +408,19 @@ mod tests {
         let versions = Reply::Versions {
             versions: vec![version; VERSIONS_PAGE],
         };
-        for reply in [reply, projects, versions] {
+        let template = NamedTemplate {
+            id: i64::MAX,
+            name: "🎬".repeat(crate::template::MAX_TEMPLATE_NAME),
+            template: serde_json::from_str(
+                r#"{"width":16384,"height":16384,"frame_rate":"23.976",
+                    "color":"davinci_yrgb_color_managed"}"#,
+            )
+            .unwrap(),
+        };
+        let templates = Reply::Templates {
+            templates: vec![template; crate::template::MAX_TEMPLATES],
+        };
+        for reply in [reply, projects, versions, templates] {
             let json = serde_json::to_vec(&crate::services::Reply::Project { reply }).unwrap();
             assert!(json.len() < 60 * 1024, "{}", json.len());
         }
@@ -353,6 +435,7 @@ mod tests {
         }
         let create = Request::Create {
             name: "Film".to_owned(),
+            template: None,
         };
         let json = serde_json::to_string(&create).unwrap();
         let OldRequest::Create { name } = serde_json::from_str(&json).unwrap();
@@ -368,10 +451,33 @@ mod tests {
                 base: Some(2),
                 comment: String::new(),
             },
+            Request::Templates,
+            Request::OpenInResolve { project: 1 },
         ] {
             let json = serde_json::to_string(&request).unwrap();
             assert!(serde_json::from_str::<OldRequest>(&json).is_err());
         }
+    }
+
+    #[test]
+    fn projects_of_resolve() {
+        let project = |id: &str, name: &str| ResolveProject {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        };
+        let id = "6f0b4a5e-727b-49d4-bb07-dfab5ece8476";
+        assert!(project(id, "Forêt d’été: 1/2 🎬").is_valid());
+        for (id, name) in [("", "Film"), ("../x", "Film"), (id, ""), (id, "a\nb")] {
+            assert!(!project(id, name).is_valid(), "{id} {name}");
+        }
+        let long = project(&"a".repeat(MAX_RESOLVE_ID + 1), "Film");
+        assert!(!long.is_valid());
+        assert_eq!(
+            provisional_name("Film", "3f2a9c1b0d4e5f60"),
+            "Film (3f2a9c1b)"
+        );
+        let longest = provisional_name(&"é".repeat(MAX_NAME / 2), &"f".repeat(32));
+        assert!(project(id, &longest).is_valid());
     }
 
     #[test]

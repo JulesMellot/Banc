@@ -978,7 +978,13 @@ mod versions {
         let first = Station::connect(&harness, &one).await;
         let second = Station::connect(&harness, &two).await;
         let name = "Film".to_owned();
-        let Reply::Created { project } = first.ask(Ask::Create { name }).await else {
+        let Reply::Created { project } = first
+            .ask(Ask::Create {
+                name,
+                template: None,
+            })
+            .await
+        else {
             panic!("project expected");
         };
         let film = project.id;

@@ -429,6 +429,10 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Modified file held open on Windows | Replace it when the project closes | "New version pending" stays shown |
 | Reloading a modified clip | `ReplaceClip` with the same path | Ask to reopen the project |
 | Shared library | `SetCurrentDatabase` when the library is already declared | Guided mode: four values to paste, once |
+| Finding a project of Resolve | By its identifier (`GetUniqueId`), compared after opening by name, then by trying the others of the library | The person opens it by hand, Banc recognizes it |
+| Creating a project | Provisional name with Banc's identifier, one workstation at a time by the server, final name once set up | The first one recorded wins, the other stays in the library and is reported |
+| Project settings | `SetSetting`, each one read back; resolution, frame rate and color only in an empty project | Listed in the window, the project opens anyway |
+| Cache and stills folders in a shared project | Set at each opening for the person who opens | The setting is listed as refused, the project opens anyway |
 | Latency of collaboration | Warning above 40 ms, adjustable | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
 | Silent installation of a plugin | Signed arguments in the manifest, tried on one machine first | `manual` package with instructions |
 

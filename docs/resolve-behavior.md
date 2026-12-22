@@ -7,6 +7,7 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | Check | What it tells | macOS | Windows | Linux |
 |---|---|---|---|---|
 | `project_id` | A project keeps its identifier when it is saved | to do | to do | to do |
+| `project_settings` | Each setting of `banc_resolve::settings::Key` exists under that name and reads back the value written, in an empty project | to do | to do | to do |
 | `new_clips` | Clips are found by identifier, with their path | to do | to do | to do |
 | `timeline_items` | The items of a timeline lead to their clips and paths | to do | to do | to do |
 | `replace_clip` | `ReplaceClip` leaves the timeline as it was, both ways | to do | to do | to do |
@@ -16,7 +17,10 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `proxy_link` | A proxy in `Proxy/` is linked by the import, `LinkProxyMedia` links any other | to do | to do | to do |
 | `current_database` | Type and address of the current library. Run it once on a shared library too: without an address, Banc would take it for a local one | to do | to do | to do |
 | `select_library` | The current library is found in Resolve's list, described the same way, can be selected, and no project counts as open afterwards. Run it on a shared library too: `address_form` says how Resolve writes the address | to do | to do | to do |
+| `settings_with_a_timeline` | What Resolve answers when the frame rate is changed once a timeline exists. Banc never does it | to do | to do | to do |
+| `project_name` | A renamed project keeps its identifier and is listed under its new name, and a second project with that name is refused | to do | to do | to do |
+| `open_project` | A project closed then opened by its name keeps its identifier, and what Resolve shows in between counts as no open project | to do | to do | to do |
 
-Not tried by the self-test yet: a bin locked by someone else, starting Resolve for a render, moving from a local library to a shared one, connecting Resolve to an empty library, the latency of collaboration.
+Not tried by the self-test yet: starting Resolve to open a project, two people creating the same project at the same time, two people with different cache folders in one project, a bin locked by someone else, starting Resolve for a render, moving from a local library to a shared one, connecting Resolve to an empty library, the latency of collaboration.
 
 For each run, replace "to do" with the status and note below the date, the Resolve version, the Python version and the facts of what differs.

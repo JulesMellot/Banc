@@ -59,6 +59,14 @@ pub(super) fn resolve_running() -> Option<bool> {
     resolve_pids().ok().map(|pids| !pids.is_empty())
 }
 
+/// Where the installer puts it, next to the library the scripts load.
+const PROGRAM: &str = r"Blackmagic Design\DaVinci Resolve\Resolve.exe";
+
+pub(super) fn start_resolve() -> std::io::Result<()> {
+    let programs = std::env::var_os("ProgramFiles").ok_or(std::io::ErrorKind::NotFound)?;
+    super::start_detached(&PathBuf::from(programs).join(PROGRAM))
+}
+
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
     process_ids("Resolve.exe")
 }

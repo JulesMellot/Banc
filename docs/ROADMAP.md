@@ -13,12 +13,12 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
-| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45) | Restore, freeing space |
-| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (4.3) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (4.4) | Restore, freeing space |
+| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
-| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44) | Never run on a real Resolve; creating and opening projects (4.4) |
+| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (4.4) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56) | Never run on a real Resolve; several people in one project (5.4) |
 | Rendering | Nothing | Phase 6 |
@@ -426,7 +426,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 4.1 Resolve bridge
 - [x] 4.2 Project versions, server side
 - [x] 4.3 Ingest: verified copy of a card
-- [ ] 4.4 Create and open a project in Resolve
+- [x] 4.4 Create and open a project in Resolve
 - [ ] 4.5 Project versions on the workstation
 - [ ] 4.6 Consolidation
 - [ ] 4.7 Originals of the current timeline
@@ -459,6 +459,7 @@ An AI session has no Resolve. These do not block other lots, but a failure found
 | After 0.1 | Mac and PC | Install the release, create a project, synchronize. The Banc volume is created for the first time on real machines. Try a standard account on the Mac. |
 | After 3.3 | Mac and PC | A clip imported on one is online on the other, preferences untouched. |
 | After 4.1, then after each Resolve lot | Mac, PC, Linux | `banc-session bridge-check`, with Resolve open. Send the JSON to the next session. |
+| After 4.4 | Mac and PC | Open a new project from the window on one, then on the other. Rename it in Resolve and open it again. Press the button on both at the same time. |
 | After 4.6 | Mac and PC | One real day of editing on a copy of a project. |
 | After 5.4 | Two homes | Two hours of shared editing, noting the latency shown. |
 

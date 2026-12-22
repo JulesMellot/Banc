@@ -6,13 +6,15 @@
     ApiError,
     type Admin,
     type AdminKey,
+    type AdminProject,
     type InviteCreated,
     type InviteRow,
     type Machine,
     type MachinePackages,
     type ManifestView,
     type NewInvite,
-    type Project,
+    type NewTemplate,
+    type ProjectTemplate,
     type StoredFile,
   } from '../lib/api';
   import { errorMessage, nowSeconds } from '../lib/format';
@@ -25,6 +27,7 @@
   import PackageGrid from './PackageGrid.svelte';
   import Packages from './Packages.svelte';
   import Projects from './Projects.svelte';
+  import Templates from './Templates.svelte';
 
   let {
     admin,
@@ -48,7 +51,8 @@
   let page = $state<Page>(pageFromHash(window.location.hash));
   let adminKey = $state<AdminKey | null>(null);
   let machines = $state<Machine[]>([]);
-  let projects = $state<Project[]>([]);
+  let projects = $state<AdminProject[]>([]);
+  let templates = $state<ProjectTemplate[]>([]);
   let invites = $state<InviteRow[]>([]);
   let manifest = $state<ManifestView | null>(null);
   let files = $state<StoredFile[]>([]);
@@ -85,15 +89,18 @@
 
   async function refresh() {
     await attempt(async () => {
-      [adminKey, machines, projects, invites, manifest, files, grid] = await Promise.all([
-        api.adminKey(),
-        api.machines(),
-        api.projects(),
-        api.invites(),
-        api.manifest(),
-        api.packageFiles(),
-        api.packagesGrid(),
-      ]);
+      [adminKey, machines, projects, templates, invites, manifest, files, grid] = await Promise.all(
+        [
+          api.adminKey(),
+          api.machines(),
+          api.projects(),
+          api.templates(),
+          api.invites(),
+          api.manifest(),
+          api.packageFiles(),
+          api.packagesGrid(),
+        ],
+      );
       now = nowSeconds();
     });
     loaded = true;
@@ -120,6 +127,28 @@
   async function revokeMachine(machine: Machine) {
     if (window.confirm(t('machines.revoke_confirm', { name: machine.name }))) {
       await attempt(() => api.revokeMachine(machine.id));
+      await refresh();
+    }
+  }
+
+  async function forgetResolveProject(project: AdminProject) {
+    if (window.confirm(t('projects.forget_confirm', { name: project.name }))) {
+      await attempt(() => api.forgetResolveProject(project.id));
+      await refresh();
+    }
+  }
+
+  async function saveTemplate(template: NewTemplate): Promise<boolean> {
+    const saved = await attempt(() => api.saveTemplate(template));
+    if (saved) {
+      await refresh();
+    }
+    return saved;
+  }
+
+  async function deleteTemplate(template: ProjectTemplate) {
+    if (window.confirm(t('templates.delete_confirm', { name: template.name }))) {
+      await attempt(() => api.deleteTemplate(template.id));
       await refresh();
     }
   }
@@ -183,7 +212,8 @@
     {:else if page === 'overview'}
       <Overview {machines} {grid} {manifest} {invites} {items} {now} />
     {:else if page === 'projects'}
-      <Projects {projects} {now} />
+      <Projects {projects} {now} onForget={forgetResolveProject} />
+      <Templates {templates} onSave={saveTemplate} onDelete={deleteTemplate} />
     {:else if page === 'machines'}
       <Machines {machines} {grid} {now} onRevoke={revokeMachine} />
       <PackageGrid {machines} {grid} manifest={manifest?.published?.manifest ?? null} />

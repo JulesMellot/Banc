@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::settings::{Key, Setting};
+
 /// Clips returned by one [`Bridge::observe`]. The next call gives the rest.
 pub const CLIPS_PER_CALL: usize = 1000;
 
@@ -25,6 +27,112 @@ pub trait Bridge: Send {
     /// belongs to: `how` says what is allowed. The answer never tells which
     /// other libraries this workstation has.
     fn join(&mut self, wanted: &Database, how: Join) -> Result<Joining, BridgeError>;
+
+    /// Opens a project of the library in `order`, or creates it. Does
+    /// nothing if Resolve is on another library. The project is recognized
+    /// by its identifier, never by its name alone.
+    fn open(&mut self, order: &Order) -> Result<Opening, BridgeError>;
+
+    /// Gives the open project its settings and, if it was just created, its
+    /// name. Each setting is read back. A project that holds media or a
+    /// timeline only gets those of [`Setup::always`].
+    fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError>;
+}
+
+/// The project [`Bridge::open`] has to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Order {
+    pub library: Database,
+    pub target: Target,
+    pub leave: Leave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Target {
+    /// It exists. `name` is only where to look first: it may have been
+    /// renamed, and another project may have taken the name.
+    Known { id: String, name: String },
+    /// Opens the project with this name, or creates it. Only for a name that
+    /// Banc alone gives ([`banc_proto::project::provisional_name`]).
+    New { name: String },
+}
+
+/// What to do with the project that is open. Whatever this says, a project
+/// that cannot be saved stays open, and one that was never saved and holds
+/// nothing, as Resolve opens when it starts, counts as none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum Leave {
+    Never,
+    /// Only this one, which Banc has just created.
+    Only {
+        id: String,
+    },
+    /// The person agreed: save it, then leave it.
+    Agreed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Opening {
+    /// `created` is false if it was there already.
+    Opened {
+        project: Project,
+        created: bool,
+    },
+    /// Resolve is not on the library asked for. Nothing was done.
+    OtherLibrary,
+    ProjectOpen,
+    ProjectNotSaved,
+    /// No project has this identifier, or the search took too long.
+    NotFound,
+    /// Resolve did not open it, or did not create it.
+    NotLoaded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Setup {
+    pub library: Database,
+    /// Identifier of the project, which must be the open one.
+    pub project: String,
+    /// The name it was created under.
+    pub provisional: String,
+    /// The name it gets, if no project of the library has it.
+    pub name: String,
+    /// For a project that has its provisional name and holds nothing.
+    pub first: Vec<Setting>,
+    /// For any project.
+    pub always: Vec<Setting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Settled {
+    Done {
+        /// The project's name now.
+        name: String,
+        /// Those that were given to it.
+        settings: Vec<SettingResult>,
+    },
+    /// Another project or library was opened meanwhile.
+    OtherProject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SettingResult {
+    pub key: Key,
+    pub outcome: SettingOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingOutcome {
+    /// Resolve gave the wanted value back.
+    Applied,
+    /// Resolve accepted it, and has no function to read it.
+    Accepted,
+    Refused,
 }
 
 /// What [`Bridge::join`] may do.

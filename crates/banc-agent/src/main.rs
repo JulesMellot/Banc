@@ -291,7 +291,10 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
         args::ProjectAction::List => project::list(socket)
             .await
             .map(|projects| serde_json::json!({ "type": "projects", "projects": projects })),
-        args::ProjectAction::Create { name } => project::create(socket, &name)
+        args::ProjectAction::Templates => project::templates(socket)
+            .await
+            .map(|templates| serde_json::json!({ "type": "templates", "templates": templates })),
+        args::ProjectAction::Create { name, template } => project::create(socket, &name, template)
             .await
             .map(|project| serde_json::json!({ "type": "created", "project": project })),
         args::ProjectAction::Sync {

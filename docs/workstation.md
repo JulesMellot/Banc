@@ -147,7 +147,7 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 ## Resolve bridge
 
-`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). For now it does so while the window [joins the shared library](#joining-the-library), and when a person runs `banc-session bridge-check`, which works next to the running helper.
+`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). It does so while the window [joins the shared library](#joining-the-library), when a person [opens a project](projects.md#opening-in-resolve), and when a person runs `banc-session bridge-check`, which works next to the running helper.
 
 It also sets the Banc volume and local scripting in Resolve's preferences, with Resolve closed. See [Resolve's preferences](resolve-preferences.md).
 

@@ -173,6 +173,7 @@ pub fn report(
             state,
             error,
             instructions,
+            required: package.required,
         });
     }
     WorkstationReport {

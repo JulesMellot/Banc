@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import sys
+import time
 
 # Kinds of errors, read by banc_resolve::script.
 MODULE_MISSING = "module_missing"
@@ -17,6 +18,11 @@ MODULE_NOT_LOADED = "module_not_loaded"
 NO_ANSWER = "no_answer"
 REFUSED = "refused"
 FAILED = "failed"
+
+# Folders inside folders that Banc looks into, in Resolve's project manager.
+FOLDER_DEPTH = 4
+# The one setting that is not a project setting.
+RENDER_FOLDER = "TargetDir"
 
 
 class BridgeError(Exception):
@@ -250,6 +256,57 @@ def find_library(manager, wanted):
     return None, doubt
 
 
+def project_names(manager):
+    return call(manager, "GetProjectListInCurrentFolder") or []
+
+
+def folders(manager, depth=0):
+    """Goes through the folders of the project manager. Gives the names of the
+    projects of each one, while Resolve is in it."""
+    if depth == 0 and has(manager, "GotoRootFolder"):
+        call(manager, "GotoRootFolder")
+    yield project_names(manager)
+    if depth == FOLDER_DEPTH or not has(manager, "GetFolderListInCurrentFolder"):
+        return
+    for folder in call(manager, "GetFolderListInCurrentFolder") or []:
+        if call(manager, "OpenFolder", folder):
+            yield from folders(manager, depth + 1)
+            if not call(manager, "GotoParentFolder"):
+                raise BridgeError(REFUSED, "GotoParentFolder failed")
+
+
+def is_in_library(manager, name):
+    """Looks where Resolve is first, so as not to move it for nothing."""
+    return name in project_names(manager) or any(name in names for names in folders(manager))
+
+
+def is_blank(project):
+    """No timeline and no clip."""
+    if int(need(project, "GetTimelineCount")) > 0:
+        return False
+    return next(pool_clips(project), None) is None
+
+
+def keep_open(manager, agreed):
+    """Why the open project must stay open, None if Banc may leave it.
+
+    Resolve starts with a project that has no name yet. Nobody made it, and
+    asking to save it would show a dialog: it counts as no project as long as
+    it holds nothing. `World::leave` says the same in Rust.
+    """
+    project = call(manager, "GetCurrentProject")
+    if project is None:
+        return None
+    saved = is_in_library(manager, need(project, "GetName"))
+    if not saved and is_blank(project):
+        return None
+    if not agreed:
+        return "project_open"
+    if not saved or not call(manager, "SaveProject"):
+        return "project_not_saved"
+    return None
+
+
 def join(resolve, request):
     """Connects Resolve to the team's library if it is declared. Returns where that stands."""
     manager = need(resolve, "GetProjectManager")
@@ -263,15 +320,179 @@ def join(resolve, request):
     if how == "look":
         return "not_selected"
     # SetCurrentDatabase closes the open project, whichever library it is in.
-    if call(manager, "GetCurrentProject") is not None:
-        if how != "close_project":
-            return "project_open"
-        if not call(manager, "SaveProject"):
-            return "project_not_saved"
+    kept = keep_open(manager, how == "close_project")
+    if kept is not None:
+        return kept
     # The entry as Resolve gave it, whatever its fields are.
     call(manager, "SetCurrentDatabase", entry)
     joined = same_library(current_database(manager), wanted)
     return "joined" if joined else "not_selected"
+
+
+class Library:
+    """The team's library, checked again before each change."""
+
+    def __init__(self, manager, wanted):
+        self.manager = manager
+        self.wanted = wanted
+
+    def is_open(self):
+        return same_library(current_database(self.manager), self.wanted) is True
+
+    def change(self, name, *args):
+        """Like `call`, for what opens, creates or closes a project."""
+        if not self.is_open():
+            raise BridgeError(REFUSED, "another library was opened during the call")
+        return call(self.manager, name, *args)
+
+    def open_id(self):
+        project = call(self.manager, "GetCurrentProject")
+        return None if project is None else need(project, "GetUniqueId")
+
+
+def opened(project, created=False):
+    found = {"id": need(project, "GetUniqueId"), "name": need(project, "GetName")}
+    return {"state": "opened", "project": found, "created": created}
+
+
+def find_project(library, target, seconds):
+    """Opens the project with this identifier.
+
+    Resolve only opens by name, and gives the identifier of the open project
+    only. After the projects with the known name, the others are opened one
+    after the other until the time is over: nothing is changed in them.
+    """
+    manager = library.manager
+    deadline = time.monotonic() + seconds
+    looked_at = None
+    refused = False
+    for same_name in (True, False):
+        for names in folders(manager):
+            candidates = [name for name in names if (name == target["name"]) == same_name]
+            # A new name often keeps a part of the old one.
+            for name in sorted(candidates, key=lambda name: target["name"] not in name):
+                if not same_name and time.monotonic() > deadline:
+                    break
+                if looked_at is not None and library.open_id() != looked_at:
+                    raise BridgeError(REFUSED, "another project was opened during the call")
+                project = library.change("LoadProject", name)
+                if project is None:
+                    refused = refused or same_name
+                    looked_at = library.open_id()
+                    continue
+                looked_at = need(project, "GetUniqueId")
+                if looked_at == target["id"]:
+                    return opened(project)
+    # The last one was opened by this search.
+    if looked_at is not None and library.open_id() == looked_at:
+        library.change("CloseProject", need(manager, "GetCurrentProject"))
+    return {"state": "not_loaded" if refused else "not_found"}
+
+
+def new_project(library, name):
+    """Creates the project, or opens the one that already has this name."""
+    manager = library.manager
+    for names in folders(manager):
+        if name in names:
+            project = library.change("LoadProject", name)
+            return {"state": "not_loaded"} if project is None else opened(project)
+    if has(manager, "GotoRootFolder"):
+        call(manager, "GotoRootFolder")
+    project = library.change("CreateProject", name)
+    if project is not None:
+        # In the library at once, for the others.
+        library.change("SaveProject")
+        return opened(project, created=True)
+    # Someone else may have just created it.
+    project = library.change("LoadProject", name)
+    return {"state": "not_loaded"} if project is None else opened(project)
+
+
+def open_project(resolve, request):
+    """Opens or creates a project of the team's library, and of no other."""
+    manager = need(resolve, "GetProjectManager")
+    library = Library(manager, request["library"])
+    target = request["target"]
+    leave = request["leave"]
+    if not library.is_open():
+        return {"state": "other_library"}
+    agreed = leave["how"] == "agreed"
+    project = call(manager, "GetCurrentProject")
+    if project is not None:
+        identifier = need(project, "GetUniqueId")
+        if target["kind"] == "known":
+            if identifier == target["id"]:
+                return opened(project)
+        elif need(project, "GetName") == target["name"]:
+            return opened(project)
+        agreed = agreed or (leave["how"] == "only" and leave["id"] == identifier)
+    kept = keep_open(manager, agreed)
+    if kept is not None:
+        return {"state": kept}
+    if target["kind"] == "known":
+        return find_project(library, target, request["search_seconds"])
+    return new_project(library, target["name"])
+
+
+def same_setting(found, wanted):
+    """`banc_resolve::settings::same` says the same in Rust."""
+    found = "" if found is None else str(found)
+    if found.replace("\\", "/").rstrip("/") == wanted.replace("\\", "/").rstrip("/"):
+        return True
+    try:
+        return abs(float(found) - float(wanted)) < 1e-6  # noqa: PLR2004
+    except ValueError:
+        return False
+
+
+def apply_setting(project, key, value):
+    """Gives a setting its value, and tells what Resolve made of it."""
+    if key == RENDER_FOLDER:
+        accepted = call(project, "SetRenderSettings", {RENDER_FOLDER: value})
+        return "accepted" if accepted else "refused"
+    before = call(project, "GetSetting", key)
+    if same_setting(before, value):
+        return "applied"
+    call(project, "SetSetting", key, value)
+    after = call(project, "GetSetting", key)
+    if same_setting(after, value):
+        return "applied"
+    if after != before and before is not None:
+        # Neither the old value nor the wanted one.
+        call(project, "SetSetting", key, before)
+    return "refused"
+
+
+def set_up(resolve, request):
+    """Gives the open project its settings, then its name if it is new."""
+    manager = need(resolve, "GetProjectManager")
+    library = Library(manager, request["library"])
+
+    def is_open():
+        return library.is_open() and library.open_id() == request["project"]
+
+    if not is_open():
+        return {"state": "other_project"}
+    project = need(manager, "GetCurrentProject")
+    new = need(project, "GetName") == request["provisional"] and is_blank(project)
+    results = []
+    for setting in (request["first"] if new else []) + request["always"]:
+        if not is_open():
+            return {"state": "other_project"}
+        try:
+            outcome = apply_setting(project, setting["key"], setting["value"])
+        except BridgeError:
+            outcome = "refused"
+        results.append({"key": setting["key"], "outcome": outcome})
+    # Last: the provisional name says that the settings remain to be made.
+    if new and not is_in_library(manager, request["name"]):
+        if not is_open():
+            return {"state": "other_project"}
+        call(project, "SetName", request["name"])
+    if not is_open():
+        return {"state": "other_project"}
+    library.change("SaveProject")
+    return {"state": "done", "name": need(project, "GetName"), "settings": results}
 
 
 def probe():
@@ -288,6 +509,10 @@ def handle(request):
         return observe(connect(), request)
     if command == "join":
         return join(connect(), request)
+    if command == "open":
+        return open_project(connect(), request)
+    if command == "set_up":
+        return set_up(connect(), request)
     raise BridgeError(FAILED, f"unknown command: {command}")
 
 

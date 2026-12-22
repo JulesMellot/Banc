@@ -66,7 +66,13 @@ fn numbers_belong_to_a_project() {
     let mut team = Team::new();
     team.published(PAUL, b"one", None);
     let name = "Autre".to_owned();
-    let Reply::Created { project } = team.ask(PAUL, Request::Create { name }) else {
+    let Reply::Created { project } = team.ask(
+        PAUL,
+        Request::Create {
+            name,
+            template: None,
+        },
+    ) else {
         panic!("project expected");
     };
     team.project = project.id;

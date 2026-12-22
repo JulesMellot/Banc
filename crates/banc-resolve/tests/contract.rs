@@ -11,11 +11,12 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use banc_resolve::bridge::{
-    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Join, Joining, Observation, TrackKind,
-    Watch, CLIPS_PER_CALL,
+    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Join, Joining, Leave, Observation,
+    Opening, Order, SettingOutcome, Settled, Setup, Target, TrackKind, Watch, CLIPS_PER_CALL,
 };
 use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Timeline, World};
 use banc_resolve::script::{ScriptBridge, Settings};
+use banc_resolve::settings::{Key, Setting};
 use serde_json::Value;
 
 /// A bridge and the Resolve behind it.
@@ -23,6 +24,7 @@ trait Case {
     fn bridge(&mut self) -> &mut dyn Bridge;
     /// The user does something in Resolve.
     fn change(&mut self, change: &dyn Fn(&mut World));
+    fn world(&self) -> World;
 
     fn observe(&mut self, watch: Watch<'_>) -> Observation {
         self.bridge().observe(&watch).unwrap()
@@ -35,6 +37,9 @@ impl Case for FakeBridge {
     }
     fn change(&mut self, change: &dyn Fn(&mut World)) {
         change(&mut self.world);
+    }
+    fn world(&self) -> World {
+        self.world.clone()
     }
 }
 
@@ -72,6 +77,7 @@ impl Simulated {
             env,
             lock: dir.path().join("state/bridge.lock"),
             limit,
+            open_limit: limit,
         });
         Self { bridge, file, dir }
     }
@@ -94,6 +100,9 @@ impl Case for Simulated {
         let mut world = read(&self.file);
         change(&mut world);
         write(&self.file, &world);
+    }
+    fn world(&self) -> World {
+        read(&self.file)
     }
 }
 
@@ -151,6 +160,17 @@ contract!(
     an_open_project_is_never_closed_unasked,
     a_library_that_is_not_ours_is_left_alone,
     a_library_that_resolve_does_not_open,
+    the_project_resolve_starts_with_counts_as_none,
+    a_project_is_created_once,
+    a_project_is_known_by_its_identifier,
+    a_project_that_cannot_be_opened,
+    nothing_is_opened_in_another_library,
+    leaving_a_project_takes_an_agreement,
+    a_new_project_gets_its_settings_then_its_name,
+    a_name_already_taken_is_left_to_its_project,
+    a_project_that_holds_something_keeps_its_own_settings,
+    a_refused_setting_does_not_stop_the_others,
+    settings_are_for_the_open_project_only,
     errors_are_told_apart,
 );
 
@@ -560,6 +580,353 @@ fn a_library_that_resolve_does_not_open(case: &mut dyn Case) {
     assert_eq!(current(case), local());
 }
 
+fn the_project_resolve_starts_with_counts_as_none(case: &mut dyn Case) {
+    let untitled = |world: &mut World| {
+        *world = World::default();
+        world.open_new("u1", "Untitled Project").saved = false;
+        // Banc would not see that saving fails: Resolve shows a dialog.
+        world.unsaved = true;
+    };
+    case.change(&untitled);
+    let opening = open(case, new(), Leave::Never);
+    assert!(
+        matches!(opening, Opening::Opened { created: true, .. }),
+        "{opening:?}"
+    );
+
+    case.change(&untitled);
+    case.change(&|world| {
+        world.database = local();
+        world.other_databases = vec![ours()];
+    });
+    assert_eq!(join(case, Join::WhenIdle), Joining::Joined);
+
+    // Someone started to work in it.
+    for with_timeline in [true, false] {
+        case.change(&untitled);
+        case.change(&|world| {
+            let project = &mut world.projects[0];
+            if with_timeline {
+                project.timelines.push(timeline());
+            } else {
+                project.root.add_clip("c1", "a.mov", Some(RUSH));
+            }
+        });
+        assert_eq!(open(case, new(), Leave::Never), Opening::ProjectOpen);
+        assert_eq!(open(case, new(), Leave::Agreed), Opening::ProjectNotSaved);
+        assert_eq!(case.world().current_project.as_deref(), Some("u1"));
+    }
+}
+
+const PROVISIONAL: &str = "Film (3f2a9c1b)";
+
+fn new() -> Target {
+    Target::New {
+        name: PROVISIONAL.to_owned(),
+    }
+}
+
+fn known(id: &str, name: &str) -> Target {
+    Target::Known {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn order(target: Target, leave: Leave) -> Order {
+    Order {
+        library: ours(),
+        target,
+        leave,
+    }
+}
+
+fn open(case: &mut dyn Case, target: Target, leave: Leave) -> Opening {
+    case.bridge().open(&order(target, leave)).unwrap()
+}
+
+/// Identifier and name of the project opened, and whether it is new.
+fn opened(case: &mut dyn Case, target: Target, leave: Leave) -> (String, String, bool) {
+    match open(case, target, leave) {
+        Opening::Opened { project, created } => {
+            let seen = case.observe(Watch::default()).project.unwrap();
+            assert_eq!(seen, project, "it is the open one");
+            (project.id, project.name, created)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn timeline() -> Timeline {
+    Timeline {
+        id: "t1".to_owned(),
+        name: "Montage".to_owned(),
+        items: Vec::new(),
+    }
+}
+
+/// Projects of the library, none open.
+fn with_projects(case: &mut dyn Case, projects: &[(&str, &str, &str)]) {
+    case.change(&|world| {
+        for (id, name, folder) in projects {
+            world.open_new(id, name).folder = (*folder).to_owned();
+        }
+        world.current_project = None;
+    });
+}
+
+fn a_project_is_created_once(case: &mut dyn Case) {
+    // Another project has the name: it is neither opened nor changed.
+    with_projects(case, &[("p1", "Film", "")]);
+    let (id, name, created) = opened(case, new(), Leave::Never);
+    assert_eq!((name.as_str(), created), (PROVISIONAL, true));
+    assert_ne!(id, "p1");
+
+    // Again while it is open, then after a restart of Resolve, then from a
+    // workstation that would not know of the first one.
+    assert_eq!(
+        opened(case, new(), Leave::Never),
+        (id.clone(), name.clone(), false)
+    );
+    case.change(&|world| world.current_project = None);
+    assert_eq!(opened(case, new(), Leave::Never), (id.clone(), name, false));
+    assert_eq!(case.world().projects.len(), 2);
+
+    // Someone put it in a folder.
+    case.change(&|world| {
+        world.current_project = None;
+        world.projects[1].folder = "2026".to_owned();
+    });
+    assert_eq!(opened(case, new(), Leave::Never).0, id);
+}
+
+fn a_project_is_known_by_its_identifier(case: &mut dyn Case) {
+    with_projects(
+        case,
+        &[
+            // The name was given to another project.
+            ("p1", "Film", ""),
+            ("p2", "Pub", ""),
+            ("p3", "Film v2", "2026"),
+            ("p4", "Film", "Archives"),
+        ],
+    );
+    for (id, name) in [("p1", "Film"), ("p3", "Film v2"), ("p4", "Film")] {
+        case.change(&|world| world.current_project = None);
+        let found = opened(case, known(id, "Film"), Leave::Never);
+        assert_eq!(found, (id.to_owned(), name.to_owned(), false));
+    }
+    // Already open, opened by hand for instance: nothing to leave.
+    let found = opened(case, known("p4", "Another name"), Leave::Never);
+    assert_eq!(found.0, "p4");
+
+    // Deleted in Resolve. A project with its name is not taken for it.
+    case.change(&|world| world.current_project = None);
+    let gone = open(case, known("p9", "Film"), Leave::Never);
+    assert_eq!(gone, Opening::NotFound);
+    let world = case.world();
+    assert_eq!(
+        world.current_project, None,
+        "the search leaves nothing open"
+    );
+    assert_eq!(world.projects.len(), 4, "and creates nothing");
+}
+
+fn a_project_that_cannot_be_opened(case: &mut dyn Case) {
+    with_projects(case, &[("p1", "Film", ""), ("p2", PROVISIONAL, "")]);
+    case.change(&|world| {
+        world.projects[0].locked = true;
+        world.projects[1].locked = true;
+    });
+    let refused = open(case, known("p1", "Film"), Leave::Never);
+    assert_eq!(refused, Opening::NotLoaded);
+    assert_eq!(open(case, new(), Leave::Never), Opening::NotLoaded);
+    assert_eq!(case.world().projects.len(), 2, "no second one");
+}
+
+fn nothing_is_opened_in_another_library(case: &mut dyn Case) {
+    with_projects(case, &[("p1", "Film", "")]);
+    for other in [
+        local(),
+        library("films", Some("127.0.0.2")),
+        library("banc", None),
+    ] {
+        case.change(&|world| {
+            world.database = other.clone();
+            world.other_databases = vec![ours()];
+        });
+        let before = case.world();
+        for target in [known("p1", "Film"), new()] {
+            assert_eq!(open(case, target, Leave::Agreed), Opening::OtherLibrary);
+        }
+        case.change(&|world| world.current_project = Some("p1".to_owned()));
+        let settled = case.bridge().set_up(&setup("p1")).unwrap();
+        assert_eq!(settled, Settled::OtherProject);
+        case.change(&|world| world.current_project = None);
+        assert_eq!(case.world(), before);
+    }
+}
+
+fn leaving_a_project_takes_an_agreement(case: &mut dyn Case) {
+    with_projects(case, &[("p1", "Film", ""), ("p2", "Pub", "")]);
+    let current = Some("p2".to_owned());
+    case.change(&|world| world.current_project = Some("p2".to_owned()));
+    let only = |id: &str| Leave::Only { id: id.to_owned() };
+    for target in [known("p1", "Film"), new()] {
+        for leave in [Leave::Never, only("p1")] {
+            assert_eq!(open(case, target.clone(), leave), Opening::ProjectOpen);
+        }
+        case.change(&|world| world.unsaved = true);
+        for leave in [Leave::Agreed, only("p2")] {
+            let opening = open(case, target.clone(), leave);
+            assert_eq!(opening, Opening::ProjectNotSaved);
+        }
+        case.change(&|world| world.unsaved = false);
+        assert_eq!(case.world().current_project, current);
+    }
+    assert_eq!(opened(case, known("p1", "Film"), only("p2")).0, "p1");
+    assert_eq!(opened(case, known("p2", "Pub"), Leave::Agreed).0, "p2");
+}
+
+fn setting(key: Key, value: &str) -> Setting {
+    Setting {
+        key,
+        value: value.to_owned(),
+    }
+}
+
+fn setup(project: &str) -> Setup {
+    Setup {
+        library: ours(),
+        project: project.to_owned(),
+        provisional: PROVISIONAL.to_owned(),
+        name: "Film".to_owned(),
+        first: vec![setting(Key::FrameRate, "25"), setting(Key::Width, "3840")],
+        always: vec![
+            setting(Key::CacheFolder, "/Users/léa/Cache"),
+            setting(Key::RenderFolder, r"B:\Film\Exports"),
+        ],
+    }
+}
+
+/// The name, and each setting with what became of it.
+fn settle(case: &mut dyn Case, setup: &Setup) -> (String, Vec<(Key, SettingOutcome)>) {
+    match case.bridge().set_up(setup).unwrap() {
+        Settled::Done { name, settings } => {
+            let settings = settings.into_iter().map(|one| (one.key, one.outcome));
+            (name, settings.collect())
+        }
+        Settled::OtherProject => panic!("another project"),
+    }
+}
+
+fn a_new_project_gets_its_settings_then_its_name(case: &mut dyn Case) {
+    let (id, ..) = opened(case, new(), Leave::Never);
+    let expected = vec![
+        (Key::FrameRate, SettingOutcome::Applied),
+        (Key::Width, SettingOutcome::Applied),
+        (Key::CacheFolder, SettingOutcome::Applied),
+        (Key::RenderFolder, SettingOutcome::Accepted),
+    ];
+    let done = settle(case, &setup(&id));
+    assert_eq!(done, ("Film".to_owned(), expected));
+    let project = case.world().projects.remove(0);
+    assert_eq!((project.id, project.name), (id.clone(), "Film".to_owned()));
+    assert_eq!(project.settings["timelineFrameRate"], "25");
+    assert_eq!(
+        project.settings["perfCacheClipsLocation"],
+        "/Users/léa/Cache"
+    );
+    assert_eq!(project.settings["TargetDir"], r"B:\Film\Exports");
+
+    // From then on, the person's own choices stay, and so does a new name.
+    case.change(&|world| {
+        let project = &mut world.projects[0];
+        project.name = "Film v2".to_owned();
+        let settings = &mut project.settings;
+        settings.insert("timelineFrameRate".to_owned(), "24".to_owned());
+        settings.insert("perfCacheClipsLocation".to_owned(), "/other".to_owned());
+    });
+    let (name, settings) = settle(case, &setup(&id));
+    assert_eq!((name.as_str(), settings.len()), ("Film v2", 2));
+    let project = case.world().projects.remove(0);
+    assert_eq!(project.settings["timelineFrameRate"], "24");
+    assert_eq!(
+        project.settings["perfCacheClipsLocation"],
+        "/Users/léa/Cache"
+    );
+}
+
+fn a_name_already_taken_is_left_to_its_project(case: &mut dyn Case) {
+    for folder in ["", "2026"] {
+        case.change(&|world| *world = World::default());
+        with_projects(case, &[("p1", "Film", folder)]);
+        let before = case.world().projects.remove(0);
+        let (id, ..) = opened(case, new(), Leave::Never);
+        assert_eq!(settle(case, &setup(&id)).0, PROVISIONAL);
+        let world = case.world();
+        assert_eq!(world.projects[0], before);
+        assert_eq!(world.projects[1].name, PROVISIONAL);
+    }
+}
+
+fn a_project_that_holds_something_keeps_its_own_settings(case: &mut dyn Case) {
+    for with_timeline in [true, false] {
+        case.change(&|world| {
+            *world = World::default();
+            let project = world.open_new("p1", PROVISIONAL);
+            let rate = ("timelineFrameRate".to_owned(), "24".to_owned());
+            project.settings.extend([rate]);
+            if with_timeline {
+                project.timelines.push(timeline());
+            } else {
+                project.root.add_clip("c1", "a.mov", Some(RUSH));
+            }
+        });
+        let (name, settings) = settle(case, &setup("p1"));
+        assert_eq!(name, PROVISIONAL);
+        let keys: Vec<_> = settings.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, [Key::CacheFolder, Key::RenderFolder]);
+        let project = case.world().projects.remove(0);
+        assert_eq!(project.settings["timelineFrameRate"], "24");
+        assert!(!project.settings.contains_key("timelineResolutionWidth"));
+    }
+}
+
+fn a_refused_setting_does_not_stop_the_others(case: &mut dyn Case) {
+    let (id, ..) = opened(case, new(), Leave::Never);
+    case.change(&|world| {
+        world.fixed_settings = ["timelineFrameRate", "timelineResolutionWidth", "TargetDir"]
+            .map(str::to_owned)
+            .to_vec();
+        // It cannot change, and has the right value, written otherwise.
+        let settings = &mut world.projects[0].settings;
+        settings.insert("timelineResolutionWidth".to_owned(), "3840.0".to_owned());
+    });
+    let (name, settings) = settle(case, &setup(&id));
+    assert_eq!(name, "Film");
+    assert_eq!(
+        settings,
+        [
+            (Key::FrameRate, SettingOutcome::Refused),
+            (Key::Width, SettingOutcome::Applied),
+            (Key::CacheFolder, SettingOutcome::Applied),
+            (Key::RenderFolder, SettingOutcome::Refused),
+        ]
+    );
+}
+
+fn settings_are_for_the_open_project_only(case: &mut dyn Case) {
+    with_projects(case, &[("p1", PROVISIONAL, ""), ("p2", "Pub", "")]);
+    let settled = case.bridge().set_up(&setup("p1")).unwrap();
+    assert_eq!(settled, Settled::OtherProject, "none open");
+    case.change(&|world| world.current_project = Some("p2".to_owned()));
+    let before = case.world();
+    let settled = case.bridge().set_up(&setup("p1")).unwrap();
+    assert_eq!(settled, Settled::OtherProject);
+    assert_eq!(case.world(), before);
+}
+
 fn errors_are_told_apart(case: &mut dyn Case) {
     with_clips(case);
     for (fault, code) in [
@@ -571,6 +938,10 @@ fn errors_are_told_apart(case: &mut dyn Case) {
         let error = case.bridge().observe(&Watch::default()).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
         let error = case.bridge().join(&ours(), Join::WhenIdle).unwrap_err();
+        assert_eq!(error.code(), code, "{error}");
+        let error = case.bridge().open(&order(new(), Leave::Never)).unwrap_err();
+        assert_eq!(error.code(), code, "{error}");
+        let error = case.bridge().set_up(&setup("p1")).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
     }
     // It works again as soon as the cause is gone.
@@ -679,6 +1050,42 @@ fn looking_for_the_library_changes_nothing() {
     assert!(case.calls().is_empty());
     assert_eq!(join(&mut case, Join::CloseProject), Joining::Joined);
     assert_eq!(case.calls(), ["SaveProject", "SetCurrentDatabase"]);
+}
+
+fn simulated(fault: &str) -> Simulated {
+    Simulated::with(Some(fault), vec![python()], Duration::from_secs(60))
+}
+
+#[test]
+fn a_project_created_by_another_at_the_same_time_is_the_one() {
+    let mut case = simulated("created_by_another");
+    let (_, name, created) = opened(&mut case, new(), Leave::Never);
+    assert_eq!((name.as_str(), created), (PROVISIONAL, false));
+    assert_eq!(case.world().projects.len(), 1);
+    assert_eq!(case.calls(), ["CreatedByAnother", "LoadProject"]);
+}
+
+#[test]
+fn nothing_changes_once_the_person_goes_to_another_library() {
+    for target in [new(), known("p1", "Film")] {
+        let mut case = simulated("library_leaves");
+        with_projects(&mut case, &[("p1", "Film", "")]);
+        let order = order(target, Leave::Agreed);
+        let error = case.bridge.open(&order).unwrap_err();
+        assert!(error.to_string().contains("during the call"), "{error}");
+        assert!(case.calls().is_empty());
+    }
+}
+
+#[test]
+fn a_project_is_saved_before_it_is_left() {
+    let mut case = Simulated::new();
+    with_projects(&mut case, &[("p1", "Film", ""), ("p2", "Pub", "")]);
+    case.change(&|world| world.current_project = Some("p2".to_owned()));
+    open(&mut case, known("p1", "Film"), Leave::Never);
+    assert!(case.calls().is_empty());
+    opened(&mut case, known("p1", "Film"), Leave::Agreed);
+    assert_eq!(case.calls(), ["SaveProject", "LoadProject"]);
 }
 
 // The self-test, on the simulated Resolve.
