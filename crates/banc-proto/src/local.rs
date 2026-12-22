@@ -45,6 +45,13 @@ pub enum Request {
     Fetch {
         hash: crate::hash::Hash,
     },
+    /// Passed on to the server, as this machine.
+    Project {
+        request: crate::project::Request,
+    },
+    /// Creates the Banc volume if this machine does not have it yet, and
+    /// answers with its path. The caller does not choose the place.
+    PrepareVolume,
 }
 
 /// What the user gave: a clicked link, or the server address and the key.
@@ -60,6 +67,8 @@ pub enum InviteInput {
 pub enum Response {
     Status(AgentStatus),
     Error { code: String, message: String },
+    Project { reply: crate::project::Reply },
+    Volume { path: std::path::PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

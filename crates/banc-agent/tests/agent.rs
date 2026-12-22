@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use banc_agent::install::{Fonts, Places};
+use banc_agent::project::{self, IssueKind, Options, Report};
 use banc_agent::{Config, InventorySource, ResolveOpen};
 use banc_platform::paths::ResolveDirs;
 use banc_platform::secrets::SecretStore;
@@ -26,6 +27,7 @@ use banc_proto::manifest::{
     SignedManifest,
 };
 use banc_proto::packages::{PackageState, WorkstationReport};
+use banc_proto::project::Project;
 use banc_server::config::Config as ServerConfig;
 use banc_server::server::{self, Running};
 use banc_server::store;
@@ -233,7 +235,7 @@ fn enroll_link(invite: &Invite) -> Request {
 fn error_code(response: &Response) -> &str {
     match response {
         Response::Error { code, .. } => code,
-        Response::Status(_) => "",
+        _ => "",
     }
 }
 
@@ -944,6 +946,240 @@ async fn published_file_survives_its_author_and_the_depot_restarting() {
     })
     .await
     .unwrap();
+}
+
+/// Two workstations with a volume each, and the depot.
+struct Studio {
+    server: Server,
+    dir: tempfile::TempDir,
+    /// Paul, Léa, then the depot.
+    agents: Vec<Agent>,
+    project: Project,
+}
+
+impl Studio {
+    async fn open() -> Self {
+        let server = Server::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut agents = Vec::new();
+        for (token, name, role) in [
+            (1, "paul", MachineRole::Workstation),
+            (2, "lea", MachineRole::Workstation),
+            (3, "nas", MachineRole::Depot),
+        ] {
+            let agent = Agent::start(&dir.path().join(name));
+            let invite = server.invite_for(token, role);
+            let result = agent.ask(&enroll_link(&invite)).await;
+            assert!(matches!(result, Response::Status(_)), "{result:?}");
+            agent.wait_connection(Connection::Connected).await;
+            std::fs::create_dir(dir.path().join(name).join("volume")).unwrap();
+            agents.push(agent);
+        }
+        let project = project::create(&agents[0].socket, "Film").await.unwrap();
+        Self {
+            server,
+            dir,
+            agents,
+            project,
+        }
+    }
+
+    fn volume(&self, who: usize) -> PathBuf {
+        self.dir.path().join(["paul", "lea"][who]).join("volume")
+    }
+
+    fn file(&self, who: usize, path: &str) -> PathBuf {
+        self.volume(who).join("Film").join(path)
+    }
+
+    fn write(&self, who: usize, path: &str, content: &[u8]) {
+        let path = self.file(who, path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    fn read(&self, who: usize, path: &str) -> Vec<u8> {
+        std::fs::read(self.file(who, path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    async fn sync(&self, who: usize, originals: bool) -> Report {
+        let options = Options {
+            originals,
+            settle: Duration::from_millis(20),
+        };
+        let socket = &self.agents[who].socket;
+        let volume = self.volume(who);
+        project::sync(socket, &volume, &self.project, &options, |_| {})
+            .await
+            .unwrap()
+    }
+
+    async fn close(self) {
+        for agent in self.agents {
+            agent.stop().await;
+        }
+        self.server.running.shutdown().await.unwrap();
+    }
+}
+
+fn counts(report: &Report) -> (usize, usize, usize) {
+    assert_eq!(report.issues, [], "{report:?}");
+    (report.published, report.received, report.on_demand)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_project_is_the_same_on_two_workstations() {
+    let studio = Studio::open().await;
+    let rush = "Rushes/D01/CamA/A001.mov";
+    let proxy = "Rushes/D01/CamA/Proxy/A001.mov";
+    let big = vec![7u8; 300_000];
+    studio.write(0, rush, &big);
+    studio.write(0, proxy, b"proxy");
+    studio.write(0, "Audio/Été.wav", b"same");
+    studio.write(0, "Media/copy.wav", b"same");
+    studio.write(0, "Audio/empty.wav", b"");
+    studio.write(0, "Audio/.DS_Store", b"clutter");
+    assert_eq!(counts(&studio.sync(0, false).await), (5, 0, 0));
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+
+    // Automatic files arrive, the rush waits for a request.
+    let report = studio.sync(1, false).await;
+    assert_eq!(counts(&report), (0, 4, 1));
+    assert_eq!(report.on_demand_bytes, big.len() as u64);
+    assert!(!studio.file(1, rush).exists());
+    assert!(studio.file(1, "Exports").is_dir());
+    for (path, content) in [
+        (proxy, &b"proxy"[..]),
+        ("Audio/Été.wav", b"same"),
+        ("Media/copy.wav", b"same"),
+        ("Audio/empty.wav", b""),
+    ] {
+        assert_eq!(studio.read(1, path), content, "{path}");
+    }
+    // Two paths with the same content stay two files.
+    studio.write(1, "Audio/Été.wav", b"changed");
+    assert_eq!(studio.read(1, "Media/copy.wav"), b"same");
+
+    assert_eq!(counts(&studio.sync(1, true).await), (1, 1, 0));
+    assert_eq!(studio.read(1, rush), big);
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 1, 0));
+    assert_eq!(studio.read(0, "Audio/Été.wav"), b"changed");
+
+    // What a synchronization works with does not stay behind.
+    assert!(!studio.file(1, ".banc/tmp").exists());
+    let projects = project::list(&studio.agents[1].socket).await.unwrap();
+    assert_eq!((projects.len(), projects[0].files), (1, 5));
+    studio.close().await;
+}
+
+/// What the window runs, and the lines it reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn the_command_line_answers_in_json_lines() {
+    let studio = Studio::open().await;
+    studio.write(0, "Audio/a.wav", b"a");
+    let run = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_banc-agent"));
+        command
+            .arg("--socket")
+            .arg(&studio.agents[0].socket)
+            .arg("project")
+            .args(args);
+        async move {
+            let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+                .await
+                .unwrap();
+            let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            (output.status.success(), lines)
+        }
+    };
+    let volume = studio.volume(0);
+    let volume = volume.to_str().unwrap();
+    let (ok, lines) = run(&["sync", "--volume", volume, "--", "film"]).await;
+    assert!(ok, "{lines:?}");
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["type"], "progress");
+    assert_eq!(lines[0]["progress"]["path"], "Audio/a.wav");
+    assert_eq!(lines[1]["report"]["published"], 1);
+    let (ok, lines) = run(&["list"]).await;
+    assert!(ok);
+    assert_eq!(lines[0]["projects"][0]["name"], "Film");
+    let (ok, lines) = run(&["sync", "--volume", volume, "unknown"]).await;
+    assert!(!ok);
+    assert_eq!(lines[0]["code"], "project_unknown");
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn two_concurrent_changes_give_two_files_everywhere() {
+    let studio = Studio::open().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"first");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    studio.write(0, logo, b"from paul");
+    studio.write(1, logo, b"from lea!");
+    assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+    let report = studio.sync(1, false).await;
+    assert_eq!(counts(&report), (1, 1, 0));
+    assert_eq!(report.conflicts.len(), 1);
+    assert_eq!(report.conflicts[0].path, logo);
+    let kept = &report.conflicts[0].kept_as;
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 1, 0));
+    for who in [0, 1] {
+        assert_eq!(studio.read(who, logo), b"from paul");
+        assert_eq!(studio.read(who, kept), b"from lea!");
+    }
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_damaged_rush_and_a_foreign_folder_are_reported_not_shared() {
+    let studio = Studio::open().await;
+    let rush = "Rushes/D01/CamA/A001.mov";
+    studio.write(0, rush, b"rush");
+    studio.sync(0, false).await;
+    studio.write(0, rush, b"damaged");
+    studio.write(0, "Audio/nul.wav", b"x");
+    let report = studio.sync(0, false).await;
+    let mut kinds: Vec<_> = report
+        .issues
+        .iter()
+        .map(|issue| (issue.path.as_str(), issue.kind))
+        .collect();
+    kinds.sort_by_key(|(path, _)| path.to_owned());
+    assert_eq!(
+        kinds,
+        [
+            ("Audio/nul.wav", IssueKind::BadName),
+            (rush, IssueKind::Damaged)
+        ]
+    );
+    assert_eq!(report.published, 0);
+    studio.sync(1, true).await;
+    assert_eq!(studio.read(1, rush), b"rush");
+
+    // The folder of another project, on a server with the same numbers.
+    let mut other = studio.project.clone();
+    other.uid = "other".to_owned();
+    let socket = &studio.agents[0].socket;
+    let options = Options::default();
+    let error = project::sync(socket, &studio.volume(0), &other, &options, |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "project_folder_taken");
+    let unplugged = studio.dir.path().join("unplugged");
+    let error = project::sync(socket, &unplugged, &studio.project, &options, |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "volume_missing");
+    assert!(!unplugged.exists());
+    let error = project::create(socket, "FILM").await.unwrap_err();
+    assert_eq!(error.code, "project_name_taken");
+    studio.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

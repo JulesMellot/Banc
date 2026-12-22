@@ -134,6 +134,8 @@ pub enum Code {
     UploadFinished,
     UploadStarted,
     UrlLearningFailed,
+    VolumeFailed,
+    VolumeReady,
     WaitingForInvite,
     WindowOpened,
     WindowStartFailed,

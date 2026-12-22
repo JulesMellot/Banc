@@ -14,6 +14,7 @@ pub mod files;
 pub mod install;
 pub mod local;
 pub mod packages;
+pub mod project;
 pub mod state;
 pub mod sync;
 pub mod update;

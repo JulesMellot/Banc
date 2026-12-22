@@ -6,11 +6,12 @@
 mod args;
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
+use banc_agent::project;
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -83,6 +84,10 @@ fn start() -> anyhow::Result<u32> {
                 &destination,
             ))?;
             Ok(0)
+        }
+        args::Command::Project { action, socket } => {
+            let socket = socket.unwrap_or_else(paths::agent_socket);
+            client_runtime()?.block_on(run_project(&socket, action))
         }
         args::Command::InstallService => {
             let program = std::env::current_exe().context("locating the agent binary")?;
@@ -215,7 +220,7 @@ impl apply::Supervisor for SystemService {
                     .ok()??
                 {
                     Response::Status(status) => Some(status.version),
-                    Response::Error { .. } => None,
+                    _ => None,
                 }
             };
             tokio::time::timeout(Duration::from_secs(5), ask)
@@ -266,6 +271,57 @@ fn client_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
         .enable_all()
         .build()
         .context("starting the runtime")
+}
+
+/// Runs as the user. One JSON object per line: the window reads them.
+async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Result<u32> {
+    let result = match action {
+        args::ProjectAction::List => project::list(socket)
+            .await
+            .map(|projects| serde_json::json!({ "type": "projects", "projects": projects })),
+        args::ProjectAction::Create { name } => project::create(socket, &name)
+            .await
+            .map(|project| serde_json::json!({ "type": "created", "project": project })),
+        args::ProjectAction::Sync {
+            name,
+            volume,
+            originals,
+        } => sync_project(socket, &name, volume, originals)
+            .await
+            .map(|report| serde_json::json!({ "type": "done", "report": report })),
+    };
+    let (line, code) = match result {
+        Ok(line) => (line, 0),
+        Err(error) => (
+            serde_json::json!({ "type": "error", "code": error.code, "message": error.message }),
+            1,
+        ),
+    };
+    print(&format!("{line}\n"))?;
+    Ok(code)
+}
+
+async fn sync_project(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    originals: bool,
+) -> Result<project::Report, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    let volume = match volume {
+        Some(volume) => volume,
+        None => project::volume(socket).await?,
+    };
+    let options = project::Options {
+        originals,
+        ..project::Options::default()
+    };
+    project::sync(socket, &volume, &found, &options, |progress| {
+        // Nobody reading any more is no reason to stop half way.
+        let line = serde_json::json!({ "type": "progress", "progress": progress });
+        let _ = print(&format!("{line}\n"));
+    })
+    .await
 }
 
 /// Sends one request to the running agent and prints the answer.
