@@ -55,6 +55,8 @@ pub enum Code {
     EnrollmentLoaded,
     EnrollmentRefused,
     EnrollmentSaveFailed,
+    FileInPlace,
+    FileInPlaceFailed,
     FilePublished,
     HandshakeFailed,
     InterfaceError,

@@ -24,10 +24,27 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 
 ## Storage and recovery
 
-- The CLI opens paths as the current user. The system service receives only a hash, size and verified bytes. It stores a private copy under its state directory in `identities/<machine-key>/store`. A new enrollment gets a separate store.
-- Allow space for a full copy on every participating agent, plus each user file, temporary data and verification metadata. There is no automatic eviction, disk quota or unpublish command. Each file is limited to 16 TiB. The depot needs room for the whole catalog.
+- For `publish` and `fetch`, the CLI opens paths as the current user. The system service receives only a hash, size and verified bytes. It stores a private copy under its state directory in `identities/<machine-key>/store`. A new enrollment gets a separate store.
+- The files of a [project](projects.md) are held in place instead, see below. The depot keeps its own copy of everything.
+- Allow space for a full copy of each file given to `publish` or `fetch`, plus temporary data and verification metadata. There is no automatic eviction, disk quota or unpublish command. Each file is limited to 16 TiB. The depot needs room for the whole catalog.
 - The VPS stores content hashes, sizes and reported locations. A source must be online and must check the requesting machine and hash with the VPS before sending. Direct addresses are kept for the session. The agent tries direct connections first, then the team's relay if configured. The VPS has no media cache in this version.
 - Transfer uses `banc/blobs/1` and verified 16 KiB groups. Checkpoints keep verified ranges on the agent so a retry can continue from another source. Rerun a failed command with the same hash or unchanged source. User-facing output appears only after verification. A source detecting corruption invalidates its record and attempts to withdraw its announcement.
 - The depot checks missing hashes on connection and on catalog notices, and retries unfinished work after five minutes. It skips workstation package installation. Use [Diagnostics](diagnostics.md) to check transfers and reported copies. A successful publish confirms a catalog entry. It does **not** confirm another copy. Counts include offline machines and can become stale. Keep the originals and a separate backup.
+
+## Files held in place
+
+The service serves the files of the Banc volume from where they are. It keeps only their verification metadata, about 0.4% of their size, and a record with their path in the volume, their size and their date.
+
+The service runs as the system, and every local user can write to the volume. So the user process names a project, a path inside it, and the hash of the content. The service then:
+
+1. Accepts only a project name and a path that `valid_path` allows. Never an absolute path, `..`, a hidden file or a Windows stream.
+2. Walks from the volume one folder at a time, each opened from the previous one, and never through a symbolic link or a junction (`banc_platform::volume::open_file`). The volume itself may be a link, set up by the administrator.
+3. Refuses anything but a regular file with a single name. A second hard link could be a file its author cannot read.
+4. Reads the whole file and compares its hash with the one given. Someone who cannot read a file cannot have it shared.
+5. Announces it to the team, checks that the file did not change meanwhile, records it, and only then drops the private copy it may have.
+
+Steps 1 to 3 are done again each time the file is served. A file whose size or date changed is not served, and each group of 16 KiB is checked before it leaves. The service then withdraws its announcement, and the next synchronization checks the file again and reports it. A volume that is not mounted withdraws nothing.
+
+A file the service refuses is still shared, through a private copy, as with `publish`. This covers files with another hard link, and a synchronization with `--volume` on another folder than the Banc volume.
 
 Resolve integration, project permissions, concurrent ranges from several peers, cache management and a packaged NAS image remain future work.

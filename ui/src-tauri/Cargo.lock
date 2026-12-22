@@ -260,6 +260,7 @@ dependencies = [
  "gethostname",
  "getrandom 0.4.3",
  "keyring-core",
+ "rustix",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

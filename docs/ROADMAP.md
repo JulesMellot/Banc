@@ -412,7 +412,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 0.2 Unreliable Windows test, dependency updates
 - [ ] 2.1 Package detection rules
 - [ ] 2.2 Resolve installer
-- [ ] 3.1 One copy of each file instead of two
+- [x] 3.1 One copy of each file instead of two
 - [ ] 3.2 Automatic synchronization while Resolve is open
 - [ ] 3.3 Mapped Mount and scripting preference
 - [ ] 3.4 Choice of the disk

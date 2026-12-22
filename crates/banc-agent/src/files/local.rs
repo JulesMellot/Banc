@@ -1,5 +1,6 @@
-//! Paths belong to the unprivileged caller. Only verified bytes cross the
-//! socket. The service never opens a user-provided path, even for reading.
+//! Files outside the volume. Their paths belong to the unprivileged caller:
+//! only verified bytes cross the socket, and the service never opens them.
+//! For the files of the volume, see `in_place`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -41,7 +42,7 @@ pub(crate) async fn local_request(
                 let entry =
                     transfer::receive_upload(&files.store, hash, size, &mut send, &mut recv)
                         .await?;
-                files.announce(&entry).await?;
+                files.announce(entry.hash, entry.size).await?;
                 drop(_slot);
                 Ok((files, entry, false))
             }
@@ -80,7 +81,7 @@ pub(crate) async fn local_request(
             sent,
             Err(transfer::TransferError::LocalCorrupt(_)) | Ok(transfer::Served::NotFound { .. })
         ) {
-            files.withdraw(entry.hash).await;
+            files.withdraw_if_gone(entry.hash).await?;
         }
         sent?;
     }

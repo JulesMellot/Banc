@@ -40,7 +40,8 @@ pub enum Request {
     Diagnostics {
         events: Vec<crate::diagnostics::Event>,
     },
-    /// A file stream follows. Paths never cross the privilege boundary.
+    /// A file stream follows, for a file outside the Banc volume. No path
+    /// crosses the privilege boundary.
     Publish {
         hash: crate::hash::Hash,
         size: u64,
@@ -55,6 +56,63 @@ pub enum Request {
     /// Creates the Banc volume if this machine does not have it yet, and
     /// answers with its path. The caller does not choose the place.
     PrepareVolume,
+    /// Holds a file of the volume in place, without a copy, and announces it
+    /// to the team. The service opens it itself, only under the volume, and
+    /// checks that it has this content. Giving the hash proves that the
+    /// caller could read the file.
+    Register {
+        file: PlacedFile,
+        size: u64,
+        /// The content this path had before: the service withdraws it if it
+        /// is nowhere else.
+        #[serde(default)]
+        replaces: Option<crate::hash::Hash>,
+    },
+    /// How the service holds these contents, [`HELD_PAGE`] at most.
+    Held {
+        hashes: Vec<crate::hash::Hash>,
+    },
+    /// A file held in place is about to be replaced by a newer revision:
+    /// makes sure that its content stays on the depot or in a copy here.
+    KeepRevision {
+        hash: crate::hash::Hash,
+    },
+}
+
+/// Most hashes in a [`Request::Held`].
+pub const HELD_PAGE: usize = 512;
+
+/// A file of the Banc volume. Never an absolute path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacedFile {
+    pub project: String,
+    /// See [`crate::project::valid_path`].
+    pub path: String,
+    pub hash: crate::hash::Hash,
+}
+
+/// How the service answered a [`Request::Register`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Registration {
+    InPlace,
+    /// The file has another content than the one given.
+    Different,
+    /// Not a file the service opens: a link, another volume. The content
+    /// can still be handed over with [`Request::Publish`].
+    Refused {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Holding {
+    /// In a file of the volume only.
+    InPlace,
+    /// In a private copy of the service.
+    Copy,
+    Missing,
 }
 
 /// What the user gave: a clicked link, or the server address and the key.
@@ -69,9 +127,24 @@ pub enum InviteInput {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Status(AgentStatus),
-    Error { code: String, message: String },
-    Project { reply: crate::project::Reply },
-    Volume { path: std::path::PathBuf },
+    Error {
+        code: String,
+        message: String,
+    },
+    Project {
+        reply: crate::project::Reply,
+    },
+    Volume {
+        path: std::path::PathBuf,
+    },
+    Registered {
+        registration: Registration,
+    },
+    /// In the order of the request.
+    Held {
+        holdings: Vec<Holding>,
+    },
+    RevisionKept,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,11 +247,33 @@ mod tests {
             UpdatePhase::Unknown
         );
 
+        let register = Request::Register {
+            file: PlacedFile {
+                project: "Film".to_owned(),
+                path: "Audio/a.wav".to_owned(),
+                hash: crate::hash::Hash::of(b"a"),
+            },
+            size: 1,
+            replaces: None,
+        };
+        let json = serde_json::to_value(&register).unwrap();
+        assert_eq!(json["type"], "register");
+        assert_eq!(json["file"]["project"], "Film");
+        assert_eq!(serde_json::from_value::<Request>(json).unwrap(), register);
+
         let error = Response::Error {
             code: "already_enrolled".to_owned(),
             message: "x".to_owned(),
         };
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["type"], "error");
+    }
+
+    #[test]
+    fn a_full_page_of_hashes_fits_in_a_frame() {
+        let request = Request::Held {
+            hashes: vec![crate::hash::Hash::of(b"x"); HELD_PAGE],
+        };
+        assert!(serde_json::to_vec(&request).unwrap().len() < 60 * 1024);
     }
 }

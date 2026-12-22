@@ -1,9 +1,10 @@
 //! Team file transport. A service can serve only its own announced hashes.
 //! The catalog never supplies a local path, command or relay URL.
 
+mod in_place;
 mod local;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use banc_proto::machine::MachineRole;
 use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -38,18 +39,29 @@ pub(crate) struct Files {
     link: Arc<Link>,
     depot: bool,
     transfers: Semaphore,
+    volume: PathBuf,
+    /// Hashing a rush reads the whole file: one at a time.
+    hashing: Semaphore,
+    /// Held from the announcement of a file in place to its record: a peer
+    /// that asks in between must not have it withdrawn.
+    catalog: Mutex<()>,
 }
 
 impl Files {
     pub fn open(
         root: &Path,
+        volume: &Path,
         endpoint: &Endpoint,
         team: &Enrolled,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
         banc_platform::fs::ensure_private_dir(root)?;
+        let opener = {
+            let volume = volume.to_owned();
+            Arc::new(move |place: &str| banc_platform::volume::open_file(&volume, place))
+        };
         Ok(Self {
-            store: Store::open(root.join("store"))?,
+            store: Store::open_in_place(root.join("store"), opener)?,
             endpoint: endpoint.clone(),
             relay: team
                 .server_info
@@ -60,6 +72,9 @@ impl Files {
             link,
             depot: team.machine_role == MachineRole::Depot,
             transfers: Semaphore::new(PARALLEL),
+            volume: volume.to_owned(),
+            hashing: Semaphore::new(1),
+            catalog: Mutex::new(()),
         })
     }
 
@@ -129,9 +144,8 @@ impl Files {
                 tracing::info!(name: "upload_finished", item, size, elapsed_ms = started.elapsed().as_millis() as u64,
                     relayed = relayed(connection), "served a file");
             }
-            Err(TransferError::LocalCorrupt(_)) => self.withdraw(hash).await,
-            Ok(Served::NotFound { .. }) if self.store.entry(hash)?.is_none() => {
-                self.withdraw(hash).await
+            Err(TransferError::LocalCorrupt(_)) | Ok(Served::NotFound { .. }) => {
+                self.withdraw_if_gone(hash).await?;
             }
             _ => {}
         }
@@ -148,28 +162,36 @@ impl Files {
         }
     }
 
-    async fn withdraw(&self, hash: Hash) {
-        tracing::warn!(name: "transfer_unavailable", item = item_tag(hash.as_bytes()), "local file no longer valid");
-        let _ = self.link.request(Request::Withdraw { hash }).await;
+    /// Tells the team that this machine lost a file, if it did. Without its
+    /// record, the next synchronization checks a file of the volume again,
+    /// and announces it if it is back.
+    async fn withdraw_if_gone(&self, hash: Hash) -> anyhow::Result<()> {
+        // One on a volume that is not there will be back with it.
+        if self.store.is_in_place(hash)? && !self.volume.is_dir() {
+            return Ok(());
+        }
+        let _catalog = self.catalog.lock().await;
+        if self.store.forget(hash)? {
+            tracing::warn!(name: "transfer_unavailable", item = item_tag(hash.as_bytes()), "local file no longer valid");
+            self.link.request(Request::Withdraw { hash }).await?;
+        }
+        Ok(())
     }
 
-    async fn announce(&self, entry: &Entry) -> anyhow::Result<()> {
-        let request = Request::Announce {
-            hash: entry.hash,
-            size: entry.size,
-        };
+    async fn announce(&self, hash: Hash, size: u64) -> anyhow::Result<()> {
+        let request = Request::Announce { hash, size };
         ensure!(
             matches!(self.link.request(request).await?, Reply::Ok),
             "announcement refused"
         );
-        tracing::info!(name: "file_published", item = item_tag(entry.hash.as_bytes()), size = entry.size, "file announced");
+        tracing::info!(name: "file_published", item = item_tag(hash.as_bytes()), size, "file announced");
         Ok(())
     }
 
     async fn obtain(&self, hash: Hash) -> anyhow::Result<Entry> {
         let _slot = self.transfers.acquire().await?;
         if let Some(entry) = self.store.entry(hash)? {
-            self.announce(&entry).await?;
+            self.announce(entry.hash, entry.size).await?;
             return Ok(entry);
         }
         let Reply::Sources { size, mut peers } =
@@ -198,7 +220,7 @@ impl Files {
                 };
                 match result {
                     Ok(entry) => {
-                        self.announce(&entry).await?;
+                        self.announce(entry.hash, entry.size).await?;
                         return Ok(entry);
                     }
                     Err(error) => {
