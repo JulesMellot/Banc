@@ -8,7 +8,7 @@
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
 
-  let { banc }: { banc: Commands } = $props();
+  let { banc, onSynced }: { banc: Commands; onSynced: () => void } = $props();
 
   let projects = $state<Project[] | null>(null);
   let name = $state('');
@@ -50,6 +50,7 @@
       error = errorMessage(e);
     }
     syncing = null;
+    onSynced();
   }
 
   onMount(() => {

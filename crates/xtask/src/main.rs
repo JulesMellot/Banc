@@ -199,7 +199,8 @@ fn execute() -> anyhow::Result<()> {
             let mut command = cmd::cargo(&["run"]);
             command
                 .env("BANC_AGENT_SOCKET", root.join(DEV_AGENT_SOCKET))
-                .env("BANC_AGENT_BIN", root.join("target/debug/banc-agent"));
+                .env("BANC_AGENT_BIN", root.join("target/debug/banc-agent"))
+                .env("BANC_SESSION_BIN", root.join("target/debug/banc-session"));
             run(command.current_dir(root.join("ui/src-tauri")))
         }
         Command::IdleBench { seconds } => bench::idle_bench(&root, seconds),

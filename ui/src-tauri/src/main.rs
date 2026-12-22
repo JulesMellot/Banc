@@ -11,6 +11,7 @@ mod admin;
 mod agent;
 mod error;
 mod links;
+mod preferences;
 mod project;
 mod server;
 
@@ -65,6 +66,8 @@ fn main() {
             admin::manifest_publish,
             admin::manifest_cancel,
             links::pending_link,
+            preferences::resolve_settings,
+            preferences::resolve_settings_confirm,
             project::project_list,
             project::project_create,
             project::project_sync,
