@@ -2,17 +2,27 @@
 
 use std::path::PathBuf;
 
+use banc_resolve::bridge::Join;
+
+use crate::library::Step;
+
 pub const HELP: &str = "\
 banc-session: Banc session helper
 
 Usage: banc-session [options]
        banc-session bridge-check [options]
+       banc-session library [--look | --close-project | --confirm] [options]
        banc-session preferences [--confirm] [options]
 
 bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
 a JSON report. It saves the open project, closes it, works in a temporary
 project that it deletes, then opens the first one again. It takes up to six
 minutes. Do not use Resolve meanwhile.
+
+library connects DaVinci Resolve to the shared library of the team, once, and
+prints a JSON state. It leaves an open project alone, unless --close-project
+says to save it and close it. --look changes nothing. --confirm says that a
+person joined the library by hand.
 
 preferences sets the Banc volume and local scripting in the preferences of
 DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
@@ -39,6 +49,7 @@ pub struct Options {
 pub enum Command {
     Run(Options),
     BridgeCheck(Options),
+    Library { options: Options, step: Step },
     Preferences { options: Options, confirm: bool },
     Help,
     Version,
@@ -50,6 +61,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut options = Options::default();
     let mut command = None;
     let mut confirm = false;
+    let mut step = Step::Join(Join::WhenIdle);
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -59,6 +71,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             Long("confirm") if command == Some("preferences") => confirm = true,
+            Long("confirm") if command == Some("library") => step = Step::Confirm,
+            Long("look") if command == Some("library") => step = Step::Join(Join::Look),
+            Long("close-project") if command == Some("library") => {
+                step = Step::Join(Join::CloseProject);
+            }
+            Value(name) if command.is_none() && name == "library" => {
+                command = Some("library");
+            }
             Value(name) if command.is_none() && name == "bridge-check" => {
                 command = Some("bridge-check");
             }
@@ -70,6 +90,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
     Ok(match command {
         Some("bridge-check") => Command::BridgeCheck(options),
+        Some("library") => Command::Library { options, step },
         Some(_) => Command::Preferences { options, confirm },
         None => Command::Run(options),
     })
@@ -137,6 +158,27 @@ mod tests {
         assert!(parse_args(&["--confirm"]).is_err());
         assert!(parse_args(&["bridge-check", "--confirm"]).is_err());
         assert!(parse_args(&["preferences", "bridge-check"]).is_err());
+    }
+
+    #[test]
+    fn library() {
+        for (args, step) in [
+            (&["library"][..], Step::Join(Join::WhenIdle)),
+            (&["library", "--look"], Step::Join(Join::Look)),
+            (
+                &["library", "--close-project"],
+                Step::Join(Join::CloseProject),
+            ),
+            (&["library", "--confirm"], Step::Confirm),
+        ] {
+            let expected = Command::Library {
+                options: Options::default(),
+                step,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        assert!(parse_args(&["--look"]).is_err());
+        assert!(parse_args(&["preferences", "--close-project"]).is_err());
     }
 
     #[test]

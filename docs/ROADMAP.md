@@ -432,7 +432,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 4.8 Proxies and import into bins
 - [x] 5.1 PostgreSQL and its backups
 - [x] 5.2 PostgreSQL tunnel
-- [ ] 5.3 Joining the shared library
+- [x] 5.3 Joining the shared library
 - [ ] 5.4 Several people in one project
 - [ ] 5.5 Changing the Resolve version
 - [ ] 6.1 Renders made in Resolve

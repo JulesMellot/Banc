@@ -15,7 +15,7 @@ pub fn endpoint() -> PathBuf {
         .unwrap_or_else(banc_platform::paths::agent_socket)
 }
 
-async fn ask(request: &Request) -> CommandResult<Response> {
+pub async fn ask(request: &Request) -> CommandResult<Response> {
     let mut stream = banc_platform::local::connect(&endpoint())
         .await
         .map_err(|e| CommandError::new("agent_unreachable", e))?;

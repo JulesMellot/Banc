@@ -11,23 +11,23 @@ use crate::error::{CommandError, CommandResult};
 
 #[tauri::command]
 pub async fn resolve_settings() -> CommandResult<Value> {
-    run(&[]).await
+    session(&["preferences"]).await
 }
 
 /// The person made the settings in Resolve.
 #[tauri::command]
 pub async fn resolve_settings_confirm() -> CommandResult<Value> {
-    run(&["--confirm"]).await
+    session(&["preferences", "--confirm"]).await
 }
 
-/// Runs `banc-session preferences` and returns its first line. If Resolve
-/// is open, the program goes on until it closes, even without the window.
-async fn run(args: &'static [&'static str]) -> CommandResult<Value> {
+/// Runs a command of `banc-session` and returns its first line. The program
+/// may go on after it: `preferences` waits for Resolve to close, even without
+/// the window.
+pub async fn session(args: &'static [&'static str]) -> CommandResult<Value> {
     let program = session_binary()?;
     let work = move || {
         let mut command = Command::new(program);
         command
-            .arg("preferences")
             .args(args)
             .arg("--socket")
             .arg(endpoint())

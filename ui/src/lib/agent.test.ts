@@ -5,7 +5,9 @@ import {
   commands,
   inWindow,
   isOlder,
+  libraryMayChange,
   needsPerson,
+  nextLibraryStep,
   RESTART_MS,
   silence,
   UPDATE_MS,
@@ -99,6 +101,33 @@ describe('needsPerson', () => {
         mapped: 'B:\\',
       }),
     ).toBe(true);
+  });
+});
+
+describe('the shared library', () => {
+  const at = (state: 'joined' | 'resolve_closed' | 'not_declared' | 'not_selected') => ({
+    state,
+    prepared: false,
+  });
+  const unverified = (reason: string) => ({
+    state: 'unverified' as const,
+    reason,
+    prepared: false,
+  });
+
+  it('does not ask Resolve twice for a library it did not open', () => {
+    expect(nextLibraryStep(null)).toBe('when_idle');
+    expect(nextLibraryStep(at('not_declared'))).toBe('when_idle');
+    expect(nextLibraryStep(at('not_selected'))).toBe('look');
+    expect(nextLibraryStep(unverified('timed_out'))).toBe('look');
+    expect(nextLibraryStep(unverified('scripting_disabled'))).toBe('when_idle');
+  });
+
+  it('stops looking once joined, or while Resolve is closed', () => {
+    expect(libraryMayChange(at('joined'))).toBe(false);
+    expect(libraryMayChange(at('resolve_closed'))).toBe(false);
+    expect(libraryMayChange(at('not_declared'))).toBe(true);
+    expect(libraryMayChange(unverified('python_missing'))).toBe(true);
   });
 });
 

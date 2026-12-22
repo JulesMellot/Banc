@@ -8,6 +8,7 @@
   import AdminKey from './AdminKey.svelte';
   import Install from './Install.svelte';
   import Join from './Join.svelte';
+  import Library from './Library.svelte';
   import Projects from './Projects.svelte';
   import Publish from './Publish.svelte';
   import ResolveSettings from './ResolveSettings.svelte';
@@ -109,6 +110,7 @@
     {/if}
     {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
       <ResolveSettings {banc} wake={synced} />
+      <Library {banc} tunnel={status.tunnel ?? 'off'} onPrepared={() => (synced += 1)} />
     {/if}
     <Workstation {banc} {status} {appVersion} onChanged={(next) => (status = next)} />
     {#if status.enrollment.connection === 'revoked'}

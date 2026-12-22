@@ -24,6 +24,7 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `check_update`: looks for a new version now;
 - `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
 - `next_change`: waits for another machine to change a project, 5 minutes at most, and answers with the numbers of the projects, which `project` lists anyway. The caller gives the position of its last answer, so nothing is lost in between. Eight callers wait at the same time at most; the next ones get `busy`;
+- `library_password`: asks the server for the password of the shared library, for the window. The agent keeps nothing;
 - `confirm_manual`: a person followed the instructions of a manual package;
 - `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
@@ -78,7 +79,7 @@ Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per conne
 - **macOS** only answers on `127.0.0.1`. The service adds the address before listening (`ifconfig lo0 alias 127.0.0.2 up`). It disappears when the Mac restarts, and the service adds it again.
 - **Revoked**, the machine closes the port, whatever Resolve is doing. The server has already cut the connections on its side.
 
-`banc-agent status` gives the state in `tunnel`. No screen shows it yet (lots 5.3 and 5.4).
+`banc-agent status` gives the state in `tunnel`. The window shows it when it prevents joining the library.
 
 | State | Meaning |
 |---|---|
@@ -91,6 +92,30 @@ Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per conne
 | `database_unreachable` | The server answers, its PostgreSQL does not |
 
 A cut network is only noticed when a connection fails, after iroh's 30 seconds of silence at most.
+
+### Joining the library
+
+The window runs `banc-session library` until it says `joined`. The program prints one JSON line per run:
+
+| `state` | What the window does |
+|---|---|
+| `off` | Nothing: no team, no library on the server, a depot, or no Resolve |
+| `joined` | One discreet line, "Revoir les réglages" |
+| `resolve_closed` | Asks to open Resolve |
+| `settings_pending` | Asks to close Resolve, so that Banc can turn local scripting on |
+| `blocked` | Says why, with the tunnel's state in `reason` |
+| `not_declared` | Shows the name, address, user and password, with a copy button each, to paste once in Network > Add Project Library |
+| `project_open` | Waits for the project to be closed, or offers to save it and open the library |
+| `project_not_saved` | The project could not be saved, so it stayed open |
+| `not_selected` | Resolve did not open the library. Banc asks again only when the person does |
+| `unverified` | Banc cannot see what Resolve does: it shows the values, and the person says when it is done |
+
+- **A project is never closed unasked**, whichever library it belongs to. Banc selects the library by itself only when no project is open.
+- **Before Resolve is asked anything**, Banc checks that a PostgreSQL answers at the end of the tunnel, without giving a name or a password. Resolve could freeze on a library that does not answer.
+- **Once.** The answer is kept in `library-joined`, in the user's Banc folder, with the address of the server: another team asks again. Resolve restarting changes nothing.
+- **The Banc volume** is created at this point if it is missing, because Banc only sets [Resolve's preferences](resolve-preferences.md) once it exists.
+
+**Who can read the password.** Every local user of the workstation, through the local endpoint or in the window. These are the company's machines, the editor has to paste it into Resolve anyway, and Resolve keeps it in its own settings. It opens nothing without the tunnel of an enrolled machine, and revoking the machine closes that. The account is not a superuser. The agent and the window write it nowhere, but the copy button puts it on the clipboard. If it leaks, generate another ([the server](server.md#postgresql-for-the-shared-library)), then paste it on each workstation from "Revoir les réglages".
 
 ## Inventory
 
@@ -122,7 +147,7 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 ## Resolve bridge
 
-`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). For now it does so only when a person runs `banc-session bridge-check`, which works next to the running helper.
+`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). For now it does so while the window [joins the shared library](#joining-the-library), and when a person runs `banc-session bridge-check`, which works next to the running helper.
 
 It also sets the Banc volume and local scripting in Resolve's preferences, with Resolve closed. See [Resolve's preferences](resolve-preferences.md).
 
