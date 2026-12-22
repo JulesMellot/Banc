@@ -141,9 +141,11 @@ mod tests {
 
     /// Needs no particular right, unlike a symbolic link.
     fn junction(link: &Path, target: &Path) {
+        // `cmd` takes what follows a `/` for an option.
+        let native = |path: &Path| path.to_str().unwrap().replace('/', r"\");
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .args([link, target])
+            .args([native(link), native(target)])
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
