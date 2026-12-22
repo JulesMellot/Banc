@@ -101,6 +101,44 @@ pub fn create_admin(
     Ok(Some(id))
 }
 
+/// Every admin, by name.
+pub fn admins(conn: &Connection) -> Result<Vec<Admin>> {
+    let mut statement = conn.prepare("SELECT id, name FROM admins ORDER BY name")?;
+    let rows = statement.query_map([], |row| {
+        Ok(Admin {
+            id: row.get(0)?,
+            name: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Replaces an admin's password from the server's command line, and closes
+/// their sessions: whoever knew the old password is out.
+pub fn reset_admin_password(
+    conn: &mut Connection,
+    admin: &Admin,
+    password_hash: &str,
+    now: i64,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE admins SET password_hash = ?2 WHERE id = ?1",
+        params![admin.id, password_hash],
+    )?;
+    tx.execute("DELETE FROM admin_sessions WHERE admin_id = ?1", [admin.id])?;
+    log_event(
+        &tx,
+        now,
+        Actor::Server,
+        "admin_password_reset",
+        None,
+        &serde_json::json!({ "name": admin.name }),
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// The admin and their password hash.
 pub fn admin_by_name(conn: &Connection, name: &str) -> Result<Option<(Admin, String)>> {
     Ok(conn

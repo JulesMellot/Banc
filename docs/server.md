@@ -82,3 +82,7 @@ Every change (admin created, admin key set, invitation created or revoked, machi
 3. Register the admin key from the Banc window ("Clé d'administration", see `docs/workstation.md`). Until then the web admin refuses to create invitations.
 
 The full setup on the VPS is step 1 of `docs/phase1-checklist.md`. `packaging/server/smoke-test.sh` starts the same Compose setup locally and checks it; PRs run it.
+
+## Forgotten admin password
+
+`banc-server --config <file> --reset-password [--admin <name>]` gives an admin a new random password, closes their sessions and writes an `admin_password_reset` event. It works next to a running server. In the Docker image, `banc-reset-password [name]` is the short form (`packaging/server/README.md`). Access to the container is the only proof asked for: it already gives access to the database. Nothing in the HTTP API leads to it.
