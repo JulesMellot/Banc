@@ -22,6 +22,8 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("JSON error")]
     Json(#[from] serde_json::Error),
+    #[error("random number generator: {0}")]
+    Random(String),
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;

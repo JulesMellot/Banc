@@ -54,6 +54,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/admin/invites/{id}/revoke", post(revoke_invite))
         .route("/api/v1/admin/machines", get(list_machines))
+        .route("/api/v1/admin/projects", get(list_projects))
         .route(
             "/api/v1/admin/diagnostics",
             get(diagnostics).post(interface_error),
@@ -691,6 +692,13 @@ async fn list_machines(
         })
         .collect();
     Ok(Json(views))
+}
+
+async fn list_projects(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+) -> AppResult<Json<Vec<banc_proto::project::Project>>> {
+    Ok(Json(crate::projects::all(&state.db())?))
 }
 
 async fn revoke_machine(

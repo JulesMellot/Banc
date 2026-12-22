@@ -25,6 +25,7 @@ pub enum Request {
     Sources { hash: Hash },
     Authorize { peer: PublicKey, hash: Hash },
     Missing { after: i64 },
+    Project { request: crate::project::Request },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,4 +43,5 @@ pub enum Reply {
     Retry,
     Sources { size: u64, peers: Vec<Source> },
     Missing { files: Vec<(i64, Hash)> },
+    Project { reply: crate::project::Reply },
 }
