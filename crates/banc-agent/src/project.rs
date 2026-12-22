@@ -4,6 +4,10 @@
 //! the Banc volume, and asks the service, through its local endpoint, for
 //! the transfers and the list. It never deletes a file. A content it
 //! replaces is one the team already has.
+//!
+//! The service holds the files where they are. It opens them itself, from
+//! the names given here; a file it refuses (a hard link, a folder other than
+//! the Banc volume) is handed over as bytes, and costs a copy.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,10 +16,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
-use banc_blobs::{Entry, Hash, Store};
+use banc_blobs::{Hash, Store};
 use banc_platform::local;
 use banc_proto::control::{read_frame, write_frame};
-use banc_proto::local::{Request, Response};
+use banc_proto::local::{Holding, PlacedFile, Registration, Request, Response, HELD_PAGE};
 use banc_proto::project::{
     self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, LOCAL_DIR,
 };
@@ -496,11 +500,26 @@ struct Run<'a> {
     saved: Instant,
 }
 
-/// A file read in this run, ready to be sent.
+/// A file of the folder.
 struct Local {
     stamp: Stamp,
     hash: Hash,
-    entry: Option<Entry>,
+}
+
+/// A file whose content the team knows, that the service does not hold in
+/// place.
+struct Unplaced {
+    path: String,
+    hash: Hash,
+    size: u64,
+    holding: Holding,
+}
+
+/// Why a file was not handed to the service.
+enum Unshared {
+    /// The file does not have the content expected.
+    Different,
+    Failed(String),
 }
 
 /// A content to receive, and the paths that want it with what they hold now.
@@ -558,6 +577,7 @@ impl Run<'_> {
             .collect();
         let mut publish = Vec::new();
         let mut wanted = Wanted::new();
+        let mut settled = Vec::new();
         (self.report.on_demand, self.report.on_demand_bytes) = (0, 0);
         for path in paths {
             // Present but unreadable for now: neither missing nor known.
@@ -574,6 +594,9 @@ impl Run<'_> {
                 Class::of(&path),
                 self.options.originals,
             );
+            if let (Decision::Record | Decision::Replace, Some(file)) = (&decision, here) {
+                settled.push((path.clone(), file.hash, file.stamp.size));
+            }
             match (decision, here, team) {
                 (Decision::Record, Some(file), Some(team)) => {
                     self.index.here.insert(
@@ -602,7 +625,8 @@ impl Run<'_> {
             }
         }
 
-        let total = publish.len() + wanted.values().map(Vec::len).sum::<usize>();
+        let unplaced = self.unplaced(settled).await?;
+        let total = unplaced.len() + publish.len() + wanted.values().map(Vec::len).sum::<usize>();
         let mut done = 0;
         let mut step = |path: &str| {
             done += 1;
@@ -612,6 +636,11 @@ impl Run<'_> {
                 path: path.to_owned(),
             });
         };
+        for file in unplaced {
+            self.place_known(&store, &file).await?;
+            step(&file.path);
+            self.save_sometimes()?;
+        }
         for (path, base, file) in publish {
             self.publish(&store, &path, base, file, &files).await?;
             step(&path);
@@ -705,7 +734,6 @@ impl Run<'_> {
                 let local = Local {
                     stamp,
                     hash: known.version.hash,
-                    entry: None,
                 };
                 files.insert(path, local);
                 continue;
@@ -720,7 +748,6 @@ impl Run<'_> {
                     let local = Local {
                         stamp,
                         hash: entry.hash,
-                        entry: Some(entry),
                     };
                     files.insert(path, local);
                 }
@@ -733,6 +760,132 @@ impl Run<'_> {
         Ok(files)
     }
 
+    /// The files, among those the team knows, that the service does not hold
+    /// in place: it has a copy from an older version, or stopped serving
+    /// them.
+    async fn unplaced(&self, settled: Vec<(String, Hash, u64)>) -> Result<Vec<Unplaced>> {
+        let mut unplaced = Vec::new();
+        for page in settled.chunks(HELD_PAGE) {
+            let hashes = page.iter().map(|(_, hash, _)| *hash).collect();
+            let Response::Held { holdings } = ask(self.socket, &Request::Held { hashes }).await?
+            else {
+                return Err(ProjectError::unexpected());
+            };
+            if holdings.len() != page.len() {
+                return Err(ProjectError::unexpected());
+            }
+            for ((path, hash, size), holding) in page.iter().zip(holdings) {
+                if holding != Holding::InPlace {
+                    unplaced.push(Unplaced {
+                        path: path.clone(),
+                        hash: *hash,
+                        size: *size,
+                        holding,
+                    });
+                }
+            }
+        }
+        Ok(unplaced)
+    }
+
+    async fn register(
+        &self,
+        path: &str,
+        hash: Hash,
+        size: u64,
+        replaces: Option<Hash>,
+    ) -> Result<Registration, Unshared> {
+        let request = Request::Register {
+            file: PlacedFile {
+                project: self.project.name.clone(),
+                path: path.to_owned(),
+                hash,
+            },
+            size,
+            replaces,
+        };
+        match ask(self.socket, &request).await {
+            Ok(Response::Registered { registration }) => Ok(registration),
+            Ok(_) => Err(Unshared::Failed("unexpected answer".to_owned())),
+            Err(error) => Err(Unshared::Failed(error.to_string())),
+        }
+    }
+
+    /// Has the service hold and announce a file: in place, or in a copy of
+    /// its own if it does not open this one.
+    async fn share(
+        &self,
+        store: &Store,
+        path: &str,
+        hash: Hash,
+        size: u64,
+        replaces: Option<Hash>,
+    ) -> Result<(), Unshared> {
+        let refused = match self.register(path, hash, size, replaces).await? {
+            Registration::InPlace => return Ok(()),
+            Registration::Refused { .. } => true,
+            Registration::Different => false,
+        };
+        let entry = async {
+            // Hashed a moment ago in this run.
+            if let Some(entry) = store.entry(hash)?.filter(|_| refused) {
+                return Ok(entry);
+            }
+            // Read again, with the rights of the user: this tells a file
+            // that changed from one the service sees elsewhere or not at
+            // all.
+            anyhow::Ok(store.import(&place(&self.root, path)?).await?)
+        };
+        let entry = entry
+            .await
+            .map_err(|error| Unshared::Failed(format!("{error:#}")))?;
+        if entry.hash != hash {
+            return Err(Unshared::Different);
+        }
+        crate::files::send(self.socket, store, &entry)
+            .await
+            .map_err(|error| Unshared::Failed(format!("{error:#}")))
+    }
+
+    /// Has the service hold in place a file the team already knows. Its
+    /// private copy, if it had one, goes once it has checked the file.
+    async fn place_known(&mut self, store: &Store, file: &Unplaced) -> Result<()> {
+        let Unplaced {
+            path,
+            hash,
+            size,
+            holding,
+        } = file;
+        let shared = if *holding == Holding::Copy {
+            match self.register(path, *hash, *size, None).await {
+                // The copy the service has is enough.
+                Ok(Registration::InPlace | Registration::Refused { .. }) => return Ok(()),
+                Ok(Registration::Different) => self.share(store, path, *hash, *size, None).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            self.share(store, path, *hash, *size, None).await
+        };
+        match shared {
+            Ok(()) => {}
+            Err(Unshared::Different) => {
+                // Same size and same date, another content. Read again next
+                // time, whatever the date says.
+                if let Some(known) = self.index.here.get_mut(path) {
+                    known.stamp.modified = None;
+                }
+                let (kind, detail) = if Class::of(path).is_mutable() {
+                    (IssueKind::Busy, "changed while being read")
+                } else {
+                    (IssueKind::Damaged, "differs from the published content")
+                };
+                self.issue(path, kind, detail);
+            }
+            Err(Unshared::Failed(error)) => self.issue(path, IssueKind::Failed, error),
+        }
+        Ok(())
+    }
+
     async fn publish(
         &mut self,
         store: &Store,
@@ -741,24 +894,20 @@ impl Run<'_> {
         file: &Local,
         files: &BTreeMap<String, Local>,
     ) -> Result<()> {
-        // Two paths with the same content share one record: the last one.
-        let entry = match &file.entry {
-            Some(entry) => entry.clone(),
-            None => match store.import(&place(&self.root, path)?).await {
-                Ok(entry) if entry.hash == file.hash => entry,
-                Ok(_) => {
-                    self.issue(path, IssueKind::Busy, "changed while being read");
-                    return Ok(());
-                }
-                Err(error) => {
-                    self.issue(path, IssueKind::Failed, error);
-                    return Ok(());
-                }
-            },
-        };
-        if let Err(error) = crate::files::send(self.socket, store, &entry).await {
-            self.issue(path, IssueKind::Failed, format!("{error:#}"));
-            return Ok(());
+        let known = self.index.here.get(path).map(|known| known.version.hash);
+        let shared = self
+            .share(store, path, file.hash, file.stamp.size, known)
+            .await;
+        match shared {
+            Ok(()) => {}
+            Err(Unshared::Different) => {
+                self.issue(path, IssueKind::Busy, "changed while being read");
+                return Ok(());
+            }
+            Err(Unshared::Failed(error)) => {
+                self.issue(path, IssueKind::Failed, error);
+                return Ok(());
+            }
         }
         let request = project::Request::Commit {
             project: self.project.id,
@@ -839,9 +988,16 @@ impl Run<'_> {
             let (received, folder, hash, paths) = finished.map_err(anyhow::Error::from)?;
             let last = paths.len();
             for (number, (path, before)) in (1..).zip(paths) {
-                let placed = match &received {
-                    Ok(entry) => self.put(&entry.path, number == last, &path, before),
-                    Err(error) => Err(anyhow::anyhow!("{error:#}")),
+                let old = before
+                    .and_then(|_| self.index.here.get(&path))
+                    .map(|known| known.version.hash);
+                let placed = match (&received, old) {
+                    (Err(error), _) => Err(anyhow::anyhow!("{error:#}")),
+                    (Ok(entry), None) => self.put(&entry.path, number == last, &path, before),
+                    (Ok(entry), Some(old)) => match self.keep_revision(old).await {
+                        Ok(()) => self.put(&entry.path, number == last, &path, before),
+                        Err(error) => Err(error),
+                    },
                 };
                 match placed {
                     Ok(stamp) => {
@@ -855,6 +1011,10 @@ impl Run<'_> {
                             .here
                             .insert(path.clone(), Known { version, stamp });
                         self.report.received += 1;
+                        // Received is what counts. Otherwise the service
+                        // keeps its copy, and the next synchronization
+                        // tries again.
+                        let _ = self.register(&path, hash, stamp.size, old).await;
                     }
                     Err(error) => self.issue(&path, IssueKind::Failed, format!("{error:#}")),
                 }
@@ -862,6 +1022,16 @@ impl Run<'_> {
             }
             let _ = fs::remove_dir_all(folder);
             self.save_sometimes()?;
+        }
+    }
+
+    /// The content about to be replaced stays somewhere until the depot has
+    /// it.
+    async fn keep_revision(&self, hash: Hash) -> anyhow::Result<()> {
+        match ask(self.socket, &Request::KeepRevision { hash }).await {
+            Ok(Response::RevisionKept) => Ok(()),
+            Ok(_) => anyhow::bail!("unexpected answer"),
+            Err(error) => Err(error).context("keeping the previous revision"),
         }
     }
 
@@ -886,6 +1056,9 @@ impl Run<'_> {
             // A copy, never a second link to the same content: a program
             // that edits one path in place would change the other.
             fs::copy(received, &ready)?;
+            // The service drops its own copy once this one is in place: a
+            // power cut must not take both.
+            fs::File::options().write(true).open(&ready)?.sync_all()?;
         }
         match before {
             None => {

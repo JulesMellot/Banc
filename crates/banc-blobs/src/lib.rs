@@ -18,7 +18,7 @@ pub mod store;
 pub mod transfer;
 
 pub use hash::Hash;
-pub use store::{Entry, Store, StoreError};
+pub use store::{Entry, Holding, Opener, Store, StoreError};
 
 /// Size of the groups of chunks that the outboard keeps a hash for, and the
 /// smallest unit a transfer verifies and resumes from: 16 KiB.

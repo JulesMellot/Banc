@@ -20,7 +20,9 @@ use banc_platform::secrets::SecretStore;
 use banc_proto::control;
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
-use banc_proto::local::{Connection, InviteInput, Request, Response};
+use banc_proto::local::{
+    Connection, Holding, InviteInput, PlacedFile, Registration, Request, Response,
+};
 use banc_proto::machine::{Inventory, MachineRole, Os, PersonRole, ResolveEdition, ResolveInstall};
 use banc_proto::manifest::{
     Manifest, Package, PackageBuild, PackageFile, PackageKind, Place, RequiredResolve,
@@ -183,6 +185,7 @@ impl Agent {
             inventory: inventory(),
             places: places(dir),
             resolve_open,
+            volume: dir.join("volume"),
             package_retry: Duration::from_millis(200),
             update: None,
             program,
@@ -1042,6 +1045,56 @@ impl Studio {
             .unwrap()
     }
 
+    /// Turns the depot off. `Agent::start` on [`Studio::depot`] turns it on.
+    async fn stop_depot(&mut self) {
+        self.agents.pop().unwrap().stop().await;
+    }
+
+    async fn wait_depot(&self, files: i64) {
+        let state = &self.server.running.state;
+        for _ in 0..200 {
+            if banc_server::catalog::summary(&state.db()).unwrap().at_depot == files {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the depot never held {files} files");
+    }
+
+    fn depot(&self) -> PathBuf {
+        self.dir.path().join("nas")
+    }
+
+    /// Everything the machine of `who` keeps outside the volume.
+    fn state(&self, who: usize) -> PathBuf {
+        self.dir.path().join(["paul", "lea"][who]).join("state")
+    }
+
+    /// The private copies of the service, by content.
+    fn copies(&self, who: usize) -> Vec<Vec<u8>> {
+        let identities = self.state(who).join("identities");
+        std::fs::read_dir(identities)
+            .unwrap()
+            .flat_map(|identity| {
+                std::fs::read_dir(identity.unwrap().path().join("store/data")).unwrap()
+            })
+            .map(|file| std::fs::read(file.unwrap().path()).unwrap())
+            .collect()
+    }
+
+    async fn register(&self, who: usize, path: &str, content: &[u8]) -> Response {
+        let request = Request::Register {
+            file: PlacedFile {
+                project: "Film".to_owned(),
+                path: path.to_owned(),
+                hash: banc_blobs::Hash::of(content),
+            },
+            size: content.len() as u64,
+            replaces: None,
+        };
+        self.agents[who].ask(&request).await
+    }
+
     async fn close(self) {
         for agent in self.agents {
             agent.stop().await;
@@ -1097,6 +1150,180 @@ async fn a_project_is_the_same_on_two_workstations() {
     assert!(!studio.file(1, ".banc/tmp").exists());
     let projects = project::list(&studio.agents[1].socket).await.unwrap();
     assert_eq!((projects.len(), projects[0].files), (1, 5));
+    studio.close().await;
+}
+
+fn size_of(path: &Path) -> u64 {
+    let metadata = std::fs::symlink_metadata(path).unwrap();
+    if !metadata.is_dir() {
+        return metadata.len();
+    }
+    std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| size_of(&entry.unwrap().path()))
+        .sum()
+}
+
+/// Another content under the same size and date, as a failing disk does.
+fn damage(path: &Path) {
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let mut content = std::fs::read(path).unwrap();
+    content[0] ^= 1;
+    std::fs::write(path, content).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(modified).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_synchronized_project_takes_its_own_size() {
+    let studio = Studio::open().await;
+    let rush: Vec<u8> = (0..8_000_000u32)
+        .map(|i| (i * 31 + i / 997) as u8)
+        .collect();
+    let rush_path = "Rushes/D01/CamA/A001.mov";
+    studio.write(0, rush_path, &rush);
+    studio.write(0, "Audio/a.wav", &rush[..4_000_000]);
+    assert_eq!(counts(&studio.sync(0, true).await), (2, 0, 0));
+    assert_eq!(counts(&studio.sync(1, true).await), (0, 2, 0));
+    for who in [0, 1] {
+        let used = size_of(&studio.state(who)) + size_of(&studio.volume(who));
+        assert!((12_000_000..12_120_000).contains(&used), "{used}");
+        assert!(studio.copies(who).is_empty());
+    }
+    assert_eq!(studio.read(1, rush_path), rush);
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_file_damaged_on_disk_is_reported_and_not_served() {
+    let mut studio = Studio::open().await;
+    studio.stop_depot().await;
+    let rush = "Rushes/D01/CamA/A001.mov";
+    studio.write(0, rush, b"a rush");
+    assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+    damage(&studio.file(0, rush));
+
+    let report = studio.sync(1, true).await;
+    assert_eq!(report.received, 0);
+    assert_eq!(report.issues[0].kind, IssueKind::Failed);
+    assert!(!studio.file(1, rush).exists());
+    // Paul's service noticed: his next synchronizations say so.
+    for _ in 0..2 {
+        let report = studio.sync(0, false).await;
+        assert_eq!(report.published, 0);
+        assert_eq!(report.issues.len(), 1, "{report:?}");
+        assert_eq!(report.issues[0].kind, IssueKind::Damaged);
+    }
+    // Repaired, it is shared again without anything else to do.
+    studio.write(0, rush, b"a rush");
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+    assert_eq!(counts(&studio.sync(1, true).await), (0, 1, 0));
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn the_service_only_opens_project_files() {
+    let studio = Studio::open().await;
+    let secret = studio.dir.path().join("secret.wav");
+    std::fs::write(&secret, b"secret").unwrap();
+    studio.write(0, "Audio/a.wav", b"a");
+    std::fs::hard_link(&secret, studio.file(0, "Audio/linked.wav")).unwrap();
+    for path in [
+        "Audio/linked.wav",
+        "Audio/missing.wav",
+        "Audio",
+        "../../../secret.wav",
+        ".banc/index.json",
+        secret.to_str().unwrap(),
+    ] {
+        let answer = studio.register(0, path, b"secret").await;
+        let Response::Registered { registration } = &answer else {
+            panic!("{path}: {answer:?}");
+        };
+        assert!(
+            matches!(
+                registration,
+                Registration::Refused { .. } | Registration::Different
+            ),
+            "{path}: {registration:?}"
+        );
+    }
+    // Someone who does not know the content gets nothing shared.
+    let answer = studio.register(0, "Audio/a.wav", b"b").await;
+    let registration = Registration::Different;
+    assert_eq!(answer, Response::Registered { registration });
+    let summary = banc_server::catalog::summary(&studio.server.running.state.db()).unwrap();
+    assert_eq!(summary.files, 0);
+    studio.close().await;
+}
+
+/// The private copies of an older version leave the same way as the one of a
+/// hard link that becomes an ordinary file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_private_copy_goes_only_once_the_project_file_is_verified() {
+    let mut studio = Studio::open().await;
+    studio.stop_depot().await;
+    let (good, bad) = ("Rushes/D01/A001.mov", "Rushes/D01/A002.mov");
+    for (path, content) in [(good, b"good rush"), (bad, b"lost rush")] {
+        studio.write(0, path, content);
+        let link = studio.dir.path().join(content[0].to_string());
+        std::fs::hard_link(studio.file(0, path), link).unwrap();
+    }
+    // Shared all the same, from a copy.
+    assert_eq!(counts(&studio.sync(0, false).await), (2, 0, 0));
+    assert_eq!(studio.copies(0).len(), 2);
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+    assert_eq!(studio.copies(0).len(), 2);
+
+    for content in [b"good rush", b"lost rush"] {
+        std::fs::remove_file(studio.dir.path().join(content[0].to_string())).unwrap();
+    }
+    damage(&studio.file(0, bad));
+    let report = studio.sync(0, false).await;
+    assert_eq!(report.issues.len(), 1, "{report:?}");
+    assert_eq!(
+        (report.issues[0].path.as_str(), report.issues[0].kind),
+        (bad, IssueKind::Damaged)
+    );
+    assert_eq!(studio.copies(0), [b"lost rush"]);
+    // Both still reach the others, with the published content.
+    assert_eq!(counts(&studio.sync(1, true).await), (0, 2, 0));
+    assert_eq!(studio.read(1, good), b"good rush");
+    assert_eq!(studio.read(1, bad), b"lost rush");
+    let hashes = [b"good rush", b"lost rush"].map(|content| banc_blobs::Hash::of(content));
+    let request = Request::Held {
+        hashes: hashes.to_vec(),
+    };
+    let holdings = vec![Holding::InPlace, Holding::Copy];
+    assert_eq!(
+        studio.agents[0].ask(&request).await,
+        Response::Held { holdings }
+    );
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_revision_replaced_while_the_depot_is_off_still_reaches_it() {
+    let mut studio = Studio::open().await;
+    studio.stop_depot().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"first");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    studio.write(1, logo, b"second");
+    assert_eq!(counts(&studio.sync(1, false).await), (1, 0, 0));
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 1, 0));
+    assert_eq!(studio.read(0, logo), b"second");
+    assert_eq!(studio.copies(0), [b"first"]);
+
+    let depot = Agent::start(&studio.depot());
+    studio.wait_depot(2).await;
+    // The depot has the second one: replacing it costs nothing here.
+    studio.write(1, logo, b"third");
+    studio.sync(1, false).await;
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 1, 0));
+    assert_eq!(studio.copies(0), [b"first"]);
+    depot.stop().await;
     studio.close().await;
 }
 
@@ -1170,6 +1397,8 @@ async fn a_damaged_rush_and_a_foreign_folder_are_reported_not_shared() {
     let rush = "Rushes/D01/CamA/A001.mov";
     studio.write(0, rush, b"rush");
     studio.sync(0, false).await;
+    // Paul has no second copy any more: the good one is on the depot.
+    studio.wait_depot(1).await;
     studio.write(0, rush, b"damaged");
     studio.write(0, "Audio/nul.wav", b"x");
     let report = studio.sync(0, false).await;

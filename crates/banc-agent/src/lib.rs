@@ -98,6 +98,9 @@ pub struct Config {
     /// Where packages are installed.
     pub places: Places,
     pub resolve_open: ResolveOpen,
+    /// The Banc volume: the service opens project files under this folder
+    /// and nowhere else.
+    pub volume: PathBuf,
     /// See [`PACKAGE_RETRY`].
     pub package_retry: Duration,
     /// The automatic update, for a service that updates itself.
@@ -360,7 +363,7 @@ async fn serve(
             .join(bound.id().to_string());
         let pending = root.join("diagnostics.json");
         let link = Arc::new(control::Link::default());
-        let files = files::Files::open(&root, &bound, &enrolled, link.clone())
+        let files = files::Files::open(&root, &config.volume, &bound, &enrolled, link.clone())
             .inspect_err(
                 |error| tracing::error!(name: "storage_failed", "opening file store: {error:#}"),
             )

@@ -1,0 +1,182 @@
+use std::fs::{File, OpenOptions};
+use std::io::{Error, ErrorKind, Result};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::Path;
+
+use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+use windows_sys::Wdk::Storage::FileSystem::{
+    NtCreateFile, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+    FILE_SYNCHRONOUS_IO_NONALERT,
+};
+use windows_sys::Win32::Foundation::{
+    RtlNtStatusToDosError, HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_REPARSE_POINT_ENCOUNTERED,
+    UNICODE_STRING,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileInformationByHandle, GetFileType, BY_HANDLE_FILE_INFORMATION,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+    FILE_TYPE_DISK, SYNCHRONIZE,
+};
+use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+use super::refused;
+
+/// `path` is already checked: names separated by `/`, none of them `..`,
+/// no `\` and no `:`.
+pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
+    // A folder opens only with this flag.
+    let mut at = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(volume)?;
+    let mut names = path.split('/').peekable();
+    while let Some(name) = names.next() {
+        let is_folder = names.peek().is_some();
+        at = open_in(&at, name, is_folder)?;
+        let information = information(&at)?;
+        // A junction, a symbolic link, or a placeholder of another program.
+        if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(refused("this path goes through a link"));
+        }
+        if is_folder {
+            continue;
+        }
+        // SAFETY: the handle is open.
+        if unsafe { GetFileType(at.as_raw_handle()) } != FILE_TYPE_DISK {
+            return Err(refused("not a regular file"));
+        }
+        if information.nNumberOfLinks != 1 {
+            return Err(refused("this file has another hard link"));
+        }
+        return Ok(at);
+    }
+    Err(refused("empty path"))
+}
+
+/// Opens one name inside an open folder. Win32 has no equivalent: it only
+/// takes whole paths, whose folders can change between two calls.
+fn open_in(folder: &File, name: &str, is_folder: bool) -> Result<File> {
+    let mut wide: Vec<u16> = name.encode_utf16().collect();
+    let length = u16::try_from(wide.len() * 2).map_err(|_| refused("name too long"))?;
+    let name = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: folder.as_raw_handle(),
+        ObjectName: &name,
+        Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        SecurityDescriptor: std::ptr::null(),
+        SecurityQualityOfService: std::ptr::null(),
+    };
+    let (access, kind) = if is_folder {
+        (
+            FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_DIRECTORY_FILE,
+        )
+    } else {
+        (FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE)
+    };
+    let mut handle: HANDLE = std::ptr::null_mut();
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // SAFETY: `attributes`, the name it points to and the open folder all
+    // outlive the call; `handle` and `status_block` receive the results.
+    let status = unsafe {
+        NtCreateFile(
+            &mut handle,
+            access,
+            &attributes,
+            &mut status_block,
+            std::ptr::null(),
+            0,
+            // Never in the way of the program that uses the file.
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_OPEN,
+            kind | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            std::ptr::null(),
+            0,
+        )
+    };
+    match status {
+        0 => {
+            // SAFETY: the call succeeded: the handle is ours alone.
+            Ok(unsafe { File::from_raw_handle(handle) })
+        }
+        STATUS_REPARSE_POINT_ENCOUNTERED => Err(refused("this path goes through a link")),
+        STATUS_NOT_A_DIRECTORY | STATUS_FILE_IS_A_DIRECTORY => Err(refused("not a regular file")),
+        status => {
+            // SAFETY: a plain conversion of the code.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            let error = Error::from_raw_os_error(code.cast_signed());
+            // A folder that is a file, seen from the name below it.
+            if error.kind() == ErrorKind::NotADirectory {
+                return Err(refused("not a regular file"));
+            }
+            Err(error)
+        }
+    }
+}
+
+fn information(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION> {
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open and `information` receives the result.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(information)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    use std::path::Path;
+
+    use super::super::tests::assert_refused;
+
+    /// Needs no particular right, unlike a symbolic link.
+    fn junction(link: &Path, target: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+
+    #[test]
+    fn junctions_are_refused_at_every_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let (volume, private) = (dir.path().join("volume"), dir.path().join("private"));
+        fs::create_dir_all(volume.join("Film")).unwrap();
+        fs::create_dir_all(private.join("Audio")).unwrap();
+        fs::write(private.join("Audio/a.wav"), b"secret").unwrap();
+        junction(&volume.join("Linked"), &private);
+        junction(&volume.join("Film/Audio"), &private.join("Audio"));
+        for path in ["Linked/Audio/a.wav", "Film/Audio/a.wav", "Film/Audio"] {
+            assert_refused(&volume, path);
+        }
+    }
+
+    #[test]
+    fn symbolic_links_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (volume, private) = (dir.path().join("volume"), dir.path().join("private"));
+        fs::create_dir_all(volume.join("Film")).unwrap();
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("a.wav"), b"secret").unwrap();
+        // Reserved to administrators, unless developer mode is on.
+        if symlink_file(private.join("a.wav"), volume.join("Film/a.wav")).is_err() {
+            return;
+        }
+        symlink_dir(&private, volume.join("Film/Audio")).unwrap();
+        for path in ["Film/a.wav", "Film/Audio/a.wav"] {
+            assert_refused(&volume, path);
+        }
+    }
+}

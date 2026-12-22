@@ -36,6 +36,7 @@ The class follows from the path.
 - **A rush, proxy or export with another content**: reported, never shared. To get the published one back, move the file away and synchronize, with `--originals` for a rush.
 - **Deleted here**: comes back at the next synchronization, except rushes and exports, which wait for a request. Nobody else loses the file.
 - **Not shared**: hidden files, `Thumbs.db`, `desktop.ini`, symbolic links. Names that do not exist on the three systems (`what?.wav`, `nul.wav`) are reported.
+- **Damaged on the disk**: a file whose content no longer matches its hash is not sent to anyone. The next synchronization reports it.
 - **Unplugged disk**: a missing volume is an error, never an empty project.
 
 `.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file.
@@ -57,6 +58,15 @@ The server keeps numbered versions of a project: exported `.drp` files, to rende
 
 An older server closes the stream of a request it does not know, without an answer, and keeps the connection.
 
+## Space on the disk
+
+A project takes its own size plus less than 1%: the service [holds the files in place](peer-files.md#files-held-in-place). A file being received takes twice its size until it is in place.
+
+- **Copies made by an older version** go at the first synchronization, one by one, each after its project file was read again and verified. That synchronization reads the whole project once. A copy whose project file is damaged or missing stays.
+- **A revision replaced by a newer one** is copied first when no connected depot holds it, so that the history stays complete. The copy stays until freeing space exists.
+- **A file you overwrite yourself** has no second copy here. If neither the depot nor another workstation had fetched it, the previous content is gone.
+- **A file with another hard link** costs a private copy.
+
 ## The Banc volume
 
 | OS | What the service does |
@@ -71,6 +81,5 @@ Something else at that place is reported and left alone. The commands come from 
 
 - A synchronization is started by hand. The automatic one, while Resolve is open, comes with the session helper.
 - The Mapped Mount is not written yet: a Mac project shows its clips offline on Windows until it is set by hand.
-- The agent keeps its own verified copy of every file, so a project takes twice its size on a workstation.
 - No choice of disk in the window, no freeing of space, no restoring of an old revision, no deletion or renaming of a project. Moving a file publishes it at the new path, and the old path comes back.
 - Every member of the team sees every project.

@@ -373,6 +373,7 @@ dependencies = [
  "gethostname",
  "getrandom 0.4.4",
  "keyring-core",
+ "rustix",
  "tao",
  "tempfile",
  "thiserror 2.0.21",

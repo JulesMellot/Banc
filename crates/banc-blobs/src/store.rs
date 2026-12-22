@@ -11,11 +11,16 @@
 //! A file imported from a project stays where it is: the store keeps only
 //! its outboard and a record. If the file changes afterwards (size or date),
 //! the record no longer counts and the file has to be imported again.
+//!
+//! The service holds the files of the Banc volume the same way, "in place".
+//! Its record names a path relative to the volume, and only the [`Opener`]
+//! it was given can open one: it never follows a link.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -54,15 +59,93 @@ pub enum StoreError {
 pub struct Entry {
     pub hash: Hash,
     pub size: u64,
+    /// Relative to the volume for a file held in place.
     pub path: PathBuf,
+}
+
+/// Opens a file of the volume from its relative path. An error of kind
+/// `NotFound` or `InvalidInput` means that the file is not there any more,
+/// or not one to serve.
+pub type Opener = Arc<dyn Fn(&str) -> io::Result<File> + Send + Sync>;
+
+/// Where the content of a hash is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holding {
+    /// In a file of the volume, and nowhere else in this store.
+    InPlace,
+    /// In a file of the store itself.
+    Copy,
+    Missing,
+}
+
+/// A file of the volume whose content was just checked, see
+/// [`Store::adopt`].
+#[derive(Debug)]
+pub struct InPlace {
+    hash: Hash,
+    size: u64,
+    place: String,
+    modified: Option<SystemTime>,
+    /// Deleted if the file is not adopted.
+    outboard: Temporary,
+}
+
+/// Ends a long read when dropped. An agent that stops drops its requests,
+/// but its runtime then waits for the blocking threads: hashing a rush would
+/// hold it for minutes.
+#[derive(Default)]
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl StopOnDrop {
+    fn reader(&self, file: File) -> Stoppable {
+        Stoppable {
+            file,
+            stopped: self.0.clone(),
+        }
+    }
+}
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+struct Stoppable {
+    file: File,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Read for Stoppable {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Err(io::Error::other("nobody waits for this file any more"));
+        }
+        self.file.read(buffer)
+    }
+}
+
+/// A file removed when dropped, unless it was moved away.
+#[derive(Debug)]
+struct Temporary(PathBuf);
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
     size: u64,
+    /// Empty for a file held in place: an older agent then takes it for
+    /// missing.
     path: PathBuf,
     /// The file's date when it was hashed: a later date means it changed.
     modified: Option<SystemTime>,
+    /// For a file held in place, its path in the volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<String>,
 }
 
 /// What a download has verified so far.
@@ -73,21 +156,30 @@ struct Progress {
     verified: Vec<u64>,
 }
 
-#[derive(Debug)]
 pub struct Store {
     root: PathBuf,
+    opener: Option<Opener>,
     /// Downloads in progress in this process: one at a time per file.
     busy: Arc<Mutex<HashSet<Hash>>>,
 }
 
 impl Store {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
-        let root = root.into();
+        Self::open_with(root.into(), None)
+    }
+
+    /// A store that can also hold files in place, see [`Store::adopt`].
+    pub fn open_in_place(root: impl Into<PathBuf>, opener: Opener) -> Result<Self, StoreError> {
+        Self::open_with(root.into(), Some(opener))
+    }
+
+    fn open_with(root: PathBuf, opener: Option<Opener>) -> Result<Self, StoreError> {
         for dir in ["blobs", "data", "partial"] {
             fs::create_dir_all(root.join(dir))?;
         }
         Ok(Self {
             root,
+            opener,
             busy: Arc::default(),
         })
     }
@@ -105,61 +197,253 @@ impl Store {
     /// blocking thread: a large file takes seconds.
     pub async fn import(&self, path: &Path) -> Result<Entry, StoreError> {
         let path = path.to_path_buf();
-        let outboard =
-            self.root
-                .join("blobs")
-                .join(format!(".import-{}-{}", std::process::id(), unique()));
+        let outboard = self.temporary();
+        let stop = StopOnDrop::default();
         let job = {
-            let (path, outboard) = (path.clone(), outboard.clone());
-            tokio::task::spawn_blocking(move || hash_file(&path, &outboard))
+            let (path, outboard) = (path.clone(), outboard.0.clone());
+            let file = stop.reader(File::open(&path)?);
+            move || hash_file(file, || File::open(&path), &outboard)
         };
-        let hashed = match job.await {
-            Ok(hashed) => hashed,
-            Err(error) => Err(io::Error::other(error).into()),
-        };
-        let (hash, size, modified) = match hashed {
-            Ok(hashed) => hashed,
-            Err(error) => {
-                let _ = fs::remove_file(&outboard);
-                return Err(error);
-            }
-        };
-        fs::rename(&outboard, self.path("blobs", hash, "obao"))?;
-        let record = Record {
-            size,
-            path: path.clone(),
-            modified,
-        };
-        write_atomic(
-            &self.path("blobs", hash, "json"),
-            &serde_json::to_vec(&record)?,
+        let (hash, size, modified) = blocking(job).await?;
+        fs::rename(&outboard.0, self.path("blobs", hash, "obao"))?;
+        self.record(
+            hash,
+            &Record {
+                size,
+                path: path.clone(),
+                modified,
+                place: None,
+            },
         )?;
         Ok(Entry { hash, size, path })
     }
 
-    /// The complete file with this hash, if it is still what was hashed.
-    pub fn entry(&self, hash: Hash) -> Result<Option<Entry>, StoreError> {
-        let record: Record = match fs::read(self.path("blobs", hash, "json")) {
-            Ok(json) => serde_json::from_slice(&json)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+    /// A name for an outboard being written.
+    fn temporary(&self) -> Temporary {
+        let name = format!(".import-{}-{}", std::process::id(), unique());
+        Temporary(self.root.join("blobs").join(name))
+    }
+
+    fn record(&self, hash: Hash, record: &Record) -> Result<(), StoreError> {
+        let json = serde_json::to_vec(record)?;
+        Ok(write_atomic(&self.path("blobs", hash, "json"), &json)?)
+    }
+
+    fn open_place(&self, place: &str) -> io::Result<File> {
+        match &self.opener {
+            Some(opener) => opener(place),
+            None => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    /// Reads a file of the volume and checks that it is the expected one.
+    /// `None`: it has another content. Records nothing yet.
+    pub async fn check_in_place(
+        &self,
+        place: &str,
+        hash: Hash,
+        size: u64,
+    ) -> Result<Option<InPlace>, StoreError> {
+        let file = self.open_place(place)?;
+        if file.metadata()?.len() != size {
+            return Ok(None);
+        }
+        let outboard = self.temporary();
+        let stop = StopOnDrop::default();
+        let file = stop.reader(file);
+        let job = {
+            let (opener, place) = (self.opener.clone(), place.to_owned());
+            let outboard = outboard.0.clone();
+            move || {
+                let again = || match opener {
+                    Some(opener) => opener(&place),
+                    None => Err(io::ErrorKind::NotFound.into()),
+                };
+                hash_file(file, again, &outboard)
+            }
+        };
+        let (found, size, modified) = blocking(job).await?;
+        Ok((found == hash).then(|| InPlace {
+            hash,
+            size,
+            place: place.to_owned(),
+            modified,
+            outboard,
+        }))
+    }
+
+    /// Holds a checked file in place from now on. Only then does the store
+    /// drop its own copy, and what an interrupted download left of it.
+    pub fn adopt(&self, checked: InPlace) -> Result<Entry, StoreError> {
+        let InPlace {
+            hash,
+            size,
+            place,
+            modified,
+            outboard,
+        } = checked;
+        let _guard = Busy::take(&self.busy, hash)?;
+        // Time went by since the check: the announcement to the team.
+        let now = self.open_place(&place)?.metadata()?;
+        if now.len() != size || now.modified().ok() != modified {
+            return Err(StoreError::Changed);
+        }
+        fs::rename(&outboard.0, self.path("blobs", hash, "obao"))?;
+        let entry = Entry {
+            hash,
+            size,
+            path: PathBuf::from(&place),
+        };
+        self.record(
+            hash,
+            &Record {
+                size,
+                path: PathBuf::new(),
+                modified,
+                place: Some(place),
+            },
+        )?;
+        for file in [
+            self.path("data", hash, ""),
+            self.path("partial", hash, "json"),
+            self.path("partial", hash, "data"),
+            self.path("partial", hash, "obao"),
+        ] {
+            remove_if_there(&file)?;
+        }
+        Ok(entry)
+    }
+
+    pub fn holding(&self, hash: Hash) -> Result<Holding, StoreError> {
+        if self.entry(hash)?.is_none() {
+            return Ok(Holding::Missing);
+        }
+        // A copy left by a cut in the middle of `adopt` still counts: the
+        // file is then checked again before the copy goes.
+        let copy = !self.is_in_place(hash)? || self.path("data", hash, "").exists();
+        Ok(if copy {
+            Holding::Copy
+        } else {
+            Holding::InPlace
+        })
+    }
+
+    /// Whether the record of this hash names a file of the volume, still
+    /// valid or not.
+    pub fn is_in_place(&self, hash: Hash) -> Result<bool, StoreError> {
+        Ok(self
+            .read_record(hash)?
+            .is_some_and(|record| record.place.is_some()))
+    }
+
+    /// Copies a file held in place into the store, before its place gets
+    /// another content.
+    pub async fn keep_copy(&self, hash: Hash) -> Result<(), StoreError> {
+        if self.holding(hash)? != Holding::InPlace {
+            return Ok(());
+        }
+        let guard = Busy::take(&self.busy, hash)?;
+        let Some((Entry { size, .. }, source)) = self.open_entry(hash)? else {
+            return Err(StoreError::Changed);
+        };
+        let temporary = Temporary(self.path("partial", hash, "copy"));
+        let stop = StopOnDrop::default();
+        let mut source = stop.reader(source);
+        let target = temporary.0.clone();
+        blocking(move || {
+            // Held until the copy is done, even if nobody waits for it.
+            let _guard = guard;
+            let mut hasher = blake3::Hasher::new();
+            let mut target = File::create(target)?;
+            let mut buffer = vec![0; HASH_BUFFER];
+            loop {
+                let read = source.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..read]);
+                target.write_all(&buffer[..read])?;
+            }
+            if Hash::from(hasher.finalize()) != hash {
+                return Err(StoreError::Changed);
+            }
+            Ok(target.sync_all()?)
+        })
+        .await?;
+        let path = self.path("data", hash, "");
+        fs::rename(&temporary.0, &path)?;
+        let modified = fs::metadata(&path)?.modified().ok();
+        self.record(
+            hash,
+            &Record {
+                size,
+                path,
+                modified,
+                place: None,
+            },
+        )
+    }
+
+    fn read_record(&self, hash: Hash) -> Result<Option<Record>, StoreError> {
+        match fs::read(self.path("blobs", hash, "json")) {
+            Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The file with this hash, open, if it is still what was hashed: the
+    /// checks look at the open file, not at what its path leads to later.
+    fn open_entry(&self, hash: Hash) -> Result<Option<(Entry, File)>, StoreError> {
+        let Some(record) = self.read_record(hash)? else {
+            return Ok(None);
+        };
+        let opened = match &record.place {
+            Some(place) => self.open_place(place),
+            None => File::open(&record.path),
+        };
+        let file = match opened {
+            Ok(file) => file,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                return Ok(None)
+            }
             Err(error) => return Err(error.into()),
         };
-        let metadata = match fs::metadata(&record.path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
+        let metadata = file.metadata()?;
         if metadata.len() != record.size || metadata.modified().ok() != record.modified {
             return Ok(None);
         }
         if !self.path("blobs", hash, "obao").exists() {
             return Ok(None);
         }
-        Ok(Some(Entry {
+        let entry = Entry {
             hash,
             size: record.size,
-            path: record.path,
-        }))
+            path: record.place.map_or(record.path, PathBuf::from),
+        };
+        Ok(Some((entry, file)))
+    }
+
+    /// The complete file with this hash, if it is still what was hashed.
+    pub fn entry(&self, hash: Hash) -> Result<Option<Entry>, StoreError> {
+        Ok(self.open_entry(hash)?.map(|(entry, _)| entry))
+    }
+
+    /// Forgets a file that is no longer what was hashed. `false`: it still
+    /// is, and nothing was done.
+    pub fn forget(&self, hash: Hash) -> Result<bool, StoreError> {
+        let _guard = Busy::take(&self.busy, hash)?;
+        if self.entry(hash)?.is_some() {
+            return Ok(false);
+        }
+        remove_if_there(&self.path("blobs", hash, "json"))?;
+        remove_if_there(&self.path("blobs", hash, "obao"))?;
+        Ok(true)
     }
 
     /// Forget the index entry after a verification failure, even if the
@@ -167,10 +451,7 @@ impl Store {
     /// The original file may belong to a user and must never be removed.
     pub(crate) fn invalidate(&self, hash: Hash) -> Result<(), StoreError> {
         let _guard = Busy::take(&self.busy, hash)?;
-        match fs::remove_file(self.path("blobs", hash, "json")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => Ok(result?),
-        }
+        Ok(remove_if_there(&self.path("blobs", hash, "json"))?)
     }
 
     /// A complete file opened for sending, with its outboard.
@@ -178,10 +459,9 @@ impl Store {
         &self,
         hash: Hash,
     ) -> Result<Option<(Entry, FileSlice, PreOrderOutboard<FileSlice>)>, StoreError> {
-        let Some(entry) = self.entry(hash)? else {
+        let Some((entry, data)) = self.open_entry(hash)? else {
             return Ok(None);
         };
-        let data = File::open(&entry.path)?;
         let outboard = File::open(self.path("blobs", hash, "obao"))?;
         let outboard = PreOrderOutboard {
             root: hash.into(),
@@ -339,6 +619,7 @@ impl Partial {
             size: self.size,
             path: path.clone(),
             modified: fs::metadata(&path)?.modified().ok(),
+            place: None,
         };
         write_atomic(&self.file("blobs", "json"), &serde_json::to_vec(&record)?)?;
         fs::remove_file(self.file("partial", "json"))?;
@@ -404,11 +685,24 @@ pub(crate) fn from_boundaries(boundaries: &[u64]) -> ChunkRanges {
     ranges
 }
 
+async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
+    match tokio::task::spawn_blocking(job).await {
+        Ok(result) => result,
+        Err(error) => Err(io::Error::other(error).into()),
+    }
+}
+
 /// Hashes a file and writes its outboard. Fails if the file changes on the
-/// way, since the hash would then describe neither version.
-fn hash_file(path: &Path, outboard: &Path) -> Result<(Hash, u64, Option<SystemTime>), StoreError> {
-    let file = File::open(path)?;
-    let before = file.metadata()?;
+/// way, since the hash would then describe neither version. `again` opens
+/// the same path once more, to see what it leads to at the end.
+fn hash_file(
+    file: Stoppable,
+    again: impl FnOnce() -> io::Result<File>,
+    outboard: &Path,
+) -> Result<(Hash, u64, Option<SystemTime>), StoreError> {
+    let before = file.file.metadata()?;
     let size = before.len();
     let tree = BaoTree::new(size, BLOCK_SIZE);
     let mut target = PreOrderOutboard {
@@ -419,11 +713,18 @@ fn hash_file(path: &Path, outboard: &Path) -> Result<(Hash, u64, Option<SystemTi
     let reader = BufReader::with_capacity(HASH_BUFFER, file);
     let hash = bao_tree::io::sync::outboard(reader, tree, &mut target)?;
     target.data.sync_all()?;
-    let after = fs::metadata(path)?;
+    let after = again()?.metadata()?;
     if after.len() != size || after.modified().ok() != before.modified().ok() {
         return Err(StoreError::Changed);
     }
     Ok((hash.into(), size, before.modified().ok()))
+}
+
+fn remove_if_there(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -478,6 +779,128 @@ mod tests {
         assert_eq!(store.entry(entry.hash).unwrap(), None);
         fs::remove_file(&path).unwrap();
         assert_eq!(store.entry(entry.hash).unwrap(), None);
+    }
+
+    /// A store that opens its places under `<dir>/volume`, and one file
+    /// there.
+    fn in_place(content: &[u8]) -> (tempfile::TempDir, Store, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let volume = dir.path().join("volume");
+        fs::create_dir(&volume).unwrap();
+        let file = volume.join("a.wav");
+        fs::write(&file, content).unwrap();
+        let opener: Opener = Arc::new(move |place| File::open(volume.join(place)));
+        let store = Store::open_in_place(dir.path().join("store"), opener).unwrap();
+        (dir, store, file)
+    }
+
+    /// The store's own copy of this content, as a download leaves it.
+    async fn held(store: &Store, content: &[u8]) -> PathBuf {
+        let hash = Hash::of(content);
+        let path = store.path("data", hash, "");
+        fs::write(&path, content).unwrap();
+        store.import(&path).await.unwrap();
+        assert_eq!(store.holding(hash).unwrap(), Holding::Copy);
+        path
+    }
+
+    #[tokio::test]
+    async fn the_copy_goes_once_the_file_is_checked_and_not_before() {
+        let content = vec![3; 50_000];
+        let hash = Hash::of(&content);
+        let (_dir, store, file) = in_place(&content);
+        let copy = held(&store, &content).await;
+        let cut = store.path("partial", hash, "data");
+        fs::write(&cut, b"cut").unwrap();
+
+        let checked = store.check_in_place("a.wav", hash, 50_000).await.unwrap();
+        assert!(copy.exists(), "checked is not adopted");
+        let entry = store.adopt(checked.unwrap()).unwrap();
+        assert_eq!(entry.path, Path::new("a.wav"));
+        assert_eq!(store.entry(hash).unwrap(), Some(entry));
+        assert_eq!(store.holding(hash).unwrap(), Holding::InPlace);
+        assert!(!copy.exists() && !cut.exists());
+
+        fs::write(&file, b"changed").unwrap();
+        assert_eq!(store.holding(hash).unwrap(), Holding::Missing);
+        assert!(store.forget(hash).unwrap());
+        assert_eq!(fs::read_dir(store.root.join("blobs")).unwrap().count(), 0);
+        assert_eq!(fs::read(&file).unwrap(), b"changed");
+    }
+
+    #[tokio::test]
+    async fn a_file_with_another_content_leaves_the_copy_alone() {
+        let content = b"published";
+        let hash = Hash::of(content);
+        let (_dir, store, file) = in_place(b"damaged!!");
+        let copy = held(&store, content).await;
+        assert!(store
+            .check_in_place("a.wav", hash, 9)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .check_in_place("a.wav", hash, 8)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store.check_in_place("b.wav", hash, 9).await.is_err());
+
+        // Right when it was read, replaced before it was adopted.
+        fs::write(&file, content).unwrap();
+        let checked = store.check_in_place("a.wav", hash, 9).await.unwrap();
+        fs::write(&file, b"something else").unwrap();
+        let result = store.adopt(checked.unwrap());
+        assert!(matches!(result, Err(StoreError::Changed)));
+        assert_eq!(store.holding(hash).unwrap(), Holding::Copy);
+        assert_eq!(fs::read(copy).unwrap(), content);
+        // Nothing but the record and outboard of the copy.
+        assert_eq!(fs::read_dir(store.root.join("blobs")).unwrap().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_content_about_to_be_replaced_can_be_kept() {
+        let content = vec![9; 40_000];
+        let hash = Hash::of(&content);
+        let (_dir, store, file) = in_place(&content);
+        let checked = store.check_in_place("a.wav", hash, 40_000).await.unwrap();
+        store.adopt(checked.unwrap()).unwrap();
+        store.keep_copy(hash).await.unwrap();
+        fs::write(&file, b"next revision").unwrap();
+        assert_eq!(store.holding(hash).unwrap(), Holding::Copy);
+        let kept = store.entry(hash).unwrap().unwrap();
+        assert_eq!(fs::read(kept.path).unwrap(), content);
+        // Still true content: not forgotten.
+        assert!(!store.forget(hash).unwrap());
+        assert_eq!(store.holding(hash).unwrap(), Holding::Copy);
+    }
+
+    #[test]
+    fn a_read_nobody_waits_for_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rush.mov");
+        fs::write(&path, vec![1; 100_000]).unwrap();
+        let stop = StopOnDrop::default();
+        let reader = stop.reader(File::open(&path).unwrap());
+        drop(stop);
+        let result = hash_file(reader, || File::open(&path), &dir.path().join("obao"));
+        assert!(matches!(result, Err(StoreError::Io(_))));
+    }
+
+    #[tokio::test]
+    async fn an_agent_from_before_takes_a_file_in_place_for_missing() {
+        let (_dir, store, _) = in_place(b"x");
+        let hash = Hash::of(b"x");
+        let checked = store.check_in_place("a.wav", hash, 1).await.unwrap();
+        store.adopt(checked.unwrap()).unwrap();
+        #[derive(Deserialize)]
+        struct Before {
+            path: PathBuf,
+        }
+        let json = fs::read(store.path("blobs", hash, "json")).unwrap();
+        let record: Before = serde_json::from_slice(&json).unwrap();
+        let error = fs::metadata(record.path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     #[tokio::test]

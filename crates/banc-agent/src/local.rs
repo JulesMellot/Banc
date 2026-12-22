@@ -125,6 +125,13 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             }
         }
         Request::PrepareVolume => prepare_volume().await,
+        Request::Register { .. } | Request::Held { .. } | Request::KeepRevision { .. } => {
+            let files = crate::lock(&shared.files).clone();
+            match files {
+                Some(files) => files.answer_in_place(request).await,
+                None => error("not_enrolled", "this machine has not joined a team"),
+            }
+        }
         Request::Enroll { invite, name } => enroll_request(invite, name, shared).await,
         Request::ConfirmManual { id } => {
             shared.confirm_manual(id);

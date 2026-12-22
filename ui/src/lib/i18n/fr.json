@@ -387,6 +387,8 @@
   "diagnostics.code.enrollment_loaded": "Inscription chargée",
   "diagnostics.code.enrollment_refused": "Inscription refusée",
   "diagnostics.code.enrollment_save_failed": "Impossible d’enregistrer l’inscription",
+  "diagnostics.code.file_in_place": "Fichier gardé à sa place, sans copie",
+  "diagnostics.code.file_in_place_failed": "Fichier impossible à garder à sa place",
   "diagnostics.code.file_published": "Copie annoncée au serveur",
   "diagnostics.code.handshake_failed": "Échec de la négociation",
   "diagnostics.code.hello_failed": "Échec de l’enregistrement de la connexion",
