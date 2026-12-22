@@ -48,6 +48,11 @@ pub(super) fn resolve_scripting(_env: Env<'_>) -> Result<ResolveScripting, PathE
     })
 }
 
+/// Not confirmed on a real machine: Banc does not touch them.
+pub(super) fn resolve_preferences(_env: Env<'_>) -> Result<Option<PathBuf>, PathError> {
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::fake_env;
@@ -98,6 +103,12 @@ mod tests {
             scripting.api,
             PathBuf::from("/opt/resolve/Developer/Scripting")
         );
+    }
+
+    #[test]
+    fn resolve_preferences_are_not_known() {
+        let env = fake_env(&[("HOME", "/home/lea")]);
+        assert_eq!(resolve_preferences(&env).unwrap(), None);
     }
 
     #[test]

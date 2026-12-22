@@ -7,11 +7,16 @@ banc-session: Banc session helper
 
 Usage: banc-session [options]
        banc-session bridge-check [options]
+       banc-session preferences [--confirm] [options]
 
 bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
 a JSON report. It saves the open project, closes it, works in a temporary
 project that it deletes, then opens the first one again. It takes up to six
 minutes. Do not use Resolve meanwhile.
+
+preferences sets the Banc volume and local scripting in the preferences of
+DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
+waits for it to close. --confirm says that a person made these settings.
 
 Options:
   --log-dir <dir>  write the logs to this folder
@@ -32,6 +37,7 @@ pub struct Options {
 pub enum Command {
     Run(Options),
     BridgeCheck(Options),
+    Preferences { options: Options, confirm: bool },
     Help,
     Version,
 }
@@ -40,7 +46,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     use lexopt::prelude::*;
 
     let mut options = Options::default();
-    let mut bridge_check = false;
+    let mut command = None;
+    let mut confirm = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -48,14 +55,20 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("stderr") => options.stderr = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
-            Value(name) if name == "bridge-check" && !bridge_check => bridge_check = true,
+            Long("confirm") if command == Some("preferences") => confirm = true,
+            Value(name) if command.is_none() && name == "bridge-check" => {
+                command = Some("bridge-check");
+            }
+            Value(name) if command.is_none() && name == "preferences" => {
+                command = Some("preferences");
+            }
             _ => return Err(arg.unexpected()),
         }
     }
-    Ok(if bridge_check {
-        Command::BridgeCheck(options)
-    } else {
-        Command::Run(options)
+    Ok(match command {
+        Some("bridge-check") => Command::BridgeCheck(options),
+        Some(_) => Command::Preferences { options, confirm },
+        None => Command::Run(options),
     })
 }
 
@@ -101,6 +114,23 @@ mod tests {
             Command::BridgeCheck(expected)
         );
         assert!(parse_args(&["bridge-check", "bridge-check"]).is_err());
+    }
+
+    #[test]
+    fn preferences() {
+        for (args, confirm) in [
+            (&["preferences"][..], false),
+            (&["preferences", "--confirm"], true),
+        ] {
+            let expected = Command::Preferences {
+                options: Options::default(),
+                confirm,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        assert!(parse_args(&["--confirm"]).is_err());
+        assert!(parse_args(&["bridge-check", "--confirm"]).is_err());
+        assert!(parse_args(&["preferences", "bridge-check"]).is_err());
     }
 
     #[test]

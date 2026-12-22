@@ -414,7 +414,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 2.2 Resolve installer
 - [x] 3.1 One copy of each file instead of two
 - [ ] 3.2 Automatic synchronization while Resolve is open
-- [ ] 3.3 Mapped Mount and scripting preference
+- [x] 3.3 Mapped Mount and scripting preference
 - [ ] 3.4 Choice of the disk
 - [ ] 3.5 Several sources, upload limits
 - [ ] 3.6 Free up space, two-copy rule

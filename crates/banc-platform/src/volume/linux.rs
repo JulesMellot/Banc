@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::VolumeError;
 
-pub(super) const PATH: &str = "/Volumes/Banc";
+pub(super) const PATH: &str = super::UNIX_PATH;
 
 pub(super) fn ensure() -> Result<(), VolumeError> {
     ensure_at(Path::new(PATH))

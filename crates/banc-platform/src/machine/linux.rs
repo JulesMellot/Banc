@@ -57,6 +57,14 @@ fn named(name: &str) -> Option<bool> {
     seen.then_some(false)
 }
 
+pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub(super) fn wait_for_exit(_pid: u32) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// The user's `PATH`, then the usual folders, which a program started with
 /// the session may not have in its own.
 pub(super) fn python_interpreters() -> Vec<PathBuf> {

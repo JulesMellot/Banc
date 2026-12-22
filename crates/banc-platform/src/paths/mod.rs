@@ -83,6 +83,12 @@ pub fn resolve_scripting() -> Result<ResolveScripting, PathError> {
     os::resolve_scripting(&|name| std::env::var_os(name))
 }
 
+/// Resolve's preferences of this user, where the files are known (section 11
+/// of the plan). `None` on Linux, where nobody has checked them.
+pub fn resolve_preferences() -> Result<Option<PathBuf>, PathError> {
+    os::resolve_preferences(&|name| std::env::var_os(name))
+}
+
 /// Required environment variable, refused if empty.
 fn required(env: Env<'_>, name: &'static str) -> Result<PathBuf, PathError> {
     match env(name) {

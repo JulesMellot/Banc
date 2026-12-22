@@ -25,6 +25,11 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows as os;
 
+/// The volume on macOS and Linux.
+pub const UNIX_PATH: &str = "/Volumes/Banc";
+/// The volume on Windows.
+pub const WINDOWS_PATH: &str = r"B:\";
+
 #[derive(Debug, thiserror::Error)]
 pub enum VolumeError {
     /// Something else is at the volume's place. Banc does not touch it.

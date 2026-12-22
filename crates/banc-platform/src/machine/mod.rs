@@ -64,6 +64,16 @@ pub fn resolve_state() -> Option<bool> {
     os::resolve_running()
 }
 
+/// Returns once the Resolve that is running now has closed, at once if there
+/// is none. The OS wakes this thread up: nothing runs meanwhile. Not
+/// available on Linux, where nothing needs it yet.
+pub fn wait_for_resolve_exit() -> std::io::Result<()> {
+    for pid in os::resolve_pids()? {
+        os::wait_for_exit(pid)?;
+    }
+    Ok(())
+}
+
 /// The Python 3 interpreters found on this machine, the preferred one first.
 /// None was run: one of them may be broken.
 pub fn python_interpreters() -> Vec<PathBuf> {

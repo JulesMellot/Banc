@@ -11,7 +11,7 @@ use windows_sys::Win32::System::Registry::{
 
 use super::VolumeError;
 
-pub(super) const PATH: &str = r"B:\";
+pub(super) const PATH: &str = super::WINDOWS_PATH;
 const LETTER: &str = "B:";
 /// The drive letters Windows creates at startup.
 const DEVICES: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices";

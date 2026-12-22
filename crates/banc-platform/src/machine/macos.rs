@@ -1,6 +1,11 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use rustix::buffer::spare_capacity;
+use rustix::event::kqueue::{kevent, kqueue, Event, EventFilter, EventFlags, ProcessEvents};
+use rustix::io::Errno;
+use rustix::process::Pid;
+
 use super::ResolveFact;
 
 pub(super) fn os_version() -> Option<String> {
@@ -55,6 +60,49 @@ pub(super) fn resolve_running() -> Option<bool> {
     }
 }
 
+pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
+    let output = Command::new("/usr/bin/pgrep")
+        .args(["-x", "Resolve"])
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text
+        .lines()
+        .filter_map(|pid| pid.trim().parse().ok())
+        .collect())
+}
+
+/// Sleeps until the kernel says that the process has ended.
+pub(super) fn wait_for_exit(pid: u32) -> std::io::Result<()> {
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let queue = kqueue()?;
+    let flags = ProcessEvents::EXIT;
+    let watch = Event::new(
+        EventFilter::Proc { pid, flags },
+        EventFlags::ADD | EventFlags::ONESHOT,
+        std::ptr::null_mut(),
+    );
+    let mut events = Vec::with_capacity(1);
+    // SAFETY: the event names a process, not a file descriptor that could be
+    // closed too early.
+    match unsafe { kevent(&queue, &[watch], &mut events[..], None) } {
+        Ok(_) => {}
+        // It ended before being watched.
+        Err(Errno::SRCH) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    loop {
+        // SAFETY: as above.
+        match unsafe { kevent(&queue, &[], spare_capacity(&mut events), None) } {
+            Ok(0) | Err(Errno::INTR) => {}
+            Ok(_) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// Where the installers of python.org put each version.
 const PYTHON_ORG: &str = "/Library/Frameworks/Python.framework/Versions";
 
@@ -80,4 +128,20 @@ pub(super) fn python_interpreters() -> Vec<PathBuf> {
         .chain(PYTHONS.iter().map(PathBuf::from))
         .filter(|python| python.is_file())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_the_end_of_a_process() {
+        let mut child = Command::new("/bin/sleep").arg("0.5").spawn().unwrap();
+        let start = std::time::Instant::now();
+        wait_for_exit(child.id()).unwrap();
+        assert!(start.elapsed() >= std::time::Duration::from_millis(300));
+        child.wait().unwrap();
+        // Ended already.
+        wait_for_exit(child.id()).unwrap();
+    }
 }
