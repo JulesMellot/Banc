@@ -599,7 +599,7 @@ To be set up in phase 0, before any product code.
 - "Squash" merge. The PR title becomes the commit message on `main`, so it follows the same convention as commits.
 - One branch per task, named `type/short-topic` (`feat/ingest-verified-copy`, `fix/tunnel-reconnect`).
 
-### `ci.yml` workflow, on every push to any branch
+### `ci.yml` workflow, on every PR and every push to `main`
 
 Fast checks, on Linux, to get an answer within a few minutes:
 
@@ -615,14 +615,21 @@ Fast checks, on Linux, to get an answer within a few minutes:
 
 ### `pr.yml` workflow, on every PR and every PR update
 
-All of `ci.yml`, plus what costs more:
+An answer within minutes: all of `ci.yml`, including clippy for macOS and Windows run from Linux, plus:
 
-- **Three-OS matrix**: clippy and tests on Linux, macOS and Windows. The `banc-platform` code differs per OS; a check on Linux alone does not cover it.
-- **Build of every target**: Linux amd64 and arm64, macOS arm64 and amd64, Windows amd64.
-- **End-to-end integration tests**, on Linux, without Resolve (using the `banc-resolve` fake): a server, a depot and two agents started in containers. Scenarios: enrollment, signed manifest accepted and forged manifest refused, publishing and fetching a file, revision of a `media` file, refusal of a package with a modified hash, TCP tunnel to a test PostgreSQL.
-- **Idle measurement**: `cargo xtask idle-bench` on the Linux agent. The PR fails if idle memory or CPU exceeds the targets of section 10.
+- **Tests on Windows**.
+- **The window and the server image**, when their files change.
 - **PR title** checked against the same convention as commits.
 - Automatic cancellation of running executions when a new commit arrives on the same PR.
+
+### `full.yml` workflow, after a merge and before a version is published
+
+What costs more. Nothing is published if it fails. The `full-ci` label runs it on a PR.
+
+- **Three-OS matrix**: clippy and tests on macOS and Windows. The `banc-platform` code differs per OS; a check on Linux alone does not cover it.
+- **Build of every target**: Linux amd64 and arm64, macOS arm64 and amd64, Windows amd64.
+- **End-to-end integration tests**, on Linux, without Resolve (using the `banc-resolve` fake): a server, a depot and two agents started in containers. Scenarios: enrollment, signed manifest accepted and forged manifest refused, publishing and fetching a file, revision of a `media` file, refusal of a package with a modified hash, TCP tunnel to a test PostgreSQL.
+- **Idle measurement**: `cargo xtask idle-bench` on the Linux agent. It fails if idle memory or CPU exceeds the targets of section 10.
 
 ### `nightly.yml` workflow, every night on `main`
 
@@ -642,7 +649,7 @@ All of `ci.yml`, plus what costs more:
 - Build cache (`Swatinem/rust-cache`) to keep runs short.
 - `Cargo.lock` committed and `--locked` everywhere.
 - Dependency updates proposed every week by Renovate or Dependabot, as grouped PRs.
-- GitHub Actions minutes on a private repository cost more on macOS and Windows than on Linux. That is why the checks on every push stay on Linux and the three-OS matrix runs on PRs. Check current pricing when starting.
+- GitHub Actions minutes on a private repository cost more on macOS and Windows than on Linux. That is why PRs mostly run on Linux and the three-OS matrix waits for the merge. Check current pricing when starting.
 
 ### `cargo xtask check`
 

@@ -1,9 +1,12 @@
-# On every PR and every PR update: all of ci.yml, plus what costs more.
+# On every PR and every PR update: what gives an answer within minutes. The
+# rest (full.yml) runs after the merge, before a version is published, or
+# here when the PR carries the `full-ci` label.
 # `PR ready` is the check required by the protection of main.
 name: PR
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, labeled]
 
 permissions:
   contents: read
@@ -15,53 +18,79 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # Does not hold back ci.yml, which always runs in full.
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.files.outputs.rust }}
+      window: ${{ steps.files.outputs.window }}
+      image: ${{ steps.files.outputs.image }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          gh api --paginate "$FILES" --jq '.[] | .filename, (.previous_filename // empty)' > files
+          cat files
+          # The Rust workspace: everything except the documentation and the
+          # frontend (whose texts are embedded in the session helper).
+          if grep -vE '^docs/|\.md$|^ui/' files || grep -E '^ui/src/lib/i18n/' files; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+          # The window: its code, and the crates and versions it builds with.
+          if grep -E '^(ui/src-tauri|crates/(banc-platform|banc-proto|xtask)|\.cargo|\.github)/|^(Cargo\.toml|rust-toolchain\.toml)$' files; then
+            echo "window=true" >> "$GITHUB_OUTPUT"
+          fi
+          # server-image.yml checks the image again before publishing it.
+          if grep -E '^packaging/server/|^(\.dockerignore|docker-compose\.yml|rust-toolchain\.toml|\.github/workflows/pr\.yml)$' files; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          fi
+
   ci:
     uses: ./.github/workflows/ci.yml
 
-  platforms:
-    uses: ./.github/workflows/platforms.yml
-
-  idle:
-    name: Idle measurement
-    runs-on: ubuntu-latest
+  windows:
+    name: Tests (Windows)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
-          cache-key: release
-      - run: cargo xtask idle-bench
+          cache-key: tests
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.151
+      - run: cargo xtask check tests
+
+  window:
+    needs: changes
+    if: needs.changes.outputs.window == 'true'
+    uses: ./.github/workflows/window.yml
+    with:
+      os: '["ubuntu-latest"]'
 
   server-image:
     name: Server image
+    needs: changes
+    if: needs.changes.outputs.image == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t banc-server:latest .
       - run: packaging/server/smoke-test.sh
 
-  update:
-    name: Update (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/rust
-        with:
-          cache-key: update
-      - run: cargo xtask update-e2e --build
-      - name: Run a real update
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            target/debug/xtask.exe update-e2e --run
-          else
-            sudo target/debug/xtask update-e2e --run
-          fi
+  full:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+    uses: ./.github/workflows/full.yml
 
   # To be wired up once the product exists (see docs/ci.md):
   # end-to-end integration tests, server + depot + two agents.
@@ -69,16 +98,19 @@ jobs:
   ready:
     name: PR ready
     if: always()
-    needs: [ci, platforms, idle, server-image, update]
+    needs: [changes, ci, windows, window, server-image, full]
     runs-on: ubuntu-latest
     steps:
       - name: Check that all checks succeeded
         env:
+          # These two always run.
+          ALWAYS: ${{ needs.changes.result }} ${{ needs.ci.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "results: $RESULTS"
+          echo "always: $ALWAYS, all: $RESULTS"
+          [ "$ALWAYS" = "success success" ]
           for result in $RESULTS; do
-            if [ "$result" != "success" ]; then
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               exit 1
             fi
           done

@@ -17,6 +17,8 @@ pub enum Step {
     Architecture,
     /// cargo clippy, warnings refused
     Clippy,
+    /// The same for macOS and Windows, from Linux (skipped on the other OSes)
+    CrossClippy,
     /// cargo nextest and doc tests
     Tests,
     /// Migrations applied to an empty database, schema compared with schema.sql
@@ -77,6 +79,7 @@ fn run_step(root: &Path, step: Step, base: &str) -> anyhow::Result<()> {
                 .args(["--", "-D", "warnings"])
                 .current_dir(root))
         }
+        Step::CrossClippy => cross_clippy(root),
         Step::Tests => {
             run(cargo(&["nextest", "run", "--workspace", "--locked"]).current_dir(root))?;
             run(cargo(&["test", "--workspace", "--doc", "--locked"]).current_dir(root))
@@ -127,6 +130,36 @@ fn run_step(root: &Path, step: Step, base: &str) -> anyhow::Result<()> {
         }
         Step::Commits => commit_messages(root, base),
     }
+}
+
+const CROSS_TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"];
+
+/// Lints the code of the other OSes without their machines. Nothing is
+/// linked, so a stub replaces their C compilers. The tests still need the
+/// real OS.
+fn cross_clippy(root: &Path) -> anyhow::Result<()> {
+    if std::env::consts::OS != "linux" {
+        say("skipped: only runs on Linux");
+        return Ok(());
+    }
+    run(tool("rustup")
+        .args(["target", "add"])
+        .args(CROSS_TARGETS)
+        .current_dir(root))?;
+    let stub = root.join("crates/xtask/stub-cc.sh");
+    let mut command = cargo(&["clippy", "--workspace", "--all-targets", "--locked"]);
+    // Both reports at once, even if the first target fails.
+    command.arg("--keep-going");
+    // Set, so that the `cc` crate does not look for Xcode.
+    command.env("SDKROOT", "/");
+    for target in CROSS_TARGETS {
+        command.args(["--target", target]);
+        let suffix = target.replace('-', "_");
+        for variable in ["CC", "CXX", "AR"] {
+            command.env(format!("{variable}_{suffix}"), &stub);
+        }
+    }
+    run(command.args(["--", "-D", "warnings"]).current_dir(root))
 }
 
 /// The window is a separate Cargo workspace: on Linux it needs webkit2gtk

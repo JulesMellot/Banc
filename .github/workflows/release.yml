@@ -18,6 +18,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   version:
@@ -31,8 +32,22 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       - uses: ./.github/actions/rust
+        with:
+          cache-key: quick
+          save: 'false'
       - id: next
         run: cargo xtask next-version
+
+  # On every merge: the PRs start from the caches it leaves on main.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # What the PR did not wait for. If it fails, nothing is published and the
+  # next merge tries again.
+  full:
+    needs: version
+    if: needs.version.outputs.version != ''
+    uses: ./.github/workflows/full.yml
 
   bundles:
     needs: version
@@ -43,7 +58,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [version, bundles]
+    needs: [version, ci, full, bundles]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -53,6 +68,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
+        with:
+          cache-key: quick
+          save: 'false'
       - uses: actions/download-artifact@v8
         with:
           path: artifacts

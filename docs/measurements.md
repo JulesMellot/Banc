@@ -2,7 +2,7 @@
 
 Targets from section 10 of the plan: agent service under 15 MB of RAM, session helper under 10 MB, CPU at 0%.
 
-`cargo xtask idle-bench` starts the agent built in release mode and reads `/proc` for 60 seconds, three times: the agent alone, the agent enrolled and connected to a server with its relay (10 seconds after its enrollment), then the session helper next to it. Memory is resident memory, `VmRSS`, shared pages included. The CPU allowance is 0.1% of elapsed time, i.e. six clock ticks over 60 seconds. The command fails beyond that, and `pr.yml` runs it on every PR.
+`cargo xtask idle-bench` starts the agent built in release mode and reads `/proc` for 60 seconds, three times: the agent alone, the agent enrolled and connected to a server with its relay (10 seconds after its enrollment), then the session helper next to it. Memory is resident memory, `VmRSS`, shared pages included. The CPU allowance is 0.1% of elapsed time, i.e. six clock ticks over 60 seconds. The command fails beyond that, and `full.yml` runs it before every release.
 
 | Phase | Date | Machine | Agent, memory | Agent, CPU | Session helper |
 |---|---|---|---|---|---|
