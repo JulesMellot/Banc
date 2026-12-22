@@ -53,7 +53,16 @@ wait_for_info() {
 }
 
 $compose up -d --wait --wait-timeout 90 banc-server
-$compose up -d caddy
+# On GitHub's machines, port 443 is sometimes in use for an unknown reason.
+tries=0
+until $compose up -d caddy; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 6 ]; then
+    ss -Htanp '( sport = :80 or sport = :443 )' >&2 || true
+    fail "Caddy does not start"
+  fi
+  sleep 5
+done
 wait_for_info
 
 first=$(info)

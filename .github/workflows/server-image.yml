@@ -46,8 +46,18 @@ jobs:
         run: packaging/server/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Push
         run: |
-          docker push "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
-          docker push "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}"
+          # The registry sometimes loses a layer ("unknown blob"). Pushing
+          # again only sends what is missing.
+          push() {
+            for pause in 5 15 30; do
+              docker push "$1" && return
+              echo "::warning::push of $1 failed, new attempt in $pause s"
+              sleep "$pause"
+            done
+            docker push "$1"
+          }
+          push "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
+          push "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}"
 
   publish:
     name: Publish
