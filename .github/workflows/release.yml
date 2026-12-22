@@ -1,6 +1,7 @@
 # Every merge into main that changes the product publishes a version. The
 # commit titles decide its number: `fix` a patch, `feat` a minor version.
-# Workstations install it by themselves, from the signed update.json.
+# Workstations announce it and install it once a person agrees, from the signed
+# update.json.
 name: Release
 
 on:

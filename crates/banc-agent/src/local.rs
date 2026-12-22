@@ -104,8 +104,13 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             shared.confirm_manual(id);
             Response::Status(shared.status())
         }
-        Request::CheckUpdate => {
-            if shared.check_update() {
+        Request::CheckUpdate | Request::InstallUpdate => {
+            let asked = if request == Request::InstallUpdate {
+                shared.install_update()
+            } else {
+                shared.check_update()
+            };
+            if asked {
                 Response::Status(shared.status())
             } else {
                 error("updates_unavailable", "this build does not update itself")

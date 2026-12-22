@@ -65,6 +65,7 @@ fn start() -> anyhow::Result<u32> {
             ask(socket, Request::Enroll { invite, name })
         }
         args::Command::Status { socket } => ask(socket, Request::Status),
+        args::Command::Update { socket } => ask(socket, Request::InstallUpdate),
         args::Command::Publish { file, socket } => {
             let hash = client_runtime()?.block_on(banc_agent::files::publish(
                 &socket.unwrap_or_else(paths::agent_socket),
