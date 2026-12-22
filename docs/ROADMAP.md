@@ -468,5 +468,5 @@ The remaining boxes of [`phase1-checklist.md`](phase1-checklist.md) and [`phase2
 | | Question | Needed for | Used if nobody answers |
 |---|---|---|---|
 | A | The shared library needs one manual paste per workstation. Accept it? | 5.3 | Yes. The other ways rely on formats Blackmagic does not document. |
-| B | Buy the Apple Developer ID and a Windows signing certificate? | 7.2 | 7.2 waits, and new installations keep their warning. |
-| C | Should some projects be hidden from part of the team? | before 4.5 | No: everyone sees every project, as today. Adding it later touches every file request. |
+| B | Buy the Apple Developer ID and a Windows signing certificate? | 7.2 | Answered 2026-12-22: not before the product works. 7.2 waits, and new installations keep their warning. |
+| C | Which projects does Banc see? | 4.1, before 4.5 | Answered 2026-12-22: only those of the shared database connected in Resolve, never those of the local database. Section 7 of the plan puts reservation projects in the local database: what becomes of that mode is still to be decided, before 4.5. |
