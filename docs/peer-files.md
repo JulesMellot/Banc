@@ -20,7 +20,7 @@ banc-agent fetch <hash> "/path/to/new-clip.mov"
 
 Replace `<hash>` with the printed value. Both commands accept `--socket <path>` for a non-default agent endpoint. A destination that already exists is left intact. The destination filesystem must support hard links.
 
-**Access is team-wide.** Only publish material intended for the whole team. Any active enrolled machine that knows the hash can request the file. Local users with access to the agent socket can publish and fetch as that machine. There are no per-project permissions yet. Revocation prevents further network access. It cannot erase copies already received.
+**Access is team-wide.** Only publish material intended for the whole team. Any active enrolled machine that knows the hash can request the file. Local users with access to the agent socket can publish and fetch as that machine. There are no per-project permissions yet. [Projects](projects.md) use the same transfers and add paths and revisions. Revocation prevents further network access. It cannot erase copies already received.
 
 ## Storage and recovery
 
@@ -30,4 +30,4 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 - Transfer uses `banc/blobs/1` and verified 16 KiB groups. Checkpoints keep verified ranges on the agent so a retry can continue from another source. Rerun a failed command with the same hash or unchanged source. User-facing output appears only after verification. A source detecting corruption invalidates its record and attempts to withdraw its announcement.
 - The depot checks missing hashes on connection and on catalog notices, and retries unfinished work after five minutes. It skips workstation package installation. Use [Diagnostics](diagnostics.md) to check transfers and reported copies. A successful publish confirms a catalog entry. It does **not** confirm another copy. Counts include offline machines and can become stale. Keep the originals and a separate backup.
 
-The current entry point is the agent CLI. A mounted Banc volume, Resolve integration, project permissions, concurrent ranges from several peers, cache management and a packaged NAS image remain future work.
+Resolve integration, project permissions, concurrent ranges from several peers, cache management and a packaged NAS image remain future work.

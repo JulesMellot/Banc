@@ -141,6 +141,16 @@ export interface MachinePackages {
   report: WorkstationReport;
 }
 
+export interface Project {
+  id: number;
+  uid: string;
+  name: string;
+  files: number;
+  bytes: number;
+  at_depot: number;
+  created_at: number;
+}
+
 export const components = ['server', 'agent', 'session', 'window', 'updater'] as const;
 export const levels = ['error', 'warn', 'info', 'debug'] as const;
 type Component = (typeof components)[number];
@@ -254,6 +264,7 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
     diagnostics: (filter: DiagnosticFilter) => request<Journal>('GET', diagnosticsUrl(filter)),
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
+    projects: () => request<Project[]>('GET', '/api/v1/admin/projects'),
     invites: () => request<InviteRow[]>('GET', '/api/v1/admin/invites'),
     createInvite: (invite: NewInvite) =>
       request<InviteCreated>('POST', '/api/v1/admin/invites', invite),

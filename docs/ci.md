@@ -22,7 +22,7 @@ A PR used to wait 16 to 23 minutes, mostly for macOS runners. It now waits only 
 
 - `cargo xtask check cross-clippy` lints the macOS and Windows code **from Linux**. Clippy never links, so `crates/xtask/stub-cc.sh` stands in for the C compilers of those OSes. A compilation error on macOS is seen on the PR; a test that only fails there is not.
 - `full.yml` runs after the merge. `release.yml` publishes nothing unless it passes, so a defect it finds never reaches a workstation. It does leave `main` broken until it is fixed.
-- **Put the `full-ci` label on a PR that touches macOS code, the update or the memory at rest**: `full.yml` then runs on the PR and `PR ready` waits for it.
+- **The full CI is only for releases.** A PR runs the fast checks, whatever it touches. The `full-ci` label still runs `full.yml` on a PR, and `PR ready` then waits for it: only when a person asks.
 
 A branch without a PR gets no CI run: `cargo xtask check` covers it, and the PR runs everything.
 

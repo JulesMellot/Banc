@@ -15,6 +15,7 @@ pub mod local;
 pub mod machine;
 pub mod manifest;
 pub mod packages;
+pub mod project;
 pub mod services;
 mod text;
 pub mod update;

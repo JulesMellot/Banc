@@ -27,6 +27,16 @@ pub struct Tray {
     pub quit_label: String,
 }
 
+/// What the icon says at one moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrayStatus {
+    /// First line of the menu, and the tooltip.
+    pub line: String,
+    /// Something waits for the user: the line can be clicked, and opens the
+    /// window. macOS also writes this short text next to the icon.
+    pub notice: Option<String>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum TrayError {
     #[error("no tray icon on this system")]
@@ -39,9 +49,8 @@ pub enum TrayError {
 /// be the main thread, until the user quits or the OS asks the process to
 /// stop.
 ///
-/// Every `interval`, `status` runs on a background thread; its text becomes
-/// the first line of the menu and the tooltip. `open` runs when the user
-/// picks the first action.
+/// Every `interval`, `status` runs on a background thread. `open` runs when
+/// the user picks the first action, or the line while there is a notice.
 pub fn run<S, F>(
     tray: Tray,
     interval: Duration,
@@ -50,7 +59,7 @@ pub fn run<S, F>(
 ) -> Result<(), TrayError>
 where
     S: FnMut() -> F + Send + 'static,
-    F: Future<Output = String>,
+    F: Future<Output = TrayStatus>,
 {
     os::run(tray, interval, status, open)
 }

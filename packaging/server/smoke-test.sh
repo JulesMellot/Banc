@@ -93,4 +93,13 @@ alone_info=$(curl -fsS --max-time 5 http://127.0.0.1:18080/api/v1/info)
 echo "$alone_info" | grep -q '"relay_url":"https://banc.example.com"' ||
   fail "address not learned: $alone_info"
 
+# A forgotten password: the new one logs in, the old one no longer does.
+login() {
+  curl -s --max-time 20 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+    -d "{\"name\":\"smoke\",\"password\":\"$1\"}" http://127.0.0.1:18080/api/v1/admin/login
+}
+password=$(docker exec "$alone" banc-reset-password | sed -n 's/^New password: //p')
+[ "$(login "$password")" = 200 ] || fail "the reset password is refused"
+[ "$(login "correct horse battery")" = 401 ] || fail "the forgotten password still works"
+
 echo "server image: all checks passed"

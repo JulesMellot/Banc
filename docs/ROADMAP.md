@@ -1,0 +1,471 @@
+# Banc roadmap
+
+What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `f4c4318`.
+
+- [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
+- This file says what to build next, in what order, and what can run in parallel.
+- There are no prototypes any more. Where Resolve's behavior is not confirmed, the choice and its fallback are in section 12 of the plan.
+
+## 1. Where the code stands
+
+| Area | On `main` | Missing |
+|---|---|---|
+| Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
+| Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
+| File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand | Automatic synchronization, restore, freeing space |
+| Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
+| Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
+| Diagnostics | Team journal and JSON export | |
+| Resolve bridge | Version detection only | Everything (phase 4) |
+| Collaboration | Nothing: `banc-tunnel` is empty | Phase 5 |
+| Rendering | Nothing | Phase 6 |
+
+**Not released yet.** The latest release is 0.7.2 (2026-12-10), so no workstation has the transfers (#34), the projects (#38), the announced updates (#39) or the password reset (#40). All are merged. The releases of #34 and #38 published nothing because macOS jobs were cancelled, not because a test failed. Lot 0.1 is ticked when a newer version is out.
+
+## 2. Order
+
+A lot can start when everything in its "Needs" column is merged. Lots of the same wave can run in parallel.
+
+| Lot | Title | Needs | Size | Main area |
+|---|---|---|---|---|
+| **Wave 0: clear the way** | | | | |
+| 0.1 | Merge the two branches in progress, publish a release | | S | release |
+| 0.2 | Unreliable Windows test, dependency updates | | S | tests, `Cargo.lock` |
+| **Wave 1: independent foundations** | | | | |
+| 3.1 | One copy of each file instead of two | 0.1 | L | agent files |
+| 3.2 | Automatic synchronization while Resolve is open | 0.1 | M | control channel, session |
+| 3.3 | Mapped Mount and scripting preference | 0.1 | M | `banc-resolve`, session |
+| 4.1 | Resolve bridge | | L | `banc-resolve`, scripts |
+| 4.2 | Project versions, server side | 0.1 | M | server |
+| 4.3 | Ingest: verified copy of a card | 0.1 | M | agent CLI, window |
+| 5.1 | PostgreSQL and its backups | 0.1 | M | packaging |
+| 5.2 | PostgreSQL tunnel | 0.1 | M | `banc-tunnel` |
+| 2.1 | Package detection rules | | M | manifest, agent |
+| **Wave 2: usable day to day** | | | | |
+| 3.4 | Choice of the disk | 3.1 | S | platform, window |
+| 3.5 | Several sources, upload limits | 3.1 | M | agent files |
+| 3.6 | Free up space, two-copy rule | 3.1 | M | agent, server, window |
+| 3.7 | History, restore, retired files | 4.2 | M | server, window |
+| 3.8 | Depot image for a NAS | 0.1 | S | packaging |
+| 4.4 | Create and open a project in Resolve | 5.3 | M | bridge, window |
+| 4.5 | Project versions on the workstation | 4.2, 4.4 | S | session, bridge, window |
+| 4.6 | Consolidation | 3.2, 4.4 | L | session, bridge |
+| 4.7 | Originals of the current timeline | 4.4 | S | bridge, agent |
+| 4.8 | Proxies and import into bins | 4.3, 4.4 | L | bridge, session |
+| 2.2 | Resolve installer | 2.1 | M | manifest, agent |
+| **Wave 3: collaboration and rendering** | | | | |
+| 5.3 | Joining the shared library | 3.3, 4.1, 5.1, 5.2 | M | bridge, window |
+| 5.4 | Several people in one project | 4.4, 5.3 | M | bridge, server, window |
+| 6.1 | Renders made in Resolve | 3.2, 4.4 | M | session, bridge |
+| 6.2 | Render queue, server side | 4.2 | M | server |
+| 6.3 | Deferred and delegated renders | 4.5, 4.7, 6.1, 6.2 | L | session, bridge |
+| 3.9 | VPS cache | 3.5 | L | server, agent files |
+| **Wave 4: finish** | | | | |
+| 5.5 | Changing the Resolve version | 2.2, 5.4, 7.1 | M | manifest, server |
+| 6.4 | Notifications | 6.1, 6.2 | S | server, session |
+| 7.1 | Backups on the depot, monthly check | 3.1, 3.8, 5.1 | M | server, depot |
+| 7.2 | Signed installers for macOS and Windows | certificates | M | packaging, CI |
+| 7.3 | Linux packages and tray icon | 0.1 | M | packaging, platform |
+| 7.4 | Admin sign-in: TOTP, rate limit | 0.1 | S | server, web admin |
+| 8.1 | Dashboard: copies, space, transfers | 3.6, 3.9 | M | web admin |
+| 8.2 | Archiving a project | 3.6, 3.7, 4.5 | M | server, agent |
+| 8.3 | User and admin guides | 5.4 | S | docs |
+
+7.3 and 7.4 depend on almost nothing: they fill a free session at any time.
+
+**Shortest path to something editors use every day:** 0.1, then 3.1, 3.2, 3.3, 4.1, 5.1 and 5.2 in parallel, then 5.3, 4.4, 5.4 and 4.6.
+
+**With only three sessions at once**, start with 4.1, 5.1 and 5.2. They share almost no file, and opening a project waits for them.
+
+## 3. Rules for parallel work
+
+One lot = one branch = one worktree = one PR.
+
+These files are touched by many lots:
+
+| File | Rule |
+|---|---|
+| `migrations/NNNN_*.sql` | Numbers must follow each other without a gap. Take the next free number at the last rebase before merging. Never renumber or edit a merged migration. Then run `cargo xtask schema`. |
+| `banc-proto/src/{local,services,control,project}.rs` | Add variants, never change or reorder existing ones. An older peer must refuse a new request cleanly, and new fields carry `#[serde(default)]`. |
+| `banc-proto/src/diagnostics.rs` | Every new event name goes in the allowlist and gets its French label. |
+| `ui/src/lib/i18n/fr.json` | Add keys grouped under the prefix of the lot (`ingest.*`, `version.*`). |
+| `Cargo.lock` | On conflict, take `main`'s version and let Cargo complete it. |
+| `CLAUDE.md` | One or two lines per lot, only for a decision that binds later lots. The rest goes in the page of `docs/` for that area. |
+| This file | Each PR ticks its own lot in section 6, nothing else. |
+
+- **Everything merged is published.** A `feat` or `fix` merge makes a release. A lot that is only half of a feature must not show anything in the interface.
+- **The full CI is only for releases.** A lot is ready when the fast checks of its PR are green. Do not add the `full-ci` label or start `full.yml`. If the release then fails, fixing it comes before any new lot.
+- **Do not widen a lot.** Something missing or wrong elsewhere goes in the PR description.
+- **Unconfirmed Resolve behavior** follows section 12 of the plan: check the result, have a fallback, add a check to the bridge self-test (lot 4.1).
+
+## 4. Prompt to start a lot
+
+```
+Read CLAUDE.md, then docs/ROADMAP.md (sections 3 and 5, lot <N>), then the
+sections of docs/PLAN.md that the lot cites.
+Do lot <N> only, in a new worktree and a branch `type/short-topic` from an
+up-to-date origin/main. Check first that every lot it needs is merged.
+Before coding, list the files you will change and any point where the code
+contradicts the lot.
+Finish with `cargo xtask check`, the docs of the area, the lot ticked in
+section 6, and a PR. In its description: what is tested, what is not, and
+the steps to try by hand. The footer is `Refs: phase <first digit of N>`.
+```
+
+For lots 0.x, the footer is `Refs: phase 7`.
+
+## 5. The lots
+
+### 0.1 Merge the two branches in progress, publish a release
+
+- Finish, check and merge `feat/announced-updates`, then `feat/admin-password-reset`.
+- If the macOS jobs of the release fail with "not acquired by Runner", run them again: it is GitHub's capacity.
+- **Done when** a version after 0.7.2 is in the releases, with its macOS and Windows installers and a signed `update.json`.
+
+### 0.2 Unreliable Windows test, dependency updates
+
+- `a_machine_revoked_before_a_restart_can_still_join_again` failed on Windows in PR #37, whose changes are outside its workspace. The panic is in `Agent::ask`, `banc-agent/tests/agent.rs:199`, when the test helper reads the answer: probably the named pipe closing during a restart. Find the cause. If the agent drops a request while stopping, fix the agent, not the test.
+- Then the Dependabot PRs #33, #36 and #37: fix what is red in the "Format, conventions, scripts, dependencies, secrets" job.
+- **Done when** the test passes 50 times in a row on Windows in CI and the three PRs are merged or closed with a reason.
+
+### 2.1 Package detection rules
+
+Plan: section 3. Today Banc knows a package only if it installed it, or if a person confirmed it.
+
+- **Build**: an optional `detect` list per package build in the manifest: `file_exists`, `bundle_version`, `registry`, `ofx_bundle`, `font`. Leave `command` out: nothing needs it yet. Reading goes in `banc-platform`, the decision stays pure in `banc_agent::packages`. A detected package at the right version counts as present, and Banc still never removes it.
+- **Watch**: an agent that does not know `detect` must keep working with a new manifest. Check that signature verification covers the exact bytes, whatever fields are known.
+- **Done when** a plugin installed by hand before Banc shows as present instead of as a conflict, with tests for each rule on each system.
+
+### 2.2 Resolve installer
+
+Plan: section 8.
+
+- **Build**: a Resolve build per system in the manifest, using the existing `pkg`, `exe` and `run` kinds and their signed arguments. The agent downloads it in advance and installs it with Resolve closed. If the silent installation fails, the window offers to open the verified installer by hand.
+- **Watch**: installers weigh several GB. Check the upload limit of the web admin and the disk space of the VPS.
+- **Done when** a workstation with the wrong version shows why it is blocked and reaches the right version from the window. Automatic switchover is lot 5.5.
+
+### 3.1 One copy of each file instead of two
+
+Plan: section 5. Today the agent keeps a private copy of every file, so a project takes twice its size. With rushes, this blocks real use.
+
+- **Build**: files of the Banc volume are registered in place. The user process names a project and a relative path; the service opens the file itself under the fixed volume, hashes it and serves it from there. `Store::import` already keeps only an outboard and a record. For a received file, the private copy is dropped once the file is in place and verified.
+- **Security**: the service runs as root and local users write to the volume. Accept only `valid_path`, open each folder without following links, refuse symbolic links, junctions, hard links (link count above 1) and anything that is not a regular file. Never accept an absolute path. Write the tests of these refusals first.
+- **Keep**: the depot stores by hash as today, and `banc-agent publish` keeps working for files outside the volume.
+- **Migration**: private copies already present are dropped when the project file is verified, never before.
+- **Done when** a synchronized project takes its own size plus less than 1%, a file changed on disk is reported and not served, and the two-workstation and depot tests still pass.
+
+### 3.2 Automatic synchronization while Resolve is open
+
+Plan: sections 5 and 10.
+
+- **Build**: the server sends "project N changed" on the control channel to connected agents. The local endpoint gets a request that waits for the next change, so the session helper does not poll. While Resolve is open, the helper starts `banc-agent project sync` (as the user) for each project already on this workstation: when Resolve opens, on a notice, every 5 minutes, and when Resolve closes. Two changes within a few seconds make one run.
+- **Watch**: the helper detects Resolve cheaply, stays under 10 MB, and does nothing while Resolve is closed. A file still being written must not be published: wait until its size and date are stable.
+- **Interface**: the window shows the last synchronization and what is waiting. Conflicts give a notification through the tray icon.
+- **Done when** two agents and a server in a test exchange a file without a command, and `idle-bench` still passes. Until 4.4, "open on a Banc project" simply means "Resolve is open".
+
+### 3.3 Mapped Mount and scripting preference
+
+Plan: sections 4 and 11. Formats: [`prototypes/p1/preferences.md`](prototypes/p1/preferences.md).
+
+- **Build**: `banc_resolve::preferences`, a parser and writer for `config.dat` and `.config.data` that keeps every other line as it is. It adds or repairs the Banc entry, its counts, and `System.Scripting.Mode = 1`. The session helper runs it with Resolve closed.
+- **Rules**: backup first, write to a temporary file then rename, compare before writing, change nothing when it is already right. An unexpected format means no write, and the window shows the setting to make by hand.
+- **Linux**: the folder is not confirmed. Do not write there; show the guided mode.
+- **Done when** tests cover the macOS and Windows excerpts, a different number of entries, an entry already present, a wrong entry, and an unknown format. By hand: a clip imported on the Mac is online on the PC without touching the preferences.
+
+### 3.4 Choice of the disk
+
+Plan: section 5. Idea: [`on-demand-files.md`](on-demand-files.md), first part.
+
+- **Build**: the agent lists the usable disks with their free space, and `PrepareVolume` takes one of the identifiers it listed, never a path. Default: the internal disk with the most free space. The window asks at the first synchronization only, with the default selected.
+- **Not here**: moving an existing volume, one project on another disk.
+- **Done when** the volume is created on the chosen disk on the three systems, and an unplugged disk shows as missing and never as an empty project.
+
+### 3.5 Several sources, upload limits
+
+Plan: section 5, "Fetching".
+
+- **Build**: split a large file into ranges and ask several direct sources at once; the protocol already carries ranges. A slow or failed source gives its ranges back. Same LAN first, then direct, then relay. Upload capped at half the measured outbound rate, no cap on the LAN, paused during a render.
+- **Watch**: memory during a transfer, and the depot on a small NAS processor.
+- **Done when** a test downloads one file from two sources, loses one midway and finishes. Record the throughput and memory in `measurements.md`.
+
+### 3.6 Free up space, two-copy rule
+
+Plan: section 5, "Copies and safety of originals" and "Workstation disk space".
+
+- **Build**: per project and class, the space used here against the total. "Libérer de l'espace" removes local files the depot holds. A published location is not enough: ask the depot to confirm the hash at that moment. An original also needs a copy on a machine other than the depot and this one.
+- **Then**: the synchronization must treat a freed file as absent on purpose, neither deleted nor to be fetched again. Alert below 10% free space. Offer projects not opened for 30 days.
+- **Tests first**: this lot deletes local files. Cover the depot offline, a stale location, a file changed since its publication, a file open in Resolve, and two workstations freeing the same original at the same time.
+- **Done when** freeing is refused in each of those cases.
+
+### 3.7 History, restore, retired files
+
+Plan: section 5, "Modified files" and "Deletions".
+
+- **Build**: list the revisions of a file with author and date, and restore one as a new revision. Mark a file `retired`: no longer distributed, still in the depot. Rename a project. The web admin and the window show the history.
+- **Watch**: a retired file still on a workstation must not come back as new at its next synchronization.
+- **Not here**: deleting content. That is lot 8.2.
+- **Done when** a replaced logo can be restored from the window and reaches the other workstation.
+
+### 3.8 Depot image for a NAS
+
+Plan: section 13, phase 7.
+
+- **Build**: a Docker image of the agent for amd64 and arm64, joined through an environment variable or `docker exec`, with one volume for state and files. Same workflow as the server image. Guide for Synology and QNAP. The container has no update of its own: the guide says how to update the image.
+- **Watch**: the machine key must survive a new container. Run as a normal user if the agent allows it.
+- **Done when** a test in CI starts the server and the depot in containers, publishes a file and finds it in the depot.
+
+### 3.9 VPS cache
+
+Plan: section 5, "VPS cache".
+
+- **Build**: a quota in the server configuration, off by default. The server accepts a proxy or media file only when the depot cannot be reached directly, or for "Publier et éteindre". It serves the file like any source. Least requested files leave first, and never before the depot has confirmed them. Originals never go there. Count the bytes sent directly, through the relay and from the cache, per project and per month.
+- **Security**: agents must check content from the cache like any other.
+- **Done when** workstation A publishes and shuts down, B fetches with the depot offline, the depot catches up later, and only then can the cache let the file go.
+
+### 4.1 Resolve bridge
+
+Plan: sections 2, 6 and 12. Every Resolve lot depends on this one: keep it small and settle its interface first.
+
+- **Build**: a `Bridge` trait in `banc-resolve`, with two implementations: the real one, which runs an embedded Python script and reads one JSON object, and a fake that keeps projects, bins, clips and timelines in memory. First commands: state of Resolve, current project, clips added since the last call (identifier and path), items of the current timeline.
+- **Python**: find a usable interpreter on each system. If there is none, a clear state, "Python missing", which the admin solves with a Python package in the manifest. No step for the editor.
+- **Errors**: separate "Resolve closed", "scripting disabled", "Python missing", "refused by Resolve" and "timed out". Every call has a time limit. Never compare a text that Resolve translates.
+- **Self-test**: `banc-session bridge-check` creates a temporary project in the open Resolve, tries each behavior of section 12 of the plan, deletes what it created, and prints JSON. Each later lot adds its checks. A person runs it once per system and per Resolve version, and the result goes in `docs/resolve-behavior.md`.
+- **Watch**: calls run only in the user session, one at a time, never from the service. At most one process a minute while Resolve is open.
+- **Done when** the fake and the real script pass the same contract tests, the script side running against a simulated `DaVinciResolveScript` module.
+
+### 4.2 Project versions, server side
+
+Plan: section 7.
+
+- **Build**: numbered `.drp` versions (hash, number, author, date, comment). Requests: publish a version, list versions.
+- **Rule**: no lock. The server gives the number, records the version it started from, and never overwrites one.
+- **Not here**: Resolve, and any window screen.
+- **Done when** tests cover two simultaneous publications, a repeated request, and a server restart.
+
+### 4.3 Ingest: verified copy of a card
+
+Plan: section 6, "Adding rushes".
+
+- **Build**: `banc-agent ingest` as the user: source, shoot day, camera. Copies to `Rushes/D03/CamA/` keeping the card's structure, hashes while reading, reads the copy back to verify it, resumes after an interruption, and writes a report in `.banc/`. The window has the "Ajouter des rushes" screen with progress. Then the normal synchronization publishes.
+- **Rules**: never write to the card. Names that do not exist on the three systems are reported before copying. A file already present with the same content is skipped; with another content, it stops with an error.
+- **"Two verified copies"** appears only when the depot has confirmed every file. This message makes someone format a card: test it first, including with a depot that goes offline midway.
+- **Not here**: proxies and import into Resolve (lot 4.8).
+
+### 4.4 Create and open a project in Resolve
+
+Plan: sections 4 and 6.
+
+- **Build**: project templates in the web admin (resolution, frame rate, color management, proxy format). "Ouvrir dans Resolve" synchronizes, starts Resolve if needed, then creates or loads the project in the shared library and applies the enforced settings of section 4. `can_open_projects` decides whether opening is allowed.
+- **Identity**: keep Resolve's own project identifier in `.banc/`, not only its name. A different project with the same name is renamed, never overwritten.
+- **Settings**: read each one back after writing it. One that Resolve refuses is listed in the window and does not block opening.
+- **Done when** the whole path works on the fake, and by hand on a Mac and a PC.
+
+### 4.5 Project versions on the workstation
+
+Plan: section 7.
+
+- **Build**: when a project closes, and on request in the window, export a `.drp` and publish it as a version. Skip it when nothing changed. The window lists the versions and restores one as a new project in the shared library, never over the current one.
+- **Done when** a version published on a Mac is restored on a PC with its timeline and linked proxies, and cutting the network during a publication loses nothing.
+
+### 4.6 Consolidation
+
+Plan: section 6, "Automatic consolidation", and section 12.
+
+- **Build**: while Resolve is open on a Banc project, take the new clips from the bridge. A clip outside the volume is copied into `Audio/`, `Graphics/` or `Media/`, verified, published, then replaced in the project. Above 5 GB, ask first. Same name and other content: rename the second.
+- **Replacement**: before and after `ReplaceClip`, compare the number of timeline items and the start, end and source range of those using the clip. On a difference, point the clip back at its original path, stop replacing on this Resolve version, and report it. The copy stays published either way.
+- **Watch**: image sequences, camera folders of several files, generators and compound clips have no simple path. Skip what is not a plain file, and list it.
+- **Done when** a music file dragged from Downloads is in `Audio/`, published, with the timeline unchanged; and a failed replacement is retried later without a second copy.
+
+### 4.7 Originals of the current timeline
+
+Plan: section 5.
+
+- **Build**: the bridge gives the paths used by the current timeline, compound clips included when the API allows it. The synchronization accepts a list of paths to fetch. The button "Récupérer les originaux de cette timeline" shows the size first, then the progress.
+- **Done when** only those originals are fetched, and a missing one is named.
+
+### 4.8 Proxies and import into bins
+
+Plan: section 6, "Proxies", and section 12.
+
+- **Build**: after an ingest, import the clips into bins by day and camera, then generate the proxies with Resolve's render queue in individual clips, into `Proxy/` next to each original. The queue already present is saved and put back. The same mechanism handles proxies dropped there by any other tool, which the synchronization already publishes.
+- **Choice for the user**: Resolve cannot be used while it renders. Offer "maintenant" or "à la fermeture du projet".
+- **Checks**: name, duration and start timecode equal to the original's. Then check the link, and call `LinkProxyMedia` if it is missing. A clip that fails is listed and does not stop the others.
+- **Done when** a card added on one workstation is editable from its proxies on another.
+
+### 5.1 PostgreSQL and its backups
+
+Plan: section 7, "On the VPS".
+
+- **Build**: PostgreSQL 18 in both Compose setups, on an internal network with no published port, with its password generated at the first start. Hourly backup in a format Resolve can restore, with a retention limit. A script to restore one. Off unless enabled, so existing servers do not change.
+- **Watch**: together with the server, it must fit in 2 GB. Measure it. The upgrade of an installed server must need nothing by hand on Coolify or Dokploy.
+- **Done when** `smoke-test.sh` checks that the database is unreachable from outside, and restores a backup into an empty database.
+
+### 5.2 PostgreSQL tunnel
+
+Plan: section 7, "The tunnel".
+
+- **Build**: in `banc-tunnel`, one iroh stream per TCP connection, with its own ALPN. The agent listens on `127.0.0.2:5432` only while Resolve is running. The server connects it to one fixed address from its configuration: the agent never chooses the destination. On macOS the service adds the `lo0` alias.
+- **Watch**: a revoked machine loses its tunnels at once. A port already taken is reported. The relay must be enough when no direct connection exists.
+- **Done when** a test sends traffic through two agents to a test PostgreSQL, cuts the connection, reconnects, and revokes one agent. Measure the added latency.
+
+### 5.3 Joining the shared library
+
+Plan: section 7, "Declaring the library in Resolve", and section 12.
+
+- **Build**: the bridge looks for the library with `GetDatabaseList` and selects it with `SetCurrentDatabase`. If it is not declared, the window shows the four values with a copy button each and detects by itself that it is done. The password travels over the authenticated control channel and never enters logs or diagnostics.
+- **Manual step**: one paste per workstation, once (decision A, section 7).
+- **Not here**: writing Resolve's list of libraries, or generating a `.resolvedbkey`.
+- **Done when** a workstation joins once and never sees the screen again, even after a Resolve restart.
+
+### 5.4 Several people in one project
+
+Plan: section 7.
+
+- **Build**: turn Resolve's collaboration on where the API allows it, otherwise with one instruction. Before opening, check that automatic files are present. Show who has the project open. Warn above 40 ms of latency, and when the tunnel drops.
+- **Consolidation**: a bin locked by someone else means trying again later. The workstation that imported the clip does the replacement.
+- **Done when** two workstations behind two home routers edit the same project, and music added by one is online for the other in under a minute.
+
+### 5.5 Changing the Resolve version
+
+Plan: section 8.
+
+- **Build**: a new version and switchover date in the signed manifest, installers downloaded in advance, projects closed, no connection left to the database, a backup confirmed by the depot, then installation. A workstation not updated stays blocked. After the change, the preferences format is checked again (3.3) and the admin is asked to run `bridge-check`.
+- **Rule**: without a confirmed backup, the switchover does not start.
+- **Done when** the whole sequence passes in a test with fake installers, including a workstation that was off during the switchover.
+
+### 6.1 Renders made in Resolve
+
+Plan: section 9, "Intercepted local render".
+
+- **Build**: follow the render queue while Resolve is open. A finished render outside `Exports/` is copied there. It is published with its timeline, author and date, and appears in the window.
+- **Rule**: "finished" means 100%, no error, and a file whose size no longer changes. The status text is translated and must not be used.
+- **Done when** a render started by hand on a French Resolve appears for the others, and a cancelled one does not.
+
+### 6.2 Render queue, server side
+
+Plan: section 9.
+
+- **Build**: jobs with project version, timeline, preset, time, machine and state. Order of choice: free dedicated machine, idle volunteer, own workstation. A machine is eligible only with the right Resolve version and every required package. A job whose machine disappears returns to the queue, once.
+- **Principle**: a job is data. The machine accepts it only if its owner has allowed renders for others in the window. The server cannot turn that on.
+- **Done when** the choice of machine is a pure tested function, and two machines cannot take the same job.
+
+### 6.3 Deferred and delegated renders
+
+Plan: section 9.
+
+- **Build**: the session helper takes a job, fetches the exact project version and the originals of its timeline, starts Resolve, renders, publishes in `Exports/`, then closes what it opened. Never while someone is using Resolve on that machine.
+- **Limits to state in the interface**: a user session must be open on the machine, and the machine must be awake. Do not use `-nogui`.
+- **Done when** a render asked on a laptop runs on another machine and comes back, and a missing plugin or original is reported before starting.
+
+### 6.4 Notifications
+
+- **Build**: system notifications for a finished render, a conflict and a safe card. An optional webhook on the server for Discord, Slack and ntfy, set in the web admin, https only.
+- **Watch**: project and file names leave the server through the webhook. Say so next to the setting.
+- **Done when** each event notifies once, and an unreachable webhook delays nothing.
+
+### 7.1 Backups on the depot, monthly check
+
+Plan: section 5, "NAS depot".
+
+- **Build**: a consistent nightly copy of SQLite and the latest PostgreSQL backup, sent to the depot, encrypted for the admin key since the depot should not read them. Retention on the depot. A monthly low-priority check of every stored file; a damaged one is withdrawn and fetched again from another machine. The admin sees the date of the last good backup, with an alert after 48 hours.
+- **Done when** a server is rebuilt from a depot backup alone, following a written procedure that has been run once.
+
+### 7.2 Signed installers for macOS and Windows
+
+- **Blocked** until the certificates exist (decision B, section 7).
+- **Build**: signed and notarized application on macOS, signed installer on Windows, in the `Bundles` workflow, secrets in CI only. Every program inside is signed too, since updates replace them one by one.
+- **Watch**: the first signed version must install over an ad-hoc one through the automatic update, without losing the machine key.
+- **Done when** a fresh Mac and a fresh PC show no warning, and `update-e2e` passes from the last unsigned version.
+
+### 7.3 Linux packages and tray icon
+
+- **Build**: `.deb` and `.rpm` with the service, the window and the `banc://` link, attached to each release. Tray icon through StatusNotifierItem over D-Bus, without GTK in the session helper.
+- **Watch**: package manager and automatic update must not fight over the same files. Choose one and write it down.
+- **Done when** both packages install in a container test, and the helper stays under 10 MB with its icon.
+
+### 7.4 Admin sign-in: TOTP, rate limit
+
+- **Build**: optional TOTP with recovery codes, and slower sign-in after failures, per account and per address. Take the address from the proxy only if the configuration trusts it. The password reset command also resets TOTP.
+- **Done when** tests cover a replayed code, clock drift, and the fact that failures cannot lock the only admin out for good.
+
+### 8.1 Dashboard: copies, space, transfers
+
+- **Build**: per project, the number of verified copies and the originals with only one; per workstation, free space; per month, the share of direct, relay and cache traffic; the date of the last backup.
+- **Done when** the first page answers "can I lose something today?" without a click.
+
+### 8.2 Archiving a project
+
+- **Build**: check that the depot holds everything, store a final `.drp`, set the project to `archived`, then offer each workstation to free it. It can be reopened. Deleting an archived project's content is a separate admin action that requires typing its name.
+- **Watch**: content shared with another project must stay.
+- **Done when** an archived project is reopened complete on a workstation that never had it.
+
+### 8.3 User and admin guides
+
+- One page for editors, in French: join, open, add rushes, publish, what the messages mean. One page for the admin: server, depot, packages, backups, what to do when a machine is lost. With real screenshots.
+
+## 6. Progress
+
+Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
+
+- [ ] 0.1 Merge the two branches in progress, publish a release
+- [ ] 0.2 Unreliable Windows test, dependency updates
+- [ ] 2.1 Package detection rules
+- [ ] 2.2 Resolve installer
+- [ ] 3.1 One copy of each file instead of two
+- [ ] 3.2 Automatic synchronization while Resolve is open
+- [ ] 3.3 Mapped Mount and scripting preference
+- [ ] 3.4 Choice of the disk
+- [ ] 3.5 Several sources, upload limits
+- [ ] 3.6 Free up space, two-copy rule
+- [ ] 3.7 History, restore, retired files
+- [ ] 3.8 Depot image for a NAS
+- [ ] 3.9 VPS cache
+- [ ] 4.1 Resolve bridge
+- [ ] 4.2 Project versions, server side
+- [ ] 4.3 Ingest: verified copy of a card
+- [ ] 4.4 Create and open a project in Resolve
+- [ ] 4.5 Project versions on the workstation
+- [ ] 4.6 Consolidation
+- [ ] 4.7 Originals of the current timeline
+- [ ] 4.8 Proxies and import into bins
+- [ ] 5.1 PostgreSQL and its backups
+- [ ] 5.2 PostgreSQL tunnel
+- [ ] 5.3 Joining the shared library
+- [ ] 5.4 Several people in one project
+- [ ] 5.5 Changing the Resolve version
+- [ ] 6.1 Renders made in Resolve
+- [ ] 6.2 Render queue, server side
+- [ ] 6.3 Deferred and delegated renders
+- [ ] 6.4 Notifications
+- [ ] 7.1 Backups on the depot, monthly check
+- [ ] 7.2 Signed installers for macOS and Windows
+- [ ] 7.3 Linux packages and tray icon
+- [ ] 7.4 Admin sign-in: TOTP, rate limit
+- [ ] 8.1 Dashboard: copies, space, transfers
+- [ ] 8.2 Archiving a project
+- [ ] 8.3 User and admin guides
+
+## 7. What only a person can do
+
+### Tests on real machines
+
+An AI session has no Resolve. These do not block other lots, but a failure found early costs less.
+
+| When | On | What |
+|---|---|---|
+| After 0.1 | Mac and PC | Install the release, create a project, synchronize. The Banc volume is created for the first time on real machines. Try a standard account on the Mac. |
+| After 3.3 | Mac and PC | A clip imported on one is online on the other, preferences untouched. |
+| After 4.1, then after each Resolve lot | Mac, PC, Linux | `banc-session bridge-check`, with Resolve open. Send the JSON to the next session. |
+| After 4.6 | Mac and PC | One real day of editing on a copy of a project. |
+| After 5.4 | Two homes | Two hours of shared editing, noting the latency shown. |
+
+The remaining boxes of [`phase1-checklist.md`](phase1-checklist.md) and [`phase2-checklist.md`](phase2-checklist.md) can be done in the same sessions.
+
+### Decisions
+
+| | Question | Needed for | Used if nobody answers |
+|---|---|---|---|
+| A | The shared library needs one manual paste per workstation. Accept it? | 5.3 | Yes. The other ways rely on formats Blackmagic does not document. |
+| B | Buy the Apple Developer ID and a Windows signing certificate? | 7.2 | Answered 2026-12-22: not before the product works. 7.2 waits, and new installations keep their warning. |
+| C | Which projects does Banc see? | 4.1, 4.4 | Answered 2026-12-22: only those of the shared database connected in Resolve, never those of the local database. Reservation mode is dropped with it. |

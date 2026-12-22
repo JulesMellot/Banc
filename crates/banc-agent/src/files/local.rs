@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{ensure, Context};
-use banc_blobs::{transfer, Hash, Store};
+use banc_blobs::{transfer, Entry, Hash, Store};
 use banc_platform::local::{self, ServerStream};
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::local::Request;
@@ -100,30 +100,29 @@ pub async fn publish(socket: &Path, source: &Path) -> anyhow::Result<Hash> {
     let temp = tempfile::tempdir()?;
     let store = Store::open(temp.path())?;
     let entry = store.import(source).await?;
-    let hash = entry.hash;
+    send(socket, &store, &entry).await?;
+    Ok(entry.hash)
+}
+
+/// Hands an imported file to the agent, which announces it to the team.
+pub(crate) async fn send(socket: &Path, store: &Store, entry: &Entry) -> anyhow::Result<()> {
+    let (hash, size) = (entry.hash, entry.size);
     let mut stream = local::connect(socket).await?;
-    write_frame(
-        &mut stream,
-        &Request::Publish {
-            hash,
-            size: entry.size,
-        },
-    )
-    .await?;
+    write_frame(&mut stream, &Request::Publish { hash, size }).await?;
     let mut reply = response(&mut stream).await?;
     if let Response::Ranges(request) = reply {
         ensure!(
-            request.hash == hash && request.size == entry.size,
+            request.hash == hash && request.size == size,
             "wrong file requested"
         );
-        transfer::serve_request(&store, request, &mut stream).await?;
+        transfer::serve_request(store, request, &mut stream).await?;
         reply = response(&mut stream).await?;
     }
     ensure!(
-        matches!(reply, Response::Ready { size } if size == entry.size),
+        matches!(reply, Response::Ready { size: ready } if ready == size),
         "publication not acknowledged"
     );
-    Ok(hash)
+    Ok(())
 }
 
 /// Materialize under a new name only after verification, on the same disk.
@@ -135,6 +134,14 @@ pub async fn fetch(socket: &Path, hash: Hash, destination: &Path) -> anyhow::Res
         .unwrap_or(Path::new("."));
     let temp = tempfile::tempdir_in(parent)?;
     let store = Store::open(temp.path())?;
+    let entry = receive(socket, &store, hash).await?;
+    std::fs::hard_link(entry.path, destination)
+        .context("creating destination without overwriting")?;
+    Ok(())
+}
+
+/// Asks the agent for a file, wherever it is, and verifies it into `store`.
+pub(crate) async fn receive(socket: &Path, store: &Store, hash: Hash) -> anyhow::Result<Entry> {
     let mut stream = local::connect(socket).await?;
     write_frame(&mut stream, &Request::Fetch { hash }).await?;
     let Response::Ready { size } = response(&mut stream).await? else {
@@ -142,8 +149,5 @@ pub async fn fetch(socket: &Path, hash: Hash, destination: &Path) -> anyhow::Res
     };
     ensure!(size <= MAX_SIZE, "invalid file size");
     let (mut recv, mut send) = tokio::io::split(stream);
-    let entry = transfer::download(&store, hash, size, &mut send, &mut recv).await?;
-    std::fs::hard_link(entry.path, destination)
-        .context("creating destination without overwriting")?;
-    Ok(())
+    Ok(transfer::download(store, hash, size, &mut send, &mut recv).await?)
 }

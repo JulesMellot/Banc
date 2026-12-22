@@ -1,0 +1,1034 @@
+//! Brings a project folder and the team's list of files together.
+//!
+//! Runs as the user, never in the service: it reads and writes the files of
+//! the Banc volume, and asks the service, through its local endpoint, for
+//! the transfers and the list. It never deletes a file. A content it
+//! replaces is one the team already has.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::Context;
+use banc_blobs::{Entry, Hash, Store};
+use banc_platform::local;
+use banc_proto::control::{read_frame, write_frame};
+use banc_proto::local::{Request, Response};
+use banc_proto::project::{
+    self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, LOCAL_DIR,
+};
+use serde::{Deserialize, Serialize};
+use tokio::task::JoinSet;
+
+const INDEX: &str = "index.json";
+/// Files received at the same time.
+const PARALLEL: usize = 4;
+/// Conflicts call for another look at the list. Someone who publishes faster
+/// than that is caught up at the next synchronization.
+const PASSES: usize = 4;
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+/// A file written more recently than this may still be growing.
+pub const SETTLE: Duration = Duration::from_secs(2);
+
+/// `code` is stable: the window shows the French text of `error.<code>`.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct ProjectError {
+    pub code: String,
+    pub message: String,
+}
+
+impl ProjectError {
+    fn new(code: &str, message: impl std::fmt::Display) -> Self {
+        Self {
+            code: code.to_owned(),
+            message: message.to_string(),
+        }
+    }
+
+    fn refused(reason: Refusal) -> Self {
+        let code = match reason {
+            Refusal::UnknownProject => "project_unknown",
+            Refusal::BadName => "bad_name",
+            Refusal::NameTaken => "project_name_taken",
+            Refusal::Immutable => "project_immutable",
+            Refusal::NotAnnounced | Refusal::NotAllowed => "bad_request",
+        };
+        Self::new(code, format!("refused by the server: {reason:?}"))
+    }
+
+    fn unexpected() -> Self {
+        Self::new("bad_request", "unexpected answer")
+    }
+}
+
+/// Anything without a code of its own concerns this workstation's disk.
+impl From<anyhow::Error> for ProjectError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::new("project_disk", format!("{error:#}"))
+    }
+}
+
+type Result<T, E = ProjectError> = std::result::Result<T, E>;
+
+// ---------------------------------------------------------------- requests
+
+async fn ask(socket: &Path, request: &Request) -> Result<Response> {
+    let exchange = async {
+        let mut stream = local::connect(socket).await?;
+        write_frame(&mut stream, request).await?;
+        read_frame::<_, Response>(&mut stream)
+            .await?
+            .context("the agent closed the connection")
+    };
+    match exchange.await {
+        Ok(Response::Error { code, message }) => Err(ProjectError { code, message }),
+        Ok(response) => Ok(response),
+        Err(error) => Err(ProjectError::new("agent_unreachable", format!("{error:#}"))),
+    }
+}
+
+async fn ask_server(socket: &Path, request: project::Request) -> Result<Reply> {
+    match ask(socket, &Request::Project { request }).await? {
+        Response::Project {
+            reply: Reply::Refused { reason },
+        } => Err(ProjectError::refused(reason)),
+        Response::Project { reply } => Ok(reply),
+        _ => Err(ProjectError::unexpected()),
+    }
+}
+
+/// The team's projects, by name.
+pub async fn list(socket: &Path) -> Result<Vec<Project>> {
+    let mut projects: Vec<Project> = Vec::new();
+    loop {
+        let after = projects.last().map_or(0, |project| project.id);
+        let request = project::Request::List { after };
+        let Reply::Projects { projects: page } = ask_server(socket, request).await? else {
+            return Err(ProjectError::unexpected());
+        };
+        // Also ends on a server that would repeat itself.
+        if page.first().is_none_or(|project| project.id <= after) {
+            break;
+        }
+        projects.extend(page);
+    }
+    projects.sort_by_key(|project| project.name.to_lowercase());
+    Ok(projects)
+}
+
+/// The project with this name, whatever its case.
+pub async fn find(socket: &Path, name: &str) -> Result<Project> {
+    list(socket)
+        .await?
+        .into_iter()
+        .find(|project| project.name.to_lowercase() == name.to_lowercase())
+        .ok_or_else(|| ProjectError::refused(Refusal::UnknownProject))
+}
+
+pub async fn create(socket: &Path, name: &str) -> Result<Project> {
+    let name = name.to_owned();
+    match ask_server(socket, project::Request::Create { name }).await? {
+        Reply::Created { project } => Ok(project),
+        _ => Err(ProjectError::unexpected()),
+    }
+}
+
+/// The Banc volume, created on the way if this workstation has none.
+pub async fn volume(socket: &Path) -> Result<PathBuf> {
+    match ask(socket, &Request::PrepareVolume).await? {
+        Response::Volume { path } => Ok(path),
+        _ => Err(ProjectError::unexpected()),
+    }
+}
+
+// ---------------------------------------------------------------- decisions
+
+/// A content under a path, at a revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Version {
+    hash: Hash,
+    revision: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    Nothing,
+    /// Same content on both sides.
+    Record,
+    Publish {
+        base: u32,
+    },
+    /// Not here yet.
+    Fetch,
+    /// Here in an older revision, unmodified.
+    Replace,
+    /// Available, fetched when someone asks for it.
+    OnDemand,
+    /// A rush, a proxy or an export whose content is not the published one.
+    Damaged,
+}
+
+/// What to do with a path. `here` is the content on the disk, `known` the
+/// last version this workstation shared with the team, `team` the current
+/// one.
+fn decide(
+    here: Option<Hash>,
+    known: Option<Version>,
+    team: Option<Version>,
+    class: Class,
+    originals: bool,
+) -> Decision {
+    let (here, team) = match (here, team) {
+        (None, None) => return Decision::Nothing,
+        (Some(_), None) => return Decision::Publish { base: 0 },
+        // Deleted here or never received: a deletion is not shared.
+        (None, Some(_)) if class.is_automatic() || originals => return Decision::Fetch,
+        (None, Some(_)) => return Decision::OnDemand,
+        (Some(here), Some(team)) => (here, team),
+    };
+    if here == team.hash {
+        return Decision::Record;
+    }
+    if !class.is_mutable() {
+        return Decision::Damaged;
+    }
+    match known {
+        Some(known) if known.hash == here && known.revision < team.revision => Decision::Replace,
+        // The server came back from a backup and lost this revision.
+        Some(known) if known.hash == here => Decision::Publish {
+            base: team.revision,
+        },
+        Some(known) => Decision::Publish {
+            base: known.revision,
+        },
+        // Two files under the same path, neither replaces the other.
+        None => Decision::Publish { base: 0 },
+    }
+}
+
+// ---------------------------------------------------------------- the folder
+
+/// What tells that a file changed, without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Stamp {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> io::Result<Self> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::other("not a regular file"));
+        }
+        Ok(Self {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+
+    fn is_recent(&self, settle: Duration) -> bool {
+        self.modified
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age < settle)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Known {
+    #[serde(flatten)]
+    version: Version,
+    stamp: Stamp,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Remote {
+    #[serde(flatten)]
+    version: Version,
+    size: u64,
+}
+
+/// What this workstation remembers of the project, in `.banc/index.json`.
+/// Lost, it is rebuilt by hashing the files again.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Index {
+    uid: String,
+    /// Position in the project's history.
+    change: i64,
+    team: BTreeMap<String, Remote>,
+    here: BTreeMap<String, Known>,
+}
+
+impl Index {
+    fn load(path: &Path) -> anyhow::Result<Option<Self>> {
+        match fs::read(path) {
+            Ok(json) => Ok(serde_json::from_slice(&json).ok()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).context("reading the project index"),
+        }
+    }
+
+    fn save(&self, path: &Path) -> anyhow::Result<()> {
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, serde_json::to_vec(self)?)?;
+        fs::rename(&temporary, path).context("writing the project index")
+    }
+}
+
+/// Files the systems and programs leave behind, of no use to the others.
+fn is_clutter(name: &str) -> bool {
+    name.starts_with('.')
+        || name.starts_with("~$")
+        || ["Thumbs.db", "desktop.ini"]
+            .iter()
+            .any(|known| name.eq_ignore_ascii_case(known))
+}
+
+#[derive(Debug, Default)]
+struct Scan {
+    files: BTreeMap<String, Stamp>,
+    /// Paths that another system could not hold.
+    refused: Vec<String>,
+}
+
+/// Every regular file of the project. Links are not followed: they could
+/// lead anywhere on the workstation.
+fn scan(root: &Path) -> anyhow::Result<Scan> {
+    let mut found = Scan::default();
+    let mut folders = vec![(root.to_owned(), String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        // A folder that cannot be read stops here rather than pass for empty.
+        let entries =
+            fs::read_dir(&folder).with_context(|| format!("reading {}", folder.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let shown = name.to_string_lossy();
+            if is_clutter(&shown) {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = format!("{prefix}{shown}");
+            if name.to_str().is_none() || !valid_path(&path) {
+                found.refused.push(path);
+            } else if kind.is_dir() {
+                folders.push((entry.path(), format!("{path}/")));
+            } else if kind.is_file() {
+                match Stamp::of(&entry.path()) {
+                    Ok(stamp) => {
+                        found.files.insert(path, stamp);
+                    }
+                    // Deleted or renamed since the folder was listed.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Where a file goes on this disk. The path comes from the server.
+fn place(root: &Path, path: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(valid_path(path), "invalid path from the server");
+    Ok(path
+        .split('/')
+        .fold(root.to_owned(), |at, name| at.join(name)))
+}
+
+// ---------------------------------------------------------------- the work
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Also fetch the files that are only fetched on demand.
+    pub originals: bool,
+    pub settle: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            originals: false,
+            settle: SETTLE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueKind {
+    /// A name that does not exist on the three systems.
+    BadName,
+    /// A file that never changes has another content than the published one.
+    Damaged,
+    /// Still being written, or changed meanwhile: seen next time.
+    Busy,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Issue {
+    pub path: String,
+    pub kind: IssueKind,
+    pub detail: String,
+}
+
+/// Two versions of the same file, both kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Conflict {
+    pub path: String,
+    /// Where this workstation's version went.
+    pub kept_as: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub folder: PathBuf,
+    pub published: usize,
+    pub received: usize,
+    pub on_demand: usize,
+    pub on_demand_bytes: u64,
+    pub conflicts: Vec<Conflict>,
+    pub issues: Vec<Issue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    pub path: String,
+}
+
+/// Publishes what is new here and fetches what is new elsewhere, once.
+pub async fn sync(
+    socket: &Path,
+    volume: &Path,
+    project: &Project,
+    options: &Options,
+    mut progress: impl FnMut(Progress),
+) -> Result<Report> {
+    if !valid_name(&project.name) {
+        return Err(ProjectError::refused(Refusal::BadName));
+    }
+    // An unplugged disk is not an empty project.
+    if !volume.is_dir() {
+        return Err(ProjectError::new(
+            "volume_missing",
+            format!("{} is not there", volume.display()),
+        ));
+    }
+    let root = volume.join(&project.name);
+    let private = root.join(LOCAL_DIR);
+    fs::create_dir_all(&private).context("creating the project folder")?;
+    let lock = fs::File::create(private.join("lock")).context("locking the project")?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return Err(ProjectError::new(
+                "project_syncing",
+                "this project is already being synchronized",
+            ));
+        }
+        Err(fs::TryLockError::Error(error)) => {
+            return Err(anyhow::Error::from(error).into());
+        }
+    }
+    let index = Index::load(&private.join(INDEX))?.unwrap_or_default();
+    if !index.uid.is_empty() && index.uid != project.uid {
+        return Err(ProjectError::new(
+            "project_folder_taken",
+            format!("{} belongs to another project", root.display()),
+        ));
+    }
+    for folder in FOLDERS {
+        fs::create_dir_all(root.join(folder)).context("creating the project folders")?;
+    }
+    // What an interrupted synchronization left. The lock is held.
+    let work = private.join("tmp");
+    match fs::remove_dir_all(&work) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(anyhow::Error::from(error).into());
+        }
+        _ => {}
+    }
+    fs::create_dir(&work).context("creating the working folder")?;
+
+    let mut run = Run {
+        socket,
+        project,
+        options,
+        index: Index {
+            uid: project.uid.clone(),
+            ..index
+        },
+        report: Report {
+            folder: root.clone(),
+            ..Report::default()
+        },
+        root,
+        work: work.clone(),
+        saved: Instant::now(),
+    };
+    let result = run.passes(&mut progress).await;
+    // What was done counts, even if the server went away in the middle.
+    let saved = run.save();
+    let _ = fs::remove_dir_all(&work);
+    result?;
+    saved?;
+    Ok(run.report)
+}
+
+struct Run<'a> {
+    socket: &'a Path,
+    project: &'a Project,
+    options: &'a Options,
+    root: PathBuf,
+    /// On the same disk as the project, so that a rename is enough.
+    work: PathBuf,
+    index: Index,
+    report: Report,
+    saved: Instant,
+}
+
+/// A file read in this run, ready to be sent.
+struct Local {
+    stamp: Stamp,
+    hash: Hash,
+    entry: Option<Entry>,
+}
+
+/// A content to receive, and the paths that want it with what they hold now.
+type Wanted = BTreeMap<Hash, Vec<(String, Option<Stamp>)>>;
+
+impl Run<'_> {
+    fn save(&mut self) -> anyhow::Result<()> {
+        self.saved = Instant::now();
+        self.index.save(&self.root.join(LOCAL_DIR).join(INDEX))
+    }
+
+    fn save_sometimes(&mut self) -> anyhow::Result<()> {
+        if self.saved.elapsed() >= SAVE_EVERY {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    fn issue(&mut self, path: &str, kind: IssueKind, detail: impl std::fmt::Display) {
+        self.report.issues.push(Issue {
+            path: path.to_owned(),
+            kind,
+            detail: detail.to_string(),
+        });
+    }
+
+    async fn passes(&mut self, progress: &mut impl FnMut(Progress)) -> Result<()> {
+        for _ in 0..PASSES {
+            // Each pass looks at everything again: only the last one counts.
+            self.report.issues.clear();
+            let conflicts = self.report.conflicts.len();
+            self.pass(progress).await?;
+            if self.report.conflicts.len() == conflicts {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn pass(&mut self, progress: &mut impl FnMut(Progress)) -> Result<()> {
+        self.refresh().await?;
+        let store = Store::open(self.work.join("read")).map_err(anyhow::Error::from)?;
+        let files = self.read(&store).await?;
+
+        let paths: BTreeSet<String> = files
+            .keys()
+            .chain(self.index.team.keys())
+            .cloned()
+            .collect();
+        let busy: BTreeSet<String> = self
+            .report
+            .issues
+            .iter()
+            .map(|issue| issue.path.clone())
+            .collect();
+        let mut publish = Vec::new();
+        let mut wanted = Wanted::new();
+        (self.report.on_demand, self.report.on_demand_bytes) = (0, 0);
+        for path in paths {
+            // Present but unreadable for now: neither missing nor known.
+            if busy.contains(&path) {
+                continue;
+            }
+            let here = files.get(&path);
+            let team = self.index.team.get(&path).copied();
+            let known = self.index.here.get(&path).map(|known| known.version);
+            let decision = decide(
+                here.map(|file| file.hash),
+                known,
+                team.map(|remote| remote.version),
+                Class::of(&path),
+                self.options.originals,
+            );
+            match (decision, here, team) {
+                (Decision::Record, Some(file), Some(team)) => {
+                    self.index.here.insert(
+                        path,
+                        Known {
+                            version: team.version,
+                            stamp: file.stamp,
+                        },
+                    );
+                }
+                (Decision::Publish { base }, Some(file), _) => publish.push((path, base, file)),
+                (Decision::Fetch | Decision::Replace, _, Some(team)) => wanted
+                    .entry(team.version.hash)
+                    .or_default()
+                    .push((path, here.map(|file| file.stamp))),
+                (Decision::OnDemand, _, Some(team)) => {
+                    self.report.on_demand += 1;
+                    self.report.on_demand_bytes += team.size;
+                }
+                (Decision::Damaged, ..) => self.issue(
+                    &path,
+                    IssueKind::Damaged,
+                    "differs from the published content",
+                ),
+                _ => {}
+            }
+        }
+
+        let total = publish.len() + wanted.values().map(Vec::len).sum::<usize>();
+        let mut done = 0;
+        let mut step = |path: &str| {
+            done += 1;
+            progress(Progress {
+                done,
+                total,
+                path: path.to_owned(),
+            });
+        };
+        for (path, base, file) in publish {
+            self.publish(&store, &path, base, file, &files).await?;
+            step(&path);
+            self.save_sometimes()?;
+        }
+        self.receive(wanted, &mut step).await
+    }
+
+    /// The list of files, from where it was left.
+    async fn refresh(&mut self) -> Result<()> {
+        loop {
+            let request = project::Request::Files {
+                project: self.project.id,
+                after: self.index.change,
+            };
+            let Reply::Files { files, latest } = ask_server(self.socket, request).await? else {
+                return Err(ProjectError::unexpected());
+            };
+            // A server restored from an older backup: its list replaces ours.
+            if latest < self.index.change {
+                self.index.change = 0;
+                self.index.team.clear();
+                continue;
+            }
+            if files.is_empty() {
+                return Ok(());
+            }
+            for file in files {
+                if file.change <= self.index.change || !valid_path(&file.path) {
+                    return Err(ProjectError::new(
+                        "bad_request",
+                        "invalid list from the server",
+                    ));
+                }
+                self.index.change = file.change;
+                self.index.team.insert(
+                    file.path,
+                    Remote {
+                        version: Version {
+                            hash: file.hash,
+                            revision: file.revision,
+                        },
+                        size: file.size,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The files of the folder with their hash. Only reads what changed
+    /// since the last time.
+    async fn read(&mut self, store: &Store) -> Result<BTreeMap<String, Local>> {
+        let mut found = scan(&self.root)?;
+        let index = &self.index;
+        let unknown = |path: &str, stamp: &Stamp| {
+            index
+                .here
+                .get(path)
+                .is_none_or(|known| known.stamp != *stamp)
+        };
+        let settle = self.options.settle;
+        if found
+            .files
+            .iter()
+            .any(|(path, stamp)| unknown(path, stamp) && stamp.is_recent(settle))
+        {
+            tokio::time::sleep(settle).await;
+            found = scan(&self.root)?;
+            // Still recent after the wait: written in the meantime.
+            let moving: Vec<_> = found
+                .files
+                .iter()
+                .filter(|(path, stamp)| unknown(path, stamp) && stamp.is_recent(settle))
+                .map(|(path, _)| path.clone())
+                .collect();
+            for path in moving {
+                found.files.remove(&path);
+                self.issue(&path, IssueKind::Busy, "still being written");
+            }
+        }
+        for path in found.refused {
+            self.issue(
+                &path,
+                IssueKind::BadName,
+                "this name does not exist on every system",
+            );
+        }
+        let mut files = BTreeMap::new();
+        for (path, stamp) in found.files {
+            if let Some(known) = self.index.here.get(&path).filter(|k| k.stamp == stamp) {
+                let local = Local {
+                    stamp,
+                    hash: known.version.hash,
+                    entry: None,
+                };
+                files.insert(path, local);
+                continue;
+            }
+            let full = place(&self.root, &path)?;
+            match store.import(&full).await {
+                // Changed between the scan and the reading.
+                Ok(_) if Stamp::of(&full).ok() != Some(stamp) => {
+                    self.issue(&path, IssueKind::Busy, "changed while being read");
+                }
+                Ok(entry) => {
+                    let local = Local {
+                        stamp,
+                        hash: entry.hash,
+                        entry: Some(entry),
+                    };
+                    files.insert(path, local);
+                }
+                Err(banc_blobs::StoreError::Changed) => {
+                    self.issue(&path, IssueKind::Busy, "changed while being read");
+                }
+                Err(error) => self.issue(&path, IssueKind::Failed, error),
+            }
+        }
+        Ok(files)
+    }
+
+    async fn publish(
+        &mut self,
+        store: &Store,
+        path: &str,
+        base: u32,
+        file: &Local,
+        files: &BTreeMap<String, Local>,
+    ) -> Result<()> {
+        // Two paths with the same content share one record: the last one.
+        let entry = match &file.entry {
+            Some(entry) => entry.clone(),
+            None => match store.import(&place(&self.root, path)?).await {
+                Ok(entry) if entry.hash == file.hash => entry,
+                Ok(_) => {
+                    self.issue(path, IssueKind::Busy, "changed while being read");
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.issue(path, IssueKind::Failed, error);
+                    return Ok(());
+                }
+            },
+        };
+        if let Err(error) = crate::files::send(self.socket, store, &entry).await {
+            self.issue(path, IssueKind::Failed, format!("{error:#}"));
+            return Ok(());
+        }
+        let request = project::Request::Commit {
+            project: self.project.id,
+            path: path.to_owned(),
+            hash: file.hash,
+            base,
+        };
+        let (kept_as, revision) = match ask_server(self.socket, request).await {
+            Ok(Reply::Committed { path, revision }) => (path, revision),
+            Ok(_) => return Err(ProjectError::unexpected()),
+            // Someone published another content here a moment ago.
+            Err(error) if error.code == "project_immutable" => {
+                self.issue(path, IssueKind::Damaged, error);
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if kept_as != path {
+            let target = place(&self.root, &kept_as)?;
+            let only_case = kept_as.to_lowercase() == path.to_lowercase();
+            // Where case does not count, the target is the file itself.
+            let taken =
+                files.contains_key(&kept_as) || (!only_case && target.symlink_metadata().is_ok());
+            if taken {
+                self.issue(
+                    path,
+                    IssueKind::Failed,
+                    format!("{kept_as} already exists here"),
+                );
+                return Ok(());
+            }
+            if let Err(error) = fs::rename(place(&self.root, path)?, &target) {
+                self.issue(path, IssueKind::Failed, error);
+                return Ok(());
+            }
+            self.index.here.remove(path);
+            self.report.conflicts.push(Conflict {
+                path: path.to_owned(),
+                kept_as: kept_as.clone(),
+            });
+        }
+        self.report.published += 1;
+        self.index.here.insert(
+            kept_as,
+            Known {
+                version: Version {
+                    hash: file.hash,
+                    revision,
+                },
+                stamp: file.stamp,
+            },
+        );
+        Ok(())
+    }
+
+    async fn receive(&mut self, wanted: Wanted, step: &mut impl FnMut(&str)) -> Result<()> {
+        let mut waiting = wanted.into_iter().enumerate();
+        let mut transfers = JoinSet::new();
+        loop {
+            while transfers.len() < PARALLEL {
+                let Some((number, (hash, paths))) = waiting.next() else {
+                    break;
+                };
+                // One folder per content: it goes away once placed.
+                let folder = self.work.join(format!("in-{number}"));
+                let socket = self.socket.to_owned();
+                transfers.spawn(async move {
+                    let received = async {
+                        let store = Store::open(&folder)?;
+                        crate::files::receive(&socket, &store, hash).await
+                    };
+                    (received.await, folder, hash, paths)
+                });
+            }
+            let Some(finished) = transfers.join_next().await else {
+                return Ok(());
+            };
+            let (received, folder, hash, paths) = finished.map_err(anyhow::Error::from)?;
+            let last = paths.len();
+            for (number, (path, before)) in (1..).zip(paths) {
+                let placed = match &received {
+                    Ok(entry) => self.put(&entry.path, number == last, &path, before),
+                    Err(error) => Err(anyhow::anyhow!("{error:#}")),
+                };
+                match placed {
+                    Ok(stamp) => {
+                        let revision = self
+                            .index
+                            .team
+                            .get(&path)
+                            .map_or(0, |remote| remote.version.revision);
+                        let version = Version { hash, revision };
+                        self.index
+                            .here
+                            .insert(path.clone(), Known { version, stamp });
+                        self.report.received += 1;
+                    }
+                    Err(error) => self.issue(&path, IssueKind::Failed, format!("{error:#}")),
+                }
+                step(&path);
+            }
+            let _ = fs::remove_dir_all(folder);
+            self.save_sometimes()?;
+        }
+    }
+
+    /// Puts a verified file at its place in one step. `before` is what the
+    /// path held when it was read: anything else is someone's work, kept.
+    /// `last`: no other path needs this content.
+    fn put(
+        &self,
+        received: &Path,
+        last: bool,
+        path: &str,
+        before: Option<Stamp>,
+    ) -> anyhow::Result<Stamp> {
+        let target = place(&self.root, path)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let ready = received.with_extension("ready");
+        if last {
+            fs::rename(received, &ready)?;
+        } else {
+            // A copy, never a second link to the same content: a program
+            // that edits one path in place would change the other.
+            fs::copy(received, &ready)?;
+        }
+        match before {
+            None => {
+                let linked = fs::hard_link(&ready, &target);
+                fs::remove_file(&ready)?;
+                linked.context("a file appeared at this place")?;
+            }
+            Some(before) => {
+                anyhow::ensure!(
+                    Stamp::of(&target)? == before,
+                    "changed during the synchronization"
+                );
+                fs::rename(&ready, &target).context("replacing the previous revision")?;
+            }
+        }
+        Ok(Stamp::of(&target)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(content: &[u8], revision: u32) -> Option<Version> {
+        Some(Version {
+            hash: Hash::of(content),
+            revision,
+        })
+    }
+
+    fn media(here: Option<&[u8]>, known: Option<Version>, team: Option<Version>) -> Decision {
+        decide(here.map(Hash::of), known, team, Class::Media, false)
+    }
+
+    #[test]
+    fn new_files_travel_both_ways() {
+        assert_eq!(media(None, None, None), Decision::Nothing);
+        assert_eq!(media(Some(b"a"), None, None), Decision::Publish { base: 0 });
+        assert_eq!(media(None, None, version(b"a", 1)), Decision::Fetch);
+        assert_eq!(media(Some(b"a"), None, version(b"a", 3)), Decision::Record);
+    }
+
+    #[test]
+    fn a_file_deleted_here_comes_back() {
+        assert_eq!(
+            media(None, version(b"a", 1), version(b"a", 1)),
+            Decision::Fetch
+        );
+        // Deleted here, unknown to the server: nothing left to do.
+        assert_eq!(media(None, version(b"a", 1), None), Decision::Nothing);
+    }
+
+    #[test]
+    fn a_change_goes_to_the_side_that_does_not_have_it() {
+        let team = version(b"b", 2);
+        assert_eq!(
+            media(Some(b"a"), version(b"a", 1), team),
+            Decision::Replace,
+            "changed elsewhere"
+        );
+        assert_eq!(
+            media(Some(b"c"), version(b"b", 2), team),
+            Decision::Publish { base: 2 },
+            "changed here"
+        );
+        assert_eq!(
+            media(Some(b"c"), version(b"a", 1), team),
+            Decision::Publish { base: 1 },
+            "changed on both sides: the server keeps both"
+        );
+        assert_eq!(
+            media(Some(b"c"), None, team),
+            Decision::Publish { base: 0 },
+            "never shared: the server keeps both"
+        );
+    }
+
+    #[test]
+    fn a_server_that_lost_revisions_does_not_undo_work() {
+        assert_eq!(
+            media(Some(b"new"), version(b"new", 3), version(b"old", 2)),
+            Decision::Publish { base: 2 }
+        );
+    }
+
+    #[test]
+    fn rushes_and_exports_wait_for_a_request_and_never_change() {
+        for class in [Class::Original, Class::Export] {
+            let team = version(b"a", 1);
+            assert_eq!(decide(None, None, team, class, false), Decision::OnDemand);
+            assert_eq!(decide(None, None, team, class, true), Decision::Fetch);
+        }
+        for class in [Class::Original, Class::Proxy, Class::Export] {
+            for known in [None, version(b"a", 1)] {
+                assert_eq!(
+                    decide(
+                        Some(Hash::of(b"broken")),
+                        known,
+                        version(b"a", 1),
+                        class,
+                        true
+                    ),
+                    Decision::Damaged
+                );
+            }
+        }
+        assert_eq!(
+            decide(None, None, version(b"a", 1), Class::Proxy, false),
+            Decision::Fetch
+        );
+    }
+
+    #[test]
+    fn the_scan_leaves_out_what_is_not_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for path in [
+            "Audio/a.wav",
+            "Audio/.DS_Store",
+            ".banc/index.json",
+            "Media/Thumbs.db",
+            "Rushes/D01/CamA/A001.mov",
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"x").unwrap();
+        }
+        let found = scan(root).unwrap();
+        let paths: Vec<_> = found.files.keys().map(String::as_str).collect();
+        assert_eq!(paths, ["Audio/a.wav", "Rushes/D01/CamA/A001.mov"]);
+        assert!(found.refused.is_empty());
+        assert!(scan(&root.join("unplugged")).is_err());
+    }
+
+    #[test]
+    fn a_path_from_the_server_stays_in_the_project() {
+        let root = Path::new("project");
+        assert_eq!(
+            place(root, "Audio/a.wav").unwrap(),
+            root.join("Audio").join("a.wav")
+        );
+        for path in ["../a", "/etc/passwd", ".banc/index.json", "a/../../b"] {
+            assert!(place(root, path).is_err(), "{path}");
+        }
+    }
+}

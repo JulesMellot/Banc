@@ -370,9 +370,14 @@ async fn the_package_routes_need_a_session() {
         (Method::GET, "/api/v1/admin/packages/files"),
         (Method::GET, "/api/v1/admin/packages/grid"),
         (Method::GET, "/api/v1/admin/manifest"),
+        (Method::GET, "/api/v1/admin/projects"),
     ] {
         let request = Request::builder().method(method).uri(path);
         let (status, _, _) = send(&harness.server, request, Body::empty()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
+    let (status, projects) = harness
+        .json(Method::GET, "/api/v1/admin/projects", None)
+        .await;
+    assert_eq!((status, projects), (StatusCode::OK, json!([])));
 }

@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use super::{Tray, TrayError};
+use super::{Tray, TrayError, TrayStatus};
 
 pub(super) fn run<S, F>(
     _: Tray,
@@ -11,7 +11,7 @@ pub(super) fn run<S, F>(
 ) -> Result<(), TrayError>
 where
     S: FnMut() -> F + Send + 'static,
-    F: Future<Output = String>,
+    F: Future<Output = TrayStatus>,
 {
     Err(TrayError::Unsupported)
 }

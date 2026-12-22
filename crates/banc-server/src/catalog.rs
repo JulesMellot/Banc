@@ -15,7 +15,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
 use crate::state::AppState;
-use crate::store::{self, Result};
+use crate::store::{self, Result, StoreError};
 
 #[derive(Serialize, Debug)]
 pub struct Summary {
@@ -212,6 +212,13 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             return Ok(Reply::Missing { files });
         }
         Request::Missing { .. } => return Ok(Reply::Refused),
+        Request::Project { request } => {
+            let uid: [u8; 16] = crate::auth::random_bytes()
+                .map_err(|error| StoreError::Random(error.to_string()))?;
+            let uid = data_encoding::HEXLOWER.encode(&uid);
+            let reply = crate::projects::answer(&mut db, &machine, request, &uid, now)?;
+            return Ok(Reply::Project { reply });
+        }
     }
     Ok(Reply::Ok)
 }
