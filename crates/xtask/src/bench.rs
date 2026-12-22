@@ -133,11 +133,17 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
     let enrolled = measure_period(pid, "banc-agent", seconds, "enrolled and connected")?;
     failures.extend(check(&enrolled, MAX_RSS_KB, seconds, ticks_per_second));
 
+    // With a project here, the helper looks for Resolve regularly.
+    let project = work.join("volume/Film/.banc");
+    std::fs::create_dir_all(&project)?;
+    std::fs::write(project.join("index.json"), "{}")?;
     let session = Command::new(root.join("target/release/banc-session"))
         .arg("--log-dir")
         .arg(work.join("logs"))
         .arg("--socket")
         .arg(&socket)
+        .arg("--volume")
+        .arg(work.join("volume"))
         .stdin(Stdio::null())
         .spawn()
         .context("starting banc-session")?;

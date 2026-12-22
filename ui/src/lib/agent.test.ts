@@ -36,7 +36,11 @@ describe('commands', () => {
       return undefined as T;
     });
     await client.syncProject('Film', true);
-    expect(calls).toEqual([['project_sync', { name: 'Film', originals: true }]]);
+    await client.projectStates(['Film']);
+    expect(calls).toEqual([
+      ['project_sync', { name: 'Film', originals: true }],
+      ['project_states', { names: ['Film'] }],
+    ]);
   });
 
   it('turns a refusal into a CommandError with its code', async () => {

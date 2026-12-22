@@ -387,11 +387,13 @@ A render machine is a bonus. Everything works without one.
 
 | Workstation state | Banc activity |
 |---|---|
-| Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. Nothing else. |
+| Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. The server also says which projects changed: the agent only notes it. Nothing else. |
 | Resolve closed, and the server has a database | The same, plus a check every 10 seconds whether Resolve has started, to open the PostgreSQL tunnel. Never on a depot. |
+| Resolve closed, and a project is on the workstation | The same, plus a check every 30 seconds by the session helper whether Resolve has started, to synchronize. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
-| Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. |
+| Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
+| Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |
 | Proxy generation | Watching of the folder concerned, until it finishes. |
 | Time of a deferred render | Starting Resolve and the render. |
 

@@ -16,6 +16,11 @@ pub const MAX_NAME: usize = 200;
 pub const FOLDERS: [&str; 5] = ["Rushes", "Audio", "Graphics", "Media", "Exports"];
 /// Local metadata of a project, never published.
 pub const LOCAL_DIR: &str = ".banc";
+/// In [`LOCAL_DIR`], how the last synchronization went, for the window.
+pub const LAST_SYNC: &str = "last.json";
+/// In [`LOCAL_DIR`], what the workstation knows of the project. A project
+/// folder without it was never synchronized here.
+pub const INDEX: &str = "index.json";
 /// Longest comment of a version, in characters.
 pub const MAX_COMMENT: usize = 500;
 /// Versions per page: with the longest comments, a page still fits in a

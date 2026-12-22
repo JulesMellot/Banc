@@ -38,6 +38,24 @@ impl Text {
         }
     }
 
+    /// The files that two people changed, until someone opens the window.
+    pub fn conflict(&self, paths: &[String]) -> Option<TrayStatus> {
+        let line = match paths {
+            [] => return None,
+            [path] => {
+                let file = path.rsplit('/').next().unwrap_or(path);
+                self.get("tray.conflict").replace("{file}", file)
+            }
+            paths => self
+                .get("tray.conflicts")
+                .replace("{count}", &paths.len().to_string()),
+        };
+        Some(TrayStatus {
+            line,
+            notice: Some(self.get("tray.conflict_badge")),
+        })
+    }
+
     fn status_line(&self, status: Option<&AgentStatus>) -> String {
         let Some(status) = status else {
             return self.get("error.agent_unreachable");
@@ -70,6 +88,9 @@ mod tests {
             "tray.not_enrolled",
             "tray.update",
             "tray.update_badge",
+            "tray.conflict",
+            "tray.conflicts",
+            "tray.conflict_badge",
             "error.agent_unreachable",
             "connection.connecting",
             "connection.connected",
@@ -77,6 +98,19 @@ mod tests {
         ] {
             assert_ne!(text.get(key), key, "{key} missing from fr.json");
         }
+    }
+
+    #[test]
+    fn conflicts_are_announced() {
+        let text = Text::load();
+        assert_eq!(text.conflict(&[]), None);
+        let one = ["Graphics/logo.png".to_owned()];
+        let shown = text.conflict(&one).unwrap();
+        assert!(shown.line.contains(" logo.png"), "{}", shown.line);
+        assert!(shown.notice.is_some());
+        let two = [one[0].clone(), "Audio/a.wav".to_owned()];
+        let shown = text.conflict(&two).unwrap();
+        assert!(shown.line.starts_with('2'), "{}", shown.line);
     }
 
     #[test]

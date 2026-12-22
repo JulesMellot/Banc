@@ -13,7 +13,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
-| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand, one copy of each file (#47), numbered versions on the server (#45) | Automatic synchronization (3.2, in progress), restore, freeing space |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45) | Restore, freeing space |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
@@ -414,7 +414,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 2.1 Package detection rules
 - [ ] 2.2 Resolve installer
 - [x] 3.1 One copy of each file instead of two
-- [ ] 3.2 Automatic synchronization while Resolve is open
+- [x] 3.2 Automatic synchronization while Resolve is open
 - [x] 3.3 Mapped Mount and scripting preference
 - [ ] 3.4 Choice of the disk
 - [ ] 3.5 Several sources, upload limits

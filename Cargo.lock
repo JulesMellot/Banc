@@ -334,6 +334,7 @@ dependencies = [
  "banc-proto",
  "banc-resolve",
  "banc-server",
+ "banc-session",
  "banc-tunnel",
  "blake3",
  "iroh",
@@ -454,7 +455,9 @@ dependencies = [
  "banc-proto",
  "banc-resolve",
  "lexopt",
+ "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]

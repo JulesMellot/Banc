@@ -86,6 +86,17 @@ export function needsPerson(settings: ResolveSettings | null): boolean {
   return settings !== null && ['never_started', 'resolve_open', 'manual'].includes(settings.state);
 }
 
+/** How the last synchronizations of a project went here, by hand or not. */
+export interface SyncState {
+  /** Unix seconds of the last one that went to its end, with its report. */
+  at: number | null;
+  report: SyncReport | null;
+  /** Set when a later one failed. */
+  failed: { at: number; code: string } | null;
+  /** Those of the last days, the latest last. */
+  conflicts: { at: number; path: string; kept_as: string }[];
+}
+
 /** What the server proposes to publish. */
 export interface Proposal {
   manifest: Manifest;
@@ -160,6 +171,7 @@ export function commands(call: Invoke = invoke) {
       run<SyncReport>('project_sync', { name, originals }),
     resolveSettings: () => run<ResolveSettings>('resolve_settings'),
     confirmResolveSettings: () => run<ResolveSettings>('resolve_settings_confirm'),
+    projectStates: (names: string[]) => run<Record<string, SyncState>>('project_states', { names }),
   };
 }
 

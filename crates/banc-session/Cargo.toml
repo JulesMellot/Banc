@@ -17,6 +17,10 @@ banc-platform = { workspace = true, features = ["tray"] }
 banc-proto.workspace = true
 banc-resolve.workspace = true
 lexopt.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -73,6 +73,9 @@ pub enum ServerMessage {
     CatalogChanged,
     /// Recheck peer access before serving any more data.
     PermissionsChanged,
+    /// Another machine changed the files of this project. Only a notice: the
+    /// workstation decides whether and when to look at them.
+    ProjectChanged { project: i64 },
 }
 
 /// Close codes of the control connection.

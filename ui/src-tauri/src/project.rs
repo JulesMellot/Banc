@@ -3,9 +3,11 @@
 //! its own. A synchronization goes on when the window closes.
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use banc_proto::project::{valid_name, LAST_SYNC, LOCAL_DIR};
+use serde_json::{Map, Value};
 use tauri::Emitter;
 
 use crate::agent::{agent_binary, endpoint};
@@ -44,6 +46,27 @@ pub async fn project_sync(
         let _ = app.emit(PROGRESS, progress);
     })
     .await
+}
+
+/// How the last synchronization of each project went, by hand or not. A
+/// project that is not on this workstation is left out.
+#[tauri::command]
+pub async fn project_states(names: Vec<String>) -> CommandResult<Map<String, Value>> {
+    tokio::task::spawn_blocking(move || states(banc_platform::volume::path(), names))
+        .await
+        .map_err(|e| CommandError::new("internal", e))
+}
+
+fn states(volume: &Path, names: Vec<String>) -> Map<String, Value> {
+    names
+        .into_iter()
+        .filter(|name| valid_name(name))
+        .filter_map(|name| {
+            let file = volume.join(&name).join(LOCAL_DIR).join(LAST_SYNC);
+            let state = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+            Some((name, state))
+        })
+        .collect()
 }
 
 /// Runs `banc-agent project ...` and returns the `wanted` field of its last
@@ -119,6 +142,19 @@ mod tests {
         assert_eq!(report["published"], 2);
         assert_eq!(seen.borrow().len(), 1);
         assert_eq!(seen.borrow()[0]["total"], 2);
+    }
+
+    #[test]
+    fn only_the_projects_of_this_workstation_have_a_state() {
+        let volume = std::env::temp_dir().join(format!("banc-states-{}", std::process::id()));
+        let private = volume.join("Film").join(LOCAL_DIR);
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(private.join(LAST_SYNC), br#"{"at":5}"#).unwrap();
+        let names = ["Film", "Clip", "../Film"].map(str::to_owned);
+        let found = states(&volume, names.to_vec());
+        std::fs::remove_dir_all(&volume).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["Film"]["at"], 5);
     }
 
     #[test]

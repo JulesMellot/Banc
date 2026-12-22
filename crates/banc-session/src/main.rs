@@ -25,6 +25,8 @@ use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
+use banc_session::sync::{self, Conflicts};
+
 use crate::text::Text;
 
 const NAME: &str = env!("CARGO_PKG_NAME");
@@ -96,15 +98,25 @@ fn run() -> anyhow::Result<ExitCode> {
     };
     tracing::info!(name: "started", version = VERSION, "session helper started");
 
+    let conflicts = Conflicts::default();
+    let synchronization = sync::Settings::new(
+        socket.clone(),
+        options.volume,
+        agent_program(),
+        conflicts.clone(),
+    );
     let target = socket.clone();
     std::thread::Builder::new()
-        .name("diagnostics".into())
+        .name("background".into())
         .spawn(move || {
             if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
-                runtime.block_on(capture::forward(rx, target));
+                // Both wait nearly all the time: one thread for the two.
+                runtime.block_on(async {
+                    tokio::join!(capture::forward(rx, target), sync::run(synchronization))
+                });
             }
         })?;
     let text = Text::load();
@@ -116,12 +128,16 @@ fn run() -> anyhow::Result<ExitCode> {
     };
     let started_from = program_date();
     let preferences_checked = Arc::new(AtomicBool::new(false));
+    let seen = conflicts.clone();
     let status = move || {
         restart_if_updated(started_from);
         let socket = socket.clone();
         let text = Text::load();
         let checked = Arc::clone(&preferences_checked);
+        let conflict = text.conflict(&conflicts.waiting());
         async move {
+            // Asked in any case: the agent counts on it to notice that its
+            // program was replaced.
             let status = agent_status(&socket).await;
             // Once, as soon as the machine is known to be in a team.
             if status.as_ref().is_some_and(preferences::wanted)
@@ -129,10 +145,15 @@ fn run() -> anyhow::Result<ExitCode> {
             {
                 preferences::start();
             }
-            text.status(status.as_ref())
+            conflict.unwrap_or_else(|| text.status(status.as_ref()))
         }
     };
-    match tray::run(icon, REFRESH, status, open_window) {
+    let open = move || {
+        // The window shows them.
+        seen.clear();
+        open_window();
+    };
+    match tray::run(icon, REFRESH, status, open) {
         Ok(()) => {}
         Err(TrayError::Unsupported) => {
             tracing::info!(name: "tray_unavailable", "no tray icon on this system, waiting for the end of the session");
@@ -208,19 +229,22 @@ async fn agent_status(socket: &std::path::Path) -> Option<AgentStatus> {
     }
 }
 
+/// The program that `variable` names, or `name` next to this one.
+fn program(variable: &str, name: &str) -> Option<PathBuf> {
+    std::env::var_os(variable).map(PathBuf::from).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        Some(exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+    })
+}
+
+fn agent_program() -> PathBuf {
+    program("BANC_AGENT_BIN", "banc-agent").unwrap_or_else(|| "banc-agent".into())
+}
+
 /// Opens the window: `BANC_APP_BIN`, or the application next to this
 /// program.
 fn open_window() {
-    let program = std::env::var_os("BANC_APP_BIN")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let exe = std::env::current_exe().ok()?;
-            Some(
-                exe.parent()?
-                    .join(format!("banc-app{}", std::env::consts::EXE_SUFFIX)),
-            )
-        });
-    let Some(program) = program else {
+    let Some(program) = program("BANC_APP_BIN", "banc-app") else {
         return;
     };
     if let Err(error) = std::process::Command::new(&program).spawn() {

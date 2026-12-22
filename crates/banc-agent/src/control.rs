@@ -189,6 +189,7 @@ async fn session(
             Ok(Reply::Ok)
         ) {
             link.catalog.notify_one();
+            shared.changes.any();
         } else {
             tracing::warn!(name: "transfer_unavailable", "could not register file service");
         }
@@ -240,6 +241,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
             Ok(Some(ServerMessage::PermissionsChanged)) => {
                 link.permissions.send_replace(());
             }
+            Ok(Some(ServerMessage::ProjectChanged { project })) => shared.changes.project(project),
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,
         }

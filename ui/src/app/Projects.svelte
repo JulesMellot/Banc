@@ -2,11 +2,14 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
 
-  import type { Commands, SyncProgress, SyncReport } from '../lib/agent';
+  import type { Commands, SyncProgress, SyncState } from '../lib/agent';
   import type { Project } from '../lib/api';
-  import { errorMessage } from '../lib/format';
-  import { t } from '../lib/i18n';
+  import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
+  import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+
+  /** Synchronizations also run without the window: it looks at their result. */
+  const LOOK_EVERY_MS = 5000;
 
   let { banc, onSynced }: { banc: Commands; onSynced: () => void } = $props();
 
@@ -16,7 +19,8 @@
   let creating = $state(false);
   let syncing = $state<number | null>(null);
   let progress = $state<SyncProgress | null>(null);
-  let reports = $state<Record<number, SyncReport>>({});
+  let states = $state<Record<string, SyncState>>({});
+  let now = $state(nowSeconds());
 
   async function load() {
     try {
@@ -25,6 +29,21 @@
     } catch (e) {
       error = errorMessage(e);
     }
+    await look();
+  }
+
+  async function look() {
+    now = nowSeconds();
+    try {
+      states = await banc.projectStates((projects ?? []).map((project) => project.name));
+    } catch {
+      // Shown as they were. The next look comes soon.
+    }
+  }
+
+  function reason(code: string): string {
+    const key = `error.${code}`;
+    return hasMessage(key) ? t(key) : t('error.unknown');
   }
 
   async function create(event: SubmitEvent) {
@@ -44,10 +63,11 @@
     syncing = project.id;
     progress = null;
     try {
-      reports[project.id] = await banc.syncProject(project.name, originals);
+      await banc.syncProject(project.name, originals);
       await load();
     } catch (e) {
       error = errorMessage(e);
+      await look();
     }
     syncing = null;
     onSynced();
@@ -59,7 +79,11 @@
       (unlisten) => (stop = unlisten),
     );
     void load();
-    return () => stop?.();
+    const timer = setInterval(look, LOOK_EVERY_MS);
+    return () => {
+      clearInterval(timer);
+      stop?.();
+    };
   });
 </script>
 
@@ -74,7 +98,8 @@
   {#if projects?.length === 0}<p>{t('projects.empty')}</p>{/if}
   <ul>
     {#each projects ?? [] as project (project.id)}
-      {@const report = reports[project.id]}
+      {@const last = states[project.name]}
+      {@const report = last?.report}
       <li>
         <strong>{project.name}</strong>
         <small>
@@ -87,8 +112,24 @@
           <p aria-live="polite">
             {progress ? t('projects.progress', { ...progress }) : t('projects.syncing')}
           </p>
-        {:else if report}
+        {:else if last}
+          {#if last.failed}
+            <p role="alert">
+              {t('projects.sync_failed', {
+                when: relativeTime(last.failed.at, now),
+                reason: reason(last.failed.code),
+              })}
+            </p>
+          {/if}
+          {#each last.conflicts as conflict, index (index)}
+            <p role="alert">
+              {t('projects.conflict', { path: conflict.path, kept: conflict.kept_as })}
+            </p>
+          {/each}
+        {/if}
+        {#if syncing !== project.id && report}
           <p>
+            {t('projects.last_sync', { when: relativeTime(last.at, now) })}
             {t('projects.done', { published: report.published, received: report.received })}
             <br /><small>{t('projects.folder', { folder: report.folder })}</small>
           </p>
@@ -100,11 +141,6 @@
               })}
             </button>
           {/if}
-          {#each report.conflicts as conflict (conflict.kept_as)}
-            <p role="alert">
-              {t('projects.conflict', { path: conflict.path, kept: conflict.kept_as })}
-            </p>
-          {/each}
           {#each report.issues as issue (issue.path)}
             <p role="alert">{t(`projects.issue.${issue.kind}`, { path: issue.path })}</p>
           {/each}

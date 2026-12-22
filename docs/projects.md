@@ -41,6 +41,26 @@ The class follows from the path.
 
 `.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file.
 
+## Without anyone asking
+
+While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. Until projects open from Banc (lot 4.4), the first synchronization stays a click.
+
+| When | What |
+|---|---|
+| Resolve opens (seen within 30 seconds) | every project |
+| another workstation published in a project | that project, 3 seconds later, with everything that changed meanwhile |
+| every 5 minutes | every project: this is how a file added here is noticed |
+| Resolve closes (seen within 30 seconds) | every project, one last time |
+
+- **The helper decides, nobody commands it.** The server's notice is a project number. The helper runs `banc-agent project sync --automatic`, as the user, like the window does. The rules are pure functions in `banc_session::sync::plan`.
+- **Never twice at once.** A notice received during a run makes another run after it. If someone synchronizes by hand, the folder is locked and the helper comes back later. Two projects run side by side at most.
+- **Its own changes** are not announced to a workstation. A burst of publications gives the others one notice every 2 seconds at most.
+- **A file still being written waits.** A new or modified file is looked at twice, 2 seconds apart: same size, same date, and nothing written in the last 2 seconds. Without a person asking, a rush, a proxy or an export must be untouched for a minute, because once published it can never be corrected. The helper tries again after 15 seconds, then 30, up to 5 minutes. A program that writes nothing for more than a minute can still be caught out, until Banc follows renders itself (lot 6.1).
+- **A file left waiting when Resolve closes** goes at the next opening, or by hand.
+- **Rushes and exports of the others** are still fetched on request only.
+
+`.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it (macOS and Windows; Linux has no icon). Only the person whose version was renamed is told.
+
 ## Versions
 
 The server keeps numbered versions of a project: exported `.drp` files, to render, restore or archive it. No command and no window screen uses them yet. The messages are in `banc_proto::project`, the rules in `banc_server::versions`.
@@ -79,7 +99,7 @@ Something else at that place is reported and left alone. The commands come from 
 
 ## Limits
 
-- A synchronization is started by hand. The automatic one, while Resolve is open, comes with the session helper.
+- The first synchronization of a project on a workstation is started by hand.
 - The Mapped Mount, without which a Mac project shows its clips offline on Windows, is set by Banc on macOS and Windows and by hand on Linux. See [Resolve's preferences](resolve-preferences.md).
 - No choice of disk in the window, no freeing of space, no restoring of an old revision, no deletion or renaming of a project. Moving a file publishes it at the new path, and the old path comes back.
 - Every member of the team sees every project.

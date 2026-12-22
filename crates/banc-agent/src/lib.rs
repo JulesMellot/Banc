@@ -7,6 +7,7 @@
 //! At rest the agent waits: on its local endpoint, on its connection to the
 //! server, and on a 5-minute timer for the heartbeat. Nothing else runs.
 
+pub mod changes;
 pub mod control;
 mod diagnostics;
 pub mod enroll;
@@ -136,6 +137,7 @@ pub struct Shared {
     diagnostics: capture::Sender,
     files: Mutex<Option<Arc<files::Files>>>,
     tunnel: Mutex<TunnelState>,
+    changes: changes::Changes,
 }
 
 /// Held during an enrollment.
@@ -181,6 +183,7 @@ impl Shared {
             diagnostics,
             files: Mutex::new(None),
             tunnel: Mutex::new(TunnelState::Off),
+            changes: changes::Changes::default(),
         }
     }
 
