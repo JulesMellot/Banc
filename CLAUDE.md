@@ -164,6 +164,7 @@ Phase 3 decisions:
 Phase 4 decisions:
 
 - **Resolve bridge** (`banc_resolve::bridge`): one trait, one Python process per call, one background observation a minute. Each new behavior goes through both bridges' contract tests and a check in `bridge_check.py`. See [the bridge](docs/resolve-bridge.md).
+- **Resolve's preferences** (`banc_resolve::preferences`): written by `banc-session` only, both files or none. An unknown format writes nothing and shows the settings to make by hand. See [the preferences](docs/resolve-preferences.md).
 - **Shared database only** (2026-12-22): Banc ignores the projects of a local Resolve database. The bridge withholds them (`Database::is_shared`).
 
 Phase 5 decisions:

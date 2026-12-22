@@ -39,6 +39,11 @@ pub(super) fn resolve_scripting(_env: Env<'_>) -> Result<ResolveScripting, PathE
     })
 }
 
+pub(super) fn resolve_preferences(env: Env<'_>) -> Result<Option<PathBuf>, PathError> {
+    let folder = "Library/Preferences/Blackmagic Design/DaVinci Resolve";
+    Ok(Some(required(env, "HOME")?.join(folder)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::fake_env;
@@ -75,6 +80,17 @@ mod tests {
         let scripting = resolve_scripting(&fake_env(&[])).unwrap();
         assert!(scripting.api.ends_with("Developer/Scripting"));
         assert!(scripting.library.ends_with("Fusion/fusionscript.so"));
+    }
+
+    #[test]
+    fn resolve_preferences_folder() {
+        let env = fake_env(&[("HOME", "/Users/lea")]);
+        assert_eq!(
+            resolve_preferences(&env).unwrap(),
+            Some(PathBuf::from(
+                "/Users/lea/Library/Preferences/Blackmagic Design/DaVinci Resolve"
+            ))
+        );
     }
 
     #[test]

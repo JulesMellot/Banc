@@ -44,6 +44,19 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_file_keeps_its_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.dat");
+        std::fs::write(&path, b"old").unwrap();
+        for expected in [0o644, 0o600, 0o664] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(expected)).unwrap();
+            super::super::replace(&path, b"new").unwrap();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, expected);
+        }
+    }
+
+    #[test]
     fn a_private_folder_is_closed_to_others() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("private");

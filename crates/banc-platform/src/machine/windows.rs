@@ -1,14 +1,20 @@
 use std::ffi::OsString;
+use std::io::Error;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_INVALID_PARAMETER, ERROR_SUCCESS, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
     HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
 };
 
 use super::ResolveFact;
@@ -49,13 +55,21 @@ pub(super) fn resolve_facts() -> Vec<ResolveFact> {
         .collect()
 }
 
+pub(super) fn resolve_running() -> Option<bool> {
+    resolve_pids().ok().map(|pids| !pids.is_empty())
+}
+
+pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
+    process_ids("Resolve.exe")
+}
+
 /// Reads the process list. `tasklist` would start a program every time,
 /// which is too much for the regular check of the tunnel.
-pub(super) fn resolve_running() -> Option<bool> {
+fn process_ids(program: &str) -> std::io::Result<Vec<u32>> {
     // SAFETY: no pointer is passed; the handle is checked and closed below.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
-        return None;
+        return Err(Error::last_os_error());
     }
     // SAFETY: a plain C structure of integers, for which zero is valid.
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
@@ -63,13 +77,18 @@ pub(super) fn resolve_running() -> Option<bool> {
     // SAFETY: valid snapshot, and `entry` says its own size.
     let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
     // Not even one process: the list could not be read.
-    let mut answer = more.then_some(false);
+    let mut answer = if more {
+        Ok(Vec::new())
+    } else {
+        Err(Error::last_os_error())
+    };
     while more {
         let name = &entry.szExeFile;
         let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
-        if String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("Resolve.exe") {
-            answer = Some(true);
-            break;
+        if String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case(program) {
+            if let Ok(pids) = &mut answer {
+                pids.push(entry.th32ProcessID);
+            }
         }
         // SAFETY: as above.
         more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
@@ -79,6 +98,31 @@ pub(super) fn resolve_running() -> Option<bool> {
         CloseHandle(snapshot);
     }
     answer
+}
+
+/// Sleeps until the process has ended.
+pub(super) fn wait_for_exit(pid: u32) -> std::io::Result<()> {
+    // SAFETY: plain values. The handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if process.is_null() {
+        let error = Error::last_os_error();
+        // No process has this number any more.
+        return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER.cast_signed()) {
+            Ok(())
+        } else {
+            Err(error)
+        };
+    }
+    // SAFETY: a valid handle, opened with the right to wait.
+    let waited = unsafe { WaitForSingleObject(process, INFINITE) };
+    let result = if waited == WAIT_OBJECT_0 {
+        Ok(())
+    } else {
+        Err(Error::last_os_error())
+    };
+    // SAFETY: opened above, not used again.
+    unsafe { CloseHandle(process) };
+    result
 }
 
 /// Where every installer of Python registers itself (PEP 514).
@@ -171,4 +215,29 @@ fn subkeys(root: HKEY, path: &str) -> Vec<String> {
         RegCloseKey(key);
     }
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_process_by_name() {
+        let program = std::env::current_exe().unwrap();
+        let name = program.file_name().unwrap().to_str().unwrap();
+        let found = process_ids(&name.to_uppercase()).unwrap();
+        assert!(found.contains(&std::process::id()), "{found:?}");
+        assert!(process_ids("no-such-program.exe").unwrap().is_empty());
+    }
+
+    #[test]
+    fn waits_for_the_end_of_a_process() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "2", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_for_exit(child.id()).unwrap();
+        assert!(child.try_wait().unwrap().is_some());
+    }
 }

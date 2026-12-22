@@ -119,6 +119,8 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 `banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). For now it does so only when a person runs `banc-session bridge-check`, which works next to the running helper.
 
+It also sets the Banc volume and local scripting in Resolve's preferences, with Resolve closed. See [Resolve's preferences](resolve-preferences.md).
+
 ## Staying on
 
 The service starts with the machine, before anyone logs in, and restarts after a failure: `KeepAlive` on macOS, `Restart=always` on Linux, failure actions on Windows. The window is not meant to stay open: it ends when it closes, and opens from the tray icon.

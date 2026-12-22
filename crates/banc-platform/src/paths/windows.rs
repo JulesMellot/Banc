@@ -49,6 +49,14 @@ pub(super) fn resolve_scripting(env: Env<'_>) -> Result<ResolveScripting, PathEr
     })
 }
 
+pub(super) fn resolve_preferences(env: Env<'_>) -> Result<Option<PathBuf>, PathError> {
+    let folder = required(env, "APPDATA")?
+        .join("Blackmagic Design")
+        .join("DaVinci Resolve")
+        .join("Preferences");
+    Ok(Some(folder))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::fake_env;
@@ -94,6 +102,17 @@ mod tests {
         assert_eq!(
             scripting.library,
             PathBuf::from(r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll")
+        );
+    }
+
+    #[test]
+    fn resolve_preferences_folder() {
+        let env = fake_env(&[("APPDATA", r"C:\Users\lea\AppData\Roaming")]);
+        assert_eq!(
+            resolve_preferences(&env).unwrap(),
+            Some(PathBuf::from(
+                r"C:\Users\lea\AppData\Roaming\Blackmagic Design\DaVinci Resolve\Preferences"
+            ))
         );
     }
 

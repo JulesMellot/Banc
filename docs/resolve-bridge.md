@@ -52,7 +52,7 @@ The caller keeps a `ClipIndex` and records each clip it has taken in charge. A c
 | `TimedOut` | the script was stopped | the time limit: one minute, waiting for its turn included |
 | `Failed` | a bug or a damaged installation | anything else |
 
-Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. No error relies on a text that Resolve translates.
+Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
 
 ### Rules for the callers
 

@@ -10,6 +10,7 @@
   import Join from './Join.svelte';
   import Projects from './Projects.svelte';
   import Publish from './Publish.svelte';
+  import ResolveSettings from './ResolveSettings.svelte';
   import Silent from './Silent.svelte';
   import UpdateBanner from './UpdateBanner.svelte';
   import Workstation from './Workstation.svelte';
@@ -26,6 +27,7 @@
   let appVersion = $state('');
   let holdsAdminKey = $state(false);
   let publishWake = $state(0);
+  let synced = $state(0);
 
   async function refresh() {
     error = '';
@@ -103,7 +105,10 @@
       <Publish {banc} server={status.enrollment.server} wake={publishWake} />
     {/if}
     {#if status.enrollment.connection === 'connected' && status.enrollment.machine_role !== 'depot'}
-      <Projects {banc} />
+      <Projects {banc} onSynced={() => (synced += 1)} />
+    {/if}
+    {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
+      <ResolveSettings {banc} wake={synced} />
     {/if}
     <Workstation {banc} {status} {appVersion} onChanged={(next) => (status = next)} />
     {#if status.enrollment.connection === 'revoked'}

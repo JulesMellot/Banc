@@ -5,7 +5,7 @@ use std::process::{Command, Output, Stdio};
 
 use super::VolumeError;
 
-pub(super) const PATH: &str = "/Volumes/Banc";
+pub(super) const PATH: &str = super::UNIX_PATH;
 const NAME: &str = "Banc";
 const DISKUTIL: &str = "/usr/sbin/diskutil";
 /// The volume that holds the users' files: its container has the space.

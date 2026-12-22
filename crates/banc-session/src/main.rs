@@ -7,11 +7,14 @@
 
 mod args;
 mod bridge_check;
+mod preferences;
 mod text;
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
@@ -33,6 +36,12 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The tray icon, 32×32 RGBA.
 static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 
+/// What the program does instead of staying in the session.
+enum Task {
+    BridgeCheck,
+    Preferences { confirm: bool },
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
@@ -50,9 +59,12 @@ fn run() -> anyhow::Result<ExitCode> {
     // `lexopt` repeats the message in the error's cause: keep only the
     // text.
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let (options, check) = match command {
-        args::Command::Run(options) => (options, false),
-        args::Command::BridgeCheck(options) => (options, true),
+    let (options, task) = match command {
+        args::Command::Run(options) => (options, None),
+        args::Command::BridgeCheck(options) => (options, Some(Task::BridgeCheck)),
+        args::Command::Preferences { options, confirm } => {
+            (options, Some(Task::Preferences { confirm }))
+        }
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -66,10 +78,17 @@ fn run() -> anyhow::Result<ExitCode> {
     let (tx, rx) = capture::channel();
     let _log_guard = capture::init(&log, Component::Session, tx)?;
     let socket = options.socket.unwrap_or_else(paths::agent_socket);
-    if check {
-        // Next to the running session helper, not instead of it.
-        let succeeded = bridge_check::run(rx, socket)?;
-        return Ok(ExitCode::from(u8::from(!succeeded)));
+    // Next to the running session helper, not instead of it.
+    match task {
+        Some(Task::BridgeCheck) => {
+            let succeeded = bridge_check::run(rx, socket)?;
+            return Ok(ExitCode::from(u8::from(!succeeded)));
+        }
+        Some(Task::Preferences { confirm }) => {
+            preferences::run(confirm, rx, socket)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        None => {}
     }
     let Some(_instance) = single_instance()? else {
         tracing::debug!(name: "session_running", "the session helper is already running");
@@ -96,11 +115,22 @@ fn run() -> anyhow::Result<ExitCode> {
         quit_label: text.get("tray.quit"),
     };
     let started_from = program_date();
+    let preferences_checked = Arc::new(AtomicBool::new(false));
     let status = move || {
         restart_if_updated(started_from);
         let socket = socket.clone();
         let text = Text::load();
-        async move { text.status(agent_status(&socket).await.as_ref()) }
+        let checked = Arc::clone(&preferences_checked);
+        async move {
+            let status = agent_status(&socket).await;
+            // Once, as soon as the machine is known to be in a team.
+            if status.as_ref().is_some_and(preferences::wanted)
+                && !checked.swap(true, Ordering::Relaxed)
+            {
+                preferences::start();
+            }
+            text.status(status.as_ref())
+        }
     };
     match tray::run(icon, REFRESH, status, open_window) {
         Ok(()) => {}

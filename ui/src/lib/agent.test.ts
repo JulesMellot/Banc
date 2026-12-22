@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { CommandError, commands, inWindow, isOlder, RESTART_MS, silence, UPDATE_MS } from './agent';
+import {
+  CommandError,
+  commands,
+  inWindow,
+  isOlder,
+  needsPerson,
+  RESTART_MS,
+  silence,
+  UPDATE_MS,
+} from './agent';
 
 describe('commands', () => {
   it('passes the arguments with the names the Rust side expects', async () => {
@@ -67,6 +76,25 @@ describe('silence', () => {
     expect(silence(true, 'installing', RESTART_MS)).toBe('updating');
     expect(silence(true, 'downloading', RESTART_MS)).toBe('updating');
     expect(silence(true, 'installing', UPDATE_MS)).toBe('stopped');
+  });
+});
+
+describe('needsPerson', () => {
+  it('stays quiet unless the user has something to do', () => {
+    for (const state of ['ready', 'volume_missing', 'resolve_missing', 'confirmed'] as const) {
+      expect(needsPerson({ state })).toBe(false);
+    }
+    expect(needsPerson(null)).toBe(false);
+    expect(needsPerson({ state: 'resolve_open' })).toBe(true);
+    expect(needsPerson({ state: 'never_started' })).toBe(true);
+    expect(
+      needsPerson({
+        state: 'manual',
+        reason: 'unsupported',
+        root: '/Volumes/Banc',
+        mapped: 'B:\\',
+      }),
+    ).toBe(true);
   });
 });
 

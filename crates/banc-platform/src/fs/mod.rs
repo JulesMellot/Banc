@@ -35,6 +35,26 @@ pub fn write_private(path: &Path, content: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
+/// Replaces a file that belongs to someone else's program, in a single step
+/// and with the permissions it had. On failure, the file is as it was.
+pub fn replace(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let permissions = std::fs::metadata(path)?.permissions();
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".banc-tmp");
+    let temporary = path.with_file_name(name);
+    let written = os::create_private(&temporary).and_then(|mut file| {
+        file.write_all(content)?;
+        file.set_permissions(permissions)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// Permissions of a file of an installed application.
 pub fn set_installed_mode(path: &Path, executable: bool) -> std::io::Result<()> {
     os::set_installed_mode(path, executable)
@@ -90,6 +110,22 @@ mod tests {
         create_private_dir(&dir).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         std::fs::write(dir.join("usable"), b"x").unwrap();
+    }
+
+    #[test]
+    fn replaced_or_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.dat");
+        assert!(replace(&path, b"new").is_err());
+        assert!(!path.exists());
+        std::fs::write(&path, b"old").unwrap();
+        replace(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        // A folder cannot be replaced by a file.
+        let folder = tmp.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(replace(&folder, b"new").is_err());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
     }
 
     #[test]

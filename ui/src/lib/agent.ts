@@ -63,6 +63,29 @@ export interface SyncReport {
   issues: { path: string; kind: 'bad_name' | 'damaged' | 'busy' | 'failed'; detail: string }[];
 }
 
+/** What Banc needs in Resolve's preferences (`banc_resolve::preferences`). */
+export type ResolveSettings =
+  | {
+      state:
+        | 'ready'
+        | 'volume_missing'
+        | 'resolve_missing'
+        | 'never_started'
+        | 'resolve_open'
+        | 'confirmed';
+    }
+  | {
+      state: 'manual';
+      reason: 'unsupported' | 'unknown_format' | 'conflict' | 'read_only' | 'no_backup' | 'io';
+      root: string;
+      mapped: string;
+    };
+
+/** Whether something in Resolve's preferences waits for the user. */
+export function needsPerson(settings: ResolveSettings | null): boolean {
+  return settings !== null && ['never_started', 'resolve_open', 'manual'].includes(settings.state);
+}
+
 /** What the server proposes to publish. */
 export interface Proposal {
   manifest: Manifest;
@@ -135,6 +158,8 @@ export function commands(call: Invoke = invoke) {
     createProject: (name: string) => run<Project>('project_create', { name }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
+    resolveSettings: () => run<ResolveSettings>('resolve_settings'),
+    confirmResolveSettings: () => run<ResolveSettings>('resolve_settings_confirm'),
   };
 }
 

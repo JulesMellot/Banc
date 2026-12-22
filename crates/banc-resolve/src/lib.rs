@@ -3,7 +3,7 @@
 //!
 //! [`bridge::Bridge`] talks to the open Resolve, from the user session only.
 //! [`script::ScriptBridge`] is the real one, [`fake::FakeBridge`] the one of
-//! the tests.
+//! the tests. [`preferences`] sets what Banc needs in Resolve's own files.
 //!
 //! This file says which Resolve is installed. `banc-platform` reads the raw facts
 //! where each OS keeps them; this crate decides the edition and the
@@ -13,6 +13,7 @@
 
 pub mod bridge;
 pub mod fake;
+pub mod preferences;
 pub mod script;
 
 use banc_platform::machine::{self, ResolveFact};
