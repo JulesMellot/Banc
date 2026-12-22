@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `f4c4318`.
+What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `6df2fe5`.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what to build next, in what order, and what can run in parallel.
@@ -13,15 +13,16 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
-| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand | Automatic synchronization, restore, freeing space |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand, one copy of each file (#47), numbered versions on the server (#45) | Automatic synchronization (3.2, in progress), restore, freeing space |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
-| Resolve bridge | Version detection only | Everything (phase 4) |
-| Collaboration | Nothing: `banc-tunnel` is empty | Phase 5 |
+| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44) | Never run on a real Resolve; creating and opening projects (4.4) |
+| Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
+| Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48) | The two are not connected yet: joining the library (5.3, in progress), then 5.4 |
 | Rendering | Nothing | Phase 6 |
 
-**Not released yet.** The latest release is 0.7.2 (2026-12-10), so no workstation has the transfers (#34), the projects (#38), the announced updates (#39) or the password reset (#40). All are merged. The releases of #34 and #38 published nothing because macOS jobs were cancelled, not because a test failed. Lot 0.1 is ticked when a newer version is out.
+**Released.** 0.8.0 (2026-12-22) has the transfers (#34), the projects (#38), the announced updates (#39) and the password reset (#40), with installers for macOS and Windows. Merged since, for the next version: #43 to #48 and #51. The section 7 tests of 0.8.0 on a Mac and a PC are still to be done.
 
 ## 2. Order
 
@@ -408,8 +409,8 @@ Plan: section 5, "NAS depot".
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
 
-- [ ] 0.1 Merge the two branches in progress, publish a release
-- [ ] 0.2 Unreliable Windows test, dependency updates
+- [x] 0.1 Merge the two branches in progress, publish a release
+- [x] 0.2 Unreliable Windows test, dependency updates
 - [ ] 2.1 Package detection rules
 - [ ] 2.2 Resolve installer
 - [x] 3.1 One copy of each file instead of two
