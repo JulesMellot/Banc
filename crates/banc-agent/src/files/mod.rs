@@ -13,6 +13,7 @@ use banc_blobs::{Entry, Hash, Store};
 use banc_proto::control::read_frame;
 use banc_proto::diagnostics::item_tag;
 use banc_proto::machine::MachineRole;
+use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
 use tokio::sync::Semaphore;
@@ -24,6 +25,7 @@ use crate::state::Enrolled;
 
 pub(crate) use local::local_request;
 pub use local::{fetch, publish};
+pub(crate) use local::{receive, send};
 
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);
@@ -137,6 +139,13 @@ impl Files {
         // Do not drop the last connection handle before the final packet.
         let _ = timeout(HANDSHAKE, send.stopped()).await;
         Ok(())
+    }
+
+    pub async fn project(&self, request: project::Request) -> anyhow::Result<project::Reply> {
+        match self.link.request(Request::Project { request }).await? {
+            Reply::Project { reply } => Ok(reply),
+            _ => anyhow::bail!("the server refused this machine"),
+        }
     }
 
     async fn withdraw(&self, hash: Hash) {

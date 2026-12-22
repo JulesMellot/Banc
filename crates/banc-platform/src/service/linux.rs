@@ -16,6 +16,10 @@ pub(super) fn install(program: &Path) -> std::io::Result<()> {
     systemctl(&["restart", SYSTEMD_UNIT])
 }
 
+pub(super) fn is_installed() -> bool {
+    Path::new(UNIT_DIR).join(SYSTEMD_UNIT).exists()
+}
+
 pub(super) fn uninstall() -> std::io::Result<()> {
     // Not installed: nothing to stop.
     let _ = systemctl(&["disable", "--now", SYSTEMD_UNIT]);

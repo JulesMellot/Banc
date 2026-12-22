@@ -13,10 +13,17 @@ Usage:
   banc-agent status                        show the agent's state
   banc-agent publish <file>                share a file and print its hash
   banc-agent fetch <hash> <destination>    fetch a shared file under a new name
+  banc-agent project list                  show the team's projects
+  banc-agent project create <name>         create a project
+  banc-agent project sync [--originals] [--volume <dir>] <name>
+                                           publish and fetch its files
+  banc-agent update                        install the latest version now
   banc-agent service install|uninstall     register or remove the system service
   banc-agent update-apply <file>           install a downloaded update (started by the agent)
 
 Options:
+  --volume <dir>     folder of the projects (default: the Banc volume)
+  --originals        also fetch the rushes and exports
   --state-dir <dir>  data folder (default: the system one; secrets go there too)
   --socket <path>    local endpoint of the agent
   --log-dir <dir>    write the logs to this folder
@@ -42,6 +49,19 @@ pub enum Invite {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum ProjectAction {
+    List,
+    Create {
+        name: String,
+    },
+    Sync {
+        name: String,
+        volume: Option<PathBuf>,
+        originals: bool,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
     Enroll {
@@ -59,6 +79,13 @@ pub enum Command {
     Fetch {
         hash: banc_blobs::Hash,
         destination: PathBuf,
+        socket: Option<PathBuf>,
+    },
+    Project {
+        action: ProjectAction,
+        socket: Option<PathBuf>,
+    },
+    Update {
         socket: Option<PathBuf>,
     },
     InstallService,
@@ -81,6 +108,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut name = None;
     let mut server = None;
     let mut key = None;
+    let mut volume: Option<PathBuf> = None;
+    let mut originals = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -91,6 +120,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("name") => name = Some(text(parser.value()?)?),
             Long("server") => server = Some(text(parser.value()?)?),
             Long("key") => key = Some(text(parser.value()?)?),
+            Long("volume") => volume = Some(parser.value()?.into()),
+            Long("originals") => originals = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             Value(value) if subcommand.is_none() => subcommand = Some(text(value)?),
@@ -99,6 +130,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }
     }
     let socket = options.socket.clone();
+    let syncs = subcommand.as_deref() == Some("project")
+        && positional.first().is_some_and(|action| action == "sync");
+    if (volume.is_some() || originals) && !syncs {
+        return Err("--volume and --originals go with `project sync`".into());
+    }
     match (subcommand.as_deref(), positional.as_slice()) {
         (None, []) => {
             if name.is_some() || server.is_some() || key.is_some() {
@@ -131,6 +167,23 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             socket,
         }),
         (Some("status"), []) => Ok(Command::Status { socket }),
+        (Some("update"), []) => Ok(Command::Update { socket }),
+        (Some("project"), [action]) if action == "list" => Ok(Command::Project {
+            action: ProjectAction::List,
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "create" => Ok(Command::Project {
+            action: ProjectAction::Create { name: name.clone() },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "sync" => Ok(Command::Project {
+            action: ProjectAction::Sync {
+                name: name.clone(),
+                volume,
+                originals,
+            },
+            socket,
+        }),
         (Some("service"), [action]) if action == "install" => Ok(Command::InstallService),
         (Some("service"), [action]) if action == "uninstall" => Ok(Command::UninstallService),
         (Some(banc_agent::update::APPLY_COMMAND), [file]) => {
@@ -232,6 +285,10 @@ mod tests {
             Command::Status { socket: None }
         );
         assert_eq!(
+            parse_args(&["update"]).unwrap(),
+            Command::Update { socket: None }
+        );
+        assert_eq!(
             parse_args(&["service", "install"]).unwrap(),
             Command::InstallService
         );
@@ -245,6 +302,42 @@ mod tests {
         );
         assert_eq!(parse_args(&["--version"]).unwrap(), Command::Version);
         assert_eq!(parse_args(&["--help"]).unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn projects() {
+        assert_eq!(
+            parse_args(&["project", "list", "--socket", "/s"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::List,
+                socket: Some("/s".into())
+            }
+        );
+        // `--` lets a name start with a dash.
+        assert_eq!(
+            parse_args(&["project", "create", "--", "-Film"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::Create {
+                    name: "-Film".to_owned()
+                },
+                socket: None
+            }
+        );
+        assert_eq!(
+            parse_args(&["project", "sync", "--originals", "--volume", "/v", "Film"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::Sync {
+                    name: "Film".to_owned(),
+                    volume: Some("/v".into()),
+                    originals: true
+                },
+                socket: None
+            }
+        );
+        assert!(parse_args(&["project"]).is_err());
+        assert!(parse_args(&["project", "sync"]).is_err());
+        assert!(parse_args(&["project", "list", "--originals"]).is_err());
+        assert!(parse_args(&["--volume", "/v"]).is_err());
     }
 
     #[test]

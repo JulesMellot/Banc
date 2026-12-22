@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CommandError, commands, inWindow, isOlder } from './agent';
+import { CommandError, commands, inWindow, isOlder, RESTART_MS, silence, UPDATE_MS } from './agent';
 
 describe('commands', () => {
   it('passes the arguments with the names the Rust side expects', async () => {
@@ -18,6 +18,16 @@ describe('commands', () => {
       ],
       ['admin_key_confirm', { lastGroup: '7K3QD' }],
     ]);
+  });
+
+  it('synchronizes a project by name', async () => {
+    const calls: [string, unknown][] = [];
+    const client = commands(async <T>(command: string, args?: Record<string, unknown>) => {
+      calls.push([command, args]);
+      return undefined as T;
+    });
+    await client.syncProject('Film', true);
+    expect(calls).toEqual([['project_sync', { name: 'Film', originals: true }]]);
   });
 
   it('turns a refusal into a CommandError with its code', async () => {
@@ -43,6 +53,20 @@ describe('inWindow', () => {
   it('detects the Tauri window', () => {
     expect(inWindow({ __TAURI_INTERNALS__: {} })).toBe(true);
     expect(inWindow({})).toBe(false);
+  });
+});
+
+describe('silence', () => {
+  it('offers the installation only when the service is not registered', () => {
+    expect(silence(false, undefined, 0)).toBe('missing');
+    expect(silence(true, undefined, 0)).toBe('waiting');
+    expect(silence(true, 'up_to_date', RESTART_MS)).toBe('stopped');
+  });
+
+  it('is patient during an update, not forever', () => {
+    expect(silence(true, 'installing', RESTART_MS)).toBe('updating');
+    expect(silence(true, 'downloading', RESTART_MS)).toBe('updating');
+    expect(silence(true, 'installing', UPDATE_MS)).toBe('stopped');
   });
 });
 

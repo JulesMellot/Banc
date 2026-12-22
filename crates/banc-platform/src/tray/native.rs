@@ -8,10 +8,10 @@ use tao::platform::run_return::EventLoopExtRunReturn;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder};
 
-use super::{Tray, TrayError};
+use super::{Tray, TrayError, TrayStatus};
 
 enum UserEvent {
-    Status(String),
+    Status(TrayStatus),
     Menu(MenuEvent),
     Quit,
 }
@@ -24,7 +24,7 @@ pub(super) fn run<S, F>(
 ) -> Result<(), TrayError>
 where
     S: FnMut() -> F + Send + 'static,
-    F: Future<Output = String>,
+    F: Future<Output = TrayStatus>,
 {
     let failed = |e: &dyn std::fmt::Display| TrayError::Failed(e.to_string());
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -79,14 +79,17 @@ where
                     }
                 }
             }
-            Event::UserEvent(UserEvent::Status(text)) => {
-                line.set_text(&text);
+            Event::UserEvent(UserEvent::Status(status)) => {
+                line.set_text(&status.line);
+                line.set_enabled(status.notice.is_some());
                 if let Some(icon) = &icon_slot {
-                    let _ = icon.set_tooltip(Some(format!("Banc: {text}")));
+                    let _ = icon.set_tooltip(Some(format!("Banc: {}", status.line)));
+                    // Windows has no text next to its icons: ignored there.
+                    icon.set_title(Some(status.notice.unwrap_or_default()));
                 }
             }
             Event::UserEvent(UserEvent::Menu(event)) => {
-                if event.id == open_item.id() {
+                if event.id == open_item.id() || event.id == line.id() {
                     open();
                 } else if event.id == quit_item.id() {
                     *control_flow = ControlFlow::Exit;
@@ -105,7 +108,7 @@ where
 fn watch<S, F>(proxy: EventLoopProxy<UserEvent>, interval: Duration, mut status: S)
 where
     S: FnMut() -> F + Send + 'static,
-    F: Future<Output = String>,
+    F: Future<Output = TrayStatus>,
 {
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
@@ -120,8 +123,8 @@ where
             loop {
                 tokio::select! {
                     _ = ticker.tick() => {
-                        let text = status().await;
-                        if proxy.send_event(UserEvent::Status(text)).is_err() {
+                        let status = status().await;
+                        if proxy.send_event(UserEvent::Status(status)).is_err() {
                             return;
                         }
                     }

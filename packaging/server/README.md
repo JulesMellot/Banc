@@ -39,6 +39,18 @@ Docker with Compose is enough. Caddy obtains the certificate.
 4. `docker compose up -d`
 5. `docker compose exec banc-server cat /var/lib/banc/setup-token` gives the first-admin code for `https://<domain>`.
 
+## Forgotten admin password
+
+In the service's **Terminal** on Coolify or Dokploy, run:
+
+```sh
+banc-reset-password
+```
+
+On a plain VPS, run `docker compose exec banc-server banc-reset-password` instead.
+
+The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
+
 ## Updating
 
 Redeploy the service on your platform, or run `docker compose pull && docker compose up -d` on a plain VPS.

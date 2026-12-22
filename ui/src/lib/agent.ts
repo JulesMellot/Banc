@@ -2,7 +2,7 @@
 // They return the agent's state or throw { code, message }.
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Manifest, MachineRole, PersonRole, WorkstationReport } from './api';
+import type { Manifest, MachineRole, PersonRole, Project, WorkstationReport } from './api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'revoked';
 
@@ -26,10 +26,12 @@ export type UpdatePhase =
   | 'pending'
   | 'checking'
   | 'up_to_date'
+  | 'available'
   | 'downloading'
   | 'waiting_for_resolve'
   | 'installing'
-  | 'failed';
+  | 'failed'
+  | 'unknown';
 
 export interface UpdateStatus {
   phase: UpdatePhase;
@@ -43,6 +45,22 @@ export interface AgentStatus {
   inventory: Inventory;
   packages?: WorkstationReport | null;
   update?: UpdateStatus | null;
+}
+
+export interface SyncProgress {
+  done: number;
+  total: number;
+  path: string;
+}
+
+export interface SyncReport {
+  folder: string;
+  published: number;
+  received: number;
+  on_demand: number;
+  on_demand_bytes: number;
+  conflicts: { path: string; kept_as: string }[];
+  issues: { path: string; kind: 'bad_name' | 'damaged' | 'busy' | 'failed'; detail: string }[];
 }
 
 /** What the server proposes to publish. */
@@ -96,6 +114,9 @@ export function commands(call: Invoke = invoke) {
       run<AgentStatus>('enroll', { link: null, server, key, name }),
     confirmManual: (id: string) => run<AgentStatus>('confirm_manual', { id }),
     checkUpdate: () => run<AgentStatus>('check_update'),
+    installUpdate: () => run<AgentStatus>('install_update'),
+    agentInstalled: () => run<boolean>('agent_installed'),
+    reopen: () => run<void>('reopen'),
     appVersion: () => run<string>('app_version'),
     installAgent: () => run<void>('install_agent'),
     hostname: () => run<string>('hostname'),
@@ -110,10 +131,45 @@ export function commands(call: Invoke = invoke) {
     manifestPrepare: (server: string) => run<Proposal>('manifest_prepare', { server }),
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),
+    projects: () => run<Project[]>('project_list'),
+    createProject: (name: string) => run<Project>('project_create', { name }),
+    syncProject: (name: string, originals: boolean) =>
+      run<SyncReport>('project_sync', { name, originals }),
   };
 }
 
 export type Commands = ReturnType<typeof commands>;
+
+/** What to say while the service does not answer. */
+export type Silence = 'missing' | 'updating' | 'waiting' | 'stopped';
+
+/** A restart takes a few seconds, launchd waits ten before one. */
+export const RESTART_MS = 45_000;
+/** The updater gives a new version two minutes, then puts the old one back. */
+export const UPDATE_MS = 5 * 60_000;
+
+/**
+ * Only a service that is not registered needs an installation. Otherwise it
+ * is restarting, most often because of an update, and it comes back alone.
+ */
+export function silence(
+  installed: boolean,
+  lastPhase: UpdatePhase | undefined,
+  elapsed: number,
+): Silence {
+  if (!installed) {
+    return 'missing';
+  }
+  // The window looks every few seconds: it may have missed the last phase.
+  const updating =
+    lastPhase === 'downloading' ||
+    lastPhase === 'waiting_for_resolve' ||
+    lastPhase === 'installing';
+  if (updating && elapsed < UPDATE_MS) {
+    return 'updating';
+  }
+  return elapsed < RESTART_MS ? 'waiting' : 'stopped';
+}
 
 /** Whether version `a` comes before version `b`. */
 export function isOlder(a: string, b: string): boolean {

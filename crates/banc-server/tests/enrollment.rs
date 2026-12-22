@@ -548,6 +548,34 @@ async fn admin_api_needs_a_session() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgotten_password_is_reset_next_to_the_running_server() {
+    let harness = Harness::start(false).await;
+    let cookie = harness.first_admin().await;
+
+    let database = harness.data_dir.join("banc.sqlite");
+    let login = banc_server::recovery::reset_password(&database, None, START).unwrap();
+    assert_eq!(login.name, "jules");
+
+    // The open session is closed.
+    let (status, _, _) = harness
+        .call(Method::GET, "/api/v1/admin/me", None, Some(&cookie))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for (password, expected) in [
+        (PASSWORD, StatusCode::UNAUTHORIZED),
+        (login.password.as_str(), StatusCode::OK),
+    ] {
+        let body = json!({ "name": "jules", "password": password });
+        let (status, _, _) = harness
+            .call(Method::POST, "/api/v1/admin/login", Some(body), None)
+            .await;
+        assert_eq!(status, expected);
+    }
+
+    harness.server.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_key_rules() {
     let harness = Harness::start(false).await;
     let cookie = harness.first_admin().await;

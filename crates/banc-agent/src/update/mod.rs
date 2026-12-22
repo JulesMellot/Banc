@@ -1,12 +1,14 @@
 //! Keeps the workstation's programs up to date.
 //!
 //! Once an hour the agent reads the signed description of the latest
-//! version. A newer version is downloaded and checked file by file, waits
-//! for Resolve to be closed, then [`apply`] installs it. The download site
-//! is not trusted: only the release key decides what gets installed.
+//! version. A newer version is announced, and nothing more happens until a
+//! person agrees. A depot has nobody in front of it: it does not ask. The
+//! version is then downloaded and checked file by file, waits for Resolve to
+//! be closed, and [`apply`] installs it. The download site is not trusted:
+//! only the release key decides what gets installed.
 //!
 //! [`Monitor`] tells the window where this stands, and lets a person ask for
-//! a check right away.
+//! a check or agree to the installation.
 
 pub mod apply;
 
@@ -18,6 +20,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{bail, Context};
 use banc_proto::keys::PublicKey;
 use banc_proto::local::{UpdatePhase, UpdateStatus};
+use banc_proto::machine::MachineRole;
 use banc_proto::packages::short_error;
 use banc_proto::update::{self, Release, ReleaseFile, SignedRelease, Version};
 use tokio::sync::Notify;
@@ -104,8 +107,10 @@ pub fn failed_file(state_dir: &Path) -> PathBuf {
 pub struct Monitor {
     status: Mutex<UpdateStatus>,
     wake: Notify,
-    /// A person asked: a version that failed here gets another chance.
-    retry_failed: AtomicBool,
+    /// A person agreed to the installation. A version that failed here gets
+    /// another chance. Kept through a failed download, so that the next
+    /// check carries on.
+    agreed: AtomicBool,
 }
 
 impl Monitor {
@@ -118,8 +123,32 @@ impl Monitor {
 
     /// Looks for a new version now.
     pub fn check_now(&self) {
-        self.retry_failed.store(true, Ordering::Relaxed);
         self.wake.notify_one();
+    }
+
+    /// Installs the latest version: a person agreed.
+    pub fn install_now(&self) {
+        self.agreed.store(true, Ordering::Relaxed);
+        {
+            // Shown at once, without waiting for the check to get there.
+            let mut status = self
+                .status
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if matches!(status.phase, UpdatePhase::Available | UpdatePhase::Failed) {
+                status.phase = UpdatePhase::Downloading;
+                status.error = None;
+            }
+        }
+        self.wake.notify_one();
+    }
+
+    /// A version already announced stays on screen during the next checks.
+    fn checking(&self) {
+        let phase = self.status().phase;
+        if !matches!(phase, UpdatePhase::Available | UpdatePhase::Downloading) {
+            self.set(UpdatePhase::Checking, None, None);
+        }
     }
 
     fn set(&self, phase: UpdatePhase, version: Option<Version>, error: Option<String>) {
@@ -146,6 +175,8 @@ impl Monitor {
 #[derive(Debug, PartialEq, Eq)]
 enum Checked {
     UpToDate,
+    /// This version waits for a person to agree.
+    Available(Version),
     /// The newest version already failed on this machine.
     FailedHere(Version),
     /// The copy of the agent is installing this version.
@@ -156,9 +187,19 @@ enum Checked {
 pub async fn watch(settings: Settings, monitor: Arc<Monitor>) {
     monitor.wait(settings.first_check).await;
     loop {
-        monitor.set(UpdatePhase::Checking, None, None);
+        monitor.checking();
         match check(&settings, &monitor).await {
-            Ok(Checked::UpToDate) => monitor.set(UpdatePhase::UpToDate, None, None),
+            Ok(Checked::UpToDate) => {
+                monitor.agreed.store(false, Ordering::Relaxed);
+                monitor.set(UpdatePhase::UpToDate, None, None);
+            }
+            Ok(Checked::Available(version)) => {
+                let known = monitor.status();
+                if known.version != Some(version.to_string()) {
+                    tracing::info!(name: "update_available", %version, "a new version is available");
+                }
+                monitor.set(UpdatePhase::Available, Some(version), None);
+            }
             Ok(Checked::FailedHere(version)) => {
                 let reason = read_failure_reason(&settings.failed_file());
                 monitor.set(UpdatePhase::Failed, Some(version), reason);
@@ -166,6 +207,7 @@ pub async fn watch(settings: Settings, monitor: Arc<Monitor>) {
             Ok(Checked::HandedOver(version)) => {
                 // The copy of the agent stops this service when it succeeds.
                 // Still running after that long: it never took over.
+                monitor.agreed.store(false, Ordering::Relaxed);
                 tokio::time::sleep(settings.takeover).await;
                 tracing::error!(name: "update_start_failed", %version, "the update did not start");
                 monitor.set(
@@ -176,7 +218,10 @@ pub async fn watch(settings: Settings, monitor: Arc<Monitor>) {
             }
             Err(error) => {
                 tracing::warn!(name: "update_check_failed", "update check failed: {error:#}");
-                monitor.set(UpdatePhase::Failed, None, Some(format!("{error:#}")));
+                // Offline for a moment: the announced version still is there.
+                if monitor.status().phase != UpdatePhase::Available {
+                    monitor.set(UpdatePhase::Failed, None, Some(format!("{error:#}")));
+                }
             }
         }
         monitor.wait(settings.every).await;
@@ -196,8 +241,8 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
         return Ok(Checked::UpToDate);
     };
     let release = signed.open(&settings.key)?;
-    let retry = monitor.retry_failed.swap(false, Ordering::Relaxed);
-    let failed = read_failed(&settings.failed_file()).filter(|_| !retry);
+    let agreed = monitor.agreed.load(Ordering::Relaxed);
+    let failed = read_failed(&settings.failed_file()).filter(|_| !agreed);
     let version = release.version;
     if !update::should_install(settings.current, version, failed) {
         return Ok(if version > settings.current && failed == Some(version) {
@@ -210,6 +255,9 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
         tracing::debug!(name: "release_missing", platform = settings.platform, "no release for this platform");
         return Ok(Checked::UpToDate);
     };
+    if !agreed && !is_unattended(&settings.state_dir) {
+        return Ok(Checked::Available(version));
+    }
     tracing::info!(name: "update_downloading", %version, "downloading an update");
     monitor.set(UpdatePhase::Downloading, Some(version), None);
     download_all(&client, settings, &release, files, &work).await?;
@@ -223,6 +271,14 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
     hand_over(settings, &root, &work, version, files)?;
     tracing::info!(name: "update_installing", %version, "installing the update");
     Ok(Checked::HandedOver(version))
+}
+
+/// A depot runs in a cupboard: nobody would ever agree to its updates.
+fn is_unattended(state_dir: &Path) -> bool {
+    crate::state::load(state_dir)
+        .ok()
+        .flatten()
+        .is_some_and(|enrolled| enrolled.machine_role == MachineRole::Depot)
 }
 
 /// An update in progress: its copy of the agent is at work.
@@ -572,15 +628,73 @@ mod tests {
         let checked = check(&settings, &monitor).await.unwrap();
         assert_eq!(checked, Checked::FailedHere("1.2.0".parse().unwrap()));
 
+        // Looking again is not agreeing.
         monitor.check_now();
+        let looked = check(&settings, &monitor).await.unwrap();
+        assert_eq!(looked, Checked::FailedHere("1.2.0".parse().unwrap()));
+
+        monitor.install_now();
         let retried = check(&settings, &monitor).await.unwrap_err();
         assert!(
             format!("{retried:#}").contains("downloading"),
             "{retried:#}"
         );
         assert_eq!(monitor.status().phase, UpdatePhase::Downloading);
-        let again = check(&settings, &monitor).await.unwrap();
-        assert_eq!(again, Checked::FailedHere("1.2.0".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_new_version_waits_for_a_person() {
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = settings(tmp.path(), published("1.2.0"), "1.1.0");
+        let monitor = Monitor::default();
+        for _ in 0..2 {
+            let checked = check(&settings, &monitor).await.unwrap();
+            assert_eq!(checked, Checked::Available("1.2.0".parse().unwrap()));
+        }
+        let work = Work::for_root(&tmp.path().join("Banc"));
+        assert!(!work.dir().exists(), "nothing is downloaded before");
+    }
+
+    #[tokio::test]
+    async fn a_depot_does_not_wait_for_a_person() {
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = settings(tmp.path(), published("1.2.0"), "1.1.0");
+        for (role, asks) in [
+            (MachineRole::Workstation, true),
+            (MachineRole::Depot, false),
+        ] {
+            let enrolled = crate::state::Enrolled {
+                server: "https://banc.example.com".to_owned(),
+                machine_id: 1,
+                name: "Machine".to_owned(),
+                machine_role: role,
+                person_role: banc_proto::machine::PersonRole::Editor,
+                admin_key: SecretKey::from_bytes(&[1; 32]).public(),
+                server_info: banc_proto::enroll::ServerInfo {
+                    version: "1.1.0".to_owned(),
+                    endpoint_id: SecretKey::from_bytes(&[2; 32]).public(),
+                    relay_url: None,
+                    direct_addrs: Vec::new(),
+                },
+            };
+            crate::state::save(&settings.state_dir, &enrolled).unwrap();
+            // The file is not on the site: going for it is an error.
+            let checked = check(&settings, &Monitor::default()).await;
+            assert_eq!(checked.is_ok(), asks, "{role:?}: {checked:?}");
+        }
+    }
+
+    #[test]
+    fn an_announced_version_stays_on_screen() {
+        let monitor = Monitor::default();
+        monitor.checking();
+        assert_eq!(monitor.status().phase, UpdatePhase::Checking);
+        monitor.set(UpdatePhase::Available, Some("1.2.0".parse().unwrap()), None);
+        monitor.checking();
+        assert_eq!(monitor.status().phase, UpdatePhase::Available);
+        monitor.install_now();
+        assert_eq!(monitor.status().phase, UpdatePhase::Downloading);
+        assert_eq!(monitor.status().version.as_deref(), Some("1.2.0"));
     }
 
     #[tokio::test]

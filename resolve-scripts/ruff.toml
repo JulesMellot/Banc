@@ -1,4 +1,4 @@
-# The Python version accepted by Resolve is not known yet (prototype P10).
+# Workstations may have any Python 3: see section 12 of docs/PLAN.md.
 # Target the oldest one ruff can check.
 target-version = "py37"
 line-length = 100

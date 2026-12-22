@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use banc_proto::local::{AgentStatus, Connection};
+use banc_platform::tray::TrayStatus;
+use banc_proto::local::{AgentStatus, Connection, UpdatePhase};
 
 static FR: &str = include_str!("../../../ui/src/lib/i18n/fr.json");
 
@@ -19,8 +20,25 @@ impl Text {
         self.0.get(key).cloned().unwrap_or_else(|| key.to_owned())
     }
 
-    /// The first line of the menu.
-    pub fn status_line(&self, status: Option<&AgentStatus>) -> String {
+    /// What the icon says: a new version first, the agent's state otherwise.
+    pub fn status(&self, status: Option<&AgentStatus>) -> TrayStatus {
+        let available = status
+            .and_then(|status| status.update.as_ref())
+            .filter(|update| update.phase == UpdatePhase::Available)
+            .and_then(|update| update.version.as_deref());
+        match available {
+            Some(version) => TrayStatus {
+                line: self.get("tray.update").replace("{version}", version),
+                notice: Some(self.get("tray.update_badge")),
+            },
+            None => TrayStatus {
+                line: self.status_line(status),
+                notice: None,
+            },
+        }
+    }
+
+    fn status_line(&self, status: Option<&AgentStatus>) -> String {
         let Some(status) = status else {
             return self.get("error.agent_unreachable");
         };
@@ -38,7 +56,7 @@ impl Text {
 #[cfg(test)]
 mod tests {
     use banc_proto::keys::{Fingerprint, SecretKey};
-    use banc_proto::local::Enrollment;
+    use banc_proto::local::{Enrollment, UpdateStatus};
     use banc_proto::machine::{Inventory, MachineRole, PersonRole};
 
     use super::*;
@@ -50,6 +68,8 @@ mod tests {
             "tray.open",
             "tray.quit",
             "tray.not_enrolled",
+            "tray.update",
+            "tray.update_badge",
             "error.agent_unreachable",
             "connection.connecting",
             "connection.connected",
@@ -85,6 +105,24 @@ mod tests {
         });
         assert_eq!(
             text.status_line(Some(&status)),
+            text.get("connection.connected")
+        );
+        assert_eq!(text.status(Some(&status)).notice, None);
+
+        let update = |phase| {
+            Some(UpdateStatus {
+                phase,
+                version: Some("0.9.0".to_owned()),
+                error: None,
+            })
+        };
+        status.update = update(UpdatePhase::Available);
+        let shown = text.status(Some(&status));
+        assert!(shown.line.contains("0.9.0"), "{}", shown.line);
+        assert!(shown.notice.is_some());
+        status.update = update(UpdatePhase::Downloading);
+        assert_eq!(
+            text.status(Some(&status)).line,
             text.get("connection.connected")
         );
     }

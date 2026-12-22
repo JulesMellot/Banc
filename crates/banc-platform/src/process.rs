@@ -16,6 +16,19 @@ pub fn restart() -> std::io::Result<()> {
     std::process::exit(RESTARTING);
 }
 
+/// Keeps Windows from opening a console for a program that talks to the
+/// window through its output.
+pub fn without_console(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// launchd ends what remains of a job's process group when the job ends.
 #[cfg(unix)]
 fn detach(command: &mut std::process::Command) {

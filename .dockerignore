@@ -8,6 +8,7 @@
 !migrations/**
 !ui/**
 !packaging/server/entrypoint.sh
+!packaging/server/reset-password.sh
 ui/node_modules
 ui/dist
 ui/src-tauri
