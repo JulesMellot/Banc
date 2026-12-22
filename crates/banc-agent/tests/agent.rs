@@ -189,6 +189,7 @@ impl Agent {
             package_retry: Duration::from_millis(200),
             update: None,
             program,
+            tunnel: banc_agent::tunnel::Settings::default(),
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(banc_agent::run(config, async {

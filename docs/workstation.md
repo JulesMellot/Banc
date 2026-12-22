@@ -20,7 +20,7 @@ One request per connection, framed like the control channel (`banc_proto::contro
 
 - `diagnostics` forwards a bounded batch of typed events from the window, session helper or updater.
 - `publish` and `fetch` start verified byte streams for the requested hash. Local paths stay with the caller.
-- `status`: version, enrollment (server, machine, roles, admin key fingerprint, connection state), inventory, packages, automatic update;
+- `status`: version, enrollment (server, machine, roles, admin key fingerprint, connection state), inventory, packages, automatic update, tunnel to the shared library;
 - `check_update`: looks for a new version now;
 - `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
 - `confirm_manual`: a person followed the instructions of a manual package;
@@ -63,6 +63,33 @@ A missing key next to an `agent.json` makes the agent forget the enrollment: the
 ## Connection to the server
 
 The agent dials the server's iroh identifier with the relay and direct addresses it received at enrollment. After the hello it sends a heartbeat at the interval the server asks (5 minutes), or a report when the inventory changed (Resolve installed or updated). A cut connection is retried after 1 s, then 2, 4… up to 5 minutes. When the server answers that the machine is unknown or revoked, the agent stops trying and its state says `revoked`.
+
+## Shared library
+
+Resolve reaches the team's PostgreSQL at `127.0.0.2`, port 5432: its window has no port field, and this address leaves `127.0.0.1` to a PostgreSQL already installed on the workstation. The agent listens there and carries each connection to the server, which alone knows where the database is ([the server](server.md#tunnel-to-postgresql)).
+
+```
+Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per connection ══ server ── TCP ── PostgreSQL
+```
+
+- **Only while Resolve runs.** When the server has a database, the agent looks for Resolve every 10 seconds: no system announces the start of a program. The port opens within 10 seconds of Resolve starting, and closes within 10 seconds of its end, with every connection. Without a database on the server, and on a depot, the agent does not look at all.
+- **The iroh connection** is opened by the first TCP connection, directly or through the relay, and opened again after a cut. PostgreSQL connections do not survive a cut: Resolve makes new ones.
+- **macOS** only answers on `127.0.0.1`. The service adds the address before listening (`ifconfig lo0 alias 127.0.0.2 up`). It disappears when the Mac restarts, and the service adds it again.
+- **Revoked**, the machine closes the port, whatever Resolve is doing. The server has already cut the connections on its side.
+
+`banc-agent status` gives the state in `tunnel`. No screen shows it yet (lots 5.3 and 5.4).
+
+| State | Meaning |
+|---|---|
+| `off` | No database on the server, or a depot, or no team |
+| `waiting_for_resolve` | Resolve is closed, so is the port |
+| `open` | The port is open and nothing has failed since |
+| `port_taken` | Another program listens on this port. The agent tries again every 10 seconds |
+| `port_failed` | The port could not be opened for another reason, written in the log |
+| `server_unreachable` | The last connection did not reach the server |
+| `database_unreachable` | The server answers, its PostgreSQL does not |
+
+A cut network is only noticed when a connection fails, after iroh's 30 seconds of silence at most.
 
 ## Inventory
 

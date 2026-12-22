@@ -158,6 +158,7 @@ Phase 3 decisions:
 - **Paths from the server are data to check**: `valid_path` on both sides refuses anything that leaves the project, is hidden, or does not exist on one of the three systems.
 - **Banc volume** (`banc_platform::volume`): created by the service at the first synchronization, so no extra step and no administrator prompt. The local endpoint takes no path for it: a local user cannot make the service write somewhere else. macOS turns ownership off so that a standard account can write. Written from P1, not run on real machines yet.
 - **No more prototypes** (2026-12-22): P3 to P12 are dropped. Section 12 of the plan gives the choice made for each unconfirmed Resolve behavior, and its fallback.
+- **PostgreSQL tunnel** (`banc_tunnel`, ALPN `banc/tunnel/1`): the server's `collaboration.postgres` is the only destination and the protocol has no field for one. The agent offers `127.0.0.2:5432` while Resolve runs; it looks for Resolve every 10 s only when the server has a database. See [the workstation](docs/workstation.md#shared-library).
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
 Phase 4 decisions:

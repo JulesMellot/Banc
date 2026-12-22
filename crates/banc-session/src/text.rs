@@ -89,6 +89,7 @@ mod tests {
             inventory: Inventory::default(),
             packages: None,
             update: None,
+            tunnel: banc_proto::local::TunnelState::default(),
         };
         assert_eq!(
             text.status_line(Some(&status)),

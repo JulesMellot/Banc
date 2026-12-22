@@ -334,6 +334,7 @@ dependencies = [
  "banc-proto",
  "banc-resolve",
  "banc-server",
+ "banc-tunnel",
  "blake3",
  "iroh",
  "lexopt",
@@ -421,6 +422,7 @@ dependencies = [
  "axum",
  "banc-platform",
  "banc-proto",
+ "banc-tunnel",
  "blake3",
  "data-encoding",
  "futures-util",
@@ -460,6 +462,11 @@ dependencies = [
 [[package]]
 name = "banc-tunnel"
 version = "0.0.0"
+dependencies = [
+ "iroh",
+ "thiserror 2.0.21",
+ "tokio",
+]
 
 [[package]]
 name = "bao-tree"

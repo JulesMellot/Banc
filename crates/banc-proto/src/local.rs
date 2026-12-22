@@ -160,6 +160,33 @@ pub struct AgentStatus {
     /// itself.
     #[serde(default)]
     pub update: Option<UpdateStatus>,
+    /// Where the way to the shared library stands.
+    #[serde(default)]
+    pub tunnel: TunnelState,
+}
+
+/// The tunnel to the team's PostgreSQL.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelState {
+    /// The server has no database, or this machine does not run Resolve.
+    #[default]
+    Off,
+    /// Closed because Resolve is.
+    WaitingForResolve,
+    /// The local port is open. Nothing failed since.
+    Open,
+    /// Another program holds the local port.
+    PortTaken,
+    /// The local port could not be opened, for another reason.
+    PortFailed,
+    /// The port is open, but the server does not answer.
+    ServerUnreachable,
+    /// The port is open, but the server cannot reach its database.
+    DatabaseUnreachable,
+    /// From a newer agent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What the automatic update is doing.
@@ -245,6 +272,14 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<UpdatePhase>("invented_later".into()).unwrap(),
             UpdatePhase::Unknown
+        );
+        assert_eq!(
+            serde_json::to_value(TunnelState::WaitingForResolve).unwrap(),
+            "waiting_for_resolve"
+        );
+        assert_eq!(
+            serde_json::from_value::<TunnelState>("invented_later".into()).unwrap(),
+            TunnelState::Unknown
         );
 
         let register = Request::Register {

@@ -42,6 +42,9 @@ pub struct AppState {
     pub relay_addr: OnceLock<SocketAddr>,
     /// Where the content of the package files is kept.
     pub packages_dir: PathBuf,
+    /// The shared library's PostgreSQL, `host:port`. Without it there is no
+    /// tunnel, and the agents are told so.
+    pub postgres: Option<String>,
     /// Version of the latest manifest: connected agents follow it.
     pub manifest_version: watch::Sender<u64>,
 }
@@ -84,6 +87,7 @@ impl AppState {
             admin_ui,
             relay_addr: OnceLock::new(),
             packages_dir,
+            postgres: None,
             manifest_version: watch::Sender::new(latest),
         }
     }

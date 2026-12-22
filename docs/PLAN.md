@@ -388,6 +388,7 @@ A render machine is a bonus. Everything works without one.
 | Workstation state | Banc activity |
 |---|---|
 | Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. Nothing else. |
+| Resolve closed, and the server has a database | The same, plus a check every 10 seconds whether Resolve has started, to open the PostgreSQL tunnel. Never on a depot. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. |

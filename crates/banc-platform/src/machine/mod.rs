@@ -55,7 +55,13 @@ pub fn resolve_facts() -> Vec<ResolveFact> {
 /// Whether DaVinci Resolve is running. When the OS cannot tell, the answer
 /// is yes: the caller is about to do something that must wait for Resolve.
 pub fn resolve_running() -> bool {
-    os::resolve_running().unwrap_or(true)
+    resolve_state().unwrap_or(true)
+}
+
+/// Whether DaVinci Resolve is running, `None` when the OS cannot tell. Goes
+/// through the process list: not for an async thread.
+pub fn resolve_state() -> Option<bool> {
+    os::resolve_running()
 }
 
 /// The Python 3 interpreters found on this machine, the preferred one first.

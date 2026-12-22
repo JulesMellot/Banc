@@ -17,6 +17,7 @@ pub mod packages;
 pub mod project;
 pub mod state;
 pub mod sync;
+pub mod tunnel;
 pub mod update;
 
 use std::future::Future;
@@ -31,7 +32,7 @@ use banc_platform::logging::capture;
 use banc_platform::secrets::SecretStore;
 use banc_proto::enroll::EnrollResponse;
 use banc_proto::keys::{Fingerprint, SecretKey};
-use banc_proto::local::{AgentStatus, Connection as ConnectionState, Enrollment};
+use banc_proto::local::{AgentStatus, Connection as ConnectionState, Enrollment, TunnelState};
 use banc_proto::machine::Inventory;
 use banc_proto::packages::WorkstationReport;
 use iroh::endpoint::presets;
@@ -108,6 +109,8 @@ pub struct Config {
     /// The running program, for a service that the system restarts: an
     /// installation by hand replaces the files but not the running agent.
     pub program: Option<PathBuf>,
+    /// The way to the shared library.
+    pub tunnel: tunnel::Settings,
 }
 
 /// State shared by the local endpoint and the connection to the server.
@@ -132,6 +135,7 @@ pub struct Shared {
     replaced: Notify,
     diagnostics: capture::Sender,
     files: Mutex<Option<Arc<files::Files>>>,
+    tunnel: Mutex<TunnelState>,
 }
 
 /// Held during an enrollment.
@@ -176,6 +180,7 @@ impl Shared {
             replaced: Notify::new(),
             diagnostics,
             files: Mutex::new(None),
+            tunnel: Mutex::new(TunnelState::Off),
         }
     }
 
@@ -223,6 +228,11 @@ impl Shared {
         *lock(&self.connection) = state;
     }
 
+    /// Returns the previous state.
+    fn set_tunnel(&self, state: TunnelState) -> TunnelState {
+        std::mem::replace(&mut *lock(&self.tunnel), state)
+    }
+
     /// Whether this machine can join a team: it belongs to none, or the
     /// server has confirmed that it was removed from its team.
     pub fn can_enroll(&self) -> bool {
@@ -245,6 +255,7 @@ impl Shared {
             inventory: self.inventory(),
             packages: self.report.borrow().clone().map(Box::new),
             update: self.update.as_ref().map(|monitor| monitor.status()),
+            tunnel: *lock(&self.tunnel),
         }
     }
 
@@ -384,10 +395,15 @@ async fn serve(
                 break Ok(());
             }
             () = services => break Ok(()),
+            () = tunnel::run(&bound, &enrolled, &shared, &link, &config.tunnel), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
             () = &mut journal => break Ok(()),
             () = control::maintain(&bound, &enrolled, &shared, &link) => {
                 drop(journal);
                 *lock(&shared.files) = None;
+                shared.set_tunnel(TunnelState::Off);
                 // Revoked: nothing left to do until a new invitation.
                 tokio::select! {
                     changed = receiver.changed() => {

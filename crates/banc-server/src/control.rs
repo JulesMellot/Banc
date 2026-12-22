@@ -95,6 +95,11 @@ impl Registry {
         self.lock().get(key)?.addresses.clone()
     }
 
+    /// Told each time the access of a machine may have changed.
+    pub(crate) fn permissions(&self) -> watch::Receiver<()> {
+        self.permissions.subscribe()
+    }
+
     /// Cuts the connection of a revoked machine.
     pub fn disconnect(&self, key: &PublicKey) {
         if let Some(connection) = self.lock().remove(key) {
@@ -234,6 +239,7 @@ async fn handshake(
         heartbeat_secs: HEARTBEAT_INTERVAL.as_secs(),
         packages: true,
         services: true,
+        tunnel: state.postgres.is_some(),
     };
     control::write_frame(&mut send, &welcome)
         .await

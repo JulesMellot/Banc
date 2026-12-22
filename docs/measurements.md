@@ -72,3 +72,25 @@ Target: the server and PostgreSQL together on a VPS with 2 GB of RAM. `docker-co
 - `banc-postgres` cannot pass 1 GB (`mem_limit`), disk cache included. It reached that limit under load without a query failing: the cache gave way.
 - The server's figure is lower than the 13.4 MB above because that one, `VmRSS`, counts the pages of its binary.
 - PostgreSQL's image takes 474 MB of disk, only on servers that turn it on.
+
+## Phase 5, PostgreSQL tunnel, 2026-12-22
+
+Linux x86_64, Debian 13, release build, on a machine busy with other builds (load of 9 to 15 for 6 cores): read the latencies as orders of magnitude. PostgreSQL 18 in a local container, the server from the `bench_server` example with its database argument, and a renamed `sleep` as Resolve.
+
+| Agent, enrolled and connected | Resident memory | CPU |
+|---|---|---|
+| The server has a database, Resolve closed | 11.5 MB | 2 ticks in 60 s |
+| Resolve open, port open | 11.4 MB | |
+| After the `pgbench` runs below, with 4 open connections | 11.4 MB (11.9 MB with only the relay address) | |
+
+Looking for Resolve every 10 seconds costs nothing measurable on Linux, where the agent reads `/proc` itself. With `pgrep` it was about 15 ms of CPU each time, 0.15%. **macOS still uses `pgrep`**: to be measured there. Windows reads the process list without starting a program.
+
+Added latency, `pgbench -S` (one small query and its answer), everything on the same machine, so this is the cost of the tunnel itself without any network:
+
+| Path | 1 client | 8 clients |
+|---|---|---|
+| Straight to PostgreSQL | 0.13 to 0.15 ms | 0.45 to 0.52 ms |
+| Tunnel, direct address known | 0.29 and 0.47 ms | 0.63 ms |
+| Tunnel, only the relay known | 0.35 and 0.41 ms | 1.15 ms |
+
+The tunnel adds 0.1 to 0.3 ms per round trip to that of the network. In the last row iroh may have found a direct path during the run. Nothing was measured over a real Internet link, which will dominate.
