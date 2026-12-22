@@ -4,7 +4,7 @@ A project is a folder that has the same content on every workstation, at the sam
 
 ## Using it
 
-In the window of a connected workstation: **Créer le projet**, then **Synchroniser**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them and synchronize again. The web admin lists the projects and how many of their files the depot holds.
+In the window of a connected workstation: **Créer le projet**, then **Synchroniser**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them and synchronize again. To copy a camera card, use [**Ajouter des rushes**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
 
 The same from a terminal, as the editor:
 
@@ -39,7 +39,7 @@ The class follows from the path.
 - **Damaged on the disk**: a file whose content no longer matches its hash is not sent to anyone. The next synchronization reports it.
 - **Unplugged disk**: a missing volume is an error, never an empty project.
 
-`.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file.
+`.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file. `.banc/ingest/` holds the [reports of the cards](ingest.md#the-report).
 
 ## Without anyone asking
 

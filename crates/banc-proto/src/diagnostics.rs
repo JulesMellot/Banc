@@ -118,6 +118,8 @@ pub enum Code {
     Restarting,
     RollbackFailed,
     RollingBack,
+    RushesCopied,
+    RushesNotCopied,
     ServerKeyCreated,
     ServiceStartFailed,
     ServiceStopFailed,

@@ -113,3 +113,16 @@ With Resolve open (a renamed `sleep`), after a synchronization that published on
 | Session helper | 3.7 MB | 0 |
 
 A synchronization is a separate process, not counted here. macOS runs `pgrep` for each look, about 15 ms: 0.05% expected, to be measured there. The tray icon of macOS and Windows is not in these figures.
+
+## Phase 4, copying a card, 2026-12-22
+
+### Copying a card
+
+Linux x86_64, Debian 13, development build, from and to a disk in memory: only the memory of the program matters here. The peak is the one that the kernel reports for the process.
+
+| File copied and verified | Peak resident memory |
+|---|---|
+| 50 MB | 12.0 MB |
+| 4 GB | 12.3 MB |
+
+The list of the files and the report add to this for a card of very many files. The speed is that of the slower disk: the copy is written, flushed and read back. The service at rest does not change.

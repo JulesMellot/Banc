@@ -1,5 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::LocalFree;
@@ -7,7 +8,10 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateDirectoryW, GetDiskFreeSpaceExW, MoveFileExW, FILE_FLAG_NO_BUFFERING,
+    MOVEFILE_WRITE_THROUGH,
+};
 
 /// Full control for the system, administrators and the folder's owner, and
 /// nothing inherited from the parent folder.
@@ -30,7 +34,7 @@ pub(super) fn set_installed_mode(_path: &Path, _executable: bool) -> std::io::Re
 
 pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     let rules: Vec<u16> = PRIVATE_DIR.encode_utf16().chain([0]).collect();
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let name = wide(path);
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: `rules` ends with a zero, and `descriptor` receives a buffer
     // released below.
@@ -68,3 +72,46 @@ pub(super) fn symlink(_target: &Path, _link: &Path) -> std::io::Result<()> {
         "symbolic links are not installed on Windows",
     ))
 }
+
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
+    let name = wide(path);
+    let mut available = 0;
+    // SAFETY: `name` ends with a zero, and the totals may be left out.
+    let known = unsafe {
+        GetDiskFreeSpaceExW(
+            name.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if known == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(available)
+}
+
+/// Without `MOVEFILE_REPLACE_EXISTING`, a file already there is an error.
+pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both names end with a zero.
+    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    if moved == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub(super) fn open_uncached(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING)
+        .open(path)
+}
+
+/// Only at opening on Windows: see [`open_uncached`].
+pub(super) fn avoid_cache(_file: &File) {}

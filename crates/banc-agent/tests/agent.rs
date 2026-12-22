@@ -37,6 +37,9 @@ use banc_session::sync::Conflicts;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[path = "agent/ingest.rs"]
+mod ingest;
+
 const NOW: i64 = 1_800_000_000;
 
 struct Server {

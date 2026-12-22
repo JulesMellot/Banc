@@ -13,13 +13,13 @@
 use banc_proto::control::{read_frame, write_frame, FrameError};
 use bao_tree::io::fsm::{encode_ranges_validated, ResponseDecoder, ResponseDecoderNext};
 use bao_tree::io::{BaoContentItem, DecodeError, EncodeError, Leaf, Parent};
-use bao_tree::ChunkRanges;
+use bao_tree::{BaoTree, ChunkRanges};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use crate::io::{StreamReader, StreamWriter};
 use crate::store::{boundaries, from_boundaries, Partial};
-use crate::{Entry, Hash, Store, StoreError};
+use crate::{Entry, Hash, Store, StoreError, BLOCK_SIZE};
 
 /// iroh protocol identifier of file transfers.
 pub const ALPN: &[u8] = b"banc/blobs/1";
@@ -216,6 +216,60 @@ async fn download_inner<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         }
     }
     Ok(partial.finish().await?)
+}
+
+/// Has the other machine prove that it holds a file, without fetching it.
+///
+/// Asks for the last group of 16 KiB. It arrives with the hashes that tie it
+/// to the hash and to the size of the whole file: a machine that lost the
+/// file, or has another one, cannot answer. This does not read the rest of
+/// the file on the other machine's disk.
+///
+/// An empty file proves nothing: `size` must not be 0.
+pub async fn prove<R, W>(
+    hash: Hash,
+    size: u64,
+    send: &mut W,
+    recv: &mut R,
+) -> Result<(), TransferError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let chunks = size.div_ceil(1024);
+    let group = BLOCK_SIZE.bytes() as u64 / 1024;
+    let last = chunks.checked_sub(1).ok_or(TransferError::BadRequest)? / group * group;
+    let request = Request {
+        hash,
+        size,
+        ranges: vec![last, chunks],
+    };
+    write_frame(send, &request).await?;
+    send.shutdown().await?;
+    match read_frame::<_, Answer>(recv).await? {
+        Some(Answer::Found) => {}
+        Some(Answer::NotFound) => return Err(TransferError::NotFound),
+        None => return Err(TransferError::Incomplete),
+    }
+    let wanted = from_boundaries(&request.ranges);
+    let tree = BaoTree::new(size, BLOCK_SIZE);
+    let mut decoder = ResponseDecoder::new(hash.into(), wanted, tree, StreamReader(recv));
+    let mut proven = false;
+    loop {
+        let (next, item) = match decoder.next().await {
+            ResponseDecoderNext::Done(_) => break,
+            ResponseDecoderNext::More(more) => more,
+        };
+        decoder = next;
+        if let BaoContentItem::Leaf(leaf) = item.map_err(decode_error)? {
+            proven |= !leaf.data.is_empty() && leaf.offset + leaf.data.len() as u64 == size;
+        }
+    }
+    if proven {
+        Ok(())
+    } else {
+        Err(TransferError::Incomplete)
+    }
 }
 
 /// The boundaries to ask for. Scattered gaps (a source that kept failing
@@ -492,6 +546,48 @@ mod tests {
         assert_eq!(f.receiver.entry(entry.hash).unwrap(), None);
         assert_eq!(f.sender.entry(entry.hash).unwrap(), None);
         assert_eq!(fs::read(&f.source).unwrap(), damaged);
+    }
+
+    async fn proof(sender: &Store, hash: Hash, size: u64) -> Result<(), TransferError> {
+        let (mut here, mut there) = tokio::io::duplex(64 * 1024);
+        let (mut here_recv, mut here_send) = tokio::io::split(&mut here);
+        let (mut there_recv, mut there_send) = tokio::io::split(&mut there);
+        let (proof, _) = tokio::join!(
+            prove(hash, size, &mut here_send, &mut here_recv),
+            serve(sender, &mut there_recv, &mut there_send),
+        );
+        proof
+    }
+
+    #[tokio::test]
+    async fn a_file_is_proven_without_fetching_it() {
+        for size in [1, 1024, 16 * 1024, 16 * 1024 + 1, 300_000] {
+            let (fixture, entry) = fixture(&content(size)).await;
+            let sender = &fixture.sender;
+            proof(sender, entry.hash, entry.size).await.unwrap();
+            for wrong in [entry.size + 1, entry.size + 50_000] {
+                assert!(proof(sender, entry.hash, wrong).await.is_err(), "{size}");
+            }
+            assert!(proof(sender, Hash::of(b"other"), entry.size).await.is_err());
+            // Its end damaged, under the same size and date.
+            let modified = fs::metadata(&fixture.source).unwrap().modified().unwrap();
+            let mut data = content(size);
+            data[size - 1] ^= 1;
+            fs::write(&fixture.source, data).unwrap();
+            let file = fs::File::options()
+                .write(true)
+                .open(&fixture.source)
+                .unwrap();
+            file.set_modified(modified).unwrap();
+            assert!(proof(sender, entry.hash, entry.size).await.is_err());
+        }
+        let (fixture, entry) = fixture(&content(300_000)).await;
+        fs::remove_file(&fixture.source).unwrap();
+        let gone = proof(&fixture.sender, entry.hash, entry.size).await;
+        assert!(matches!(gone, Err(TransferError::NotFound)));
+        // Refused before anything is asked.
+        let nothing = prove(Hash::of(b""), 0, &mut Vec::new(), &mut &b""[..]).await;
+        assert!(matches!(nothing, Err(TransferError::BadRequest)));
     }
 
     #[tokio::test]

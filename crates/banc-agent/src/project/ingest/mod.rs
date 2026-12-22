@@ -1,0 +1,678 @@
+//! Copies a camera card into a project (section 6 of the plan, "Adding
+//! rushes"), and says when the card can be formatted.
+//!
+//! Runs as the user, like the synchronization, which then publishes the
+//! files. The card is only ever read. Each file is written under a temporary
+//! name in `.banc/`, where the synchronization does not look, read back from
+//! the disk, and only then given its place, which it never takes from
+//! another file.
+//!
+//! Someone formats a card on the word of [`State::Safe`]. It is worked out
+//! again each time from the disk, the index and the proofs of the depot, and
+//! never stored.
+
+mod journal;
+mod plan;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::Context;
+use banc_blobs::Hash;
+use banc_proto::local::{Content, Request, Response, DEPOT_PAGE};
+use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
+use serde::Serialize;
+
+use super::{ask, folder_of, place, scan, Index, ProjectError, Result, Stamp};
+use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
+use plan::{Card, Taken};
+
+pub use plan::{Problem, ProblemKind};
+
+/// Read and written at once. The only memory that a file costs.
+const PIECE: usize = 1024 * 1024;
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+/// Paths named in an answer. The rest is counted.
+const MAX_NAMED: usize = 20;
+/// Reports shown for a project.
+const MAX_SHOWN: usize = 5;
+/// Files that the depot does not have, one after the other, before asking
+/// again later: it receives them in about the same order.
+const MISSES: usize = 4;
+
+/// What a person asks.
+#[derive(Debug, Clone)]
+pub struct Order {
+    /// A card, a disk or a folder.
+    pub source: PathBuf,
+    pub day: u16,
+    pub camera: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    /// Of the work: each byte is read from the card, then from the copy.
+    pub percent: u8,
+    pub path: String,
+}
+
+/// How a copy ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing was copied.
+    Refused(Vec<Problem>),
+    /// Every file is here, not yet on the depot.
+    Copied,
+    /// The files already copied stay. The report says why it stopped.
+    Stopped,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+fn folder_of_reports(root: &Path) -> PathBuf {
+    root.join(LOCAL_DIR).join(INGESTS)
+}
+
+/// The content of the files copied from cards, with what tells that they did
+/// not change since. The synchronization does not read those again.
+pub(super) fn copied(root: &Path) -> BTreeMap<String, (Stamp, Hash)> {
+    journal::contents(&folder_of_reports(root))
+}
+
+// ---------------------------------------------------------------- the copy
+
+/// One copy at a time in a project. A copy that was killed lets go too.
+fn lock(reports: &Path, exclusive: bool) -> io::Result<Option<File>> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(reports.join("lock"))?;
+    let locked = if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    };
+    match locked {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn lock_for_copy(reports: &Path) -> Result<File> {
+    // A window that looks at the reports holds it for an instant.
+    for _ in 0..20 {
+        if let Some(lock) = lock(reports, true).context("locking the copies")? {
+            return Ok(lock);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(ProjectError::new(
+        "ingest_running",
+        "a card is already being copied into this project",
+    ))
+}
+
+fn unreadable(error: impl std::fmt::Display) -> ProjectError {
+    ProjectError::new("ingest_source", format!("reading the source: {error}"))
+}
+
+/// Copies every file of the source and verifies the copies. Blocks for as
+/// long as it takes.
+pub fn copy(
+    volume: &Path,
+    project: &Project,
+    order: &Order,
+    progress: impl FnMut(Progress),
+) -> Result<Outcome> {
+    let folder = plan::folder(order.day, &order.camera).ok_or_else(|| {
+        ProjectError::new(
+            "ingest_place",
+            "a day from 1 to 999, and a camera of 1 to 8 letters or digits",
+        )
+    })?;
+    let root = folder_of(volume, &project.name)?;
+    let source = order.source.canonicalize().map_err(unreadable)?;
+    let inside = volume.canonicalize().context("reading the volume")?;
+    if source.starts_with(&inside) || inside.starts_with(&source) {
+        return Err(ProjectError::new(
+            "ingest_source_inside",
+            "the source and the Banc volume are in one another",
+        ));
+    }
+    let index = Index::of(project, &root)?;
+    let card = Card::read(&source, &folder).map_err(unreadable)?;
+    if card.files.is_empty() && card.problems.is_empty() {
+        return Err(ProjectError::new("ingest_empty", "no file to copy"));
+    }
+
+    let mut taken = Taken::default();
+    for (path, remote) in &index.team {
+        taken.add(path, remote.size);
+    }
+    let here = if root.is_dir() {
+        scan(&root)?.files
+    } else {
+        BTreeMap::new()
+    };
+    for (path, stamp) in &here {
+        taken.add(path, stamp.size);
+    }
+    let mut problems = card.problems.clone();
+    problems.extend(taken.problems(&card, &folder));
+    if !problems.is_empty() {
+        return Ok(Outcome::Refused(problems));
+    }
+    let needed = card
+        .files
+        .iter()
+        .filter(|(path, _)| !here.contains_key(&format!("{folder}/{path}")))
+        .map(|(_, stamp)| stamp.size)
+        .sum();
+    let available = banc_platform::fs::available_space(volume).context("measuring the disk")?;
+    if !plan::fits(needed, available) {
+        return Err(ProjectError::new(
+            "ingest_no_space",
+            format!("{needed} bytes to copy, {available} available"),
+        ));
+    }
+
+    let reports = folder_of_reports(&root);
+    fs::create_dir_all(&reports).context("creating the project folder")?;
+    let _lock = lock_for_copy(&reports)?;
+    // What a copy that was cut left. The lock is held.
+    let work = reports.join("tmp");
+    match fs::remove_dir_all(&work) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(anyhow::Error::from(error).into());
+        }
+        _ => {}
+    }
+    fs::create_dir(&work).context("creating the working folder")?;
+
+    let started = Started {
+        at: now(),
+        source: source.clone(),
+        day: order.day,
+        camera: order.camera.to_ascii_uppercase(),
+        folder: folder.clone(),
+        files: card.files.len(),
+        bytes: card.bytes(),
+        left_out: card.left_out.clone(),
+    };
+    let mut journal = Journal::create(&reports, &started).context("writing the report")?;
+    let mut run = Run {
+        source: &source,
+        root: &root,
+        folder: &folder,
+        work: &work,
+        team: &index.team,
+        meter: Meter::new(&card, progress),
+        buffer: vec![0; PIECE],
+    };
+    let ended = run.copy(&card, &mut journal);
+    let _ = fs::remove_dir_all(&work);
+    let (line, outcome) = match ended {
+        Ok(()) => (Line::Complete { at: now() }, Outcome::Copied),
+        Err(stopped) => (Line::Stopped(stopped), Outcome::Stopped),
+    };
+    journal
+        .add(&line)
+        .and_then(|()| journal.sync())
+        .context("writing the report")?;
+    Ok(outcome)
+}
+
+struct Meter<F> {
+    done: usize,
+    total: usize,
+    read: u64,
+    /// Twice the size of the card.
+    work: u64,
+    said: Option<Instant>,
+    say: F,
+}
+
+impl<F: FnMut(Progress)> Meter<F> {
+    fn new(card: &Card, say: F) -> Self {
+        Self {
+            done: 0,
+            total: card.files.len(),
+            read: 0,
+            work: card.bytes().saturating_mul(2),
+            said: None,
+            say,
+        }
+    }
+
+    fn read(&mut self, bytes: u64, path: &str) {
+        self.read += bytes;
+        if self.said.is_some_and(|at| at.elapsed() < PROGRESS_EVERY) {
+            return;
+        }
+        self.said = Some(Instant::now());
+        let percent = (u128::from(self.read) * 100)
+            .checked_div(u128::from(self.work))
+            .map_or(100, |percent| percent.min(100) as u8);
+        (self.say)(Progress {
+            done: self.done,
+            total: self.total,
+            percent,
+            path: path.to_owned(),
+        });
+    }
+}
+
+/// Why a file stops the copy.
+enum Fault {
+    /// The card cannot be read, or not as it was a moment ago.
+    Source(anyhow::Error),
+    Changed,
+    /// Another content has this name.
+    Taken,
+    /// The copy read back is not what was written.
+    Different,
+    Disk(anyhow::Error),
+}
+
+impl Fault {
+    fn stopped(self, path: &str) -> Stopped {
+        let (code, message) = match self {
+            Self::Source(error) => ("ingest_source", format!("{error:#}")),
+            Self::Changed => (
+                "ingest_source_changed",
+                "the source changed during the copy".to_owned(),
+            ),
+            Self::Taken => (
+                "ingest_conflict",
+                "another content already has this name".to_owned(),
+            ),
+            Self::Different => (
+                "ingest_verify",
+                "the copy read back differs from the source".to_owned(),
+            ),
+            Self::Disk(error) => ("project_disk", format!("{error:#}")),
+        };
+        Stopped {
+            code: code.to_owned(),
+            path: path.to_owned(),
+            message,
+        }
+    }
+}
+
+struct Run<'a, F> {
+    source: &'a Path,
+    root: &'a Path,
+    folder: &'a str,
+    /// On the same disk as the project, so that a rename is enough.
+    work: &'a Path,
+    team: &'a BTreeMap<String, super::Remote>,
+    meter: Meter<F>,
+    buffer: Vec<u8>,
+}
+
+impl<F: FnMut(Progress)> Run<'_, F> {
+    fn copy(&mut self, card: &Card, journal: &mut Journal) -> std::result::Result<(), Stopped> {
+        for (path, stamp) in &card.files {
+            let copied = self
+                .file(path, *stamp)
+                .and_then(|copied| {
+                    let line = Line::File(copied);
+                    journal.add(&line).map_err(|e| Fault::Disk(e.into()))
+                })
+                .map_err(|fault| fault.stopped(path));
+            copied?;
+            self.meter.done += 1;
+        }
+        // A camera that still records, a file added meanwhile: formatting
+        // would lose it.
+        let again = Card::read(self.source, self.folder)
+            .map_err(|error| Fault::Source(error.into()).stopped(""))?;
+        if again != *card {
+            let changed = again
+                .files
+                .iter()
+                .find(|(path, stamp)| card.files.get(*path) != Some(*stamp));
+            let path = changed.map_or("", |(path, _)| path);
+            return Err(Fault::Changed.stopped(path));
+        }
+        Ok(())
+    }
+
+    /// A file of the card, at its place and verified.
+    fn file(&mut self, path: &str, stamp: Stamp) -> std::result::Result<Copied, Fault> {
+        let target = format!("{}/{path}", self.folder);
+        let to = place(self.root, &target).map_err(Fault::Disk)?;
+        let from = path
+            .split('/')
+            .fold(self.source.to_owned(), |at, name| at.join(name));
+        let published = self.team.get(&target).map(|remote| remote.version.hash);
+        let is_other = |hash| published.is_some_and(|published| published != hash);
+        let hash = match Stamp::of(&to) {
+            Ok(there) => {
+                let hash = self.read_card(&from, path, stamp, None)?;
+                if self.read_there(&to, there, path)? != hash || is_other(hash) {
+                    return Err(Fault::Taken);
+                }
+                hash
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let temporary = self.work.join("file");
+                let hash = self.write(&from, &temporary, path, stamp)?;
+                if is_other(hash) {
+                    return Err(Fault::Taken);
+                }
+                let disk = |error: io::Error| Fault::Disk(error.into());
+                if let Some(parent) = to.parent() {
+                    fs::create_dir_all(parent).map_err(disk)?;
+                }
+                match banc_platform::fs::rename_new(&temporary, &to) {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        return Err(Fault::Taken);
+                    }
+                    renamed => renamed.map_err(disk)?,
+                }
+                hash
+            }
+            // A folder, a link.
+            Err(_) => return Err(Fault::Taken),
+        };
+        let stamp = Stamp::of(&to).map_err(|error| Fault::Disk(error.into()))?;
+        Ok(Copied {
+            path: target,
+            hash,
+            stamp,
+        })
+    }
+
+    /// Reads a file of the card, whole and unchanged, into `copy` if there
+    /// is one.
+    fn read_card(
+        &mut self,
+        from: &Path,
+        path: &str,
+        stamp: Stamp,
+        mut copy: Option<&mut File>,
+    ) -> std::result::Result<Hash, Fault> {
+        let source = |error: io::Error| Fault::Source(error.into());
+        let mut file = File::open(from).map_err(source)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut size = 0;
+        loop {
+            let read = file.read(&mut self.buffer).map_err(source)?;
+            if read == 0 {
+                break;
+            }
+            let piece = &self.buffer[..read];
+            hasher.update(piece);
+            if let Some(copy) = &mut copy {
+                copy.write_all(piece).map_err(|e| Fault::Disk(e.into()))?;
+            }
+            size += read as u64;
+            self.meter.read(read as u64, path);
+        }
+        if size != stamp.size || Stamp::of(from).map_err(source)? != stamp {
+            return Err(Fault::Changed);
+        }
+        Ok(hasher.finalize().into())
+    }
+
+    /// The content of a file already at its place. Always read again: a file
+    /// damaged since an earlier copy may have kept its size and its date.
+    fn read_there(
+        &mut self,
+        to: &Path,
+        there: Stamp,
+        path: &str,
+    ) -> std::result::Result<Hash, Fault> {
+        let hash = self.read_back(to, path)?;
+        // Someone else is writing it.
+        if Stamp::of(to).ok() != Some(there) {
+            return Err(Fault::Taken);
+        }
+        Ok(hash)
+    }
+
+    fn read_back(&mut self, copy: &Path, path: &str) -> std::result::Result<Hash, Fault> {
+        let mut hasher = blake3::Hasher::new();
+        banc_platform::fs::read_back(copy, |piece| {
+            hasher.update(piece);
+            self.meter.read(piece.len() as u64, path);
+        })
+        .map_err(|error| Fault::Disk(error.into()))?;
+        Ok(hasher.finalize().into())
+    }
+
+    /// Writes a copy under a temporary name, then reads it back.
+    fn write(
+        &mut self,
+        from: &Path,
+        temporary: &Path,
+        path: &str,
+        stamp: Stamp,
+    ) -> std::result::Result<Hash, Fault> {
+        let disk = |error: io::Error| Fault::Disk(error.into());
+        let mut copy = File::create(temporary).map_err(disk)?;
+        banc_platform::fs::avoid_cache(&copy);
+        let hash = self.read_card(from, path, stamp, Some(&mut copy))?;
+        if let Some(modified) = stamp.modified {
+            // A date that the disk cannot hold is no reason to stop.
+            let _ = copy.set_modified(modified);
+        }
+        copy.sync_all().map_err(disk)?;
+        banc_platform::fs::avoid_cache(&copy);
+        drop(copy);
+        if self.read_back(temporary, path)? != hash {
+            return Err(Fault::Different);
+        }
+        Ok(hash)
+    }
+}
+
+// ---------------------------------------------------------------- the word
+
+/// Where a card stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Copying,
+    /// Cut: the computer or the program stopped. To be asked again.
+    Interrupted,
+    Stopped,
+    /// A copy here is not the file of the card any more.
+    Changed,
+    /// Every file is here. Some are not on the depot yet.
+    Waiting,
+    /// Two verified copies of every file: the card can be formatted.
+    Safe,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    pub state: State,
+    pub started_at: i64,
+    pub source: PathBuf,
+    pub day: u16,
+    pub camera: String,
+    pub folder: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub copied: usize,
+    /// Known to the team at their place.
+    pub published: usize,
+    pub at_depot: usize,
+    /// When the depot last confirmed a file.
+    pub confirmed_at: Option<i64>,
+    pub stopped: Option<Stopped>,
+    /// The first ones, and how many in all.
+    pub changed: Vec<String>,
+    pub changed_total: usize,
+    pub left_out: Vec<String>,
+    pub left_out_total: usize,
+}
+
+/// What can be told of a copy. `unchanged`: the file here is still what was
+/// verified. `published`: the team has this content at this place.
+fn judge(
+    ingest: &Ingest,
+    running: bool,
+    unchanged: impl Fn(&Copied) -> bool,
+    published: impl Fn(&Copied) -> bool,
+) -> Summary {
+    let changed: Vec<&Copied> = ingest.files.iter().filter(|f| !unchanged(f)).collect();
+    let confirmed = |file: &&Copied| ingest.at_depot.contains(&file.hash) && published(file);
+    let at_depot = ingest.files.iter().filter(confirmed).count();
+    let started = &ingest.started;
+    let state = if ingest.stopped.is_some() {
+        State::Stopped
+    } else if ingest.complete.is_none() {
+        if running {
+            State::Copying
+        } else {
+            State::Interrupted
+        }
+    } else if !changed.is_empty() {
+        State::Changed
+    } else if started.files > 0 && at_depot == started.files {
+        State::Safe
+    } else {
+        State::Waiting
+    };
+    let named = |paths: &mut dyn Iterator<Item = &String>| paths.take(MAX_NAMED).cloned().collect();
+    Summary {
+        state,
+        started_at: started.at,
+        source: started.source.clone(),
+        day: started.day,
+        camera: started.camera.clone(),
+        folder: started.folder.clone(),
+        files: started.files,
+        bytes: started.bytes,
+        copied: ingest.files.len(),
+        published: ingest.files.iter().filter(|file| published(file)).count(),
+        at_depot,
+        confirmed_at: ingest.confirmed,
+        stopped: ingest.stopped.clone(),
+        changed: named(&mut changed.iter().map(|file| &file.path)),
+        changed_total: changed.len(),
+        left_out: named(&mut started.left_out.iter()),
+        left_out_total: started.left_out.len(),
+    }
+}
+
+/// The last cards copied into a project, the newest first. Asks the depot
+/// about the files it did not confirm yet.
+pub async fn check(socket: &Path, volume: &Path, name: &str) -> Result<Vec<Summary>> {
+    let root = folder_of(volume, name)?;
+    let reports = folder_of_reports(&root);
+    if !reports.is_dir() {
+        return Ok(Vec::new());
+    }
+    // Before reading: a copy that ends meanwhile has then written its end.
+    let running = lock(&reports, false)
+        .context("looking for a copy")?
+        .is_none();
+    let ingests = journal::read_all(&reports);
+    let newest = ingests.last().map(|ingest| ingest.file.clone());
+    let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
+    let published = |file: &Copied| {
+        let known = index.here.get(&file.path);
+        known.is_some_and(|known| known.version.hash == file.hash)
+    };
+    let mut shown: Vec<Ingest> = Vec::new();
+    for ingest in ingests.into_iter().rev() {
+        if shown.len() == MAX_SHOWN {
+            break;
+        }
+        if !shown.iter().any(|later| ingest.is_covered_by(later)) {
+            shown.push(ingest);
+        }
+    }
+    let mut summaries = Vec::new();
+    for ingest in &mut shown {
+        if ingest.complete.is_some() {
+            confirm(socket, ingest, published).await?;
+        }
+        // After the depot answered, which may have taken a while.
+        let unchanged = |file: &Copied| {
+            place(&root, &file.path)
+                .is_ok_and(|path| Stamp::of(&path).is_ok_and(|stamp| stamp == file.stamp))
+        };
+        let running = running && newest.as_ref() == Some(&ingest.file);
+        summaries.push(judge(ingest, running, unchanged, published));
+    }
+    Ok(summaries)
+}
+
+/// Asks the depot about the files that it did not confirm yet, and writes
+/// down those that it proves to hold.
+async fn confirm(
+    socket: &Path,
+    ingest: &mut Ingest,
+    published: impl Fn(&Copied) -> bool,
+) -> Result<()> {
+    let mut asked = BTreeSet::new();
+    let waiting: Vec<Content> = ingest
+        .files
+        .iter()
+        // Before it is published, the depot has no reason to have it.
+        .filter(|file| !ingest.at_depot.contains(&file.hash) && published(file))
+        .filter(|file| asked.insert(file.hash))
+        .map(|file| Content {
+            hash: file.hash,
+            size: file.stamp.size,
+        })
+        .collect();
+    let mut misses = 0;
+    for page in waiting.chunks(DEPOT_PAGE) {
+        let request = Request::AtDepot {
+            files: page.to_vec(),
+        };
+        // Offline is not an error here: the card waits.
+        let Ok(Response::AtDepot { held }) = ask(socket, &request).await else {
+            return Ok(());
+        };
+        if held.len() != page.len() {
+            return Err(ProjectError::unexpected());
+        }
+        let mut journal = None;
+        for (file, held) in page.iter().zip(held) {
+            if !held {
+                misses += 1;
+                continue;
+            }
+            misses = 0;
+            let at = now();
+            let line = Line::AtDepot {
+                hash: file.hash,
+                at,
+            };
+            if journal.is_none() {
+                journal = Some(Journal::open(&ingest.file).context("writing the report")?);
+            }
+            if let Some(journal) = &mut journal {
+                journal.add(&line).context("writing the report")?;
+            }
+            ingest.at_depot.insert(file.hash);
+            ingest.confirmed = Some(at);
+        }
+        if misses >= MISSES {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

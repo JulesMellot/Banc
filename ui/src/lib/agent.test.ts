@@ -32,6 +32,20 @@ describe('commands', () => {
     ]);
   });
 
+  it('copies a card and asks where it stands', async () => {
+    const calls: unknown[] = [];
+    const client = commands(<T>(command: string, args?: Record<string, unknown>) => {
+      calls.push([command, args]);
+      return Promise.resolve([] as T);
+    });
+    await client.copyCard('Film', { source: '/card', day: 3, camera: 'A' });
+    await client.checkCards('Film');
+    expect(calls).toEqual([
+      ['ingest_copy', { project: 'Film', source: '/card', day: 3, camera: 'A' }],
+      ['ingest_check', { project: 'Film' }],
+    ]);
+  });
+
   it('synchronizes a project by name', async () => {
     const calls: [string, unknown][] = [];
     const client = commands(async <T>(command: string, args?: Record<string, unknown>) => {

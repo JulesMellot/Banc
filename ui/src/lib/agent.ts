@@ -171,6 +171,50 @@ export function nextLibraryStep(library: LibraryState | null): LibraryStep {
 /** Resolve gives the same silence while it starts: said only if it lasts. */
 export const SILENCE_MS = 60_000;
 
+/** Where a card copied into a project stands (`banc_agent::project::ingest`). */
+export interface Ingest {
+  state: 'copying' | 'interrupted' | 'stopped' | 'changed' | 'waiting' | 'safe';
+  started_at: number;
+  source: string;
+  day: number;
+  camera: string;
+  folder: string;
+  files: number;
+  bytes: number;
+  copied: number;
+  published: number;
+  at_depot: number;
+  confirmed_at: number | null;
+  stopped: { code: string; path: string; message: string } | null;
+  changed: string[];
+  changed_total: number;
+  left_out: string[];
+  left_out_total: number;
+}
+
+/** What to copy. */
+export interface Card {
+  source: string;
+  day: number;
+  camera: string;
+}
+
+/** `refused`: nothing was copied. The rest is in the report of the card. */
+export interface IngestAnswer {
+  refused: { path: string; kind: 'bad_name' | 'twins' | 'taken' }[];
+  publish_error?: string | null;
+}
+
+export type IngestProgress = { project: string } & (
+  | { step: 'copy'; progress: SyncProgress & { percent: number } }
+  | { step: 'publish'; progress: SyncProgress }
+);
+
+/** Whether the state of a card may change without anyone here. */
+export function isMoving(ingest: Ingest): boolean {
+  return ingest.state === 'copying' || ingest.state === 'waiting';
+}
+
 /** What the server proposes to publish. */
 export interface Proposal {
   manifest: Manifest;
@@ -243,6 +287,10 @@ export function commands(call: Invoke = invoke) {
     createProject: (name: string) => run<Project>('project_create', { name }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
+    chooseSource: () => run<string | null>('ingest_choose'),
+    copyCard: (project: string, card: Card) =>
+      run<IngestAnswer>('ingest_copy', { project, ...card }),
+    checkCards: (project: string) => run<Ingest[]>('ingest_check', { project }),
     resolveSettings: () => run<ResolveSettings>('resolve_settings'),
     confirmResolveSettings: () => run<ResolveSettings>('resolve_settings_confirm'),
     projectStates: (names: string[]) => run<Record<string, SyncState>>('project_states', { names }),

@@ -1,6 +1,7 @@
 //! Team file transport. A service can serve only its own announced hashes.
 //! The catalog never supplies a local path, command or relay URL.
 
+mod depot;
 mod in_place;
 mod local;
 
@@ -211,11 +212,7 @@ impl Files {
         peers.sort_by_key(|peer| (peer.addresses.is_empty(), peer.role != MachineRole::Depot));
         for relay in [false, true] {
             for source in &peers {
-                if source.key == self.endpoint.id()
-                    || source.addresses.len() > MAX_ADDRS
-                    || (relay && self.relay.is_none())
-                    || (!relay && source.addresses.is_empty())
-                {
+                if !self.reachable(source, relay) {
                     continue;
                 }
                 let mut permissions = self.link.permissions.subscribe();
@@ -243,13 +240,11 @@ impl Files {
         anyhow::bail!("no available source")
     }
 
-    async fn download(
+    async fn connect(
         &self,
         source: &Source,
         relay: bool,
-        hash: Hash,
-        size: u64,
-    ) -> anyhow::Result<Entry> {
+    ) -> anyhow::Result<iroh::endpoint::Connection> {
         let mut addr = EndpointAddr::new(source.key);
         for address in &source.addresses {
             addr = addr.with_ip_addr(*address);
@@ -257,14 +252,35 @@ impl Files {
         if let Some(url) = self.relay.as_ref().filter(|_| relay) {
             addr = addr.with_relay_url(url.clone());
         }
-        let item = item_tag(hash.as_bytes());
-        let started = Instant::now();
         let wait = if !relay && self.relay.is_some() {
             Duration::from_secs(2)
         } else {
             HANDSHAKE
         };
-        let connection = timeout(wait, self.endpoint.connect(addr, transfer::ALPN)).await??;
+        Ok(timeout(wait, self.endpoint.connect(addr, transfer::ALPN)).await??)
+    }
+
+    /// Whether this source can be tried this way.
+    fn reachable(&self, source: &Source, relay: bool) -> bool {
+        source.key != self.endpoint.id()
+            && source.addresses.len() <= MAX_ADDRS
+            && if relay {
+                self.relay.is_some()
+            } else {
+                !source.addresses.is_empty()
+            }
+    }
+
+    async fn download(
+        &self,
+        source: &Source,
+        relay: bool,
+        hash: Hash,
+        size: u64,
+    ) -> anyhow::Result<Entry> {
+        let item = item_tag(hash.as_bytes());
+        let started = Instant::now();
+        let connection = self.connect(source, relay).await?;
         let (mut send, mut recv) = timeout(HANDSHAKE, connection.open_bi()).await??;
         tracing::debug!(name: "download_started", item, size, relayed = relayed(&connection), "receiving a file");
         let entry = tokio::select! {

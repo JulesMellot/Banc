@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
-use banc_agent::project;
+use banc_agent::project::{self, ingest};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -89,6 +89,15 @@ fn start() -> anyhow::Result<u32> {
         args::Command::Project { action, socket } => {
             let socket = socket.unwrap_or_else(paths::agent_socket);
             client_runtime()?.block_on(run_project(&socket, action))
+        }
+        args::Command::Ingest {
+            project,
+            volume,
+            action,
+            socket,
+        } => {
+            let socket = socket.unwrap_or_else(paths::agent_socket);
+            client_runtime()?.block_on(run_ingest(&socket, &project, volume, action))
         }
         args::Command::InstallService => {
             let program = std::env::current_exe().context("locating the agent binary")?;
@@ -332,6 +341,94 @@ async fn sync_project(
         let _ = print(&format!("{line}\n"));
     })
     .await
+}
+
+/// Someone else is synchronizing: they may have looked before the copy ended.
+const SYNC_RETRY: Duration = Duration::from_secs(5);
+
+/// Copies a card or looks at the past ones, as the user. The window reads
+/// the lines, but the copy goes on without it.
+async fn run_ingest(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    action: args::IngestAction,
+) -> anyhow::Result<u32> {
+    let result = match action {
+        args::IngestAction::Check => {
+            // Only looks: does not create the volume.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            ingest::check(socket, &volume, name)
+                .await
+                .map(|ingests| serde_json::json!({ "type": "ingests", "ingests": ingests }))
+        }
+        args::IngestAction::Copy {
+            source,
+            day,
+            camera,
+        } => {
+            let order = ingest::Order {
+                source,
+                day,
+                camera,
+            };
+            ingest_card(socket, name, volume, &order).await
+        }
+    };
+    let (line, code) = match result {
+        Ok(line) => (line, 0),
+        Err(error) => (
+            serde_json::json!({ "type": "error", "code": error.code, "message": error.message }),
+            1,
+        ),
+    };
+    print(&format!("{line}\n"))?;
+    Ok(code)
+}
+
+async fn ingest_card(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    order: &ingest::Order,
+) -> Result<serde_json::Value, project::ProjectError> {
+    // Nobody reading any more is no reason to stop half way.
+    let say = |step: &str, progress: serde_json::Value| {
+        let line = serde_json::json!({ "type": "progress", "step": step, "progress": progress });
+        let _ = print(&format!("{line}\n"));
+    };
+    let found = project::find(socket, name).await?;
+    let volume = match volume {
+        Some(volume) => volume,
+        None => project::volume(socket).await?,
+    };
+    let outcome = ingest::copy(&volume, &found, order, |progress| {
+        say("copy", serde_json::json!(progress));
+    })?;
+    if let ingest::Outcome::Refused(problems) = outcome {
+        return Ok(serde_json::json!({ "type": "done", "ingest": { "refused": problems } }));
+    }
+    // What was copied before a stop goes to the team too.
+    let options = project::Options::default();
+    let synced = loop {
+        let result = project::sync(socket, &volume, &found, &options, |progress| {
+            say("publish", serde_json::json!(progress));
+        })
+        .await;
+        match result {
+            Err(error) if error.code == "project_syncing" => tokio::time::sleep(SYNC_RETRY).await,
+            result => break result,
+        }
+    };
+    // The copy is done, whatever happened to the publication.
+    Ok(serde_json::json!({
+        "type": "done",
+        "ingest": {
+            "refused": [],
+            "stopped": outcome == ingest::Outcome::Stopped,
+            "publish_error": synced.err().map(|error| error.code),
+        },
+    }))
 }
 
 /// Sends one request to the running agent and prints the answer.

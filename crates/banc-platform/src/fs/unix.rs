@@ -30,6 +30,47 @@ pub(super) fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
+pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
+    let disk = rustix::fs::statvfs(path)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // This kind of disk does not know how: two steps, but nothing is
+        // replaced either.
+        Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOTSUP) => {
+            std::fs::hard_link(from, to)?;
+            std::fs::remove_file(from)?;
+        }
+        renamed => renamed?,
+    }
+    // The new name survives a power cut too.
+    match to.parent() {
+        Some(folder) => File::open(folder)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn open_uncached(path: &Path) -> std::io::Result<File> {
+    let file = File::open(path)?;
+    avoid_cache(&file);
+    Ok(file)
+}
+
+/// Forgets the pages already written to the disk.
+#[cfg(target_os = "linux")]
+pub(super) fn avoid_cache(file: &File) {
+    let _ = rustix::fs::fadvise(file, 0, None, rustix::fs::Advice::DontNeed);
+}
+
+/// Goes around the memory of the system from now on.
+#[cfg(target_os = "macos")]
+pub(super) fn avoid_cache(file: &File) {
+    let _ = rustix::fs::fcntl_nocache(file, true);
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

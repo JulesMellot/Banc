@@ -31,6 +31,10 @@ impl Files {
                 .keep_revision(hash)
                 .await
                 .map(|()| Response::RevisionKept),
+            Request::AtDepot { files } => self
+                .at_depot(&files)
+                .await
+                .map(|held| Response::AtDepot { held }),
             _ => Err(anyhow::anyhow!("unexpected request")),
         };
         answer.unwrap_or_else(|error| {

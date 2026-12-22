@@ -7,6 +7,7 @@
   import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import Ingest from './Ingest.svelte';
 
   /** Synchronizations also run without the window: it looks at their result. */
   const LOOK_EVERY_MS = 5000;
@@ -145,6 +146,7 @@
             <p role="alert">{t(`projects.issue.${issue.kind}`, { path: issue.path })}</p>
           {/each}
         {/if}
+        <Ingest {banc} project={project.name} {now} onPublished={load} />
       </li>
     {/each}
   </ul>
