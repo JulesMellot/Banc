@@ -51,6 +51,42 @@ On a plain VPS, run `docker compose exec banc-server banc-reset-password` instea
 
 The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
 
+## The shared Resolve library
+
+The team's projects live in one shared Resolve library, a PostgreSQL database next to the server. It is off until you turn it on, and a server without it downloads and runs nothing more.
+
+| Where | How to turn it on |
+|---|---|
+| Coolify | **Environment Variables**: add `COMPOSE_PROFILES` with the value `collaboration`, then **Redeploy** |
+| Dokploy | **Environment**: add `COMPOSE_PROFILES=collaboration`, then **Deploy** |
+| Plain VPS | Uncomment `COMPOSE_PROFILES=collaboration` in `.env`, then `docker compose up -d`. A server installed before this feature needs the new `compose.yaml` first. |
+
+There is nothing else to fill in: the password is generated at the first start. The database has no public port, and Banc is the only way in. Do not add a domain or a port to `banc-postgres`.
+
+Workstations cannot join the library yet: that arrives with the next versions of Banc.
+
+To turn it off, remove the variable and deploy again. If `banc-postgres` and `banc-postgres-backup` are still running, stop the application and start it again. The data and the backups stay in their volumes.
+
+### Backups
+
+The library is backed up when it starts, then every hour, in the `banc-backups` volume. Banc keeps the last 24 backups, then the last one of each day for 14 days. `BANC_BACKUP_KEEP_HOURLY` and `BANC_BACKUP_KEEP_DAILY` change these numbers. If backups fail for two hours, the `banc-postgres-backup` service becomes unhealthy, and its logs say why.
+
+The backups are on the same server as the database: they undo a mistake, not the loss of the server. Until Banc copies them to the depot, copy them elsewhere yourself.
+
+### Restoring a backup
+
+In the **Terminal** of the `banc-postgres-backup` service (on a plain VPS, put `docker compose exec banc-postgres-backup` in front):
+
+```sh
+banc-postgres-restore                          # lists the backups
+banc-postgres-restore 20261222T130000Z.backup  # restores that one
+banc-postgres-restore latest                   # or the last hourly one
+```
+
+Times are in UTC. Ask the editors to close their projects first: the command cuts their connections. It loads the backup next to the library before replacing it, so a damaged file changes nothing. It also saves the library's last state in a file ending in `-before-restore.backup`, which restores the same way. The last five of those are kept.
+
+The files are in the custom format of `pg_dump`, the one Resolve restores.
+
 ## Updating
 
 Redeploy the service on your platform, or run `docker compose pull && docker compose up -d` on a plain VPS.

@@ -44,7 +44,7 @@ A user also has a person role: admin, editor, colorist. It sets what they can do
           │   iroh relay                                 │
           │   file cache (quota + expiry)                │
           │   PostgreSQL tunnel endpoint                 │
-          │ PostgreSQL 18 (listens on 127.0.0.1 only)    │
+          │ PostgreSQL 18 (private Docker network)       │
           │ SQLite + PostgreSQL backups -> depot         │
           └──────────────────────┬───────────────────────┘
                                  │ outbound connections, iroh (QUIC)
@@ -66,7 +66,7 @@ iroh 1.x connects two machines identified by their public key, directly or throu
 - One domain name, port 443, a Let's Encrypt certificate.
 - The HTTPS API and the iroh relay share TCP port 443 and one HTTP port in the container. TLS is terminated in front of it, by the hosting platform or by Caddy (`packaging/server/README.md`).
 - The server's own iroh endpoint listens on UDP 443 (QUIC) when that port can be published. Agents that cannot reach it go through the relay.
-- PostgreSQL listens on `127.0.0.1` only.
+- PostgreSQL listens on a private Docker network, with no published port.
 
 If the VPS is down, coordination and collaboration stop. That is accepted: a project cannot be edited without a connection to the server. Files already present stay on the workstation, and publications go out when the server comes back.
 
@@ -333,7 +333,7 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 **On the VPS**
 
 - PostgreSQL 18 in Docker (the version bundled with Resolve 21.1's Project Server, which accepts network libraries from PostgreSQL 13 onwards).
-- Backups taken from the `elliotmatson/Docker-Davinci-Resolve-Project-Server` project (`prodrigestivill/postgres-backup-local`, `.backup` format restorable from Resolve). Frequency: every hour, because all workstations share the same PostgreSQL account and one mistake can affect everything.
+- Backups in the format of the `elliotmatson/Docker-Davinci-Resolve-Project-Server` project (`.backup`, restorable from Resolve), made and restored by Banc's own scripts (`packaging/server/postgres/`). Frequency: every hour, because all workstations share the same PostgreSQL account and one mistake can affect everything.
 - No pgAdmin service.
 
 **The tunnel**

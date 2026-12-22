@@ -22,5 +22,68 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # The team's shared Resolve library, and its backups.
+  # Off unless COMPOSE_PROFILES is `collaboration`. No published port: only
+  # the server connects to it, at banc-postgres:5432.
+  banc-postgres:
+    # Off, the name is the one of the server's image: Coolify pulls the images
+    # of every service, even one that is not started.
+    image: ghcr.io/julesmellot/banc-server:latest${COMPOSE_PROFILES:+-postgres-18}
+    profiles:
+      - collaboration
+    restart: unless-stopped
+    volumes:
+      - banc-postgres-data:/var/lib/postgresql
+      - banc-postgres-secret:/var/lib/banc-postgres
+      - banc-postgres-socket:/var/run/postgresql
+    tmpfs:
+      - /tmp
+    # PostgreSQL's shared memory; Docker's default is 64 MB.
+    shm_size: 128m
+    # Beyond it, a query fails rather than the server next to it.
+    mem_limit: 1g
+    stop_grace_period: 1m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  banc-postgres-backup:
+    image: ghcr.io/julesmellot/banc-server:latest${COMPOSE_PROFILES:+-postgres-18}
+    profiles:
+      - collaboration
+    restart: unless-stopped
+    entrypoint:
+      - banc-postgres-backup
+      - --loop
+    depends_on:
+      banc-postgres:
+        condition: service_healthy
+    environment:
+      # Optional: how many hourly, then daily, backups to keep.
+      - BANC_BACKUP_KEEP_HOURLY=${BANC_BACKUP_KEEP_HOURLY:-24}
+      - BANC_BACKUP_KEEP_DAILY=${BANC_BACKUP_KEEP_DAILY:-14}
+    volumes:
+      - banc-backups:/var/lib/banc-backups
+      - banc-postgres-socket:/var/run/postgresql
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "banc-postgres-backup", "--check"]
+      interval: 1m
+      timeout: 5s
+      start_period: 5m
+      retries: 3
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   banc-data:
+  banc-postgres-data:
+  banc-postgres-secret:
+  banc-postgres-socket:
+  banc-backups:

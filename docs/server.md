@@ -22,6 +22,19 @@ The server keeps in `data_dir` (the `banc-data` Docker volume):
 
 At rest the release build uses 13.4 MB of resident memory and no CPU (see `docs/measurements.md`).
 
+## PostgreSQL for the shared library
+
+Two optional containers next to the server, from one image (`packaging/server/postgres/`, tag `latest-postgres-18` of the server's package): `banc-postgres`, PostgreSQL 18, and `banc-postgres-backup`, its hourly backups. They exist only with `COMPOSE_PROFILES=collaboration`. How to turn them on, back up and restore: [`packaging/server/README.md`](../packaging/server/README.md).
+
+- **Address**: `banc-postgres:5432`, from the server's container only. No port is published. `compose.yaml` puts the two on an `internal` network that Caddy does not join. The platforms' `docker-compose.yml` uses the project's own network instead: a second network on the `banc` service could send Coolify's proxy to the wrong one.
+- **One account, one database**, both named `banc`. The account owns its database and is not a superuser: a workstation cannot run a program on the server through it. The superuser only answers on the Unix socket, whose volume the backup container shares.
+- **Password**: 40 hexadecimal characters generated at the first start, in the `password` file of the `banc-postgres-secret` volume. Its group, 10001, is the server's, so the server only needs that volume mounted read-only to hand the password to workstations. Deleting the file and restarting `banc-postgres` generates another.
+- **Volumes**: `banc-postgres-data`, `banc-postgres-secret`, `banc-postgres-socket` (nothing to keep) and `banc-backups`.
+- **Major versions**: the image's tag names it, because PostgreSQL 19 cannot read the files of 18. Moving on goes through a backup and a restore.
+- **Memory**: PostgreSQL is limited to 1 GB. See [measurements](measurements.md).
+
+Not confirmed on a real Resolve: that it accepts an account that is not a superuser. If it does not, PostgreSQL's log says what was refused.
+
 ## Joining the team
 
 ```
@@ -81,7 +94,7 @@ Every change (admin created, admin key set, invitation created or revoked, machi
 2. Open the web admin, enter the token, choose a name and a password (12 characters at least). The file is deleted.
 3. Register the admin key from the Banc window ("Clé d'administration", see `docs/workstation.md`). Until then the web admin refuses to create invitations.
 
-The full setup on the VPS is step 1 of `docs/phase1-checklist.md`. `packaging/server/smoke-test.sh` starts the same Compose setup locally and checks it; PRs run it.
+The full setup on the VPS is step 1 of `docs/phase1-checklist.md`. `packaging/server/smoke-test.sh` starts the same Compose setup locally and checks it, with and without PostgreSQL; PRs run it.
 
 ## Forgotten admin password
 

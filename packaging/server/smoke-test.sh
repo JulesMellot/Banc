@@ -1,20 +1,36 @@
 #!/bin/sh
 # Starts the Compose setup on this machine and checks what a VPS would serve.
-# Needs Docker, and ports 80 and 443 free. Usage: smoke-test.sh [image]
+# Needs Docker, and ports 80 and 443 free.
+# Usage: smoke-test.sh [server image] [PostgreSQL image]
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export BANC_IMAGE="${1:-banc-server:latest}"
+export BANC_POSTGRES_IMAGE="${2:-banc-server:postgres}"
 export BANC_DOMAIN=localhost
 export BANC_PUBLIC_IP=127.0.0.1
 compose="docker compose -p banc-smoke -f $here/compose.yaml"
 
 alone=banc-smoke-alone
 
+# The platforms' file, with the images under test instead of the published ones.
+platform_images=$(mktemp)
+cat >"$platform_images" <<YAML
+services:
+  banc: { image: "$BANC_IMAGE" }
+  banc-postgres: { image: "$BANC_POSTGRES_IMAGE" }
+  banc-postgres-backup: { image: "$BANC_POSTGRES_IMAGE" }
+YAML
+platform="docker compose -p banc-smoke-platform --project-directory $here/../..
+  -f $here/../../docker-compose.yml -f $platform_images"
+
 cleanup() {
+  export COMPOSE_PROFILES=collaboration
   $compose logs --no-color --tail 40 >&2 || true
   $compose down -v --timeout 10 >/dev/null 2>&1 || true
-  docker rm -f "$alone" >/dev/null 2>&1 || true
+  $platform down -v --timeout 10 >/dev/null 2>&1 || true
+  docker rm -f -v "$alone" >/dev/null 2>&1 || true
+  rm -f "$platform_images"
 }
 trap cleanup EXIT
 
@@ -70,8 +86,137 @@ wait_for_info
 key() { sed -n 's/.*"endpoint_id":"\([^"]*\)".*/\1/p'; }
 [ "$(echo "$first" | key)" = "$(info | key)" ] || fail "the server key changed on restart"
 
+# The shared library is off until asked for, and turning it on leaves the
+# server's container alone.
+only_the_server() {
+  [ "$($1 ps --all --services | grep -c postgres)" = 0 ] || fail "PostgreSQL runs without being asked for"
+}
+only_the_server "$compose"
+server=$($compose ps -q banc-server)
+export COMPOSE_PROFILES=collaboration
+$compose up -d --wait --wait-timeout 90 banc-server banc-postgres
+$compose up -d banc-postgres-backup
+[ "$($compose ps -q banc-server)" = "$server" ] || fail "turning PostgreSQL on replaced the server"
+
+# Can `docker run` with these options reach the database of a setup?
+reaches() {
+  setup=$1
+  shift
+  address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+    "$($setup ps -q banc-postgres)")
+  docker run --rm --entrypoint pg_isready "$@" "$BANC_POSTGRES_IMAGE" -q -t 3 -h "$address"
+}
+unreachable_from_outside() {
+  [ -z "$(docker port "$($1 ps -q banc-postgres)")" ] || fail "PostgreSQL has a published port"
+  if reaches "$1" --network bridge; then
+    fail "PostgreSQL answers a container of another network"
+  fi
+}
+server_reaches_postgres() {
+  $1 exec -T "$2" bash -c 'exec 3<>/dev/tcp/banc-postgres/5432' ||
+    fail "the server cannot reach PostgreSQL"
+}
+server_reaches_postgres "$compose" banc-server
+reaches "$compose" --network banc-smoke_library || fail "PostgreSQL does not answer on its own network"
+unreachable_from_outside "$compose"
+if reaches "$compose" --network "container:$($compose ps -q caddy)"; then
+  fail "PostgreSQL answers Caddy, which faces the Internet"
+fi
+
+# One account, one database, never Resolve's default password.
+library_password=$($compose exec -T banc-postgres cat /var/lib/banc-postgres/password)
+[ "${#library_password}" -ge 32 ] || fail "no password generated for the shared library"
+# Through the network, like the server: the socket is the superuser's.
+library() {
+  $compose exec -T -e PGPASSWORD="$library_password" banc-postgres \
+    psql -X -q -A -t -v ON_ERROR_STOP=1 -h banc-postgres -d banc -U banc "$@"
+}
+library -c 'SELECT 1' >/dev/null || fail "the generated password is refused"
+if library -d postgres -U postgres -c 'SELECT 1' 2>/dev/null; then
+  fail "the superuser can connect from the network"
+fi
+if (library_password=DaVinci && library -c 'SELECT 1') 2>/dev/null; then
+  fail "Resolve's default password is accepted"
+fi
+
+# The first backup is made at once, without waiting an hour.
+backups() {
+  $compose exec -T banc-postgres-backup sh -c 'ls /var/lib/banc-backups'
+}
+tries=0
+until $compose exec -T banc-postgres-backup banc-postgres-backup --check; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 30 ] || fail "no backup after the first start"
+  sleep 1
+done
+
+# A backup restored into an empty database: the data volume is lost, the
+# password stays.
+library -c "CREATE TABLE project (name text); INSERT INTO project VALUES ('episode 1');"
+$compose exec -T banc-postgres-backup banc-postgres-backup
+saved=$(backups | tail -n 1)
+$compose rm --stop --force banc-postgres
+docker volume rm banc-smoke_banc-postgres-data >/dev/null
+$compose up -d --wait --wait-timeout 90 banc-postgres
+[ "$(library -c "SELECT to_regclass('project') IS NULL")" = t ] || fail "the database is not empty"
+$compose exec -T banc-postgres-backup banc-postgres-restore "$saved"
+projects() { library -c 'SELECT string_agg(name, $$, $$ ORDER BY name) FROM project'; }
+[ "$(projects)" = "episode 1" ] || fail "the backup is not restored"
+library -c "INSERT INTO project VALUES ('episode 2')" || fail "the restored library is read-only"
+
+# A damaged backup changes nothing. A good one replaces the library, whose
+# last state is saved first.
+$compose exec -T banc-postgres-backup sh -c \
+  "head -c 900 /var/lib/banc-backups/$saved >/tmp/damaged.backup"
+if $compose exec -T banc-postgres-backup banc-postgres-restore /tmp/damaged.backup; then
+  fail "a damaged backup is accepted"
+fi
+[ "$(projects)" = "episode 1, episode 2" ] || fail "a failed restore changed the library"
+$compose exec -T banc-postgres-backup banc-postgres-restore "$saved"
+[ "$(projects)" = "episode 1" ] || fail "the library is not replaced"
+$compose exec -T banc-postgres-backup banc-postgres-restore \
+  "$(backups | grep before-restore | tail -n 1)"
+[ "$(projects)" = "episode 1, episode 2" ] || fail "the state before the restore is lost"
+
+# Retention, on empty files: 30 days of 24 backups.
+$compose run --rm -T --no-deps --entrypoint bash banc-postgres-backup -euc '
+  mkdir /tmp/old && cd /tmp/old
+  for day in $(seq -w 1 30); do
+    for hour in $(seq -w 0 23); do echo "202001${day}T${hour}0000Z.backup"; done
+  done | xargs touch
+  mv /tmp/old/* /var/lib/banc-backups/'
+$compose exec -T banc-postgres-backup banc-postgres-backup >/dev/null
+kept=$(backups | grep -c 'Z\.backup$')
+# The latest 24, then the last one of 12 more days: the days of those 24,
+# today and one in 2020, count among the 14. One less if midnight just passed.
+[ "$kept" = 36 ] || [ "$kept" = 35 ] || fail "$kept backups kept"
+
+# A lost password is replaced, and the library is still there.
+$compose exec -T banc-postgres rm /var/lib/banc-postgres/password
+$compose restart banc-postgres
+$compose up -d --wait --wait-timeout 90 banc-postgres
+old_password=$library_password
+library_password=$($compose exec -T banc-postgres cat /var/lib/banc-postgres/password)
+[ "$library_password" != "$old_password" ] || fail "the password is not generated again"
+[ "$(projects)" = "episode 1, episode 2" ] || fail "the new password does not open the library"
+
+# On a hosting platform: an installed server, updated, then the library.
+unset COMPOSE_PROFILES
+$platform up -d --wait --wait-timeout 90
+only_the_server "$platform"
+server=$($platform ps -q banc)
+export COMPOSE_PROFILES=collaboration
+$platform up -d
+$platform up -d --wait --wait-timeout 90 banc banc-postgres
+[ "$($platform ps -q banc)" = "$server" ] || fail "turning PostgreSQL on replaced the platform's server"
+server_reaches_postgres "$platform" banc
+unreachable_from_outside "$platform"
+unset COMPOSE_PROFILES
+# Coolify pulls the image of every service: off, there is only the server's.
+[ "$(docker compose -f "$here/../../docker-compose.yml" --profile collaboration config --images | sort -u | wc -l)" = 1 ] ||
+  fail "a server without the shared library would download PostgreSQL"
+
 # Behind a hosting platform: the image alone, one HTTP port, no setting.
-docker compose -f "$here/../../docker-compose.yml" config -q
 docker run -d --name "$alone" --read-only --tmpfs /run/banc:uid=10001,gid=10001,mode=0700 \
   -v /var/lib/banc -p 127.0.0.1:18080:8080 "$BANC_IMAGE" >/dev/null
 tries=0
@@ -102,4 +247,4 @@ password=$(docker exec "$alone" banc-reset-password | sed -n 's/^New password: /
 [ "$(login "$password")" = 200 ] || fail "the reset password is refused"
 [ "$(login "correct horse battery")" = 401 ] || fail "the forgotten password still works"
 
-echo "server image: all checks passed"
+echo "server and PostgreSQL images: all checks passed"

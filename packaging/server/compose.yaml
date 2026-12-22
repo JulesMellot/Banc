@@ -12,6 +12,9 @@ services:
       BANC_PUBLIC_IP: ${BANC_PUBLIC_IP:-}
     ports:
       - "443:443/udp"
+    networks:
+      - default
+      - library
     volumes:
       - banc-data:/var/lib/banc
     tmpfs:
@@ -46,7 +49,78 @@ services:
       - no-new-privileges:true
     logging: *logging
 
+  # The team's shared Resolve library, and its backups.
+  # Off unless COMPOSE_PROFILES is `collaboration`. No published port: only
+  # the server connects to it, at banc-postgres:5432.
+  banc-postgres:
+    image: ${BANC_POSTGRES_IMAGE:-ghcr.io/julesmellot/banc-server:latest-postgres-18}
+    profiles:
+      - collaboration
+    restart: unless-stopped
+    networks:
+      - library
+    volumes:
+      - banc-postgres-data:/var/lib/postgresql
+      - banc-postgres-secret:/var/lib/banc-postgres
+      - banc-postgres-socket:/var/run/postgresql
+    tmpfs:
+      - /tmp
+    # PostgreSQL's shared memory; Docker's default is 64 MB.
+    shm_size: 128m
+    # Beyond it, a query fails rather than the server next to it.
+    mem_limit: 1g
+    stop_grace_period: 1m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  banc-postgres-backup:
+    image: ${BANC_POSTGRES_IMAGE:-ghcr.io/julesmellot/banc-server:latest-postgres-18}
+    profiles:
+      - collaboration
+    restart: unless-stopped
+    entrypoint:
+      - banc-postgres-backup
+      - --loop
+    depends_on:
+      banc-postgres:
+        condition: service_healthy
+    environment:
+      BANC_BACKUP_KEEP_HOURLY: ${BANC_BACKUP_KEEP_HOURLY:-24}
+      BANC_BACKUP_KEEP_DAILY: ${BANC_BACKUP_KEEP_DAILY:-14}
+    networks:
+      - library
+    volumes:
+      - banc-backups:/var/lib/banc-backups
+      - banc-postgres-socket:/var/run/postgresql
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "banc-postgres-backup", "--check"]
+      interval: 1m
+      timeout: 5s
+      start_period: 5m
+      retries: 3
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+networks:
+  # Between the server and PostgreSQL: Caddy is not on it, and it leads nowhere.
+  library:
+    internal: true
+
 volumes:
   banc-data:
+  banc-postgres-data:
+  banc-postgres-secret:
+  banc-postgres-socket:
+  banc-backups:
   caddy-data:
   caddy-config:
