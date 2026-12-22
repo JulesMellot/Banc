@@ -2,6 +2,10 @@
 //! admin, an admin key and an invitation, prints the invitation link on
 //! standard output, then runs until standard input closes.
 //!
+//! `bench_server <data folder> [<PostgreSQL host:port> [relay-only]]`: with a
+//! database the agents open their tunnel, with `relay-only` they get no
+//! direct address (docs/measurements.md).
+//!
 //! Development tool, not shipped.
 
 use std::io::{BufRead, Write};
@@ -20,15 +24,26 @@ fn free_port() -> anyhow::Result<u16> {
 }
 
 fn main() -> anyhow::Result<()> {
-    let dir = std::env::args()
-        .nth(1)
-        .context("usage: bench_server <data folder>")?;
+    let mut args = std::env::args().skip(1);
+    let dir = args
+        .next()
+        .context("usage: bench_server <data folder> [<host:port> [relay-only]]")?;
+    let collaboration = args.next().map_or(String::new(), |postgres| {
+        format!("[collaboration]\npostgres = \"{postgres}\"\n")
+    });
+    let relay_only = args.next().is_some_and(|word| word == "relay-only");
     let (relay, iroh) = (free_port()?, free_port()?);
+    let public_addrs = if relay_only {
+        String::new()
+    } else {
+        format!("\"127.0.0.1:{iroh}\"")
+    };
     let text = format!(
         "data_dir = '{dir}'\npublic_url = \"http://localhost:8080\"\n\
          [http]\nlisten = \"127.0.0.1:0\"\n\
-         [iroh]\nlisten = \"127.0.0.1:{iroh}\"\npublic_addrs = [\"127.0.0.1:{iroh}\"]\n\
-         [relay]\nlisten = \"127.0.0.1:{relay}\"\nurl = \"http://localhost:{relay}\"\n"
+         [iroh]\nlisten = \"127.0.0.1:{iroh}\"\npublic_addrs = [{public_addrs}]\n\
+         [relay]\nlisten = \"127.0.0.1:{relay}\"\nurl = \"http://localhost:{relay}\"\n\
+         {collaboration}"
     );
     let config = Config::parse(&text, std::path::Path::new("."))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()

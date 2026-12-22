@@ -9,6 +9,7 @@ pub mod fonts;
 pub mod fs;
 pub mod local;
 pub mod logging;
+pub mod loopback;
 pub mod machine;
 pub mod paths;
 pub mod process;

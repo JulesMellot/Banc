@@ -35,6 +35,8 @@ pub struct Config {
     #[serde(default)]
     pub relay: RelayConfig,
     #[serde(default)]
+    pub collaboration: CollaborationConfig,
+    #[serde(default)]
     pub logs: LogsConfig,
 }
 
@@ -95,6 +97,15 @@ impl Default for RelayConfig {
             url: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CollaborationConfig {
+    /// The PostgreSQL of the shared library, `host:port`, as this server
+    /// reaches it. The only place the workstations' tunnels lead to. When
+    /// absent, there is no tunnel.
+    pub postgres: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -194,6 +205,11 @@ impl Config {
         if matches!(&config.http.admin_ui, Some(dir) if dir.as_os_str().is_empty()) {
             return Err(ConfigError::Invalid("http.admin_ui is empty"));
         }
+        if matches!(&config.collaboration.postgres, Some(address) if !is_host_port(address)) {
+            return Err(ConfigError::Invalid(
+                "collaboration.postgres must be host:port",
+            ));
+        }
         config.data_dir = base.join(&config.data_dir);
         config.logs.dir = config.logs.dir.map(|dir| base.join(dir));
         config.http.admin_ui = config.http.admin_ui.map(|dir| base.join(dir));
@@ -221,6 +237,22 @@ impl Config {
         }
         self.relay.url.clone().or_else(|| self.public_url.clone())
     }
+}
+
+/// `localhost:5432`, `10.0.0.2:5432`, `[::1]:5432`. The name itself is only
+/// looked up when a tunnel opens: the database may start after the server.
+fn is_host_port(text: &str) -> bool {
+    if let Ok(address) = text.parse::<SocketAddr>() {
+        return address.port() != 0;
+    }
+    let Some((host, port)) = text.rsplit_once(':') else {
+        return false;
+    };
+    let named = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    named && port.parse::<u16>().is_ok_and(|port| port != 0)
 }
 
 #[cfg(test)]
@@ -291,6 +323,37 @@ mod tests {
 
         let disabled = parse(&format!("{MINIMAL}\n[relay]\nenabled = false")).unwrap();
         assert_eq!(disabled.relay_url(), None);
+    }
+
+    #[test]
+    fn collaboration_database() {
+        assert_eq!(parse(MINIMAL).unwrap().collaboration.postgres, None);
+        let with = |address: &str| {
+            parse(&format!(
+                "{MINIMAL}\n[collaboration]\npostgres = \"{address}\""
+            ))
+        };
+        for good in [
+            "127.0.0.1:5432",
+            "postgres:5432",
+            "banc_db.internal:6543",
+            "[::1]:5432",
+        ] {
+            let config = with(good).unwrap();
+            assert_eq!(config.collaboration.postgres.as_deref(), Some(good));
+        }
+        for bad in [
+            "",
+            "postgres",
+            ":5432",
+            "postgres:",
+            "postgres:0",
+            "postgres:99999",
+            "::1:5432",
+            "postgres://banc:secret@postgres:5432",
+        ] {
+            assert!(matches!(with(bad), Err(ConfigError::Invalid(_))), "{bad}");
+        }
     }
 
     #[test]

@@ -1,0 +1,520 @@
+//! The way to the shared library end to end: a real server, real agents and
+//! a TCP server in the place of PostgreSQL, which CI does not have.
+
+#![cfg(test)]
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use banc_agent::install::{Fonts, Places};
+use banc_agent::{tunnel, Config};
+use banc_platform::paths::ResolveDirs;
+use banc_platform::secrets::SecretStore;
+use banc_proto::control;
+use banc_proto::invite::{Invite, InviteToken};
+use banc_proto::keys::{Fingerprint, SecretKey};
+use banc_proto::local::{InviteInput, Request, Response, TunnelState};
+use banc_proto::machine::{Inventory, MachineRole, PersonRole};
+use banc_server::config::Config as ServerConfig;
+use banc_server::server::{self, Running};
+use banc_server::store;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+const NOW: i64 = 1_800_000_000;
+const GREETING: &[u8] = b"library:";
+
+/// Stands in for PostgreSQL: waits for the client to speak, greets it, then
+/// sends back what it gets.
+struct Database {
+    address: SocketAddr,
+    open: Arc<AtomicUsize>,
+}
+
+struct Counted(Arc<AtomicUsize>);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Database {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let open = Arc::new(AtomicUsize::new(0));
+        let counter = open.clone();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let counted = Counted(counter.clone());
+                tokio::spawn(async move {
+                    let _counted = counted;
+                    let (mut read, mut write) = tcp.split();
+                    let mut first = [0];
+                    if read.read_exact(&mut first).await.is_ok() {
+                        let _ = write.write_all(GREETING).await;
+                        let _ = write.write_all(&first).await;
+                        let _ = tokio::io::copy(&mut read, &mut write).await;
+                    }
+                });
+            }
+        });
+        Self { address, open }
+    }
+
+    async fn wait_open(&self, expected: usize) {
+        until(&format!("{expected} connections to the database"), || {
+            self.open.load(Ordering::SeqCst) == expected
+        })
+        .await;
+    }
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("never: {what}");
+}
+
+/// The configuration stays the same when the server starts again.
+struct Server {
+    dir: tempfile::TempDir,
+    config: ServerConfig,
+    running: Running,
+    admin_key: SecretKey,
+}
+
+impl Server {
+    async fn start(postgres: Option<SocketAddr>, relay_only: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let http = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (http_port, udp_port) = (
+            http.local_addr().unwrap().port(),
+            udp.local_addr().unwrap().port(),
+        );
+        drop((http, udp));
+        let public_addrs = if relay_only {
+            String::new()
+        } else {
+            format!("\"127.0.0.1:{udp_port}\"")
+        };
+        let collaboration = postgres.map_or(String::new(), |address| {
+            format!("[collaboration]\npostgres = \"{address}\"\n")
+        });
+        let text = format!(
+            "data_dir = '{}'\npublic_url = \"http://localhost:{http_port}\"\n\
+             [http]\nlisten = \"127.0.0.1:{http_port}\"\n\
+             [iroh]\nlisten = \"127.0.0.1:{udp_port}\"\npublic_addrs = [{public_addrs}]\n\
+             [relay]\nenabled = {relay_only}\nlisten = \"127.0.0.1:0\"\n{collaboration}",
+            dir.path().join("data").display()
+        );
+        let config = ServerConfig::parse(&text, dir.path()).unwrap();
+        let running = server::start(&config, Arc::new(|| NOW)).await.unwrap();
+        let admin_key = SecretKey::generate();
+        {
+            let mut db = running.state.db();
+            store::create_admin(&db, "jules", "hash", NOW).unwrap();
+            store::set_admin_key(&mut db, &admin_key.public(), 1, NOW).unwrap();
+        }
+        Self {
+            dir,
+            config,
+            running,
+            admin_key,
+        }
+    }
+
+    async fn restart(self) -> Self {
+        self.running.shutdown().await.unwrap();
+        // The last tasks of the old server release its UDP port a little
+        // later. A real server is a new process.
+        for _ in 0..100 {
+            if let Ok(running) = server::start(&self.config, Arc::new(|| NOW)).await {
+                return Self { running, ..self };
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the server does not start again");
+    }
+
+    fn join_link(&self, token: u8, role: MachineRole) -> String {
+        let token = InviteToken::from_bytes([token; 32]);
+        let new = store::NewInvite {
+            token_hash: &banc_server::auth::token_hash(token.as_bytes()),
+            user_name: "Léa",
+            person_role: PersonRole::Editor,
+            machine_role: role,
+            admin_key: &self.admin_key.public(),
+            created_by: 1,
+        };
+        store::create_invite(&self.running.state.db(), &new, NOW).unwrap();
+        Invite {
+            server: format!("http://{}", self.running.http_addr),
+            token,
+            fingerprint: Fingerprint::of(&self.admin_key.public()),
+        }
+        .link()
+    }
+
+    /// As the web admin does it.
+    fn revoke(&self, name: &str) {
+        let machine = store::list_machines(&self.running.state.db())
+            .unwrap()
+            .into_iter()
+            .find(|machine| machine.name == name)
+            .unwrap();
+        let key = store::revoke_machine(&self.running.state.db(), machine.id, 1, NOW)
+            .unwrap()
+            .unwrap();
+        self.running.state.connections.disconnect(&key);
+    }
+
+    async fn stop(self) {
+        self.running.shutdown().await.unwrap();
+        drop(self.dir);
+    }
+}
+
+struct Agent {
+    _dir: tempfile::TempDir,
+    task: JoinHandle<anyhow::Result<()>>,
+    stop: oneshot::Sender<()>,
+    socket: PathBuf,
+    library: SocketAddr,
+    resolve: Arc<AtomicBool>,
+}
+
+fn places(root: &Path) -> Places {
+    Places {
+        resolve: ResolveDirs {
+            ofx: root.join("ofx"),
+            lut: root.join("lut"),
+            fusion_templates: root.join("templates"),
+            scripts: root.join("scripts"),
+        },
+        fonts: Fonts::Folder(root.join("fonts")),
+    }
+}
+
+impl Agent {
+    /// Joins the team under `name`, with Resolve closed.
+    async fn join(server: &Server, name: &str, token: u8, role: MachineRole) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // Two agents on one machine: a port each, instead of 127.0.0.2:5432.
+        let library = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let resolve = Arc::new(AtomicBool::new(false));
+        let socket = banc_platform::local::endpoint_in(dir.path(), "agent");
+        let config = Config {
+            state_dir: dir.path().join("state"),
+            secrets: SecretStore::in_dir(dir.path().join("state/secrets")),
+            socket: socket.clone(),
+            inventory: Arc::new(Inventory::default),
+            places: places(dir.path()),
+            resolve_open: Arc::new(|| false),
+            package_retry: Duration::from_secs(60),
+            volume: dir.path().join("volume"),
+            update: None,
+            program: None,
+            tunnel: tunnel::Settings {
+                address: library,
+                resolve: {
+                    let resolve = resolve.clone();
+                    Arc::new(move || Some(resolve.load(Ordering::SeqCst)))
+                },
+                check: Duration::from_millis(50),
+            },
+        };
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(banc_agent::run(config, async {
+            let _ = stopped.await;
+        }));
+        let agent = Self {
+            _dir: dir,
+            task,
+            stop,
+            socket,
+            library,
+            resolve,
+        };
+        let request = Request::Enroll {
+            invite: InviteInput::Link {
+                link: server.join_link(token, role),
+            },
+            name: Some(name.to_owned()),
+        };
+        let answer = agent.ask(&request).await;
+        assert!(matches!(answer, Response::Status(_)), "{answer:?}");
+        agent
+    }
+
+    async fn ask(&self, request: &Request) -> Response {
+        for _ in 0..100 {
+            if let Ok(mut stream) = banc_platform::local::connect(&self.socket).await {
+                control::write_frame(&mut stream, request).await.unwrap();
+                return control::read_frame(&mut stream).await.unwrap().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the agent does not answer");
+    }
+
+    async fn tunnel(&self) -> TunnelState {
+        match self.ask(&Request::Status).await {
+            Response::Status(status) => status.tunnel,
+            other => panic!("status expected: {other:?}"),
+        }
+    }
+
+    async fn wait_tunnel(&self, expected: TunnelState) {
+        let mut state = TunnelState::Unknown;
+        for _ in 0..400 {
+            state = self.tunnel().await;
+            if state == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the tunnel is {state:?}, not {expected:?}");
+    }
+
+    fn set_resolve(&self, running: bool) {
+        self.resolve.store(running, Ordering::SeqCst);
+    }
+
+    /// A connection as Resolve would make one, used once.
+    async fn open(&self) -> TcpStream {
+        let mut tcp = TcpStream::connect(self.library).await.unwrap();
+        tcp.write_all(b"?").await.unwrap();
+        let mut answer = [0; GREETING.len() + 1];
+        within(tcp.read_exact(&mut answer)).await.unwrap();
+        assert_eq!(answer, *b"library:?");
+        tcp
+    }
+
+    async fn is_closed(&self) -> bool {
+        TcpStream::connect(self.library).await.is_err()
+    }
+
+    async fn stop(self) {
+        let _ = self.stop.send(());
+        self.task.await.unwrap().unwrap();
+    }
+}
+
+async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), future)
+        .await
+        .expect("too long")
+}
+
+async fn exchange(tcp: &mut TcpStream, message: &[u8]) {
+    tcp.write_all(message).await.unwrap();
+    let mut answer = vec![0; message.len()];
+    within(tcp.read_exact(&mut answer)).await.unwrap();
+    assert_eq!(answer, message);
+}
+
+async fn assert_cut(tcp: &mut TcpStream) {
+    let mut byte = [0];
+    let read = within(tcp.read(&mut byte)).await;
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_workstations_reach_the_library_until_one_is_revoked() {
+    let database = Database::start().await;
+    let server = Server::start(Some(database.address), false).await;
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    let tom = Agent::join(&server, "tom", 2, MachineRole::Workstation).await;
+
+    // Nothing while Resolve is closed.
+    lea.wait_tunnel(TunnelState::WaitingForResolve).await;
+    assert!(lea.is_closed().await);
+
+    lea.set_resolve(true);
+    tom.set_resolve(true);
+    lea.wait_tunnel(TunnelState::Open).await;
+    tom.wait_tunnel(TunnelState::Open).await;
+    let (mut a, mut b) = (lea.open().await, tom.open().await);
+    exchange(&mut a, b"from lea").await;
+    exchange(&mut b, b"from tom").await;
+    database.wait_open(2).await;
+
+    // The server stops: everything is cut, then comes back by itself.
+    let server = server.restart().await;
+    assert_cut(&mut a).await;
+    assert_cut(&mut b).await;
+    database.wait_open(0).await;
+    let (mut a, mut b) = (lea.open().await, tom.open().await);
+    exchange(&mut a, b"lea again").await;
+    exchange(&mut b, b"tom again").await;
+
+    // Revoked: the open connection is cut and the port closes. The other
+    // workstation does not notice.
+    server.revoke("lea");
+    assert_cut(&mut a).await;
+    database.wait_open(1).await;
+    exchange(&mut b, b"still here").await;
+    lea.wait_tunnel(TunnelState::Off).await;
+    assert!(lea.is_closed().await);
+
+    // Resolve closes: so does the port.
+    tom.set_resolve(false);
+    tom.wait_tunnel(TunnelState::WaitingForResolve).await;
+    assert_cut(&mut b).await;
+    assert!(tom.is_closed().await);
+    database.wait_open(0).await;
+
+    lea.stop().await;
+    tom.stop().await;
+    server.stop().await;
+}
+
+/// A workstation whose agent would ignore the revocation: the server alone
+/// cuts the tunnel, and refuses the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_server_does_not_need_the_agent_to_cut_a_tunnel() {
+    use iroh::endpoint::{presets, ConnectionError};
+
+    let database = Database::start().await;
+    let server = Server::start(Some(database.address), false).await;
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    lea.wait_tunnel(TunnelState::WaitingForResolve).await;
+    let secrets = SecretStore::in_dir(lea._dir.path().join("state/secrets"));
+    let key = banc_agent::state::load_key(&secrets).unwrap().unwrap();
+    lea.stop().await;
+
+    let endpoint = |key: SecretKey| async {
+        iroh::Endpoint::builder(presets::Minimal)
+            .secret_key(key)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap()
+    };
+    let mut addr = iroh::EndpointAddr::new(server.running.endpoint_id);
+    for socket in server.running.iroh_addrs() {
+        addr = addr.with_ip_addr(socket);
+    }
+    let refused = |reason: ConnectionError, code: u32| match reason {
+        ConnectionError::ApplicationClosed(closed) => {
+            assert_eq!(closed.error_code.into_inner(), u64::from(code));
+        }
+        other => panic!("{other:?}"),
+    };
+
+    // A key that never enrolled gets nothing.
+    let stranger = endpoint(SecretKey::generate()).await;
+    let connection = stranger
+        .connect(addr.clone(), banc_tunnel::ALPN)
+        .await
+        .unwrap();
+    refused(
+        within(connection.closed()).await,
+        control::close::UNKNOWN_MACHINE,
+    );
+
+    let member = endpoint(key).await;
+    let connection = member
+        .connect(addr.clone(), banc_tunnel::ALPN)
+        .await
+        .unwrap();
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    send.write_all(b"?").await.unwrap();
+    let mut status = [0];
+    within(recv.read_exact(&mut status)).await.unwrap();
+    assert_eq!(status, [banc_tunnel::Status::Connected as u8]);
+    database.wait_open(1).await;
+
+    server.revoke("lea");
+    refused(within(connection.closed()).await, control::close::REVOKED);
+    database.wait_open(0).await;
+    let connection = member.connect(addr, banc_tunnel::ALPN).await.unwrap();
+    refused(
+        within(connection.closed()).await,
+        control::close::UNKNOWN_MACHINE,
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_relay_is_enough() {
+    let database = Database::start().await;
+    let server = Server::start(Some(database.address), true).await;
+    assert!(server.running.state.server_info().direct_addrs.is_empty());
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    lea.set_resolve(true);
+    lea.wait_tunnel(TunnelState::Open).await;
+    let mut tcp = lea.open().await;
+    exchange(&mut tcp, b"through the relay").await;
+    lea.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_port_already_taken_is_reported_then_used_once_free() {
+    let database = Database::start().await;
+    let server = Server::start(Some(database.address), false).await;
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    let other = TcpListener::bind(lea.library).await.unwrap();
+    lea.set_resolve(true);
+    lea.wait_tunnel(TunnelState::PortTaken).await;
+    drop(other);
+    lea.wait_tunnel(TunnelState::Open).await;
+    lea.open().await;
+    lea.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_database_that_is_down_is_reported() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = free.local_addr().unwrap();
+    drop(free);
+    let server = Server::start(Some(address), false).await;
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    lea.set_resolve(true);
+    lea.wait_tunnel(TunnelState::Open).await;
+    let mut tcp = TcpStream::connect(lea.library).await.unwrap();
+    tcp.write_all(b"?").await.unwrap();
+    assert_cut(&mut tcp).await;
+    lea.wait_tunnel(TunnelState::DatabaseUnreachable).await;
+    lea.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_tunnel_without_a_database_nor_on_a_depot() {
+    let without = Server::start(None, false).await;
+    let database = Database::start().await;
+    let with = Server::start(Some(database.address), false).await;
+    let lea = Agent::join(&without, "lea", 1, MachineRole::Workstation).await;
+    let nas = Agent::join(&with, "nas", 1, MachineRole::Depot).await;
+    for agent in [lea, nas] {
+        agent.set_resolve(true);
+        // Longer than several checks.
+        for _ in 0..20 {
+            assert_eq!(agent.tunnel().await, TunnelState::Off);
+            assert!(agent.is_closed().await);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        agent.stop().await;
+    }
+    without.stop().await;
+    with.stop().await;
+}

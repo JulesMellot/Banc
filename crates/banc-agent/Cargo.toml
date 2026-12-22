@@ -18,6 +18,7 @@ anyhow.workspace = true
 banc-platform.workspace = true
 banc-proto.workspace = true
 banc-resolve.workspace = true
+banc-tunnel.workspace = true
 blake3.workspace = true
 iroh.workspace = true
 lexopt.workspace = true
@@ -25,10 +26,10 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
 tracing.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
 banc-server = { path = "../banc-server" }
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "io-util"] }

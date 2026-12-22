@@ -2,7 +2,10 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
     HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
@@ -46,18 +49,36 @@ pub(super) fn resolve_facts() -> Vec<ResolveFact> {
         .collect()
 }
 
-/// Asks `tasklist` for the processes with Resolve's image name.
+/// Reads the process list. `tasklist` would start a program every time,
+/// which is too much for the regular check of the tunnel.
 pub(super) fn resolve_running() -> Option<bool> {
-    let mut command = std::process::Command::new("tasklist");
-    command.args(["/FI", "IMAGENAME eq Resolve.exe", "/FO", "CSV", "/NH"]);
-    // The session helper asks too, on the user's screen.
-    crate::process::without_console(&mut command);
-    let output = command.output().ok()?;
-    if !output.status.success() {
+    // SAFETY: no pointer is passed; the handle is checked and closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-    Some(text.contains("\"resolve.exe\""))
+    // SAFETY: a plain C structure of integers, for which zero is valid.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: valid snapshot, and `entry` says its own size.
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    // Not even one process: the list could not be read.
+    let mut answer = more.then_some(false);
+    while more {
+        let name = &entry.szExeFile;
+        let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+        if String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("Resolve.exe") {
+            answer = Some(true);
+            break;
+        }
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: opened above.
+    unsafe {
+        CloseHandle(snapshot);
+    }
+    answer
 }
 
 /// Where every installer of Python registers itself (PEP 514).

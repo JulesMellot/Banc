@@ -141,6 +141,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
         package_retry: banc_agent::PACKAGE_RETRY,
         update: None,
         program,
+        tunnel: banc_agent::tunnel::Settings::default(),
     };
 
     // A single thread for the whole agent: this is what keeps the memory target.

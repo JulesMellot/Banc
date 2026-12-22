@@ -9,7 +9,7 @@ One process, three listeners:
 | Part | Default address | Role |
 |---|---|---|
 | HTTP API and web admin | `127.0.0.1:8080` (TCP) | Enrollment, server information, admin |
-| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`) |
+| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`) |
 | iroh relay | `127.0.0.1:3340` (TCP), reached through the HTTP port | Relay of the team's iroh traffic, enrolled machines only |
 
 The server runs in Docker (`packaging/server/README.md`). TLS is terminated in front of it, by Coolify's proxy or by the Caddy of `packaging/server/compose.yaml`. The HTTP port carries everything: the API, the web admin, and the relay's `/relay`, `/ping` and `/generate_204` paths, which it forwards to the relay's local listener. Publishing UDP 443 is optional: without it, agents reach the server through the relay.
@@ -63,6 +63,26 @@ admin's Banc app        web admin              server                      agent
 3. **Enrollment.** The agent generates its machine key, signs the token and its public key with it, and posts the request. The server consumes the invitation and records the machine in one transaction. A key already known, even revoked, is refused: a machine that comes back enrolls with a new key.
 4. **Control channel.** The agent connects to the server's iroh endpoint. The handshake proves the machine key; the server closes any connection from a key that is not enrolled or is revoked. The agent says hello with its version and inventory (hostname, OS version, Resolve), then sends a heartbeat every 5 minutes and a report when the inventory changes. Three missed heartbeats close the connection.
 5. **Revocation.** The admin revokes a machine: its connection is closed at once, the relay refuses it, and it cannot reconnect.
+
+## Tunnel to PostgreSQL
+
+The shared library of Resolve is a PostgreSQL database that only the server can reach. Workstations go through a tunnel (`banc-tunnel`; the other end is in [the workstation](workstation.md#shared-library)). It is off until the configuration names the database:
+
+```toml
+[collaboration]
+# PostgreSQL of the shared library, host:port, as this server reaches it.
+# A name is looked up at each connection. Without this key, no tunnel.
+postgres = "banc-postgres:5432"
+```
+
+`banc-postgres:5432` is the database of the Compose setups (above); next to a server without containers, `127.0.0.1:5432`. The key holds an address only: no user, no password, no `postgres://`. The server starts whether the database answers or not. **Not wired yet**: `packaging/server/entrypoint.sh` does not write this key, so turning the `collaboration` profile on does not open the tunnel by itself.
+
+- **One destination.** Each TCP connection of a workstation is one iroh stream, and the server connects every stream to this address. Nothing in the protocol lets a workstation name another one.
+- **Who may open one.** An enrolled machine that has not been revoked, checked against the database when the tunnel opens and each time a machine is revoked. A revoked machine loses its connections to PostgreSQL at once.
+- **Limit.** 32 connections per tunnel. PostgreSQL accepts 100 in all by default.
+- **Diagnostics.** `tunnel_opened` and `tunnel_closed` per workstation, `tunnel_refused`, and `tunnel_failed` with the fault `database_unreachable` when PostgreSQL does not answer.
+
+The agents learn from the welcome of the control channel (`tunnel: true`) that there is a database. They are not told which.
 
 ## HTTP API
 

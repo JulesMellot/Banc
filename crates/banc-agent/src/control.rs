@@ -40,6 +40,9 @@ pub struct Link {
     pub server: watch::Sender<Option<Connection>>,
     pub catalog: Notify,
     pub permissions: watch::Sender<()>,
+    /// Whether the server opens tunnels to its database. Kept during a cut:
+    /// Resolve may go on with its connections.
+    pub tunnel: watch::Sender<bool>,
 }
 
 impl Link {
@@ -150,18 +153,20 @@ async fn session(
         welcome = tokio::time::timeout(CONNECT_TIMEOUT, control::read_frame::<_, ServerMessage>(&mut recv)) => welcome,
         reason = connection.closed() => return Ok(end_of(&reason)),
     };
-    let (heartbeat, delivers_packages, services) = match welcome {
+    let (heartbeat, delivers_packages, services, tunnel) = match welcome {
         Ok(Ok(Some(ServerMessage::Welcome {
             heartbeat_secs,
             machine_id,
             packages,
             services,
+            tunnel,
         }))) => {
             tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
             (
                 Duration::from_secs(heartbeat_secs.clamp(10, 3600)),
                 packages,
                 services,
+                tunnel,
             )
         }
         Ok(Ok(Some(_))) => anyhow::bail!("welcome expected"),
@@ -169,6 +174,8 @@ async fn session(
         Ok(Err(error)) => return closed_or(&connection, error.into()),
         Err(_) => anyhow::bail!("no welcome from the server"),
     };
+    link.tunnel
+        .send_if_modified(|offered| std::mem::replace(offered, tunnel) != tunnel);
     if services {
         link.server.send_replace(Some(connection.clone()));
         let addresses = endpoint

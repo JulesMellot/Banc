@@ -34,19 +34,27 @@ pub(super) fn resolve_facts() -> Vec<ResolveFact> {
         .collect()
 }
 
-/// `pgrep` answers 0 when a process has this exact name, 1 when none has.
+/// Looks for a process with this exact name. `pgrep` does the same at the
+/// price of a new process, too much for the regular check of the tunnel.
 pub(super) fn resolve_running() -> Option<bool> {
-    let status = std::process::Command::new("pgrep")
-        .args(["-x", "resolve"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()?;
-    match status.code() {
-        Some(0) => Some(true),
-        Some(1) => Some(false),
-        _ => None,
+    named("resolve")
+}
+
+fn named(name: &str) -> Option<bool> {
+    let processes = std::fs::read_dir("/proc").ok()?;
+    let mut seen = false;
+    for process in processes.flatten() {
+        // Other entries have no `comm`, nor a process that just ended.
+        let Ok(comm) = std::fs::read_to_string(process.path().join("comm")) else {
+            continue;
+        };
+        seen = true;
+        if comm.trim_end() == name {
+            return Some(true);
+        }
     }
+    // Not even this process: the list cannot be read.
+    seen.then_some(false)
 }
 
 /// The user's `PATH`, then the usual folders, which a program started with
@@ -59,4 +67,17 @@ pub(super) fn python_interpreters() -> Vec<PathBuf> {
         .map(|dir| dir.join("python3"))
         .filter(|python| Path::is_file(python))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_is_found_by_its_exact_name() {
+        let own = std::fs::read_to_string("/proc/self/comm").unwrap();
+        let own = own.trim_end();
+        assert_eq!(named(own), Some(true));
+        assert_eq!(named(&own[..own.len() - 1]), Some(false));
+    }
 }

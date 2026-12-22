@@ -19,6 +19,7 @@ use crate::config::Config;
 use crate::control::ControlProtocol;
 use crate::packages::PackagesProtocol;
 use crate::state::{AppState, Clock, SetupToken};
+use crate::tunnel::TunnelProtocol;
 use crate::{api, db, relay, store};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -71,7 +72,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         relay_url,
         direct_addrs: config.iroh.public_addrs.clone(),
     };
-    let state = Arc::new(AppState::new(
+    let mut state = AppState::new(
         conn,
         clock,
         public_url,
@@ -79,7 +80,9 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         relay_follows_public_url,
         config.http.admin_ui.clone(),
         config.packages_dir(),
-    ));
+    );
+    state.postgres.clone_from(&config.collaboration.postgres);
+    let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
 
     let relay = match relay_listener {
@@ -115,10 +118,14 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .bind()
         .await
         .context("starting the iroh endpoint")?;
-    let iroh = IrohRouter::builder(endpoint)
+    let mut protocols = IrohRouter::builder(endpoint)
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
-        .accept(delivery::ALPN, PackagesProtocol::new(state.clone()))
-        .spawn();
+        .accept(delivery::ALPN, PackagesProtocol::new(state.clone()));
+    if let Some(postgres) = &config.collaboration.postgres {
+        let tunnel = TunnelProtocol::new(state.clone(), postgres);
+        protocols = protocols.accept(banc_tunnel::ALPN, tunnel);
+    }
+    let iroh = protocols.spawn();
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
         .await

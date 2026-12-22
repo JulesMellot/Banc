@@ -61,6 +61,10 @@ pub enum ServerMessage {
         /// Extra streams for diagnostics and the team file catalog.
         #[serde(default)]
         services: bool,
+        /// The server has a database for the shared library and opens
+        /// tunnels to it. Which one is the server's business.
+        #[serde(default)]
+        tunnel: bool,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
@@ -175,6 +179,7 @@ mod tests {
             message,
             ServerMessage::Welcome {
                 services: false,
+                tunnel: false,
                 packages: true,
                 ..
             }
