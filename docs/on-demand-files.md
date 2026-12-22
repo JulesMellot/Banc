@@ -1,6 +1,8 @@
 # On-demand files and choice of disk
 
-Idea recorded on 2026-12-10, not planned yet. The question: could Banc work like Dropbox or Google Drive, with files that look present but take no space until they are read, an OS-level "free up space", and a choice of the disk that holds the files, without changing the `/Volumes/Banc` / `B:\` path?
+**Status, 2026-12-22**: only the choice of disk for the whole volume is planned (lot 3.4 of [`ROADMAP.md`](ROADMAP.md)). One project on another disk and the placeholders are dropped, with their prototypes P11 and P12.
+
+Idea recorded on 2026-12-10. The question: could Banc work like Dropbox or Google Drive, with files that look present but take no space until they are read, an OS-level "free up space", and a choice of the disk that holds the files, without changing the `/Volumes/Banc` / `B:\` path?
 
 These are two separate ideas. The second fits the plan now. The first is parked.
 

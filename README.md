@@ -50,7 +50,7 @@ Every file is identified by its BLAKE3 hash and verified before it is used. Ever
 | Peer files | Publish and fetch by hash from the agent CLI, automatic depot replication, verified resume |
 | 🚧 Next | Mounted volume, projects, proxies, shared project libraries, the render machine |
 
-Phases 1 and 2 pass in CI and are waiting for their hand test on real machines. The full plan, phase by phase, is in [`docs/PLAN.md`](docs/PLAN.md).
+Phases 1 and 2 pass in CI and are waiting for their hand test on real machines. What comes next is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Install the server
 
@@ -69,7 +69,8 @@ cargo xtask check   # run everything CI runs
 
 | To read | For |
 |---|---|
-| [`docs/PLAN.md`](docs/PLAN.md) | The specification and the current status |
+| [`docs/PLAN.md`](docs/PLAN.md) | The specification |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | The current status and the work left, lot by lot |
 | [`CLAUDE.md`](CLAUDE.md) | Principles, stack, decisions and code rules |
 | [`docs/development.md`](docs/development.md) | Tools to install, dev servers, checks |
 | [`docs/server.md`](docs/server.md) | The server, enrollment, the HTTP API |

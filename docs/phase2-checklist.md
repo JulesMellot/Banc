@@ -26,9 +26,9 @@ In the web admin, section "Paquets de l'équipe": upload the files, then click "
 - [ ] In the server database, change the payload of the latest manifest: the workstations show the refusal and install nothing.
 - [ ] In `data_dir/packages`, replace a file with another of the same size: the workstations report the failure and install nothing.
 
-## Prototype P9
+## The team's plugins
 
-For each plugin the team really uses, record in `docs/prototypes.md` the installer type, the silent arguments, and whether it installs from the system service without a session.
+For each plugin the team really uses, record here the installer type, the silent arguments, and whether it installs from the system service without a session.
 
 ## Resolve version
 

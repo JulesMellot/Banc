@@ -2,7 +2,7 @@
 
 Banc (working name) sets up the DaVinci Resolve workstations of an editing team. A central server on a VPS describes what each workstation must have. An agent installed on each machine (Mac, Windows, Linux) checks the workstation, installs what is missing, fetches proxies on demand, opens projects (in reservation mode or in Resolve collaboration) and sends renders to a dedicated machine. A NAS acts as the permanent depot for files.
 
-The full plan, phase by phase, is in `docs/PLAN.md`. Read it before any task. Work on one phase at a time and only move to the next when its acceptance criteria pass.
+The specification is in `docs/PLAN.md`. The work left, cut into lots, is in `docs/ROADMAP.md`. Before any task, read the lot and the sections of the plan it cites. Do one lot at a time, and start it only when the lots it needs are merged.
 
 ## Non-negotiable principles
 
@@ -52,7 +52,7 @@ resolve-scripts/    embedded Python scripts
 migrations/         server SQL
 dev/                development configuration
 packaging/          pkg, msi, deb/rpm, Docker image (server and NAS depot)
-docs/               PLAN.md and technical notes
+docs/               PLAN.md (specification), ROADMAP.md (work left), technical notes
 ```
 
 ## Commands
@@ -73,7 +73,7 @@ Details, with the tools to install, are in `docs/development.md`.
 
 ## Status and decisions
 
-Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac and Windows, 2026-12-10). Phase 1 is coded and tested in CI; its acceptance criteria still need the hand test on a Mac, a Windows PC and a Linux workstation (`docs/phase1-checklist.md`). The detailed status is at the top of `docs/PLAN.md`; the server is described in `docs/server.md`, the workstation side in `docs/workstation.md`.
+Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac and Windows, 2026-12-10). Phase 1 is coded and tested in CI; its acceptance criteria still need the hand test on a Mac, a Windows PC and a Linux workstation (`docs/phase1-checklist.md`). The detailed status is at the top of `docs/ROADMAP.md`; the server is described in `docs/server.md`, the workstation side in `docs/workstation.md`.
 
 - **Rust toolchain pinned** in `rust-toolchain.toml`, so that clippy does not change its mind between two runs. Dependabot proposes version bumps.
 - **Dependency versions** declared once, in `[workspace.dependencies]` of the root `Cargo.toml`.
@@ -86,7 +86,7 @@ Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac 
 - **TypeScript 6**: `svelte-check` and `typescript-eslint` do not accept version 7 yet.
 - **Commit scope** optional for the `docs`, `build`, `ci` and `chore` types. `Refs:` line required. Dependabot commits exempt.
 - **Interface text** in `ui/src/lib/i18n/fr.json`, read through `t('key')`. Server error codes map to `error.<code>`.
-- **Python scripts**: Python 3.7 syntax until prototype P10 has answered.
+- **Python scripts**: Python 3.7 syntax, since workstations may have any Python 3.
 - **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. A PR only waits for the fast checks; `full.yml` (macOS, real updates, idle measurement) runs after the merge and gates the release. Label a PR that touches macOS code or updates `full-ci`. See `docs/ci.md`.
 - **Languages**: everything in English, except the values in `ui/src/lib/i18n/fr.json`, which are the French interface text. The keys of that file are in English.
 
@@ -155,7 +155,7 @@ Phase 3 decisions:
 - **The synchronization runs as the user**, in `banc-agent project sync`, never in the service: the window starts that program and reads one JSON object per line. The decision per path is a pure function (`decide`). Banc never deletes a project file, and a file deleted on a workstation comes back.
 - **Paths from the server are data to check**: `valid_path` on both sides refuses anything that leaves the project, is hidden, or does not exist on one of the three systems.
 - **Banc volume** (`banc_platform::volume`): created by the service at the first synchronization, so no extra step and no administrator prompt. The local endpoint takes no path: a local user cannot make the service write somewhere else. macOS turns ownership off so that a standard account can write. Written from P1, not run on real machines yet.
-- **Prototypes on hold** (2026-12-22): work goes on without waiting for P3 to P12, on what does not depend on them.
+- **No more prototypes** (2026-12-22): P3 to P12 are dropped. Section 12 of the plan gives the choice made for each unconfirmed Resolve behavior, and its fallback.
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
 ## Commits and CI
@@ -164,7 +164,7 @@ Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 
 - Run `cargo xtask check` before every commit. Do not create a commit if it fails, and never bypass a check (`--no-verify`, an `#[allow]` added to silence clippy, a disabled test).
 - Messages in the `type(scope): description` format, description in English starting with a verb in the imperative mood, 72 characters at most. Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`. Scopes: `server`, `agent`, `session`, `blobs`, `tunnel`, `resolve`, `platform`, `proto`, `ui`, `scripts`, `packaging`, `ci`, `docs`.
-- A commit does one thing. The message footer cites the phase and the prototype (`Refs: phase 3, P5`).
+- A commit does one thing. The message footer cites the phase (`Refs: phase 3`).
 - Never push directly to `main`. One `type/short-topic` branch per task, then a PR whose title follows the same convention.
 - A PR is only ready when all checks are green. If a check fails, fix the cause.
 - Every new behavior comes with its tests in the same PR.
@@ -179,9 +179,9 @@ Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 - Interface text is in French, in `ui/src/lib/i18n/fr.json`. Everything else (code, comments, logs, errors, command-line help, tests, docs, commits) is in English.
 - Every function that compares a local state with a manifest or a file list has tests. This is the heart of the product.
 - Every write to a private Resolve file (preferences, library list) goes through `banc-resolve`, happens with Resolve closed, keeps a backup copy, and first checks that the format is the expected one. If the format has changed, write nothing and switch to guided mode.
-- Before coding a function that depends on a Resolve behavior, check that the matching prototype in section 12 of the plan has an answer in `docs/prototypes.md`.
+- A function that depends on an unconfirmed Resolve behavior follows section 12 of the plan: check the result, have a fallback that loses nothing, and add a check to `bridge-check`.
 - Measure memory and CPU at rest at the end of each phase (`cargo xtask idle-bench`) and record the result in `docs/measurements.md`.
 
 ## What cannot be tested in CI
 
-Resolve does not exist in CI. `banc-resolve` provides a fake used by the tests. Real tests are done by hand on a machine with Resolve Studio, using each phase's checklist in `docs/PLAN.md`.
+Resolve does not exist in CI. `banc-resolve` provides a fake used by the tests. Real tests are done by hand on a machine with Resolve Studio, as listed in section 7 of `docs/ROADMAP.md`.
