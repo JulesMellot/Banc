@@ -20,6 +20,16 @@ describe('commands', () => {
     ]);
   });
 
+  it('synchronizes a project by name', async () => {
+    const calls: [string, unknown][] = [];
+    const client = commands(async <T>(command: string, args?: Record<string, unknown>) => {
+      calls.push([command, args]);
+      return undefined as T;
+    });
+    await client.syncProject('Film', true);
+    expect(calls).toEqual([['project_sync', { name: 'Film', originals: true }]]);
+  });
+
   it('turns a refusal into a CommandError with its code', async () => {
     const client = commands(async () => {
       throw { code: 'agent_unreachable', message: 'no socket' };

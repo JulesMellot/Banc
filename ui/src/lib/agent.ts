@@ -2,7 +2,7 @@
 // They return the agent's state or throw { code, message }.
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Manifest, MachineRole, PersonRole, WorkstationReport } from './api';
+import type { Manifest, MachineRole, PersonRole, Project, WorkstationReport } from './api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'revoked';
 
@@ -43,6 +43,22 @@ export interface AgentStatus {
   inventory: Inventory;
   packages?: WorkstationReport | null;
   update?: UpdateStatus | null;
+}
+
+export interface SyncProgress {
+  done: number;
+  total: number;
+  path: string;
+}
+
+export interface SyncReport {
+  folder: string;
+  published: number;
+  received: number;
+  on_demand: number;
+  on_demand_bytes: number;
+  conflicts: { path: string; kept_as: string }[];
+  issues: { path: string; kind: 'bad_name' | 'damaged' | 'busy' | 'failed'; detail: string }[];
 }
 
 /** What the server proposes to publish. */
@@ -110,6 +126,10 @@ export function commands(call: Invoke = invoke) {
     manifestPrepare: (server: string) => run<Proposal>('manifest_prepare', { server }),
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),
+    projects: () => run<Project[]>('project_list'),
+    createProject: (name: string) => run<Project>('project_create', { name }),
+    syncProject: (name: string, originals: boolean) =>
+      run<SyncReport>('project_sync', { name, originals }),
   };
 }
 

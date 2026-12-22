@@ -8,6 +8,7 @@
   import AdminKey from './AdminKey.svelte';
   import Install from './Install.svelte';
   import Join from './Join.svelte';
+  import Projects from './Projects.svelte';
   import Publish from './Publish.svelte';
   import Workstation from './Workstation.svelte';
 
@@ -86,6 +87,9 @@
   {:else if status?.enrollment}
     {#if holdsAdminKey && status.enrollment.connection !== 'revoked'}
       <Publish {banc} server={status.enrollment.server} wake={publishWake} />
+    {/if}
+    {#if status.enrollment.connection === 'connected' && status.enrollment.machine_role !== 'depot'}
+      <Projects {banc} />
     {/if}
     <Workstation {banc} {status} {appVersion} onChanged={(next) => (status = next)} />
     {#if status.enrollment.connection === 'revoked'}

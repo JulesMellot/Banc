@@ -32,6 +32,7 @@ fn status_of(response: Response) -> CommandResult<AgentStatus> {
     match response {
         Response::Status(status) => Ok(status),
         Response::Error { code, message } => Err(CommandError { code, message }),
+        _ => Err(CommandError::new("internal", "unexpected answer")),
     }
 }
 
@@ -105,7 +106,7 @@ pub async fn install_agent() -> CommandResult<()> {
 }
 
 /// `BANC_AGENT_BIN` for development, otherwise next to this executable.
-fn agent_binary() -> CommandResult<PathBuf> {
+pub fn agent_binary() -> CommandResult<PathBuf> {
     if let Some(path) = std::env::var_os("BANC_AGENT_BIN") {
         return Ok(PathBuf::from(path));
     }

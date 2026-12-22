@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use banc_platform::local::{LocalListener, ServerStream};
+use banc_platform::volume::VolumeError;
 use banc_proto::control;
 use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::invite::Invite;
@@ -87,6 +88,17 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             error("bad_request", "stream required")
         }
         Request::Status => Response::Status(shared.status()),
+        Request::Project { request } => {
+            let files = crate::lock(&shared.files).clone();
+            let Some(files) = files else {
+                return error("not_enrolled", "this machine has not joined a team");
+            };
+            match files.project(request).await {
+                Ok(reply) => Response::Project { reply },
+                Err(e) => error("server_unreachable", e.to_string()),
+            }
+        }
+        Request::PrepareVolume => prepare_volume().await,
         Request::Enroll { invite, name } => enroll_request(invite, name, shared).await,
         Request::ConfirmManual { id } => {
             shared.confirm_manual(id);
@@ -99,6 +111,30 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 error("updates_unavailable", "this build does not update itself")
             }
         }
+    }
+}
+
+async fn prepare_volume() -> Response {
+    let made = tokio::task::spawn_blocking(|| {
+        let existed = banc_platform::volume::path().is_dir();
+        banc_platform::volume::ensure().map(|path| (path, existed))
+    });
+    match made.await {
+        Ok(Ok((path, existed))) => {
+            if !existed {
+                tracing::info!(name: "volume_ready", "Banc volume ready at {}", path.display());
+            }
+            Response::Volume { path: path.into() }
+        }
+        Ok(Err(e)) => {
+            tracing::error!(name: "volume_failed", "{e}");
+            let code = match e {
+                VolumeError::Occupied(_) => "volume_occupied",
+                VolumeError::Io(_) => "volume_failed",
+            };
+            error(code, e.to_string())
+        }
+        Err(e) => error("volume_failed", e.to_string()),
     }
 }
 

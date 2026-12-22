@@ -166,7 +166,7 @@ async fn agent_status(socket: &std::path::Path) -> Option<AgentStatus> {
         .ok()??
     {
         Response::Status(status) => Some(status),
-        Response::Error { .. } => None,
+        _ => None,
     }
 }
 

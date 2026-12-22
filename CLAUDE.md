@@ -151,6 +151,11 @@ Phase 3 decisions:
 - **Agent boundary**. `banc-agent publish` and `fetch` keep user paths in the unprivileged CLI. The service holds private verified copies per machine identity. The depot follows catalog notices and catches up on reconnect. Access is team-wide. See [peer files](docs/peer-files.md).
 - **Diagnostics**. The server advertises `services` in the welcome. Extra authenticated streams carry typed diagnostic batches and catalog calls. Keep event names in `banc-proto` and French labels in sync. Only allowlisted fields leave the process. See [team diagnostics](docs/diagnostics.md).
 - **Direct store imports**: importing a project file writes only its outboard and a record (size, date) in the store. A different size or date makes the record void. The sender checks each group against the outboard before sending it, so a file damaged on its disk is reported, not spread.
+- **Shared projects** (`banc_proto::project`, `banc_server::projects`, `banc_agent::project`): the class of a file follows from its path and is never stored. The server arbitrates revisions: a commit carries the revision it started from, and a late one gets a derived name. See [projects](docs/projects.md).
+- **The synchronization runs as the user**, in `banc-agent project sync`, never in the service: the window starts that program and reads one JSON object per line. The decision per path is a pure function (`decide`). Banc never deletes a project file, and a file deleted on a workstation comes back.
+- **Paths from the server are data to check**: `valid_path` on both sides refuses anything that leaves the project, is hidden, or does not exist on one of the three systems.
+- **Banc volume** (`banc_platform::volume`): created by the service at the first synchronization, so no extra step and no administrator prompt. The local endpoint takes no path: a local user cannot make the service write somewhere else. macOS turns ownership off so that a standard account can write. Written from P1, not run on real machines yet.
+- **Prototypes on hold** (2026-12-22): work goes on without waiting for P3 to P12, on what does not depend on them.
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
 ## Commits and CI
