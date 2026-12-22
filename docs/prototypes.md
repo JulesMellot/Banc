@@ -1,39 +1,8 @@
 # Prototype answers
 
-The prototypes are described in section 12 of `docs/PLAN.md`. Each answer is recorded here, with the date, the Resolve version and the OS of the test.
-
-Rule from `CLAUDE.md`: no function that depends on a Resolve behavior is coded until its prototype has an answer below. If an answer contradicts an assumption of the plan, the plan is corrected in the same commit.
+P1 and P2 were run on 2026-12-10. Their answers below stay valid and the code relies on them. P3 to P12 were dropped on 2026-12-22: section 12 of `docs/PLAN.md` gives the choice made for each instead. Mentions of P3 to P12 below are kept as written at the time.
 
 The procedures are in `docs/prototypes/pN/README.md`, the shared scripts in `docs/prototypes/scripts/`.
-
-| Prototype | Question | Status |
-|---|---|---|
-| P1 | Paths, Mapped Mount, Media Storage preferences | answered 2026-12-10, [below](#p1-paths) |
-| P2 | Proxies without originals | answered 2026-12-10, [below](#p2-proxies-without-originals) |
-| P3 | Shared library, `.resolvedbkey` key, `SetCurrentDatabase` | unanswered |
-| P4 | Remote collaboration, acceptable latency | unanswered |
-| P5 | Consolidation, `ReplaceClip`, locked bin, 10,000 clips | unanswered |
-| P6 | Proxy generation, formats per OS | unanswered |
-| P7 | Render queue tracking, `-nogui` | unanswered |
-| P8 | Replacing a file held open by Resolve on Windows | unanswered |
-| P9 | Silent installation of the team's plugins | unanswered |
-| P10 | Stability of `iroh-blobs`, Python version, "External scripting" | unanswered |
-| P11 | A project on another disk behind the Banc path (junction, nested mount, link) | unanswered |
-| P12 | Placeholders like Dropbox, read by Resolve | parked, see `docs/on-demand-files.md` |
-
-## Answer template
-
-```
-## P1. Paths
-
-Date: 2026-11-20
-Tested with: Resolve Studio 21.1, macOS 26.1 and Windows 11
-
-Question: ...
-Answer: ...
-What it changes in the plan: ...
-Scripts and screenshots: docs/prototypes/p1/
-```
 
 ## P1. Paths
 
