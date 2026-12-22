@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `6df2fe5`.
+What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `d7c5567`.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what to build next, in what order, and what can run in parallel.
@@ -23,7 +23,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56) | Never run on a real Resolve; several people in one project (5.4) |
 | Rendering | Nothing | Phase 6 |
 
-**Released.** 0.8.0 (2026-12-22) has the transfers (#34), the projects (#38), the announced updates (#39) and the password reset (#40), with installers for macOS and Windows. Merged since, for the next version: #43 to #48 and #51. The section 7 tests of 0.8.0 on a Mac and a PC are still to be done.
+**Released.** 0.9.0 (2026-12-22) has everything in the table above, with installers for macOS and Windows. The section 7 tests on a Mac and a PC are still to be done. No lot is in progress.
 
 ## 2. Order
 
