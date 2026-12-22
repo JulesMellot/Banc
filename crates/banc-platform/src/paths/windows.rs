@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{required, Env, PathError, ResolveDirs, Scope};
+use super::{required, Env, PathError, ResolveDirs, ResolveScripting, Scope};
 
 pub(super) fn log_dir(scope: Scope, env: Env<'_>) -> Result<PathBuf, PathError> {
     let name = match scope {
@@ -34,6 +34,21 @@ pub(super) fn resolve_dirs(env: Env<'_>) -> Result<ResolveDirs, PathError> {
     })
 }
 
+pub(super) fn resolve_scripting(env: Env<'_>) -> Result<ResolveScripting, PathError> {
+    Ok(ResolveScripting {
+        api: required(env, "PROGRAMDATA")?
+            .join("Blackmagic Design")
+            .join("DaVinci Resolve")
+            .join("Support")
+            .join("Developer")
+            .join("Scripting"),
+        library: required(env, "ProgramFiles")?
+            .join("Blackmagic Design")
+            .join("DaVinci Resolve")
+            .join("fusionscript.dll"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::fake_env;
@@ -61,6 +76,25 @@ mod tests {
             PathBuf::from(r"C:\ProgramData\Banc")
         );
         assert_eq!(super::AGENT_SOCKET, r"\\.\pipe\banc-agent");
+    }
+
+    #[test]
+    fn resolve_scripting_files() {
+        let env = fake_env(&[
+            ("PROGRAMDATA", r"C:\ProgramData"),
+            ("ProgramFiles", r"C:\Program Files"),
+        ]);
+        let scripting = resolve_scripting(&env).unwrap();
+        assert_eq!(
+            scripting.api,
+            PathBuf::from(
+                r"C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting"
+            )
+        );
+        assert_eq!(
+            scripting.library,
+            PathBuf::from(r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll")
+        );
     }
 
     #[test]

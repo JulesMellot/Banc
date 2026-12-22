@@ -5,3 +5,7 @@ line-length = 100
 
 [lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "S", "PL"]
+
+[lint.per-file-ignores]
+# Resolve's own names.
+"simulated/*" = ["N"]

@@ -1,0 +1,111 @@
+# The Resolve bridge
+
+How Banc talks to an open DaVinci Resolve. The code is in `banc_resolve::bridge` (the interface), `banc_resolve::script` (the real bridge), `banc_resolve::fake` (the one of the tests) and `resolve-scripts/`.
+
+None of this has run on a real Resolve yet. The tests use a simulated scripting module, which shows what Banc believes, not what Resolve does. [`resolve-behavior.md`](resolve-behavior.md) keeps what was seen on real machines.
+
+## The interface
+
+```rust
+pub trait Bridge: Send {
+    fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError>;
+}
+```
+
+`observe` changes nothing in Resolve. In one process, it gives:
+
+| Field | Content | When |
+|---|---|---|
+| `resolve` | product name (`DaVinci Resolve Studio`) and version | always |
+| `database` | the current library: type (`Disk`, `PostgreSql`, `Other`), name, address | always |
+| `project` | Resolve's identifier and the name | a project is open, and not withheld |
+| `project_withheld` | a project of a local database is open | |
+| `clips`, `more_clips` | clips not in the index given: identifier, name, path | `Watch::clips` |
+| `timeline` | items of the current timeline: track, start, end, source range, clip, path | `Watch::timeline` |
+
+One call for everything, rather than one per question, because each call starts a Python process and the budget is one a minute.
+
+### Shared database only
+
+Banc only looks at the projects of the shared database (decided 2026-12-22). For a project of a local database, the script reads neither its name, nor its identifier, nor its clips, and `project_withheld` is true. A database is shared (`Database::is_shared`) when it is a PostgreSQL server at an address other than `127.0.0.1`, `localhost` or `::1`. `127.0.0.2` is Banc's tunnel. Without an address, or with an unknown type, it counts as local. That it is shared does not prove that it is the team's: lot 5.3 compares the name and the address.
+
+`Watch::local_projects` lifts this. Only the self-test uses it, for its own temporary project.
+
+### New clips
+
+The caller keeps a `ClipIndex` and records each clip it has taken in charge. A clip received but not recorded, because of a crash or an error, comes back at the next call. The index is not a to-do list: record a clip that must be retried later, and remember the retry elsewhere.
+
+- Resolve has no "what changed" call. The script lists every identifier at each call, and reads the name and path of the new clips only.
+- One call gives 1,000 clips at most. `more_clips` says to record them and ask again.
+- The index holds one project. Another project, even a copy with the same clip identifiers, starts over.
+- A known clip whose path changes is not given again.
+- `path` is `None` for a timeline, a compound clip or a generator. An image sequence has a path that names no file.
+
+### Errors
+
+| `BridgeError` | Meaning | How it is known |
+|---|---|---|
+| `ResolveClosed` | Resolve is not running | the list of processes, before the call and after a failure |
+| `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
+| `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
+| `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
+| `TimedOut` | the script was stopped | the time limit: one minute, waiting for its turn included |
+| `Failed` | a bug or a damaged installation | anything else |
+
+Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. No error relies on a text that Resolve translates.
+
+### Rules for the callers
+
+- Only from the user session (`banc-session`), never from the service.
+- Calls block: use `spawn_blocking` from async code.
+- One at a time: `&mut self` in a program, a lock file (`resolve-bridge.lock` in the user's Banc folder) between programs.
+- In the background, ask `Pace::due` first: one observation a minute. One `Pace` for the whole session helper. What the user asks for does not wait.
+
+## One call
+
+1. If Resolve is not running, nothing else starts.
+2. At the first call, the bridge looks for a Python. It tries each one by loading Resolve's module, and remembers the first that works. If none works, it tries again after ten minutes, or as soon as another Python is installed.
+3. It starts Python isolated from the user's Python settings. The scripts, embedded in the program, then the request go through standard input. No file is written, and the request can be longer than a Windows command line.
+4. The script answers with one JSON object, `{"ok": ...}` or `{"error": {"kind", "detail"}}`. What Resolve's library prints goes to standard error.
+
+The search for a running Resolve also starts a short system command (`pgrep`, `tasklist`).
+
+Where Python is looked for:
+
+| System | Places |
+|---|---|
+| macOS | python.org's versions, newest first, Homebrew, `/usr/local/bin`, Apple's command-line tools, Xcode. Never `/usr/bin/python3`, which offers to install the tools when they are missing. |
+| Windows | interpreters registered for the machine, then for the user (PEP 514), newest first, 32-bit ones excluded |
+| Linux | `PATH`, `/usr/bin`, `/usr/local/bin` |
+
+When there is none, the admin adds python.org's installer to the manifest, as `pkg`, or as `exe` with the arguments `/quiet InstallAllUsers=1`. The editor has nothing to do. This has not been tried on a real machine.
+
+`RESOLVE_SCRIPT_API` and `RESOLVE_SCRIPT_LIB`, if the user has set them, replace Resolve's default locations.
+
+## Adding a command
+
+1. A function in `resolve-scripts/bridge.py` and its name in `handle`.
+2. A method of `Bridge`, implemented by `ScriptBridge` and `FakeBridge`. If it changes something in Resolve, `TimedOut` does not say whether the change was made: read it back.
+3. The function in `resolve-scripts/simulated/Modules/DaVinciResolveScript.py`, if it is a new one of Resolve's API.
+4. A contract in `crates/banc-resolve/tests/contract.rs`, which runs on both bridges.
+5. A check in `resolve-scripts/bridge_check.py` for each behavior that nobody has confirmed.
+
+A test of another crate uses `FakeBridge` and arranges `FakeBridge::world`.
+
+## The self-test
+
+`banc-session bridge-check` tries on a real Resolve what section 12 of the plan assumes, and prints a JSON report. It saves the open project, creates a temporary one, works in it, deletes it and opens the first one again. It stops before doing anything if the open project cannot be saved.
+
+1. Open Resolve on a saved project, on a local library. Nobody else should be working in the project.
+2. Run the command, and do not touch Resolve until it ends (six minutes at most):
+
+   | System | Command |
+   |---|---|
+   | macOS | `/Applications/Banc.app/Contents/MacOS/banc-session bridge-check > bridge-check.json` |
+   | Windows, in PowerShell | `& "C:\Program Files\Banc\banc-session.exe" bridge-check > bridge-check.json` |
+   | Linux, from the repository | `cargo run --release -p banc-session -- bridge-check > bridge-check.json` |
+
+3. Check that Resolve is back on the first project, and that no `Banc bridge-check ...` project is left. `cleanup` says so in the report. If the command was interrupted, delete that project by hand.
+4. Add the result to [`resolve-behavior.md`](resolve-behavior.md).
+
+The report contains no path, no project name and no database name. Only the message of a `python_missing` error names paths, those of the interpreters tried. Each check has a status: `works`, `differs` (Resolve does something else, see `facts`), `failed` (an error) or `not_tried` (with the reason). Exit code 1 means there is no report, and `error` says why.

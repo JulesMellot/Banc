@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{required, Env, PathError, ResolveDirs, Scope};
+use super::{required, Env, PathError, ResolveDirs, ResolveScripting, Scope};
 
 pub(super) fn log_dir(scope: Scope, env: Env<'_>) -> Result<PathBuf, PathError> {
     match scope {
@@ -38,6 +38,13 @@ pub(super) fn resolve_dirs(_env: Env<'_>) -> Result<ResolveDirs, PathError> {
         lut: resolve.join("LUT"),
         fusion_templates: resolve.join("Fusion/Templates"),
         scripts: resolve.join("Fusion/Scripts"),
+    })
+}
+
+pub(super) fn resolve_scripting(_env: Env<'_>) -> Result<ResolveScripting, PathError> {
+    Ok(ResolveScripting {
+        api: PathBuf::from("/opt/resolve/Developer/Scripting"),
+        library: PathBuf::from("/opt/resolve/libs/Fusion/fusionscript.so"),
     })
 }
 
@@ -81,6 +88,15 @@ mod tests {
         assert_eq!(
             state_dir(Scope::User, &env).unwrap(),
             PathBuf::from("/data/banc")
+        );
+    }
+
+    #[test]
+    fn resolve_scripting_files() {
+        let scripting = resolve_scripting(&fake_env(&[])).unwrap();
+        assert_eq!(
+            scripting.api,
+            PathBuf::from("/opt/resolve/Developer/Scripting")
         );
     }
 

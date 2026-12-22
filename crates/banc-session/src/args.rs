@@ -6,6 +6,12 @@ pub const HELP: &str = "\
 banc-session: Banc session helper
 
 Usage: banc-session [options]
+       banc-session bridge-check [options]
+
+bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
+a JSON report. It saves the open project, closes it, works in a temporary
+project that it deletes, then opens the first one again. It takes up to six
+minutes. Do not use Resolve meanwhile.
 
 Options:
   --log-dir <dir>  write the logs to this folder
@@ -25,6 +31,7 @@ pub struct Options {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
+    BridgeCheck(Options),
     Help,
     Version,
 }
@@ -33,6 +40,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     use lexopt::prelude::*;
 
     let mut options = Options::default();
+    let mut bridge_check = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -40,10 +48,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("stderr") => options.stderr = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
+            Value(name) if name == "bridge-check" && !bridge_check => bridge_check = true,
             _ => return Err(arg.unexpected()),
         }
     }
-    Ok(Command::Run(options))
+    Ok(if bridge_check {
+        Command::BridgeCheck(options)
+    } else {
+        Command::Run(options)
+    })
 }
 
 #[cfg(test)]
@@ -75,6 +88,19 @@ mod tests {
             stderr: true,
         };
         assert_eq!(command, Command::Run(expected));
+    }
+
+    #[test]
+    fn bridge_check() {
+        let expected = Options {
+            stderr: true,
+            ..Options::default()
+        };
+        assert_eq!(
+            parse_args(&["bridge-check", "--stderr"]).unwrap(),
+            Command::BridgeCheck(expected)
+        );
+        assert!(parse_args(&["bridge-check", "bridge-check"]).is_err());
     }
 
     #[test]

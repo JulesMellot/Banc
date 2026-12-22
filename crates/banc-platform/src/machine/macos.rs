@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::Command;
 
 use super::ResolveFact;
@@ -52,4 +53,31 @@ pub(super) fn resolve_running() -> Option<bool> {
         Some(1) => Some(false),
         _ => None,
     }
+}
+
+/// Where the installers of python.org put each version.
+const PYTHON_ORG: &str = "/Library/Frameworks/Python.framework/Versions";
+
+/// Homebrew, then Apple's developer tools at their real place. Never
+/// `/usr/bin/python3`: without these tools, running it opens a window that
+/// offers to install them.
+const PYTHONS: &[&str] = &[
+    "/opt/homebrew/bin/python3",
+    "/usr/local/bin/python3",
+    "/Library/Developer/CommandLineTools/usr/bin/python3",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/python3",
+];
+
+pub(super) fn python_interpreters() -> Vec<PathBuf> {
+    let versions = std::fs::read_dir(PYTHON_ORG)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    super::newest_python_first(versions)
+        .into_iter()
+        .map(|version| PathBuf::from(PYTHON_ORG).join(version).join("bin/python3"))
+        .chain(PYTHONS.iter().map(PathBuf::from))
+        .filter(|python| python.is_file())
+        .collect()
 }

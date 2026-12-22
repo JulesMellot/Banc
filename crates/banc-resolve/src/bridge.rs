@@ -1,0 +1,294 @@
+//! What the rest of Banc can ask of an open Resolve.
+//!
+//! The interface and its rules are described in `docs/resolve-bridge.md`.
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+/// Clips returned by one [`Bridge::observe`]. The next call gives the rest.
+pub const CLIPS_PER_CALL: usize = 1000;
+
+/// A conversation with the Resolve of the user session.
+///
+/// Every call blocks, for a limited time: from async code, use
+/// `spawn_blocking`. `&mut self` keeps the calls one at a time. Only a
+/// program of the user session may hold a bridge, never the service.
+pub trait Bridge: Send {
+    /// The state of Resolve, its database, the open project, and what
+    /// `watch` adds, in one process. Changes nothing in Resolve.
+    fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError>;
+}
+
+/// What [`Bridge::observe`] reads besides the state and the open project.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Watch<'a> {
+    /// The clips of the Media Pool that this index does not hold.
+    pub clips: Option<&'a ClipIndex>,
+    /// The items of the current timeline.
+    pub timeline: bool,
+    /// Also describe a project of a local database. Banc only looks at the
+    /// projects of the shared one: leave this off outside a self-test.
+    pub local_projects: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Observation {
+    pub resolve: ResolveInfo,
+    pub database: Database,
+    /// `None` if no project is open, or if it is withheld.
+    pub project: Option<Project>,
+    /// A project of a local database is open. Nothing about it was read.
+    pub project_withheld: bool,
+    /// The clips [`Watch::clips`] does not hold, in no particular order.
+    pub clips: Vec<Clip>,
+    /// There are more: record these ones and ask again.
+    pub more_clips: bool,
+    /// `None` if it was not asked for, or if no timeline is open.
+    pub timeline: Option<Timeline>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ResolveInfo {
+    /// `DaVinci Resolve Studio`, `DaVinci Resolve`.
+    pub product: String,
+    /// `21.1.0.14`.
+    pub version: String,
+}
+
+/// The database (project library) Resolve is connected to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+    #[serde(rename = "type")]
+    pub kind: DatabaseKind,
+    pub name: String,
+    /// Host of a PostgreSQL server. `None` if Resolve gives none.
+    pub address: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DatabaseKind {
+    /// Files on this workstation.
+    Disk,
+    #[serde(rename = "PostgreSQL")]
+    PostgreSql,
+    /// A type this version of Banc does not know.
+    #[serde(other)]
+    Other,
+}
+
+impl Database {
+    /// A PostgreSQL server that is not at this workstation's own address.
+    /// `127.0.0.2` is Banc's tunnel to the team's server. In doubt, the
+    /// database counts as local. It does not say that the server is the
+    /// team's: compare the name and the address for that.
+    pub fn is_shared(&self) -> bool {
+        self.kind == DatabaseKind::PostgreSql
+            && !matches!(
+                self.address.as_deref(),
+                None | Some("" | "127.0.0.1" | "localhost" | "::1")
+            )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Project {
+    /// Resolve's own identifier. Two projects can have the same name.
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Clip {
+    /// Identifier in the Media Pool, stable from one call to the next.
+    pub id: String,
+    pub name: String,
+    /// Path on this workstation, as Resolve gives it. `None` for what is
+    /// not a file: timeline, compound clip, generator. An image sequence
+    /// has a path that names no file.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Timeline {
+    pub id: String,
+    pub name: String,
+    /// Video tracks then audio tracks, each from left to right.
+    pub items: Vec<TimelineItem>,
+}
+
+/// Where a piece of media sits in a timeline. All positions are frames.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TimelineItem {
+    pub track: TrackKind,
+    /// From 1.
+    pub track_index: u32,
+    pub start: i64,
+    pub end: i64,
+    /// Part of the source used. `None` if this Resolve does not say.
+    pub source_start: Option<i64>,
+    pub source_end: Option<i64>,
+    /// [`Clip::id`], `None` for a title or a generator.
+    pub clip: Option<String>,
+    /// [`Clip::path`].
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+}
+
+/// Why a call gave nothing. None of these comes from a text that Resolve
+/// translates.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BridgeError {
+    #[error("DaVinci Resolve is not running")]
+    ResolveClosed,
+    /// Resolve runs and does not answer. It gives the same silence while it
+    /// starts, and in the free edition: say so to the user only if it lasts.
+    #[error("DaVinci Resolve does not accept external scripting")]
+    ScriptingDisabled,
+    #[error("no usable Python 3: {0}")]
+    PythonMissing(String),
+    /// Resolve answered no, or nothing.
+    #[error("refused by DaVinci Resolve: {0}")]
+    Refused(String),
+    /// The script was stopped. What it had started may have been done.
+    #[error("DaVinci Resolve did not answer in {} seconds", .0.as_secs())]
+    TimedOut(Duration),
+    /// Not a known state of Resolve: a bug, or a broken installation.
+    #[error("the Resolve script failed: {0}")]
+    Failed(String),
+}
+
+impl BridgeError {
+    /// Stable name, for JSON and for the interface text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ResolveClosed => "resolve_closed",
+            Self::ScriptingDisabled => "scripting_disabled",
+            Self::PythonMissing(_) => "python_missing",
+            Self::Refused(_) => "refused",
+            Self::TimedOut(_) => "timed_out",
+            Self::Failed(_) => "failed",
+        }
+    }
+}
+
+/// The clips already dealt with in the open project. The caller keeps it
+/// and decides when a clip is recorded, so that a clip received just before
+/// a crash or an error is given again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ClipIndex {
+    project: Option<String>,
+    known: BTreeSet<String>,
+}
+
+impl ClipIndex {
+    /// The clip will not be given again. Record also a clip kept for later:
+    /// the index is not a list of what is left to do. Recording a clip of
+    /// another project forgets those of the previous one.
+    pub fn record(&mut self, project: &Project, clip: &Clip) {
+        if self.project.as_deref() != Some(project.id.as_str()) {
+            self.project = Some(project.id.clone());
+            self.known.clear();
+        }
+        self.known.insert(clip.id.clone());
+    }
+
+    pub fn holds(&self, project: &str, clip: &str) -> bool {
+        self.project.as_deref() == Some(project) && self.known.contains(clip)
+    }
+}
+
+/// Limits the background observation to one a minute. What the user asks
+/// for does not wait. One `Pace` for the whole session helper: everything it
+/// follows goes in the same [`Watch`].
+#[derive(Debug, Default)]
+pub struct Pace {
+    last: Option<Instant>,
+}
+
+impl Pace {
+    pub const INTERVAL: Duration = Duration::from_secs(60);
+
+    /// Whether to observe now. A yes counts as an observation.
+    pub fn due(&mut self, now: Instant) -> bool {
+        let due = self
+            .last
+            .is_none_or(|last| now.saturating_duration_since(last) >= Self::INTERVAL);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_observation_a_minute() {
+        let start = Instant::now();
+        let mut pace = Pace::default();
+        assert!(pace.due(start));
+        assert!(!pace.due(start));
+        assert!(!pace.due(start + Duration::from_secs(59)));
+        assert!(pace.due(start + Duration::from_secs(60)));
+        assert!(!pace.due(start + Duration::from_secs(119)));
+    }
+
+    #[test]
+    fn index_of_one_project_at_a_time() {
+        let project = |id: &str| Project {
+            id: id.to_owned(),
+            name: "Film".to_owned(),
+        };
+        let clip = Clip {
+            id: "c1".to_owned(),
+            name: "A001.mov".to_owned(),
+            path: None,
+        };
+        let mut index = ClipIndex::default();
+        assert!(!index.holds("p1", "c1"));
+        index.record(&project("p1"), &clip);
+        assert!(index.holds("p1", "c1"));
+        // The copy of a project may keep the identifiers of its clips.
+        assert!(!index.holds("p2", "c1"));
+        index.record(&project("p2"), &clip);
+        assert!(index.holds("p2", "c1"));
+        assert!(!index.holds("p1", "c1"));
+    }
+
+    #[test]
+    fn shared_databases() {
+        let shared = |kind, address: Option<&str>| {
+            Database {
+                kind,
+                name: "banc".to_owned(),
+                address: address.map(str::to_owned),
+            }
+            .is_shared()
+        };
+        assert!(shared(DatabaseKind::PostgreSql, Some("127.0.0.2")));
+        assert!(shared(DatabaseKind::PostgreSql, Some("192.168.1.10")));
+        for local in [None, Some(""), Some("127.0.0.1"), Some("localhost")] {
+            assert!(!shared(DatabaseKind::PostgreSql, local), "{local:?}");
+        }
+        assert!(!shared(DatabaseKind::Disk, None));
+        assert!(!shared(DatabaseKind::Disk, Some("192.168.1.10")));
+        assert!(!shared(DatabaseKind::Other, Some("192.168.1.10")));
+    }
+
+    #[test]
+    fn unknown_database_type() {
+        let json = r#"{"type":"Cloud","name":"x","address":null}"#;
+        let database: Database = serde_json::from_str(json).unwrap();
+        assert_eq!(database.kind, DatabaseKind::Other);
+    }
+}

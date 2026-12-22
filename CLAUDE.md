@@ -159,6 +159,11 @@ Phase 3 decisions:
 - **No more prototypes** (2026-12-22): P3 to P12 are dropped. Section 12 of the plan gives the choice made for each unconfirmed Resolve behavior, and its fallback.
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
+Phase 4 decisions:
+
+- **Resolve bridge** (`banc_resolve::bridge`): one trait, one Python process per call, one background observation a minute. Each new behavior goes through both bridges' contract tests and a check in `bridge_check.py`. See [the bridge](docs/resolve-bridge.md).
+- **Shared database only** (2026-12-22): Banc ignores the projects of a local Resolve database. The bridge withholds them (`Database::is_shared`).
+
 ## Commits and CI
 
 Details are in section 15 of `docs/PLAN.md`. To be followed every time:
