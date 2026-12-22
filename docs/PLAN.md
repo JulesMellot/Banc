@@ -68,7 +68,7 @@ iroh 1.x connects two machines identified by their public key, directly or throu
 - The server's own iroh endpoint listens on UDP 443 (QUIC) when that port can be published. Agents that cannot reach it go through the relay.
 - PostgreSQL listens on `127.0.0.1` only.
 
-If the VPS is down, coordination and collaboration stop. That is accepted. Reservation mode keeps working on the files already present, and publications go out when the server comes back.
+If the VPS is down, coordination and collaboration stop. That is accepted: a project cannot be edited without a connection to the server. Files already present stay on the workstation, and publications go out when the server comes back.
 
 ### Local network
 
@@ -104,10 +104,10 @@ SQLite on the VPS. Phase 1 created `admins`, `admin_sessions`, `team` (the admin
 - `packages`, `package_builds`: installable items, one variant per OS and arch.
 - `blobs`: BLAKE3 hash, size.
 - `blob_locations`: who holds which blob (machine, depot, cache), date of last verification.
-- `projects`: name, mode (`reservation` or `collaborative`), template, members, state (`active`, `archived`), lock (reservation mode).
+- `projects`: name, template, members, state (`active`, `archived`).
 - `project_files`: relative path, class (`original`, `proxy`, `media`, `export`), current hash, revision number, author, date, state (`present`, `retired`).
 - `project_file_revisions`: hash history of a given path.
-- `project_versions`: published `.drp` files (reservation mode).
+- `project_versions`: numbered `.drp` exports, used for renders, restoring and archiving.
 - `render_jobs`: project, timeline, preset, chosen machine, scheduled time, status, progress, output file.
 - `events`: audit log.
 
@@ -278,10 +278,10 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 
 ### Creating a project
 
-1. In Banc, "New project": name, mode, members, project template.
+1. In Banc, "New project": name, members, project template.
 2. The template (defined by the admin) carries resolution, frame rate, color management, proxy format and the enforced settings of section 4.
 3. Banc creates the folder tree in the Banc volume and declares it to the server.
-4. Banc creates the project in Resolve by script. In collaborative mode, in the shared library. In reservation mode, in the local database, followed by a first `.drp` publication.
+4. Banc creates the project in Resolve by script. In the shared library, never in the local database.
 
 ### Adding rushes
 
@@ -316,25 +316,19 @@ It catches any file that entered the project by another route, for example music
 
 Safeguards:
 
-- Consolidation runs on the workstation of the person who imported the file. In collaborative mode that person holds the bin, so the replacement does not run into someone else's lock.
+- Consolidation runs on the workstation of the person who imported the file. That person holds the bin, so the replacement does not run into someone else's lock.
 - If the replacement fails (locked bin), Banc retries later and the file is published anyway.
 - Above a threshold (5 GB by default), Banc asks before copying.
 - Two different files with the same name: the second is renamed.
 - A file already in the Banc volume is published without a copy.
 
-## 7. Two project modes
+## 7. Shared projects in Resolve
 
-### Reservation mode
+Every project lives in the shared PostgreSQL database, opened with Resolve's native collaboration and reachable without a VPN. There is no second mode (decided 2026-12-22: reservation mode, one editor at a time in the local database, was dropped).
 
-- Open: latest `.drp` version imported into the local database, lock taken if the user wants to edit.
-- Publish: `.drp` export, new version, lock released or kept.
-- A single lock holder. The admin can force it. A lock with no sign of life for 24 h is reported to the admin.
-- A local project with the same name is renamed, never overwritten.
-- Works offline. Publications go out when the connection comes back.
-
-### Collaborative mode
-
-Resolve's native collaboration on a shared PostgreSQL database, reachable without a VPN.
+- Banc only sees the projects of the shared database. It never lists, reads or publishes a project of the local database.
+- Several people work in a project at once. Resolve locks what each one is editing (bin, timeline, clip) and shows the others' changes. Banc adds no lock of its own.
+- Banc exports a numbered `.drp` version when a project closes, for renders, restoring and archiving.
 
 **On the VPS**
 
@@ -356,8 +350,8 @@ Resolve's native collaboration on a shared PostgreSQL database, reachable withou
 
 **Safeguards**
 
-- Before opening a collaborative project, Banc checks that the automatically distributed files are present.
-- Above 40 ms of latency to the VPS, Banc warns and suggests reservation mode.
+- Before opening a project, Banc checks that the automatically distributed files are present.
+- Above 40 ms of latency to the VPS, Banc warns before opening.
 - Tunnel down: the interface reports it immediately.
 
 ## 8. The Resolve version
@@ -368,7 +362,7 @@ Resolve's native collaboration on a shared PostgreSQL database, reachable withou
 - **Version change**, started by the admin:
   1. The admin publishes a manifest with the new version and a switchover date.
   2. All workstations are notified. Each one downloads the installer in advance.
-  3. At switchover, Banc asks for collaborative projects to be closed and checks that nobody is connected to the database any more.
+  3. At switchover, Banc asks for projects to be closed and checks that nobody is connected to the database any more.
   4. Full PostgreSQL backup, sent to the depot.
   5. Workstations install the new version. The first updated workstation opens the library, which Resolve upgrades.
   6. Workstations not yet updated stay blocked until they are.
@@ -396,7 +390,7 @@ A render machine is a bonus. Everything works without one.
 | Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. Nothing else. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
-| Resolve open on a Banc project | PostgreSQL tunnel (collaborative), consolidation, detection of modified media, render queue tracking, automatic reception of new files. |
+| Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. |
 | Proxy generation | Watching of the folder concerned, until it finishes. |
 | Time of a deferred render | Starting Resolve and the render. |
 
@@ -432,7 +426,7 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Modified file held open on Windows | Replace it when the project closes | "New version pending" stays shown |
 | Reloading a modified clip | `ReplaceClip` with the same path | Ask to reopen the project |
 | Shared library | `SetCurrentDatabase` when the library is already declared | Guided mode: four values to paste, once |
-| Latency of collaboration | Warning above 40 ms, adjustable | Suggest reservation mode |
+| Latency of collaboration | Warning above 40 ms, adjustable | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
 | Silent installation of a plugin | Signed arguments in the manifest, tried on one machine first | `manual` package with instructions |
 
 `banc-session bridge-check` tries these behaviors in a temporary project on a real Resolve. Results are recorded in `docs/resolve-behavior.md`, per system and Resolve version. A result that contradicts this table corrects it.
@@ -495,25 +489,25 @@ Acceptance:
 - "Free up space" is refused for an original that has only one copy elsewhere.
 - The cache never deletes a file missing from the depot.
 
-### Phase 4. Reservation projects
+### Phase 4. Projects in Resolve
 
 - Python scripts for the Resolve bridge.
 - Project creation with template and enforced settings.
 - Ingest: verified copy, sending to the depot, proxies, import into bins.
 - Automatic consolidation.
-- Open, publish, lock, offline work.
+- Open, and export numbered versions.
 - "Fetch the originals for this timeline".
 
 Acceptance:
 - A project created and filled on a Mac opens on Windows and Linux with its proxies linked.
 - Music dragged from Downloads into the timeline ends up in `Audio/`, published, with no change in the timeline.
-- Two users cannot hold the lock at the same time.
+- A project of the local database never appears in Banc.
 
 ### Phase 5. Collaboration
 
 - PostgreSQL and backups on the VPS, copy to the depot.
 - `banc-tunnel`, `127.0.0.2` alias, library declaration using the option chosen.
-- Collaborative project creation, automatic direct distribution between open workstations.
+- Simultaneous editing, automatic direct distribution between open workstations.
 - Resolve version change procedure.
 
 Acceptance:
