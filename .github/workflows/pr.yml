@@ -86,6 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t banc-server:latest .
+      - run: docker build -t banc-server:postgres packaging/server/postgres
       - run: packaging/server/smoke-test.sh
 
   full:

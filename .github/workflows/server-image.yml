@@ -1,4 +1,6 @@
-# Publishes the server image, for amd64 and arm64, from main and version tags.
+# Publishes the server image and its PostgreSQL companion, for amd64 and arm64,
+# from main and version tags. Both are tags of one package: a second package
+# would have to be made public by hand before any server could pull it.
 name: Server image
 
 on:
@@ -16,6 +18,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/julesmellot/banc-server
+  POSTGRES: postgres-18
 
 jobs:
   build:
@@ -37,10 +40,14 @@ jobs:
         run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - name: Build
         run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" .
+      - name: Build PostgreSQL
+        run: docker build -t "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}" packaging/server/postgres
       - name: Check
-        run: packaging/server/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}"
+        run: packaging/server/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Push
-        run: docker push "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}"
+        run: |
+          docker push "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
+          docker push "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}"
 
   publish:
     name: Publish
@@ -58,5 +65,8 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag="${GITHUB_REF_NAME#v}"
           fi
-          docker buildx imagetools create -t "$IMAGE:$tag" -t "$IMAGE:$GITHUB_SHA" \
-            "$IMAGE:${GITHUB_SHA}-amd64" "$IMAGE:${GITHUB_SHA}-arm64"
+          # PostgreSQL first: a server never finds its own image without it.
+          for suffix in "-$POSTGRES" ""; do
+            docker buildx imagetools create -t "$IMAGE:$tag$suffix" -t "$IMAGE:$GITHUB_SHA$suffix" \
+              "$IMAGE:$GITHUB_SHA$suffix-amd64" "$IMAGE:$GITHUB_SHA$suffix-arm64"
+          done

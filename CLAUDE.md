@@ -164,6 +164,10 @@ Phase 4 decisions:
 - **Resolve bridge** (`banc_resolve::bridge`): one trait, one Python process per call, one background observation a minute. Each new behavior goes through both bridges' contract tests and a check in `bridge_check.py`. See [the bridge](docs/resolve-bridge.md).
 - **Shared database only** (2026-12-22): Banc ignores the projects of a local Resolve database. The bridge withholds them (`Database::is_shared`).
 
+Phase 5 decisions:
+
+- **PostgreSQL is optional** (Compose profile `collaboration`), at `banc-postgres:5432`, database and account `banc`, never a superuser. Its password is in the `banc-postgres-secret` volume. The image is a tag of the server's package (`-postgres-18`). Do not add a network to the `banc` service of `docker-compose.yml`: Coolify's proxy may pick the wrong one. See [the server](docs/server.md).
+
 ## Commits and CI
 
 Details are in section 15 of `docs/PLAN.md`. To be followed every time:

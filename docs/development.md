@@ -36,7 +36,7 @@ The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian
 | `cargo xtask update-e2e --build`, then `--run` as administrator | A real update of this machine through the system service |
 | `cargo xtask dist` | Release binaries for the current machine in `dist/<target>/` |
 | `cargo xtask dist --target <target>` | Same for another target, option can be repeated |
-| `packaging/server/smoke-test.sh` | Starts the Compose setup locally and checks it (ports 80 and 443 free) |
+| `packaging/server/smoke-test.sh` | Starts the Compose setup locally and checks it, database included (ports 80 and 443 free, images built as in `pr.yml`) |
 | `cargo xtask idle-bench` | Memory and CPU at rest, on Linux: agent alone, agent enrolled, session helper |
 | `cargo xtask pr-title "<title>"` | Checks a PR title |
 

@@ -55,3 +55,20 @@ Local Linux x86_64 release build with the file service, catalog connection and d
 | Session helper | 3.1 MB | 0 |
 
 This measures idle processes. Transfer memory, the depot under load and other operating systems need separate measurements.
+
+## Phase 5, server with PostgreSQL, 2026-12-22
+
+Target: the server and PostgreSQL together on a VPS with 2 GB of RAM. `docker-compose.yml` with `COMPOSE_PROFILES=collaboration`, release build, Linux x86_64, Debian 13 workstation. Memory read from the containers' cgroups, without the disk cache, which Linux takes back when it needs the room.
+
+| Container | At rest | 80 connections writing, a backup running |
+|---|---|---|
+| `banc` | 3.4 MB | 3.5 MB |
+| `banc-postgres` | 30.8 MB | 339 MB |
+| `banc-postgres-backup` | 1.0 MB | 4.6 MB |
+| Together | 35 MB | 347 MB |
+
+- The load is `pgbench` on a 456 MB database, not Resolve: 80 connections stand for a large team, and what Resolve really asks for remains to be measured. No agent was connected to the server.
+- PostgreSQL's share grows with use up to its 128 MB of shared buffers, then with the number of connections, about 1.5 MB each here.
+- `banc-postgres` cannot pass 1 GB (`mem_limit`), disk cache included. It reached that limit under load without a query failing: the cache gave way.
+- The server's figure is lower than the 13.4 MB above because that one, `VmRSS`, counts the pages of its binary.
+- PostgreSQL's image takes 474 MB of disk, only on servers that turn it on.

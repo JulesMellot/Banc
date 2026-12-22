@@ -4,7 +4,7 @@
 
 | File | Trigger | Content |
 |---|---|---|
-| `pr.yml` | every PR and every update | `ci.yml`, the tests on Windows, and, when their files change, the window on Linux and the server image. This is what a merge waits for |
+| `pr.yml` | every PR and every update | `ci.yml`, the tests on Windows, and, when their files change, the window on Linux and the server and PostgreSQL images. This is what a merge waits for |
 | `ci.yml` | called by `pr.yml` and `release.yml` | The `cargo xtask check` steps, on Linux, in five parallel jobs |
 | `full.yml` | called by `release.yml`, by a PR labelled `full-ci`, or by hand | `platforms.yml`, the idle measurement, a real update on each OS |
 | `platforms.yml` | called by `full.yml` and `nightly.yml` | Clippy and tests on macOS and Windows, the window on three OSes, the five targets |
