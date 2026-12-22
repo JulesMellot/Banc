@@ -330,7 +330,8 @@ async fn serve(
 ) -> anyhow::Result<()> {
     let listener = LocalListener::bind(&config.socket)
         .with_context(|| format!("listening on {}", config.socket.display()))?;
-    let local = tokio::spawn(local::serve(listener, shared.clone()));
+    let (stop_local, local_stopped) = tokio::sync::oneshot::channel();
+    let local = tokio::spawn(local::serve(listener, shared.clone(), local_stopped));
 
     tokio::pin!(shutdown);
     let mut receiver = shared.enrollment.subscribe();
@@ -409,7 +410,11 @@ async fn serve(
             }
         }
     };
-    local.abort();
+    // The agent only ends once its endpoint is gone: a client must not reach
+    // an agent that will never answer.
+    let _ = stop_local.send(());
+    let _ = local.await;
+    banc_platform::local::released(&config.socket).await;
     if let Some(endpoint) = endpoint {
         endpoint.close().await;
     }

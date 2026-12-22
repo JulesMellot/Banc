@@ -14,3 +14,9 @@ workspace = true
 [dependencies]
 banc-platform.workspace = true
 banc-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

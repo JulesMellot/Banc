@@ -1,0 +1,612 @@
+#![cfg(test)]
+//! What every bridge must do, checked on the fake and on the real script.
+//!
+//! The script runs in a real Python, against the simulated scripting module
+//! of `resolve-scripts/simulated`. These tests say nothing about the real
+//! Resolve: `banc-session bridge-check` does.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use banc_resolve::bridge::{
+    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Observation, TrackKind, Watch,
+    CLIPS_PER_CALL,
+};
+use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Timeline, World};
+use banc_resolve::script::{ScriptBridge, Settings};
+use serde_json::Value;
+
+/// A bridge and the Resolve behind it.
+trait Case {
+    fn bridge(&mut self) -> &mut dyn Bridge;
+    /// The user does something in Resolve.
+    fn change(&mut self, change: &dyn Fn(&mut World));
+
+    fn observe(&mut self, watch: Watch<'_>) -> Observation {
+        self.bridge().observe(&watch).unwrap()
+    }
+}
+
+impl Case for FakeBridge {
+    fn bridge(&mut self) -> &mut dyn Bridge {
+        self
+    }
+    fn change(&mut self, change: &dyn Fn(&mut World)) {
+        change(&mut self.world);
+    }
+}
+
+/// The real script, on a world kept in a file.
+struct Simulated {
+    bridge: ScriptBridge,
+    file: PathBuf,
+    dir: tempfile::TempDir,
+}
+
+impl Simulated {
+    fn new() -> Self {
+        Self::with(None, vec![python()], Duration::from_secs(60))
+    }
+
+    fn with(fault: Option<&str>, pythons: Vec<PathBuf>, limit: Duration) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("world.json");
+        write(&file, &World::default());
+        let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resolve-scripts/simulated");
+        let mut env = vec![
+            ("RESOLVE_SCRIPT_API".into(), api.into()),
+            ("BANC_SIMULATED_WORLD".into(), file.clone().into()),
+        ];
+        if let Some(fault) = fault {
+            env.push(("BANC_SIMULATED_FAULT".into(), fault.into()));
+        }
+        let (for_pythons, for_running) = (file.clone(), file.clone());
+        let bridge = ScriptBridge::with(Settings {
+            pythons: Box::new(move || match read(&for_pythons).fault {
+                Some(Fault::PythonMissing) => Vec::new(),
+                _ => pythons.clone(),
+            }),
+            resolve_running: Box::new(move || read(&for_running).fault != Some(Fault::Closed)),
+            env,
+            lock: dir.path().join("state/bridge.lock"),
+            limit,
+        });
+        Self { bridge, file, dir }
+    }
+
+    /// The changing calls received by the simulated Resolve.
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.path().join("world.json.calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Case for Simulated {
+    fn bridge(&mut self) -> &mut dyn Bridge {
+        &mut self.bridge
+    }
+    fn change(&mut self, change: &dyn Fn(&mut World)) {
+        let mut world = read(&self.file);
+        change(&mut world);
+        write(&self.file, &world);
+    }
+}
+
+fn read(file: &Path) -> World {
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+fn write(file: &Path, world: &World) {
+    std::fs::write(file, serde_json::to_vec(world).unwrap()).unwrap();
+}
+
+/// The Python of the machine running the tests.
+fn python() -> PathBuf {
+    static PYTHON: OnceLock<PathBuf> = OnceLock::new();
+    PYTHON
+        .get_or_init(|| {
+            ["python3", "python"]
+                .into_iter()
+                .find(|name| {
+                    Command::new(name)
+                        .args(["-c", "import sys; sys.exit(sys.version_info < (3, 7))"])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .is_ok_and(|status| status.success())
+                })
+                .expect("the tests of the bridge need Python 3.7 or later")
+                .into()
+        })
+        .clone()
+}
+
+/// Runs each contract on both bridges.
+macro_rules! contract {
+    ($($name:ident),+ $(,)?) => {
+        mod fake {
+            $(#[test] fn $name() { super::$name(&mut super::FakeBridge::default()); })+
+        }
+        mod script {
+            $(#[test] fn $name() { super::$name(&mut super::Simulated::new()); })+
+        }
+    };
+}
+
+contract!(
+    resolve_without_a_project,
+    new_clips_once,
+    unrecorded_clips_come_back,
+    many_clips_in_several_calls,
+    another_project_starts_over,
+    unusual_names_and_paths,
+    items_of_the_current_timeline,
+    projects_of_a_local_database_are_withheld,
+    errors_are_told_apart,
+);
+
+const RUSH: &str = "/Volumes/Banc/Film/Rushes/D01/CamA/A001.mov";
+
+fn with_clips(case: &mut dyn Case) {
+    case.change(&|world| {
+        let project = world.open_new("p1", "Film");
+        project.root.add_clip("c1", "A001.mov", Some(RUSH));
+        project.root.bins.push(Bin {
+            name: "Musique".to_owned(),
+            ..Bin::default()
+        });
+        project.root.bins[0].add_clip("c2", "theme.wav", Some(r"C:\Users\lea\theme.wav"));
+        project.root.bins[0].add_clip("c3", "Montage", None);
+    });
+}
+
+fn ids(observation: &Observation) -> Vec<&str> {
+    let mut ids: Vec<_> = observation.clips.iter().map(|c| c.id.as_str()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn new_clips(index: &ClipIndex) -> Watch<'_> {
+    Watch {
+        clips: Some(index),
+        ..Watch::default()
+    }
+}
+
+fn record(index: &mut ClipIndex, observation: &Observation) {
+    for clip in &observation.clips {
+        index.record(observation.project.as_ref().unwrap(), clip);
+    }
+}
+
+fn resolve_without_a_project(case: &mut dyn Case) {
+    let index = ClipIndex::default();
+    let seen = case.observe(Watch {
+        clips: Some(&index),
+        timeline: true,
+        local_projects: false,
+    });
+    assert_eq!(seen.resolve.product, "DaVinci Resolve Studio");
+    assert_eq!(seen.resolve.version, "21.1.0.14");
+    assert_eq!(seen.database.kind, DatabaseKind::PostgreSql);
+    assert_eq!(seen.database.name, "banc");
+    assert_eq!(seen.database.address.as_deref(), Some("127.0.0.2"));
+    assert_eq!(seen.project, None);
+    assert!(!seen.project_withheld);
+    assert!(seen.clips.is_empty() && !seen.more_clips);
+    assert_eq!(seen.timeline, None);
+}
+
+fn new_clips_once(case: &mut dyn Case) {
+    with_clips(case);
+    // Not asked for: not read.
+    let seen = case.observe(Watch::default());
+    assert_eq!(seen.project.as_ref().unwrap().id, "p1");
+    assert_eq!(seen.project.as_ref().unwrap().name, "Film");
+    assert!(seen.clips.is_empty());
+
+    let mut index = ClipIndex::default();
+    let seen = case.observe(new_clips(&index));
+    assert_eq!(ids(&seen), ["c1", "c2", "c3"]);
+    let clip = |id: &str| seen.clips.iter().find(|clip| clip.id == id).unwrap();
+    assert_eq!(clip("c1").name, "A001.mov");
+    assert_eq!(clip("c1").path.as_deref(), Some(RUSH));
+    assert_eq!(clip("c2").path.as_deref(), Some(r"C:\Users\lea\theme.wav"));
+    assert_eq!(clip("c3").path, None);
+
+    record(&mut index, &seen);
+    assert!(case.observe(new_clips(&index)).clips.is_empty());
+
+    case.change(&|world| world.projects[0].root.bins[0].add_clip("c4", "b.wav", Some("/b.wav")));
+    let seen = case.observe(new_clips(&index));
+    assert_eq!(ids(&seen), ["c4"]);
+    // A clip moved to another bin is the same clip.
+    record(&mut index, &seen);
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        let moved = root.clips.remove(0);
+        root.bins[0].clips.push(moved);
+    });
+    assert!(case.observe(new_clips(&index)).clips.is_empty());
+}
+
+fn unrecorded_clips_come_back(case: &mut dyn Case) {
+    with_clips(case);
+    let mut index = ClipIndex::default();
+    let seen = case.observe(new_clips(&index));
+    let first = seen.clips.iter().find(|clip| clip.id == "c1").unwrap();
+    index.record(seen.project.as_ref().unwrap(), first);
+    assert_eq!(ids(&case.observe(new_clips(&index))), ["c2", "c3"]);
+}
+
+fn many_clips_in_several_calls(case: &mut dyn Case) {
+    // More identifiers than a Windows command line can hold.
+    let total = CLIPS_PER_CALL * 2 + 1;
+    case.change(&|world| {
+        let project = world.open_new("p1", "Film");
+        for number in 0..total {
+            let id = format!("{number:08}-727b-49d4-bb07-dfab5ece8476");
+            project.root.add_clip(&id, "a.mov", Some("/a.mov"));
+        }
+    });
+    let mut index = ClipIndex::default();
+    for (count, more) in [(CLIPS_PER_CALL, true), (CLIPS_PER_CALL, true), (1, false)] {
+        let seen = case.observe(new_clips(&index));
+        assert_eq!((seen.clips.len(), seen.more_clips), (count, more));
+        record(&mut index, &seen);
+    }
+}
+
+fn another_project_starts_over(case: &mut dyn Case) {
+    with_clips(case);
+    let mut index = ClipIndex::default();
+    let seen = case.observe(new_clips(&index));
+    record(&mut index, &seen);
+    // Same name and same clip identifier, as in a copy.
+    case.change(&|world| {
+        world
+            .open_new("p2", "Film")
+            .root
+            .add_clip("c1", "A001.mov", Some(RUSH));
+    });
+    let seen = case.observe(new_clips(&index));
+    assert_eq!(seen.project.as_ref().unwrap().id, "p2");
+    assert_eq!(ids(&seen), ["c1"]);
+}
+
+fn unusual_names_and_paths(case: &mut dyn Case) {
+    let path = "/Volumes/Banc/Été 🎬/\"prise\" n°1\nbis.mov";
+    case.change(&|world| {
+        world
+            .open_new("p1", "Forêt d’été 🎬")
+            .root
+            .add_clip("c1", "prise", Some(path));
+    });
+    let index = ClipIndex::default();
+    let seen = case.observe(new_clips(&index));
+    assert_eq!(seen.project.unwrap().name, "Forêt d’été 🎬");
+    assert_eq!(seen.clips[0].path.as_deref(), Some(path));
+}
+
+fn items_of_the_current_timeline(case: &mut dyn Case) {
+    let item = |track, track_index, start, clip: Option<&str>| Item {
+        track,
+        track_index,
+        start,
+        end: start + 240,
+        source_start: Some(12),
+        source_end: Some(252),
+        clip: clip.map(str::to_owned),
+    };
+    with_clips(case);
+    let watch = Watch {
+        timeline: true,
+        ..Watch::default()
+    };
+    assert_eq!(case.observe(watch).timeline, None);
+
+    case.change(&|world| {
+        let project = &mut world.projects[0];
+        let mut title = item(TrackKind::Video, 2, 86400, None);
+        // An older Resolve does not give the source range.
+        (title.source_start, title.source_end) = (None, None);
+        project.timelines = vec![
+            Timeline {
+                id: "t1".to_owned(),
+                name: "Rushes".to_owned(),
+                items: vec![item(TrackKind::Video, 1, 0, Some("c1"))],
+            },
+            Timeline {
+                id: "t2".to_owned(),
+                name: "Montage".to_owned(),
+                items: vec![
+                    item(TrackKind::Audio, 1, 86400, Some("c2")),
+                    title,
+                    item(TrackKind::Video, 1, 86640, Some("c1")),
+                    item(TrackKind::Video, 1, 86400, Some("c3")),
+                ],
+            },
+        ];
+        project.current_timeline = Some("t2".to_owned());
+    });
+    let timeline = case.observe(watch).timeline.unwrap();
+    assert_eq!(
+        (timeline.id.as_str(), timeline.name.as_str()),
+        ("t2", "Montage")
+    );
+    let found: Vec<_> = timeline
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.track,
+                item.track_index,
+                item.start,
+                item.clip.as_deref(),
+                item.path.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // A compound clip: in the Media Pool, without a file.
+            (TrackKind::Video, 1, 86400, Some("c3"), None),
+            (TrackKind::Video, 1, 86640, Some("c1"), Some(RUSH)),
+            (TrackKind::Video, 2, 86400, None, None),
+            (
+                TrackKind::Audio,
+                1,
+                86400,
+                Some("c2"),
+                Some(r"C:\Users\lea\theme.wav")
+            ),
+        ]
+    );
+    assert_eq!(timeline.items[1].end, 86880);
+    assert_eq!(timeline.items[1].source_start, Some(12));
+    assert_eq!(timeline.items[1].source_end, Some(252));
+    assert_eq!(timeline.items[2].source_start, None);
+}
+
+fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
+    with_clips(case);
+    case.change(&|world| {
+        let project = &mut world.projects[0];
+        project.timelines.push(Timeline {
+            id: "t1".to_owned(),
+            name: "Montage".to_owned(),
+            items: Vec::new(),
+        });
+        project.current_timeline = Some("t1".to_owned());
+    });
+    let index = ClipIndex::default();
+    let mut watch = Watch {
+        clips: Some(&index),
+        timeline: true,
+        local_projects: false,
+    };
+    let local_databases = [
+        (DatabaseKind::Disk, None),
+        (DatabaseKind::PostgreSql, Some("127.0.0.1")),
+        (DatabaseKind::PostgreSql, None),
+        (DatabaseKind::Other, Some("192.168.1.10")),
+    ];
+    for (kind, address) in local_databases {
+        let database = Database {
+            kind,
+            name: "Local Database".to_owned(),
+            address: address.map(str::to_owned),
+        };
+        case.change(&|world| world.database = database.clone());
+        let seen = case.observe(watch);
+        assert_eq!(seen.database, database);
+        assert!(seen.project_withheld, "{database:?}");
+        assert_eq!(seen.project, None);
+        assert!(seen.clips.is_empty() && !seen.more_clips);
+        assert_eq!(seen.timeline, None);
+    }
+
+    watch.local_projects = true;
+    let seen = case.observe(watch);
+    assert!(!seen.project_withheld);
+    assert_eq!(seen.project.as_ref().unwrap().name, "Film");
+    assert_eq!(seen.clips.len(), 3);
+    assert_eq!(seen.timeline.unwrap().name, "Montage");
+
+    // Nothing to withhold.
+    watch.local_projects = false;
+    case.change(&|world| world.current_project = None);
+    assert!(!case.observe(watch).project_withheld);
+}
+
+fn errors_are_told_apart(case: &mut dyn Case) {
+    with_clips(case);
+    for (fault, code) in [
+        (Fault::Closed, "resolve_closed"),
+        (Fault::ScriptingDisabled, "scripting_disabled"),
+        (Fault::Refuses, "refused"),
+    ] {
+        case.change(&|world| world.fault = Some(fault));
+        let error = case.bridge().observe(&Watch::default()).unwrap_err();
+        assert_eq!(error.code(), code, "{error}");
+    }
+    // It works again as soon as the cause is gone.
+    case.change(&|world| world.fault = None);
+    assert!(case.observe(Watch::default()).project.is_some());
+}
+
+// Errors that depend on how each bridge was made.
+
+fn python_missing(case: &mut dyn Case) {
+    case.change(&|world| world.fault = Some(Fault::PythonMissing));
+    let error = case.bridge().observe(&Watch::default()).unwrap_err();
+    assert_eq!(error.code(), "python_missing", "{error}");
+    // Found as soon as it is installed.
+    case.change(&|world| world.fault = None);
+    case.observe(Watch::default());
+}
+
+fn timed_out(case: &mut dyn Case) {
+    case.change(&|world| world.fault = Some(Fault::Hangs));
+    let start = Instant::now();
+    let error = case.bridge().observe(&Watch::default()).unwrap_err();
+    assert!(matches!(error, BridgeError::TimedOut(_)), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn python_missing_on_both() {
+    python_missing(&mut FakeBridge::default());
+    python_missing(&mut Simulated::new());
+}
+
+#[test]
+fn timed_out_on_both() {
+    timed_out(&mut FakeBridge::default());
+    let limit = Duration::from_secs(3);
+    timed_out(&mut Simulated::with(None, vec![python()], limit));
+}
+
+// What only the script can meet.
+
+fn fails_with(fault: &str) -> BridgeError {
+    let mut case = Simulated::with(Some(fault), vec![python()], Duration::from_secs(60));
+    with_clips(&mut case);
+    case.bridge.observe(&Watch::default()).unwrap_err()
+}
+
+#[test]
+fn a_python_that_does_not_work_is_passed_over() {
+    let missing = PathBuf::from("/nowhere/python3");
+    let mut case = Simulated::with(None, vec![missing, python()], Duration::from_secs(60));
+    with_clips(&mut case);
+    assert!(case.observe(Watch::default()).project.is_some());
+}
+
+#[test]
+fn no_python_loads_the_module() {
+    let error = fails_with("not_loadable");
+    assert!(matches!(&error, BridgeError::PythonMissing(_)), "{error}");
+    assert!(error.to_string().contains("module dependencies"), "{error}");
+}
+
+#[test]
+fn a_library_that_prints_does_not_spoil_the_answer() {
+    let mut case = Simulated::with(Some("noise"), vec![python()], Duration::from_secs(60));
+    with_clips(&mut case);
+    assert!(case.observe(Watch::default()).project.is_some());
+}
+
+#[test]
+fn a_crash_gives_its_last_words() {
+    let error = fails_with("crash");
+    assert_eq!(
+        error,
+        BridgeError::Failed("a native library crashed".to_owned())
+    );
+}
+
+#[test]
+fn a_change_during_the_call_gives_nothing() {
+    for fault in ["project_switched", "database_switched"] {
+        let error = fails_with(fault);
+        assert!(matches!(&error, BridgeError::Refused(_)), "{error}");
+        assert!(error.to_string().contains("during the call"), "{error}");
+    }
+}
+
+#[test]
+fn one_call_at_a_time_in_the_session() {
+    let mut case = Simulated::with(None, vec![python()], Duration::from_secs(2));
+    let lock = case.dir.path().join("state/bridge.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let other = std::fs::File::create(&lock).unwrap();
+    other.lock().unwrap();
+    let error = case.bridge.observe(&Watch::default()).unwrap_err();
+    assert!(matches!(error, BridgeError::TimedOut(_)), "{error}");
+}
+
+// The self-test, on the simulated Resolve.
+
+fn checked<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == name)
+        .unwrap()
+}
+
+#[test]
+fn the_self_test_leaves_resolve_as_it_was() {
+    for local in [false, true] {
+        let mut case = Simulated::new();
+        with_clips(&mut case);
+        if local {
+            case.change(&|world| {
+                world.database = Database {
+                    kind: DatabaseKind::Disk,
+                    name: "Local Database".to_owned(),
+                    address: None,
+                };
+            });
+        }
+        let before = read(&case.file);
+        let report = case.bridge.check().unwrap();
+        assert_eq!(read(&case.file), before);
+
+        // Saved before it was closed.
+        assert_eq!(case.calls()[..2], ["SaveProject", "CreateProject"]);
+        for check in report["checks"].as_array().unwrap() {
+            assert!(
+                check["status"] == "works" || check["facts"]["reason"].is_string(),
+                "{check:#}"
+            );
+        }
+        assert_eq!(checked(&report, "replace_clip")["status"], "works");
+        assert_eq!(
+            checked(&report, "render")["facts"]["status_text"],
+            "Terminer"
+        );
+        assert_eq!(report["cleanup"]["temporary_project_deleted"], true);
+        assert_eq!(report["cleanup"]["previous_project_reopened"], true);
+        assert_eq!(report["cleanup"]["temporary_files_deleted"], true);
+
+        // Nothing of the user's in a report that gets shared.
+        let text = report.to_string();
+        for private in ["Film", "theme", "Local Database", "banc-bridge-check-"] {
+            assert!(!text.contains(private), "{private}: {text}");
+        }
+    }
+}
+
+#[test]
+fn the_self_test_stops_if_the_project_cannot_be_saved() {
+    let mut case = Simulated::with(Some("unsaved"), vec![python()], Duration::from_secs(60));
+    with_clips(&mut case);
+    let error = case.bridge.check().unwrap_err();
+    assert!(matches!(&error, BridgeError::Refused(_)), "{error}");
+    assert!(case.calls().is_empty());
+}
+
+#[test]
+fn the_self_test_sees_a_timeline_that_moves() {
+    let mut case = Simulated::with(
+        Some("timeline_moves"),
+        vec![python()],
+        Duration::from_secs(60),
+    );
+    let report = case.bridge.check().unwrap();
+    let check = checked(&report, "replace_clip");
+    assert_eq!(check["status"], "differs");
+    assert_eq!(check["facts"]["timeline_unchanged"], false);
+    // No project was open.
+    assert_eq!(report["cleanup"]["previous_project_reopened"], Value::Null);
+    assert!(read(&case.file).projects.is_empty());
+}

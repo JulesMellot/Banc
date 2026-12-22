@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{required, Env, PathError, ResolveDirs, Scope};
+use super::{required, Env, PathError, ResolveDirs, ResolveScripting, Scope};
 
 pub(super) fn log_dir(scope: Scope, env: Env<'_>) -> Result<PathBuf, PathError> {
     match scope {
@@ -25,6 +25,17 @@ pub(super) fn resolve_dirs(_env: Env<'_>) -> Result<ResolveDirs, PathError> {
         lut: support.join("LUT"),
         fusion_templates: support.join("Fusion/Templates"),
         scripts: support.join("Fusion/Scripts"),
+    })
+}
+
+pub(super) fn resolve_scripting(_env: Env<'_>) -> Result<ResolveScripting, PathError> {
+    Ok(ResolveScripting {
+        api: PathBuf::from(
+            "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting",
+        ),
+        library: PathBuf::from(
+            "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so",
+        ),
     })
 }
 
@@ -57,6 +68,13 @@ mod tests {
             state_dir(Scope::User, &env).unwrap(),
             PathBuf::from("/Users/lea/Library/Application Support/Banc")
         );
+    }
+
+    #[test]
+    fn resolve_scripting_files() {
+        let scripting = resolve_scripting(&fake_env(&[])).unwrap();
+        assert!(scripting.api.ends_with("Developer/Scripting"));
+        assert!(scripting.library.ends_with("Fusion/fusionscript.so"));
     }
 
     #[test]

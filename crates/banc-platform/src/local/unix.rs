@@ -29,7 +29,25 @@ impl Listener {
         let (stream, _) = self.listener.accept().await?;
         Ok(stream)
     }
+
+    /// Asks the system rather than Tokio, which may not have seen the last
+    /// clients yet.
+    pub(super) async fn close(self) -> Vec<ServerStream> {
+        let mut waiting = Vec::new();
+        if let Ok(listener) = self.listener.into_std() {
+            while let Ok((stream, _)) = listener.accept() {
+                let stream = stream
+                    .set_nonblocking(true)
+                    .and_then(|()| UnixStream::from_std(stream));
+                waiting.extend(stream);
+            }
+        }
+        waiting
+    }
 }
+
+/// The socket refuses clients as soon as its listener is dropped.
+pub(super) async fn released(_endpoint: &Path) {}
 
 pub(super) async fn connect(endpoint: &Path) -> std::io::Result<ClientStream> {
     UnixStream::connect(endpoint).await

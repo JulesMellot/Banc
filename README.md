@@ -79,6 +79,8 @@ cargo xtask check   # run everything CI runs
 | [`docs/peer-files.md`](docs/peer-files.md) | Publish, replicate and fetch files |
 | [`docs/ci.md`](docs/ci.md) | Workflows, releases, GitHub settings |
 | [`docs/measurements.md`](docs/measurements.md) | Memory and CPU at rest, phase by phase |
+| [`docs/resolve-bridge.md`](docs/resolve-bridge.md) | How Banc talks to Resolve, and its self-test |
+| [`docs/resolve-behavior.md`](docs/resolve-behavior.md) | What Resolve does on real machines |
 | [`docs/prototypes.md`](docs/prototypes.md) | What we learned from Resolve itself |
 
 ## License

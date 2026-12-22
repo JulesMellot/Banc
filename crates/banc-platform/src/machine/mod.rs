@@ -1,4 +1,7 @@
-//! What the machine is: name, OS version, installed DaVinci Resolve.
+//! What the machine is: name, OS version, installed DaVinci Resolve,
+//! Python interpreters.
+
+use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -55,6 +58,33 @@ pub fn resolve_running() -> bool {
     os::resolve_running().unwrap_or(true)
 }
 
+/// The Python 3 interpreters found on this machine, the preferred one first.
+/// None was run: one of them may be broken.
+pub fn python_interpreters() -> Vec<PathBuf> {
+    let mut found = os::python_interpreters();
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|path| seen.insert(path.clone()));
+    found
+}
+
+/// Newest version first, for names such as `3.12` or `3.9-arm64`. Anything
+/// but a Python 3 is left out.
+pub fn newest_python_first(names: Vec<String>) -> Vec<String> {
+    let minor = |name: &str| -> Option<u32> {
+        let digits = name.strip_prefix("3.")?;
+        let end = digits
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(digits.len());
+        digits[..end].parse().ok()
+    };
+    let mut versions: Vec<_> = names
+        .into_iter()
+        .filter_map(|name| Some((minor(&name)?, name)))
+        .collect();
+    versions.sort_by_key(|(minor, _)| std::cmp::Reverse(*minor));
+    versions.into_iter().map(|(_, name)| name).collect()
+}
+
 /// Value of `KEY=value` or `KEY="value"` in an `os-release` style file.
 pub fn key_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().find_map(|line| {
@@ -66,6 +96,15 @@ pub fn key_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_versions() {
+        let names = ["3.9", "2.7", "3.14", "Current", "3.12-32", "3.x"].map(str::to_owned);
+        assert_eq!(
+            newest_python_first(names.to_vec()),
+            ["3.14", "3.12-32", "3.9"]
+        );
+    }
 
     #[test]
     fn os_release() {

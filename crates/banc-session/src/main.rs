@@ -2,9 +2,11 @@
 //!
 //! Phase 1: the tray icon on macOS and Windows, with the agent's state and
 //! a way to open the window. On Linux there is no tray icon yet: the helper
-//! waits for the end of the session. The Resolve bridge arrives in phase 4.
+//! waits for the end of the session. `bridge-check` tries the bridge to Resolve
+//! by hand.
 
 mod args;
+mod bridge_check;
 mod text;
 
 use std::io::Write;
@@ -33,7 +35,7 @@ static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             // The logs are not necessarily open: the error also goes to
             // standard error, which the service manager reads.
@@ -44,12 +46,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> anyhow::Result<()> {
+fn run() -> anyhow::Result<ExitCode> {
     // `lexopt` repeats the message in the error's cause: keep only the
     // text.
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let options = match command {
-        args::Command::Run(options) => options,
+    let (options, check) = match command {
+        args::Command::Run(options) => (options, false),
+        args::Command::BridgeCheck(options) => (options, true),
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -62,13 +65,18 @@ fn run() -> anyhow::Result<()> {
     log.stderr = options.stderr;
     let (tx, rx) = capture::channel();
     let _log_guard = capture::init(&log, Component::Session, tx)?;
+    let socket = options.socket.unwrap_or_else(paths::agent_socket);
+    if check {
+        // Next to the running session helper, not instead of it.
+        let succeeded = bridge_check::run(rx, socket)?;
+        return Ok(ExitCode::from(u8::from(!succeeded)));
+    }
     let Some(_instance) = single_instance()? else {
         tracing::debug!(name: "session_running", "the session helper is already running");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     };
     tracing::info!(name: "started", version = VERSION, "session helper started");
 
-    let socket = options.socket.unwrap_or_else(paths::agent_socket);
     let target = socket.clone();
     std::thread::Builder::new()
         .name("diagnostics".into())
@@ -109,7 +117,7 @@ fn run() -> anyhow::Result<()> {
         Err(error) => return Err(error.into()),
     }
     tracing::info!(name: "stopped", "session helper stopped");
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 /// One tray icon per session. `None` if another helper holds the lock. The
@@ -190,7 +198,7 @@ fn open_window() {
     }
 }
 
-fn print(text: &str) -> anyhow::Result<()> {
+fn print(text: &str) -> anyhow::Result<ExitCode> {
     std::io::stdout().write_all(text.as_bytes())?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

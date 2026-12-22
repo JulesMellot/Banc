@@ -35,12 +35,24 @@ impl LocalListener {
     pub async fn accept(&mut self) -> std::io::Result<ServerStream> {
         self.inner.accept().await
     }
+
+    /// Stops listening. Returns the clients that had already connected:
+    /// their requests still deserve an answer.
+    pub async fn close(self) -> Vec<ServerStream> {
+        self.inner.close().await
+    }
 }
 
 /// An endpoint private to a folder, for development and tests: a socket
 /// file in it, or on Windows a pipe whose name is derived from it.
 pub fn endpoint_in(dir: &Path, name: &str) -> std::path::PathBuf {
     os::endpoint_in(dir, name)
+}
+
+/// Waits until a closed endpoint no longer exists for the clients, once every
+/// accepted connection is dropped. Gives up after a second.
+pub async fn released(endpoint: &Path) {
+    os::released(endpoint).await;
 }
 
 /// Connects to the agent.
@@ -81,6 +93,56 @@ mod tests {
             let (received, answered) = tokio::join!(server, client);
             assert_eq!(&received, b"ping");
             assert_eq!(&answered, b"pong");
+        });
+    }
+
+    #[test]
+    fn closing_keeps_the_clients_already_connected_and_refuses_the_next() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let endpoint = test_endpoint(tmp.path());
+        runtime.block_on(async {
+            let listener = LocalListener::bind(&endpoint).unwrap();
+            let mut client = connect(&endpoint).await.unwrap();
+            client.write_all(b"ping").await.unwrap();
+
+            let mut waiting = listener.close().await;
+            assert_eq!(waiting.len(), 1);
+            let mut stream = waiting.remove(0);
+            let mut buffer = [0; 4];
+            stream.read_exact(&mut buffer).await.unwrap();
+            stream.write_all(b"pong").await.unwrap();
+            drop(stream);
+            client.read_exact(&mut buffer).await.unwrap();
+            assert_eq!(&buffer, b"pong");
+            drop(client);
+
+            released(&endpoint).await;
+            assert!(connect(&endpoint).await.is_err());
+            LocalListener::bind(&endpoint).unwrap();
+        });
+    }
+
+    #[test]
+    fn closing_an_unused_endpoint_returns_nobody() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let endpoint = test_endpoint(tmp.path());
+        runtime.block_on(async {
+            let mut listener = LocalListener::bind(&endpoint).unwrap();
+            // The agent stops while it waits for a client.
+            let wait = std::time::Duration::from_millis(20);
+            assert!(tokio::time::timeout(wait, listener.accept()).await.is_err());
+            assert!(listener.close().await.is_empty());
+            released(&endpoint).await;
+            assert!(connect(&endpoint).await.is_err());
+            LocalListener::bind(&endpoint).unwrap();
         });
     }
 
