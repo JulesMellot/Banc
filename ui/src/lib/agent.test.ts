@@ -6,6 +6,7 @@ import {
   inWindow,
   isOlder,
   libraryMayChange,
+  libraryOffered,
   needsPerson,
   nextLibraryStep,
   RESTART_MS,
@@ -105,7 +106,7 @@ describe('needsPerson', () => {
 });
 
 describe('the shared library', () => {
-  const at = (state: 'joined' | 'resolve_closed' | 'not_declared' | 'not_selected') => ({
+  const at = (state: 'off' | 'joined' | 'resolve_closed' | 'not_declared' | 'not_selected') => ({
     state,
     prepared: false,
   });
@@ -123,11 +124,35 @@ describe('the shared library', () => {
     expect(nextLibraryStep(unverified('scripting_disabled'))).toBe('when_idle');
   });
 
-  it('stops looking once joined, or while Resolve is closed', () => {
-    expect(libraryMayChange(at('joined'))).toBe(false);
-    expect(libraryMayChange(at('resolve_closed'))).toBe(false);
-    expect(libraryMayChange(at('not_declared'))).toBe(true);
-    expect(libraryMayChange(unverified('python_missing'))).toBe(true);
+  it('never looks again once joined', () => {
+    expect(libraryMayChange(at('joined'), 'open')).toBe(false);
+    expect(libraryMayChange(at('joined'), 'waiting_for_resolve')).toBe(false);
+  });
+
+  it('rests only while the tunnel waits for Resolve', () => {
+    for (const state of ['resolve_closed', 'off'] as const) {
+      expect(libraryMayChange(at(state), 'waiting_for_resolve')).toBe(false);
+      // The tunnel opened during the look, Resolve was closed and opened
+      // again without the tunnel noticing, or the agent did not answer.
+      expect(libraryMayChange(at(state), 'open')).toBe(true);
+      expect(libraryMayChange(at(state), 'port_taken')).toBe(true);
+      expect(libraryMayChange(at(state), 'database_unreachable')).toBe(true);
+    }
+  });
+
+  it('keeps looking while something waits for the person', () => {
+    expect(libraryMayChange(at('not_declared'), 'open')).toBe(true);
+    expect(libraryMayChange(unverified('python_missing'), 'open')).toBe(true);
+    expect(libraryMayChange(null, 'waiting_for_resolve')).toBe(true);
+  });
+
+  it('forgets everything when the library went away during a look', () => {
+    for (const tunnel of ['off', 'unknown'] as const) {
+      expect(libraryOffered(tunnel)).toBe(false);
+      expect(libraryMayChange(null, tunnel)).toBe(false);
+      expect(libraryMayChange(at('not_declared'), tunnel)).toBe(false);
+    }
+    expect(libraryOffered('waiting_for_resolve')).toBe(true);
   });
 });
 

@@ -3,6 +3,7 @@
 
   import {
     libraryMayChange,
+    libraryOffered,
     nextLibraryStep,
     SILENCE_MS,
     type Commands,
@@ -56,7 +57,12 @@
       error = errorMessage(e);
     }
     running = false;
-    if (!stopped && (library === null || libraryMayChange(library))) {
+    // The tunnel may have changed meanwhile, without starting a look.
+    if (!libraryOffered(tunnel)) {
+      library = null;
+      error = '';
+    }
+    if (!stopped && libraryMayChange(library, tunnel)) {
       timer = setTimeout(again, AGAIN_MS);
     }
   }
@@ -80,8 +86,9 @@
   }
 
   $effect(() => {
-    if (tunnel === 'off' || tunnel === 'unknown') {
+    if (!libraryOffered(tunnel)) {
       library = null;
+      error = '';
       clearTimeout(timer);
     } else {
       // Only the tunnel's state starts a new look here, not its answer.

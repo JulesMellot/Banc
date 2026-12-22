@@ -138,9 +138,23 @@ export interface LibraryValues {
   password: string;
 }
 
-/** Whether to look again in a moment. The rest changes with the tunnel's state. */
-export function libraryMayChange(library: LibraryState): boolean {
-  return !['off', 'joined', 'resolve_closed'].includes(library.state);
+/** Whether there is a library to join at the end of the tunnel. */
+export function libraryOffered(tunnel: TunnelState): boolean {
+  return tunnel !== 'off' && tunnel !== 'unknown';
+}
+
+/**
+ * Whether to look again in a moment, once a look ended. `library` is null if
+ * none succeeded yet. `tunnel` is its state now: it may have changed during
+ * the look, or miss that Resolve was closed and opened again. Only a tunnel
+ * that waits for Resolve is sure to change, and to wake the window, later.
+ */
+export function libraryMayChange(library: LibraryState | null, tunnel: TunnelState): boolean {
+  if (!libraryOffered(tunnel) || library?.state === 'joined') {
+    return false;
+  }
+  const resting = library?.state === 'resolve_closed' || library?.state === 'off';
+  return !(resting && tunnel === 'waiting_for_resolve');
 }
 
 /**
