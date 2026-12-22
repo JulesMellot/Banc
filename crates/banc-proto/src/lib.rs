@@ -7,6 +7,7 @@
 pub mod admin_key;
 pub mod control;
 pub mod enroll;
+pub mod hash;
 pub mod invite;
 pub mod keys;
 pub mod local;
