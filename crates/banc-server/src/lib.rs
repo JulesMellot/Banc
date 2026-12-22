@@ -5,10 +5,14 @@
 
 pub mod api;
 pub mod auth;
+pub mod catalog;
 pub mod config;
 pub mod control;
 pub mod db;
+pub mod diagnostics;
 pub mod packages;
+pub mod projects;
+pub mod recovery;
 pub mod relay;
 pub mod relay_proxy;
 pub mod server;

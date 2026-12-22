@@ -54,6 +54,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/admin/invites/{id}/revoke", post(revoke_invite))
         .route("/api/v1/admin/machines", get(list_machines))
+        .route("/api/v1/admin/projects", get(list_projects))
+        .route(
+            "/api/v1/admin/diagnostics",
+            get(diagnostics).post(interface_error),
+        )
         .route("/api/v1/admin/machines/{id}/revoke", post(revoke_machine))
         .route(
             "/api/v1/admin/packages/files",
@@ -98,7 +103,7 @@ impl ApiError {
     }
 
     fn internal(error: &dyn std::fmt::Display) -> Self {
-        tracing::error!("internal error: {error:#}");
+        tracing::error!(name: "internal_error", "internal error: {error:#}");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
@@ -201,7 +206,7 @@ async fn enroll_machine(
     let enrolled = match enrolled {
         Ok(enrolled) => enrolled,
         Err(EnrollError::Refused(refusal)) => {
-            tracing::info!(key = %request.machine_key.fmt_short(), "enrollment refused: {refusal}");
+            tracing::info!(name: "enrollment_refused", fault = refusal_code(refusal), key = %request.machine_key.fmt_short(), "enrollment refused: {refusal}");
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 refusal_code(refusal),
@@ -210,7 +215,7 @@ async fn enroll_machine(
         }
         Err(EnrollError::Store(error)) => return Err(error.into()),
     };
-    tracing::info!(
+    tracing::info!(name: "enrolled",
         machine = enrolled.machine_id,
         name,
         os = %request.os,
@@ -350,7 +355,7 @@ fn remember_public_url(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
         )
     })?;
     store::set_public_url(&state.db(), &url, state.now())?;
-    tracing::info!(url, "public address learned");
+    tracing::info!(name: "public_url_learned", url, "public address learned");
     state.adopt_public_url(url);
     Ok(())
 }
@@ -416,11 +421,11 @@ async fn setup(
     };
     if let Some(file) = setup.take().and_then(|setup| setup.file) {
         if let Err(error) = std::fs::remove_file(&file) {
-            tracing::warn!(file = %file.display(), "cannot delete the setup token file: {error}");
+            tracing::warn!(name: "setup_cleanup_failed", file = %file.display(), "cannot delete the setup token file: {error}");
         }
     }
     drop(setup);
-    tracing::info!(admin = id, "first admin created");
+    tracing::info!(name: "admin_created", admin = id, "first admin created");
     let cookie = open_session(&state, id)?;
     let body = Json(store::Admin { id, name });
     Ok(([(SET_COOKIE, cookie)], body).into_response())
@@ -450,16 +455,16 @@ async fn login(
     })
     .await?;
     let Some(admin) = admin else {
-        tracing::info!("admin login refused");
+        tracing::info!(name: "login_refused", "admin login refused");
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "bad_credentials",
             "wrong name or password",
         ));
     };
-    tracing::info!(admin = admin.id, "admin logged in");
+    tracing::info!(name: "login", admin = admin.id, "admin logged in");
     if let Err(error) = remember_public_url(&state, &headers) {
-        tracing::warn!("public address not learned at login: {}", error.message);
+        tracing::warn!(name: "url_learning_failed", "public address not learned at login: {}", error.message);
     }
     let cookie = open_session(&state, admin.id)?;
     Ok(([(SET_COOKIE, cookie)], Json(admin)).into_response())
@@ -533,7 +538,7 @@ async fn put_admin_key(
         }
         _ => {
             store::set_admin_key(&mut db, &key, admin.id, state.now())?;
-            tracing::warn!(admin = admin.id, key = %key.fmt_short(), "admin key registered");
+            tracing::warn!(name: "admin_key_registered", admin = admin.id, key = %key.fmt_short(), "admin key registered");
         }
     }
     Ok(Json(AdminKeyResponse {
@@ -597,7 +602,7 @@ async fn create_invite(
         created_by: admin.id,
     };
     let row = store::create_invite(&db, &new, state.now())?;
-    tracing::info!(admin = admin.id, invite = row.id, "invitation created");
+    tracing::info!(name: "invitation_created", admin = admin.id, invite = row.id, "invitation created");
     let invite = Invite {
         server,
         token,
@@ -624,7 +629,7 @@ async fn revoke_invite(
     Path(id): Path<i64>,
 ) -> AppResult<StatusCode> {
     if store::revoke_invite(&state.db(), id, admin.id, state.now())? {
-        tracing::info!(admin = admin.id, invite = id, "invitation revoked");
+        tracing::info!(name: "invitation_revoked", admin = admin.id, invite = id, "invitation revoked");
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found())
@@ -639,6 +644,36 @@ struct MachineView {
     machine: store::MachineRow,
     /// Its control connection is open right now.
     online: bool,
+}
+
+async fn interface_error(
+    _admin: AdminSession,
+    Body(issue): Body<banc_proto::diagnostics::InterfaceError>,
+) -> StatusCode {
+    banc_platform::logging::capture::interface_error(issue);
+    StatusCode::NO_CONTENT
+}
+
+async fn diagnostics(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+    Query(filter): Query<crate::diagnostics::Filter>,
+) -> AppResult<Response> {
+    let export = filter.export;
+    let mut response = blocking(move || {
+        crate::diagnostics::read(&state, &filter).map(|journal| Json(journal).into_response())
+    })
+    .await??;
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    if export {
+        response.headers_mut().insert(
+            "content-disposition",
+            HeaderValue::from_static("attachment; filename=\"banc-diagnostics.json\""),
+        );
+    }
+    Ok(response)
 }
 
 async fn list_machines(
@@ -659,6 +694,13 @@ async fn list_machines(
     Ok(Json(views))
 }
 
+async fn list_projects(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+) -> AppResult<Json<Vec<banc_proto::project::Project>>> {
+    Ok(Json(crate::projects::all(&state.db())?))
+}
+
 async fn revoke_machine(
     State(state): State<Arc<AppState>>,
     AdminSession(admin): AdminSession,
@@ -669,7 +711,7 @@ async fn revoke_machine(
         return Err(ApiError::not_found());
     };
     state.connections.disconnect(&key);
-    tracing::warn!(admin = admin.id, machine = id, "machine revoked");
+    tracing::warn!(name: "machine_revoked", admin = admin.id, machine = id, "machine revoked");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -728,7 +770,7 @@ async fn upload_package_file(
         uploaded_at: state.now(),
     };
     let row = store::add_package_file(&state.db(), &row, admin.id)?;
-    tracing::info!(admin = admin.id, file = %row.name, size = row.size, "package file stored");
+    tracing::info!(name: "package_stored", admin = admin.id, file = %row.name, size = row.size, "package file stored");
     Ok(Json(row))
 }
 
@@ -899,7 +941,7 @@ fn store_signed_manifest(
         store::publish_manifest(&mut db, version, signed, admin, state.now())?;
     }
     state.manifest_version.send_replace(version);
-    tracing::warn!(?admin, version, "manifest published");
+    tracing::warn!(name: "manifest_published", ?admin, version, "manifest published");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -915,7 +957,7 @@ async fn relay(
         return Err(ApiError::not_found());
     };
     relay_proxy::forward(relay, request).await.map_err(|error| {
-        tracing::warn!("relay proxy: {error}");
+        tracing::warn!(name: "relay_failed", "relay proxy: {error}");
         ApiError::new(
             StatusCode::BAD_GATEWAY,
             "relay_unavailable",

@@ -46,9 +46,11 @@ Every file is identified by its BLAKE3 hash and verified before it is used. Ever
 | ✅ Joining a team | Invitation link, enrollment, machine identity, live connection to the server, Resolve detection |
 | ✅ Signed packages | The admin builds the team's manifest in the web admin and signs it in the app; workstations install plugins, fonts, templates and installers, and report what they have |
 | ✅ Automatic updates | Signed releases, installed while Resolve is closed, rolled back if the new version doesn't answer |
-| 🚧 Next | Peer-to-peer file transfer, projects, proxies, shared project libraries, the render machine |
+| Team diagnostics | Admin journal and JSON export from the web or directly on the VPS |
+| Peer files | Publish and fetch by hash from the agent CLI, automatic depot replication, verified resume |
+| 🚧 Next | Mounted volume, projects, proxies, shared project libraries, the render machine |
 
-Phases 1 and 2 pass in CI and are waiting for their hand test on real machines. The full plan, phase by phase, is in [`docs/PLAN.md`](docs/PLAN.md).
+Phases 1 and 2 pass in CI and are waiting for their hand test on real machines. What comes next is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Install the server
 
@@ -67,11 +69,14 @@ cargo xtask check   # run everything CI runs
 
 | To read | For |
 |---|---|
-| [`docs/PLAN.md`](docs/PLAN.md) | The specification and the current status |
+| [`docs/PLAN.md`](docs/PLAN.md) | The specification |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | The current status and the work left, lot by lot |
 | [`CLAUDE.md`](CLAUDE.md) | Principles, stack, decisions and code rules |
 | [`docs/development.md`](docs/development.md) | Tools to install, dev servers, checks |
 | [`docs/server.md`](docs/server.md) | The server, enrollment, the HTTP API |
 | [`docs/workstation.md`](docs/workstation.md) | The agent, the window, the tray icon |
+| [`docs/diagnostics.md`](docs/diagnostics.md) | Collect and share a report from the VPS |
+| [`docs/peer-files.md`](docs/peer-files.md) | Publish, replicate and fetch files |
 | [`docs/ci.md`](docs/ci.md) | Workflows, releases, GitHub settings |
 | [`docs/measurements.md`](docs/measurements.md) | Memory and CPU at rest, phase by phase |
 | [`docs/prototypes.md`](docs/prototypes.md) | What we learned from Resolve itself |

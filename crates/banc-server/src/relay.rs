@@ -31,13 +31,13 @@ impl TeamAccess {
         match store::active_machine(&self.state.db(), endpoint) {
             Ok(Some(_)) => Access::Allow,
             Ok(None) => {
-                tracing::debug!(key = %endpoint.fmt_short(), "relay refused: unknown machine");
+                tracing::debug!(name: "relay_refused", key = %endpoint.fmt_short(), "relay refused: unknown machine");
                 Access::Deny {
                     reason: Some("not a member of this team".to_owned()),
                 }
             }
             Err(error) => {
-                tracing::error!("relay access check: {error:#}");
+                tracing::error!(name: "relay_access_failed", "relay access check: {error:#}");
                 Access::Deny { reason: None }
             }
         }

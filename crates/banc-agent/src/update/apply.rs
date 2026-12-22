@@ -228,12 +228,12 @@ pub fn apply(
         files,
     } = pending;
     if let Err(error) = verify_staged(&work.staged(), files) {
-        tracing::error!(%version, "update refused: {error:#}");
+        tracing::error!(name: "update_refused", %version, "update refused: {error:#}");
         remember_failure(failed, *version, &format!("{error:#}"));
         return finish(work, supervisor, Outcome::NotStarted);
     }
     if let Err(error) = supervisor.stop() {
-        tracing::error!(%version, "cannot stop the service: {error}");
+        tracing::error!(name: "service_stop_failed", %version, "cannot stop the service: {error}");
         return finish(work, supervisor, Outcome::NotStarted);
     }
     let problem = match swap(root, work, files) {
@@ -245,17 +245,17 @@ pub fn apply(
         Err(error) => Some(format!("replacing the files: {error}")),
     };
     let Some(problem) = problem else {
-        tracing::info!(%version, "update installed");
+        tracing::info!(name: "update_installed", %version, "update installed");
         return finish(work, supervisor, Outcome::Installed);
     };
-    tracing::error!(%version, "{problem}");
+    tracing::error!(name: "update_failed", %version, "{problem}");
 
-    tracing::error!(%version, "the new version is not working, going back");
+    tracing::error!(name: "rolling_back", %version, "the new version is not working, going back");
     if let Err(error) = supervisor.stop() {
-        tracing::error!("stopping the new version: {error}");
+        tracing::error!(name: "service_stop_failed", "stopping the new version: {error}");
     }
     if let Err(error) = roll_back(root, work, files) {
-        tracing::error!("putting the previous version back: {error}");
+        tracing::error!(name: "rollback_failed", "putting the previous version back: {error}");
     }
     remember_failure(failed, *version, &problem);
     finish(work, supervisor, Outcome::RolledBack)
@@ -270,7 +270,7 @@ fn remember_failure(failed: &Path, version: Version, reason: &str) {
     let written = banc_platform::fs::write_private(failed, version.to_string().as_bytes())
         .and_then(|()| banc_platform::fs::write_private(&reason_file(failed), reason.as_bytes()));
     if let Err(error) = written {
-        tracing::error!("remembering the failed version: {error}");
+        tracing::error!(name: "update_record_failed", "remembering the failed version: {error}");
     }
 }
 
@@ -279,7 +279,7 @@ fn remember_failure(failed: &Path, version: Version, reason: &str) {
 fn finish(work: &Work, supervisor: &impl Supervisor, outcome: Outcome) -> Outcome {
     if outcome != Outcome::Installed {
         if let Err(error) = supervisor.start() {
-            tracing::debug!("starting the service: {error}");
+            tracing::debug!(name: "service_start_failed", "starting the service: {error}");
         }
     }
     let _ = std::fs::remove_dir_all(work.staged());

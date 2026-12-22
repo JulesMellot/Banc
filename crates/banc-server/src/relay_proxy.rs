@@ -37,7 +37,7 @@ pub async fn forward(relay: SocketAddr, mut request: Request) -> Result<Response
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(async move {
         if let Err(error) = connection.with_upgrades().await {
-            tracing::debug!("relay proxy connection: {error}");
+            tracing::debug!(name: "relay_connection_failed", "relay proxy connection: {error}");
         }
     });
 
@@ -51,10 +51,12 @@ pub async fn forward(relay: SocketAddr, mut request: Request) -> Result<Response
                     let (mut client, mut relay) = (TokioIo::new(client), TokioIo::new(relay));
                     if let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut relay).await
                     {
-                        tracing::debug!("relay proxy stream: {error}");
+                        tracing::debug!(name: "relay_stream_failed", "relay proxy stream: {error}");
                     }
                 }
-                Err(error) => tracing::debug!("relay proxy upgrade: {error}"),
+                Err(error) => {
+                    tracing::debug!(name: "relay_upgrade_failed", "relay proxy upgrade: {error}")
+                }
             }
         });
     }

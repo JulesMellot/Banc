@@ -9,7 +9,7 @@ use crate::error::{CommandError, CommandResult};
 
 /// The agent's endpoint: `BANC_AGENT_SOCKET` for development, the system
 /// one otherwise.
-fn endpoint() -> PathBuf {
+pub fn endpoint() -> PathBuf {
     std::env::var_os("BANC_AGENT_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(banc_platform::paths::agent_socket)
@@ -32,6 +32,7 @@ fn status_of(response: Response) -> CommandResult<AgentStatus> {
     match response {
         Response::Status(status) => Ok(status),
         Response::Error { code, message } => Err(CommandError { code, message }),
+        _ => Err(CommandError::new("internal", "unexpected answer")),
     }
 }
 
@@ -76,6 +77,27 @@ pub async fn check_update() -> CommandResult<AgentStatus> {
     status_of(ask(&Request::CheckUpdate).await?)
 }
 
+/// Installs the new version: a person clicked.
+#[tauri::command]
+pub async fn install_update() -> CommandResult<AgentStatus> {
+    status_of(ask(&Request::InstallUpdate).await?)
+}
+
+/// Whether the service is registered on this machine, even if it does not
+/// answer right now.
+#[tauri::command]
+pub async fn agent_installed() -> bool {
+    tokio::task::spawn_blocking(banc_platform::service::is_installed)
+        .await
+        .unwrap_or(true)
+}
+
+/// Opens the window again, on the version an update has just installed.
+#[tauri::command]
+pub fn reopen(app: tauri::AppHandle) {
+    app.restart();
+}
+
 /// The version of the installed application.
 #[tauri::command]
 pub fn app_version(app: tauri::AppHandle) -> String {
@@ -105,7 +127,7 @@ pub async fn install_agent() -> CommandResult<()> {
 }
 
 /// `BANC_AGENT_BIN` for development, otherwise next to this executable.
-fn agent_binary() -> CommandResult<PathBuf> {
+pub fn agent_binary() -> CommandResult<PathBuf> {
     if let Some(path) = std::env::var_os("BANC_AGENT_BIN") {
         return Ok(PathBuf::from(path));
     }
@@ -133,7 +155,7 @@ pub fn start_session() {
     };
     let session = exe.with_file_name(format!("banc-session{}", std::env::consts::EXE_SUFFIX));
     if let Err(error) = std::process::Command::new(&session).spawn() {
-        tracing::warn!(session = %session.display(), "cannot start the tray icon: {error}");
+        tracing::warn!(name: "tray_start_failed", session = %session.display(), "cannot start the tray icon: {error}");
     }
 }
 

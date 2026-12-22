@@ -1,32 +1,8 @@
 # Banc build plan
 
-This document is the specification for Claude Code. Each phase delivers something usable and ends with acceptance criteria. A phase does not start until the previous one passes.
+This document is the specification: what Banc must do. What is left to build, in what order and by whom, is in [`ROADMAP.md`](ROADMAP.md).
 
 Context: Banc is an internal tool for a company's salaried editors and colorists, on company machines. Every machine has DaVinci Resolve Studio.
-
-## Where we are
-
-Updated 2026-12-10.
-
-| Step (section 14) | Status |
-|---|---|
-| Phase 0, skeleton | Done (PRs #1 to #3). Acceptance criteria met; the protection of `main` is imported by hand (`docs/ci.md`). |
-| Prototypes P1 and P2 | Answered 2026-12-10 on a Mac and a Windows PC (`docs/prototypes.md`): the volume and the `B:` letter work, the Mapped Mount makes clips online in both directions, the preferences are per-user text files Banc can write, a workstation edits on proxies alone, rendering needs the originals. |
-| Prototypes P3 to P10 | Not started. |
-| Phase 1, server side | Done (PR #5): enrollment, invitations, machines, admin accounts, admin key registration, iroh endpoint with the control channel, relay restricted to the team, minimal web admin. See `docs/server.md`. |
-| Phase 1, workstation side | Coded and tested in CI: agent (machine key, enrollment, connection, heartbeat, inventory, Resolve detection, system service), window (`banc://` link, joining, workstation state, admin key with recovery code), session helper (tray icon on macOS and Windows), `idle-bench` extended. See `docs/workstation.md`. **Hand test on the three OSes pending**: `docs/phase1-checklist.md`. |
-| Phase 2, signed manifest | Coded and tested in CI: package store, manifest editor, signature in the window, delivery over iroh, installation (`copy`, `font`, `manual`, and the `pkg`, `msi`, `exe`, `deb`, `rpm`, `run` installers), machines-by-packages grid. Updates, one-click publication, LUT, font and Fusion template confirmed by hand (2026-11-19). **Still to test by hand**: an OFX plugin, the security checks and the other OSes in `docs/phase2-checklist.md`, prototype P9 for the team's real plugins. Not done: detection rules, download of the Resolve installer. |
-| Phase 3, volume and files | Started: `banc-blobs` store (files hashed in place, outboards), verified transfer with resume (`banc/blobs/1`). Next: serving and fetching over iroh in the agent, the depot, source selection, then the volume after P1. |
-| Phases 4 to 6 and 8 | Not started. |
-| Phase 7, distribution and updates | Started ahead of plan: signed automatic updates with rollback, automatic releases, start at login. Remaining: signed and notarized installers, `.deb`, `.rpm`, AppImage, depot image, nightly backup. |
-
-Phase 1 acceptance criteria, against what exists:
-
-- *One machine of each OS enrolls with a link, without a terminal*: done end to end in tests (`crates/banc-agent/tests/agent.rs`: real server, real agent, enrollment through the local endpoint, iroh connection, restart, revocation). The click on the link, the administrator prompt and the window have to be checked by hand on each OS, with `cargo xtask bundle-app`.
-- *The admin sees the machines and their Resolve version*: the web admin lists them with their state, inventory and Resolve version. Resolve detection reads the sources of section 11, to be confirmed on real machines.
-- *Resource targets at rest are met*: on Linux, agent 5.2 MB alone and 10.2 MB enrolled and connected (0 to 2 CPU ticks a minute), session helper 2.9 MB (no tray icon on Linux), server 13.4 MB. macOS and Windows to be measured by hand (`docs/measurements.md`).
-
-Not done in phase 1, on purpose or for later: TOTP for admins, rate limiting of the login, the server obtaining its own TLS certificate (phase 7), a `users` table, a tray icon on Linux and signed installers (phase 7).
 
 ## 1. The product on one page
 
@@ -92,7 +68,7 @@ iroh 1.x connects two machines identified by their public key, directly or throu
 - The server's own iroh endpoint listens on UDP 443 (QUIC) when that port can be published. Agents that cannot reach it go through the relay.
 - PostgreSQL listens on `127.0.0.1` only.
 
-If the VPS is down, coordination and collaboration stop. That is accepted. Reservation mode keeps working on the files already present, and publications go out when the server comes back.
+If the VPS is down, coordination and collaboration stop. That is accepted: a project cannot be edited without a connection to the server. Files already present stay on the workstation, and publications go out when the server comes back.
 
 ### Local network
 
@@ -128,10 +104,10 @@ SQLite on the VPS. Phase 1 created `admins`, `admin_sessions`, `team` (the admin
 - `packages`, `package_builds`: installable items, one variant per OS and arch.
 - `blobs`: BLAKE3 hash, size.
 - `blob_locations`: who holds which blob (machine, depot, cache), date of last verification.
-- `projects`: name, mode (`reservation` or `collaborative`), template, members, state (`active`, `archived`), lock (reservation mode).
+- `projects`: name, template, members, state (`active`, `archived`).
 - `project_files`: relative path, class (`original`, `proxy`, `media`, `export`), current hash, revision number, author, date, state (`present`, `retired`).
 - `project_file_revisions`: hash history of a given path.
-- `project_versions`: published `.drp` files (reservation mode).
+- `project_versions`: numbered `.drp` exports, used for renders, restoring and archiving.
 - `render_jobs`: project, timeline, preset, chosen machine, scheduled time, status, progress, output file.
 - `events`: audit log.
 
@@ -279,7 +255,7 @@ A file in these classes must never change. If its content differs from the publi
 - Proxies and media of a project not opened for N days (adjustable, 30 by default) are offered for freeing. Banc only frees what the depot has confirmed.
 - An alert warns when a workstation's Banc volume drops below 10% free space.
 - The window shows, per project, the space used on this workstation against the total, with "free up space" per project and per class.
-- The user chooses the disk that holds the Banc volume when it is created. A project can later live on another disk behind the same path, once P11 has answered. Dropbox-style placeholders are parked. Both ideas are in `docs/on-demand-files.md`.
+- The user chooses the disk that holds the Banc volume when it is created. The whole volume stays on that disk.
 
 ### VPS cache
 
@@ -302,10 +278,10 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 
 ### Creating a project
 
-1. In Banc, "New project": name, mode, members, project template.
+1. In Banc, "New project": name, members, project template.
 2. The template (defined by the admin) carries resolution, frame rate, color management, proxy format and the enforced settings of section 4.
 3. Banc creates the folder tree in the Banc volume and declares it to the server.
-4. Banc creates the project in Resolve by script. In collaborative mode, in the shared library. In reservation mode, in the local database, followed by a first `.drp` publication.
+4. Banc creates the project in Resolve by script. In the shared library, never in the local database.
 
 ### Adding rushes
 
@@ -323,10 +299,10 @@ Someone who copies rushes by hand into the Banc volume, or imports them from an 
 ### Proxies
 
 - Where they are generated, chosen by the admin per project: the ingesting workstation (default), or a render machine if there is one.
-- Tool to be chosen in prototype P4: Blackmagic Proxy Generator, Resolve's render queue as individual clips, or ffmpeg for the formats it reads.
+- Tool: Resolve's render queue, as individual clips. It reads every format Resolve reads, on the three systems.
 - Folder watching is allowed during generation, and only during generation.
 - Proxy-to-original link: automatic when the proxy is in the `Proxy` subfolder with the same name, confirmed by P2, also on a workstation that has never had the originals. Fallback: `MediaPoolItem.LinkProxyMedia`.
-- Proxy format to be chosen in the prototype, with one constraint: readable and generatable on all three OSes.
+- Proxy format set in the project template, DNxHR LB in `.mov` by default. It must be readable and generatable on all three OSes.
 
 ### Automatic consolidation
 
@@ -340,25 +316,19 @@ It catches any file that entered the project by another route, for example music
 
 Safeguards:
 
-- Consolidation runs on the workstation of the person who imported the file. In collaborative mode that person holds the bin, so the replacement does not run into someone else's lock.
+- Consolidation runs on the workstation of the person who imported the file. That person holds the bin, so the replacement does not run into someone else's lock.
 - If the replacement fails (locked bin), Banc retries later and the file is published anyway.
 - Above a threshold (5 GB by default), Banc asks before copying.
 - Two different files with the same name: the second is renamed.
 - A file already in the Banc volume is published without a copy.
 
-## 7. Two project modes
+## 7. Shared projects in Resolve
 
-### Reservation mode
+Every project lives in the shared PostgreSQL database, opened with Resolve's native collaboration and reachable without a VPN. There is no second mode (decided 2026-12-22: reservation mode, one editor at a time in the local database, was dropped).
 
-- Open: latest `.drp` version imported into the local database, lock taken if the user wants to edit.
-- Publish: `.drp` export, new version, lock released or kept.
-- A single lock holder. The admin can force it. A lock with no sign of life for 24 h is reported to the admin.
-- A local project with the same name is renamed, never overwritten.
-- Works offline. Publications go out when the connection comes back.
-
-### Collaborative mode
-
-Resolve's native collaboration on a shared PostgreSQL database, reachable without a VPN.
+- Banc only sees the projects of the shared database. It never lists, reads or publishes a project of the local database.
+- Several people work in a project at once. Resolve locks what each one is editing (bin, timeline, clip) and shows the others' changes. Banc adds no lock of its own.
+- Banc exports a numbered `.drp` version when a project closes, for renders, restoring and archiving.
 
 **On the VPS**
 
@@ -375,15 +345,13 @@ Resolve's native collaboration on a shared PostgreSQL database, reachable withou
 
 **Declaring the library in Resolve**, options in order:
 
-1. The `.resolvedbkey` access key, which the Project Server can generate. Dropped onto the project manager, it adds the database without any typing. If Banc can generate it itself, the user has nothing to type.
-2. The API: `ProjectManager.GetDatabaseList()` and `SetCurrentDatabase({...})`.
-3. The configuration file where Resolve keeps its list of libraries.
-4. Fallback: Banc shows the four values with a "copy" button per field, to paste once into Network > Add Project Library > Connect.
+1. The API, when the library is already declared: `ProjectManager.GetDatabaseList()` and `SetCurrentDatabase({...})`.
+2. Guided mode, once per workstation: Banc shows the four values with a "copy" button per field, to paste once into Network > Add Project Library > Connect.
 
 **Safeguards**
 
-- Before opening a collaborative project, Banc checks that the automatically distributed files are present.
-- Above 40 ms of latency to the VPS, Banc warns and suggests reservation mode.
+- Before opening a project, Banc checks that the automatically distributed files are present.
+- Above 40 ms of latency to the VPS, Banc warns before opening.
 - Tunnel down: the interface reports it immediately.
 
 ## 8. The Resolve version
@@ -394,7 +362,7 @@ Resolve's native collaboration on a shared PostgreSQL database, reachable withou
 - **Version change**, started by the admin:
   1. The admin publishes a manifest with the new version and a switchover date.
   2. All workstations are notified. Each one downloads the installer in advance.
-  3. At switchover, Banc asks for collaborative projects to be closed and checks that nobody is connected to the database any more.
+  3. At switchover, Banc asks for projects to be closed and checks that nobody is connected to the database any more.
   4. Full PostgreSQL backup, sent to the depot.
   5. Workstations install the new version. The first updated workstation opens the library, which Resolve upgrades.
   6. Workstations not yet updated stay blocked until they are.
@@ -422,7 +390,7 @@ A render machine is a bonus. Everything works without one.
 | Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. Nothing else. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
-| Resolve open on a Banc project | PostgreSQL tunnel (collaborative), consolidation, detection of modified media, render queue tracking, automatic reception of new files. |
+| Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. |
 | Proxy generation | Watching of the folder concerned, until it finishes. |
 | Time of a deferred render | Starting Resolve and the render. |
 
@@ -443,28 +411,33 @@ To be checked on a real machine and frozen in `banc-platform`.
 
 The `README.txt` in the `Developer/Scripting` folder of the installed version is authoritative.
 
-## 12. Prototypes to build before coding
+## 12. What is assumed about Resolve
 
-These are throwaway scripts, run by hand. Each one answers a question that part of the plan depends on. Record the answers in `docs/prototypes.md`.
+The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and their answers stay in `docs/prototypes.md`. For the rest, Banc takes the most documented route, checks the result every time, and has a fallback that loses nothing.
 
-- **P1. Paths.** Create the APFS volume on a Mac and the `B:` letter on a PC. Import a clip on the Mac into a shared project, check that it is online on the PC with the Mapped Mount. Find the Media Storage preferences file and check that it can be written to.
-- **P2. Proxies without originals.** On a workstation that only has the `Proxy` folders, are clips linked to their proxies and editable?
-- **P3. Shared library.** Generate a `.resolvedbkey` key with the Project Server, examine its format, test it with the address `127.0.0.2`. Test `SetCurrentDatabase` on a database missing from the list.
-- **P4. Remote collaboration.** Resolve on a remote PostgreSQL database through an SSH tunnel. Measure the acceptable latency.
-- **P5. Consolidation.** `ReplaceClip` on a clip used in a timeline: does the timeline stay intact? In collaborative mode, what happens if the bin is locked by someone else? How long does reading the paths of 10,000 clips take?
-- **P6. Proxies.** Can the Proxy Generator be driven without its window? Which formats on each OS? Otherwise, render queue as individual clips or ffmpeg, then `LinkProxyMedia`.
-- **P7. Rendering.** Follow the render queue through the API while a user starts a render by hand. Test `-nogui`.
-- **P8. Open file.** On Windows, replace a file that Resolve is using. Find out how to make it reload the clip.
-- **P9. Plugins.** Test silent installation of the plugins the team actually uses.
-- **P10. Technical.** Stability of `iroh-blobs`. Python version accepted by Resolve. Resolve's "External scripting" setting.
-- **P11. A project on another disk.** A junction (Windows), a nested APFS mount or a symbolic link (macOS) under the Banc volume: does Resolve record the `/Volumes/Banc` path, and does the Mapped Mount still translate? See `docs/on-demand-files.md`.
-- **P12. Placeholders** (parked). Does Resolve hydrate a File Provider or Cloud Files placeholder of an original when it opens the project, shows a thumbnail or plays with proxies?
+| Subject | Choice | If it does not work |
+|---|---|---|
+| Python for the bridge | Any Python 3 that loads `fusionscript`; 3.12 and 3.14 did. Scripts keep to 3.7 syntax. | "Python missing" in the window; the admin adds Python to the manifest |
+| Replacing a clip used in a timeline | `ReplaceClip`, comparing the timeline before and after | Point back at the original path, stop replacing on this Resolve version; the file is published anyway |
+| Bin locked by someone else | Try again later | The file is published anyway |
+| Proxy generation | Resolve's render queue, individual clips, DNxHR LB in `.mov`, format set in the project template | List the clips that failed; accept proxies made with any other tool in `Proxy/` |
+| Following renders | Percentage, error field and a stable file size, never the translated status | The user drops the file in `Exports/` |
+| Starting Resolve for a render | Normal start in an open user session, no `-nogui` | The job returns to the queue |
+| Modified file held open on Windows | Replace it when the project closes | "New version pending" stays shown |
+| Reloading a modified clip | `ReplaceClip` with the same path | Ask to reopen the project |
+| Shared library | `SetCurrentDatabase` when the library is already declared | Guided mode: four values to paste, once |
+| Latency of collaboration | Warning above 40 ms, adjustable | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
+| Silent installation of a plugin | Signed arguments in the manifest, tried on one machine first | `manual` package with instructions |
+
+`banc-session bridge-check` tries these behaviors in a temporary project on a real Resolve. Results are recorded in `docs/resolve-behavior.md`, per system and Resolve version. A result that contradicts this table corrects it.
+
+Dropped with the prototypes: one project on another disk, and Dropbox-style placeholders (`docs/on-demand-files.md`).
 
 ## 13. Phases
 
-Indicative durations for one developer assisted by Claude Code. Phases 0 to 4 make up a first version useful day to day.
+Each phase groups features and their acceptance criteria. The order of work follows the lots of [`ROADMAP.md`](ROADMAP.md), which can run in parallel across phases.
 
-### Phase 0. Skeleton (3 to 4 days)
+### Phase 0. Skeleton
 
 - Cargo workspace, `xtask`.
 - All the continuous integration of section 15: workflows, protection of `main`, commit message check, `cargo xtask check`.
@@ -475,7 +448,7 @@ Acceptance:
 - A PR with a formatting error, a clippy warning, a broken test or a badly named commit is refused by CI.
 - Pushing directly to `main` is impossible.
 
-### Phase 1. Enrollment, inventory, admin key (2 weeks)
+### Phase 1. Enrollment, inventory, admin key
 
 - Server: enrollment, invitations, machines, iroh endpoint and relay, minimal web admin.
 - Agent: machine key, connection, heartbeat, system service, session helper, `banc://` link, inventory, Resolve version detection.
@@ -487,7 +460,7 @@ Acceptance:
 - The admin sees the machines and their Resolve version.
 - Resource targets at rest are met.
 
-### Phase 2. Signed manifest, installation, Resolve version (2 to 3 weeks)
+### Phase 2. Signed manifest, installation, Resolve version
 
 - Package store, manifest editor, signature on publication.
 - Agent: signature verification, comparison of local state against the manifest, installation (`copy`, `pkg`, `msi`, `exe`, `deb`, `rpm`, `run`, `font`, `manual`).
@@ -500,7 +473,7 @@ Acceptance:
 - A manifest modified directly in the server database is refused by the workstations.
 - A package whose hash does not match is refused.
 
-### Phase 3. Volume, files, depot, cache (3 to 4 weeks)
+### Phase 3. Volume, files, depot, cache
 
 - Creation of the Banc volume on all three OSes, writing of the Mapped Mount.
 - `banc-blobs`: store, hashes, verified transfer, resume, source selection.
@@ -516,25 +489,25 @@ Acceptance:
 - "Free up space" is refused for an original that has only one copy elsewhere.
 - The cache never deletes a file missing from the depot.
 
-### Phase 4. Reservation projects (3 to 4 weeks)
+### Phase 4. Projects in Resolve
 
 - Python scripts for the Resolve bridge.
 - Project creation with template and enforced settings.
 - Ingest: verified copy, sending to the depot, proxies, import into bins.
 - Automatic consolidation.
-- Open, publish, lock, offline work.
+- Open, and export numbered versions.
 - "Fetch the originals for this timeline".
 
 Acceptance:
 - A project created and filled on a Mac opens on Windows and Linux with its proxies linked.
 - Music dragged from Downloads into the timeline ends up in `Audio/`, published, with no change in the timeline.
-- Two users cannot hold the lock at the same time.
+- A project of the local database never appears in Banc.
 
-### Phase 5. Collaboration (2 to 3 weeks)
+### Phase 5. Collaboration
 
 - PostgreSQL and backups on the VPS, copy to the depot.
 - `banc-tunnel`, `127.0.0.2` alias, library declaration using the option chosen.
-- Collaborative project creation, automatic direct distribution between open workstations.
+- Simultaneous editing, automatic direct distribution between open workstations.
 - Resolve version change procedure.
 
 Acceptance:
@@ -543,7 +516,7 @@ Acceptance:
 - PostgreSQL cannot be reached from the Internet on any port.
 - A backup is present on the NAS and can be restored from Resolve.
 
-### Phase 6. Rendering (2 to 3 weeks)
+### Phase 6. Rendering
 
 - Intercepted local render and publication in `Exports/`.
 - Deferred render.
@@ -555,7 +528,7 @@ Acceptance:
 - A deferred render starts at the scheduled time.
 - A machine missing a required plugin does not receive the render.
 
-### Phase 7. Distribution and updates (2 weeks)
+### Phase 7. Distribution and updates
 
 - Signed automatic update, rollback if the new version does not start. Done.
 - Installers: signed and notarized `.pkg`, signed `.msi`, `.deb`, `.rpm`, AppImage.
@@ -566,26 +539,16 @@ Acceptance:
 - A new version reaches every workstation within the hour.
 - A fresh install on a Mac shows no Gatekeeper warning.
 
-### Phase 8. Finishing touches (ongoing)
+### Phase 8. Finishing touches
 
 - Project archiving: everything gathered on the depot, final `.drp`, cache and workstations freed.
 - Admin dashboard: copies per project, workstation space, transfers, cache, renders.
 - One-click diagnostics.
 - One-page user documentation, admin documentation.
 
-## 14. Starting prompts for Claude Code
+## 14. Working with AI sessions
 
-One session per line:
-
-1. "Read CLAUDE.md and docs/PLAN.md. Carry out phase 0."
-2. "Prepare prototypes P1 and P2: the scripts and the procedure, which I run by hand. Tell me what to observe and where to record the result."
-3. "Prototypes P3 and P4."
-4. "Prototypes P5 to P8."
-5. "Phase 1, server side. Write the tests."
-6. "Phase 1, agent side. Start with macOS."
-7. Then phase by phase.
-
-After each phase, ask Claude Code to update `CLAUDE.md` with the real commands, the decisions taken and the `idle-bench` measurements. After each prototype, have it correct this plan if the answer changes an assumption.
+The lots, their dependencies, the rules for parallel work and the starting prompt are in [`ROADMAP.md`](ROADMAP.md).
 
 ## 15. Continuous integration and commits
 
@@ -598,7 +561,7 @@ To be set up in phase 0, before any product code.
 - "Squash" merge. The PR title becomes the commit message on `main`, so it follows the same convention as commits.
 - One branch per task, named `type/short-topic` (`feat/ingest-verified-copy`, `fix/tunnel-reconnect`).
 
-### `ci.yml` workflow, on every push to any branch
+### `ci.yml` workflow, on every PR and every push to `main`
 
 Fast checks, on Linux, to get an answer within a few minutes:
 
@@ -614,14 +577,21 @@ Fast checks, on Linux, to get an answer within a few minutes:
 
 ### `pr.yml` workflow, on every PR and every PR update
 
-All of `ci.yml`, plus what costs more:
+An answer within minutes: all of `ci.yml`, including clippy for macOS and Windows run from Linux, plus:
 
-- **Three-OS matrix**: clippy and tests on Linux, macOS and Windows. The `banc-platform` code differs per OS; a check on Linux alone does not cover it.
-- **Build of every target**: Linux amd64 and arm64, macOS arm64 and amd64, Windows amd64.
-- **End-to-end integration tests**, on Linux, without Resolve (using the `banc-resolve` fake): a server, a depot and two agents started in containers. Scenarios: enrollment, signed manifest accepted and forged manifest refused, publishing and fetching a file, revision of a `media` file, refusal of a package with a modified hash, TCP tunnel to a test PostgreSQL.
-- **Idle measurement**: `cargo xtask idle-bench` on the Linux agent. The PR fails if idle memory or CPU exceeds the targets of section 10.
+- **Tests on Windows**.
+- **The window and the server image**, when their files change.
 - **PR title** checked against the same convention as commits.
 - Automatic cancellation of running executions when a new commit arrives on the same PR.
+
+### `full.yml` workflow, after a merge and before a version is published
+
+What costs more. Nothing is published if it fails. It is only for releases: the `full-ci` label can run it on a PR, when a person asks for it.
+
+- **Three-OS matrix**: clippy and tests on macOS and Windows. The `banc-platform` code differs per OS; a check on Linux alone does not cover it.
+- **Build of every target**: Linux amd64 and arm64, macOS arm64 and amd64, Windows amd64.
+- **End-to-end integration tests**, on Linux, without Resolve (using the `banc-resolve` fake): a server, a depot and two agents started in containers. Scenarios: enrollment, signed manifest accepted and forged manifest refused, publishing and fetching a file, revision of a `media` file, refusal of a package with a modified hash, TCP tunnel to a test PostgreSQL.
+- **Idle measurement**: `cargo xtask idle-bench` on the Linux agent. It fails if idle memory or CPU exceeds the targets of section 10.
 
 ### `nightly.yml` workflow, every night on `main`
 
@@ -641,7 +611,7 @@ All of `ci.yml`, plus what costs more:
 - Build cache (`Swatinem/rust-cache`) to keep runs short.
 - `Cargo.lock` committed and `--locked` everywhere.
 - Dependency updates proposed every week by Renovate or Dependabot, as grouped PRs.
-- GitHub Actions minutes on a private repository cost more on macOS and Windows than on Linux. That is why the checks on every push stay on Linux and the three-OS matrix runs on PRs. Check current pricing when starting.
+- GitHub Actions minutes on a private repository cost more on macOS and Windows than on Linux. That is why PRs mostly run on Linux and the three-OS matrix waits for the merge. Check current pricing when starting.
 
 ### `cargo xtask check`
 
@@ -656,7 +626,7 @@ type(scope): description
 
 Optional body: why this change, not how.
 
-Refs: phase 3, P5
+Refs: phase 3
 ```
 
 - **Types**: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`.
@@ -665,7 +635,7 @@ Refs: phase 3, P5
 - **Description** in English, starting with a verb in the imperative mood (`add`, not `added` or `adds`), no capital letter and no final period, 72 characters at most for the first line.
 - A breaking change carries a `!` after the scope and a `BREAKING CHANGE:` line in the body.
 - A commit does one thing. A refactor and a feature go in two commits.
-- The footer cites the plan phase, and the prototype if there is one. The `Refs:` line is required. Prototype work alone is written `Refs: P1, P2`.
+- The footer cites the plan phase. The `Refs:` line is required.
 - Dependabot commits keep their own format and are not checked.
 
 Examples:

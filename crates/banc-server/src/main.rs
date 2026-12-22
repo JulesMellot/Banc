@@ -9,8 +9,9 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use anyhow::Context;
-use banc_platform::logging::{self, LogConfig};
+use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
+use banc_proto::diagnostics::Component;
 use banc_server::config::Config;
 use banc_server::{server, state};
 
@@ -23,7 +24,7 @@ fn main() -> ExitCode {
         Err(error) => {
             // The logs are not necessarily open: the error also goes to
             // standard error, which the service manager reads.
-            tracing::error!("stopped on error: {error:#}");
+            tracing::error!(name: "stopped_on_error", "stopped on error: {error:#}");
             let _ = writeln!(std::io::stderr(), "{NAME}: {error:#}");
             ExitCode::FAILURE
         }
@@ -36,6 +37,27 @@ fn run() -> anyhow::Result<()> {
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
     let options = match command {
         args::Command::Run(options) => options,
+        args::Command::Diagnostics(path) => {
+            let config = Config::load(&path)?;
+            let report =
+                banc_server::diagnostics::export(&config.database_path(), state::system_clock()())?;
+            serde_json::to_writer(std::io::stdout().lock(), &report)?;
+            return print("\n");
+        }
+        args::Command::ResetPassword { config, admin } => {
+            let config = Config::load(&config)?;
+            let login = banc_server::recovery::reset_password(
+                &config.database_path(),
+                admin.as_deref(),
+                state::system_clock()(),
+            )?;
+            return print(&format!(
+                "Admin:        {}\nNew password: {}\n\n\
+                 Keep it in a password manager: it is not shown again.\n\
+                 Every open session of this admin is closed.\n",
+                login.name, login.password
+            ));
+        }
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -49,7 +71,8 @@ fn run() -> anyhow::Result<()> {
     log.level = config.logs.level.into();
     log.keep_files = usize::from(config.logs.keep_days);
     log.stderr = options.stderr;
-    let _log_guard = logging::init(&log)?;
+    let (tx, rx) = capture::channel();
+    let _log_guard = capture::init(&log, Component::Server, tx)?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -58,14 +81,23 @@ fn run() -> anyhow::Result<()> {
         .context("starting the runtime")?;
     runtime.block_on(async {
         let running = server::start(&config, state::system_clock()).await?;
-        tracing::info!(version = VERSION, "server started");
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let collector = tokio::spawn(banc_server::diagnostics::collect(
+            running.state.clone(),
+            rx,
+            stopped,
+        ));
+        tracing::info!(name: "started", version = VERSION, "server started");
         banc_platform::signal::shutdown()
             .await
             .context("waiting for the shutdown signal")?;
-        tracing::info!("stopping");
-        running.shutdown().await
+        tracing::info!(name: "stopping", "stopping");
+        let result = running.shutdown().await;
+        tracing::info!(name: "stopped", "server stopped");
+        let _ = stop.send(());
+        collector.await?;
+        result
     })?;
-    tracing::info!("server stopped");
     Ok(())
 }
 

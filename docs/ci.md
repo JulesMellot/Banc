@@ -4,19 +4,33 @@
 
 | File | Trigger | Content |
 |---|---|---|
-| `ci.yml` | every push | The `cargo xtask check` steps, on Linux, in six jobs (the window has its own, with the WebKitGTK packages) |
-| `pr.yml` | every PR and every update | `ci.yml`, clippy and tests on macOS and Windows, the window on macOS and Windows, build of the five targets, idle measurement, a real update on each OS |
+| `pr.yml` | every PR and every update | `ci.yml`, the tests on Windows, and, when their files change, the window on Linux and the server image. This is what a merge waits for |
+| `ci.yml` | called by `pr.yml` and `release.yml` | The `cargo xtask check` steps, on Linux, in five parallel jobs |
+| `full.yml` | called by `release.yml`, by a PR labelled `full-ci`, or by hand | `platforms.yml`, the idle measurement, a real update on each OS |
+| `platforms.yml` | called by `full.yml` and `nightly.yml` | Clippy and tests on macOS and Windows, the window on three OSes, the five targets |
+| `window.yml` | called by `pr.yml` and `platforms.yml` | The Tauri window, on the OSes asked for |
 | `pr-title.yml` | PR opened, updated or retitled | Title convention |
-| `nightly.yml` | every night at 2:17 UTC | Three OSes, five targets, the day's advisories, issue opened on failure |
-| `platforms.yml` | called by `pr.yml` and `nightly.yml` | The OS and target matrix |
+| `nightly.yml` | every night at 2:17 UTC | `platforms.yml` with Linux, the day's advisories, caches of closed PRs dropped, issue opened on failure |
 | `bundles.yml` | called by `release.yml`, by hand, or by a PR that changes the bundles | Installers and update files for macOS (two architectures) and Windows |
-| `release.yml` | every push to `main` | Computes the version from the commit titles, builds, signs `update.json`, publishes the GitHub release |
+| `release.yml` | every push to `main` | Computes the version from the commit titles, runs `ci.yml` and `full.yml`, builds, signs `update.json`, publishes the GitHub release |
 
 The jobs call `cargo xtask check <step>`. A check is changed in `crates/xtask`, not in the YAML.
 
-On a PR, Linux is already covered by `ci.yml`. The `pr.yml` matrix therefore only reruns macOS and Windows, which cost more per minute. At night, all three OSes run.
+### Fast on the PR, complete before the release
 
-The title has its own file because otherwise a corrected title would rerun the full matrix.
+A PR used to wait 16 to 23 minutes, mostly for macOS runners. It now waits only for what runs on machines GitHub has plenty of:
+
+- `cargo xtask check cross-clippy` lints the macOS and Windows code **from Linux**. Clippy never links, so `crates/xtask/stub-cc.sh` stands in for the C compilers of those OSes. A compilation error on macOS is seen on the PR; a test that only fails there is not.
+- `full.yml` runs after the merge. `release.yml` publishes nothing unless it passes, so a defect it finds never reaches a workstation. It does leave `main` broken until it is fixed.
+- **The full CI is only for releases.** A PR runs the fast checks, whatever it touches. The `full-ci` label still runs `full.yml` on a PR, and `PR ready` then waits for it: only when a person asks.
+
+A branch without a PR gets no CI run: `cargo xtask check` covers it, and the PR runs everything.
+
+### Caches
+
+GitHub keeps 10 GB of caches per repository and evicts the oldest ones beyond that, which once made PRs rebuild 580 crates. Hence: caches are named (`cache-key` of `.github/actions/rust`) and shared between workflows, the five release targets have none, debug information is off, and the nightly run drops those of closed PRs. A PR reads the caches of `main` and saves its own only when `Cargo.lock` changes. Jobs sharing a cache must set the same `CARGO_*` variables, which are part of its key.
+
+The title has its own file because otherwise a corrected title would rerun the other checks.
 
 ## Releases
 
@@ -40,7 +54,7 @@ GitHub only lists a check among the required checks after its first run. Open a 
 
 | Criterion | Where it is checked |
 |---|---|
-| The three binaries build for every target | "Build" job of `pr.yml`, five targets |
+| The three binaries build for every target | "Build" job of `platforms.yml`, five targets |
 | A PR with a formatting error, a clippy warning, a broken test or a badly named commit is refused | `ci.yml` fails, so `PR ready` fails |
 | Pushing directly to `main` is impossible | Imported ruleset, to be tested by hand |
 
@@ -55,6 +69,6 @@ The plan asks for these checks, but they have nothing to test before the product
 
 ## Cost
 
-macOS and Windows minutes are billed at a higher rate than Linux minutes on a private repository. Check current pricing. If the bill goes up, the first lever is to remove the `x86_64-apple-darwin` target from `pr.yml` and keep it for the nightly run.
+macOS and Windows minutes are billed at a higher rate than Linux minutes on a private repository. Check current pricing. If the bill goes up, the first lever is to move the Windows tests from `pr.yml` to `full.yml`.
 
 macOS arm64 runners are sometimes short: a job can wait in the queue, then be cancelled with "The job was not acquired by Runner of type hosted even after multiple attempts". That is GitHub's capacity, not the code: rerun the failed jobs (`gh run rerun <run> --failed`).

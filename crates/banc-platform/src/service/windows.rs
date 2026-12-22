@@ -13,7 +13,9 @@ use windows_service::service::{
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SUCCESS,
+};
 use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_SZ,
 };
@@ -61,6 +63,17 @@ pub(super) fn install(program: &Path) -> std::io::Result<()> {
         .set_description("Sets up this DaVinci Resolve workstation for the team.")
         .map_err(error)?;
     service.start::<&str>(&[]).map_err(error)
+}
+
+pub(super) fn is_installed() -> bool {
+    let service = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .and_then(|manager| manager.open_service(WINDOWS_NAME, ServiceAccess::QUERY_STATUS));
+    // Any other error says nothing about the registration.
+    !matches!(
+        service,
+        Err(windows_service::Error::Winapi(error))
+            if error.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32)
+    )
 }
 
 pub(super) fn uninstall() -> std::io::Result<()> {

@@ -13,10 +13,11 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
-use banc_platform::logging::{self, LogConfig};
+use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
 use banc_platform::tray::{self, Tray, TrayError};
 use banc_proto::control;
+use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
 use crate::text::Text;
@@ -36,7 +37,7 @@ fn main() -> ExitCode {
         Err(error) => {
             // The logs are not necessarily open: the error also goes to
             // standard error, which the service manager reads.
-            tracing::error!("stopped on error: {error:#}");
+            tracing::error!(name: "stopped_on_error", "stopped on error: {error:#}");
             let _ = writeln!(std::io::stderr(), "{NAME}: {error:#}");
             ExitCode::FAILURE
         }
@@ -59,14 +60,26 @@ fn run() -> anyhow::Result<()> {
     };
     let mut log = LogConfig::new(log_dir, NAME);
     log.stderr = options.stderr;
-    let _log_guard = logging::init(&log)?;
+    let (tx, rx) = capture::channel();
+    let _log_guard = capture::init(&log, Component::Session, tx)?;
     let Some(_instance) = single_instance()? else {
-        tracing::debug!("the session helper is already running");
+        tracing::debug!(name: "session_running", "the session helper is already running");
         return Ok(());
     };
-    tracing::info!(version = VERSION, "session helper started");
+    tracing::info!(name: "started", version = VERSION, "session helper started");
 
     let socket = options.socket.unwrap_or_else(paths::agent_socket);
+    let target = socket.clone();
+    std::thread::Builder::new()
+        .name("diagnostics".into())
+        .spawn(move || {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(capture::forward(rx, target));
+            }
+        })?;
     let text = Text::load();
     let icon = Tray {
         icon_rgba: ICON.to_vec(),
@@ -79,12 +92,12 @@ fn run() -> anyhow::Result<()> {
         restart_if_updated(started_from);
         let socket = socket.clone();
         let text = Text::load();
-        async move { text.status_line(agent_status(&socket).await.as_ref()) }
+        async move { text.status(agent_status(&socket).await.as_ref()) }
     };
     match tray::run(icon, REFRESH, status, open_window) {
         Ok(()) => {}
         Err(TrayError::Unsupported) => {
-            tracing::info!("no tray icon on this system, waiting for the end of the session");
+            tracing::info!(name: "tray_unavailable", "no tray icon on this system, waiting for the end of the session");
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -95,7 +108,7 @@ fn run() -> anyhow::Result<()> {
         }
         Err(error) => return Err(error.into()),
     }
-    tracing::info!("session helper stopped");
+    tracing::info!(name: "stopped", "session helper stopped");
     Ok(())
 }
 
@@ -135,9 +148,9 @@ fn restart_if_updated(started_from: Option<SystemTime>) {
         return;
     };
     if started_from.is_some_and(|date| date != now) {
-        tracing::info!("the session helper was updated, restarting");
+        tracing::info!(name: "restarting", "the session helper was updated, restarting");
         if let Err(error) = banc_platform::process::restart() {
-            tracing::error!("restarting the session helper: {error}");
+            tracing::error!(name: "restart_failed", "restarting the session helper: {error}");
         }
     }
 }
@@ -153,7 +166,7 @@ async fn agent_status(socket: &std::path::Path) -> Option<AgentStatus> {
         .ok()??
     {
         Response::Status(status) => Some(status),
-        Response::Error { .. } => None,
+        _ => None,
     }
 }
 
@@ -173,7 +186,7 @@ fn open_window() {
         return;
     };
     if let Err(error) = std::process::Command::new(&program).spawn() {
-        tracing::error!(program = %program.display(), "cannot open the window: {error}");
+        tracing::error!(name: "window_start_failed", program = %program.display(), "cannot open the window: {error}");
     }
 }
 

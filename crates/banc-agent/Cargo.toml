@@ -12,6 +12,8 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+banc-blobs.workspace = true
+tempfile.workspace = true
 anyhow.workspace = true
 banc-platform.workspace = true
 banc-proto.workspace = true
@@ -29,5 +31,4 @@ zip.workspace = true
 
 [dev-dependencies]
 banc-server = { path = "../banc-server" }
-tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

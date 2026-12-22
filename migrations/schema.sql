@@ -19,6 +19,41 @@ CREATE TABLE admins (
     created_at INTEGER NOT NULL
 );
 
+CREATE TABLE blob_locations (
+    blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    reported_at INTEGER NOT NULL,
+    PRIMARY KEY (blob_id, machine_id)
+) WITHOUT ROWID;
+
+CREATE INDEX blob_locations_machine ON blob_locations (machine_id);
+
+CREATE TABLE blobs (
+    id INTEGER PRIMARY KEY,
+    hash TEXT UNIQUE NOT NULL CHECK (length(hash) = 64),
+    size INTEGER NOT NULL CHECK (size >= 0),
+    published_at INTEGER NOT NULL
+);
+
+CREATE TABLE diagnostics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    received_at INTEGER NOT NULL,
+    producer INTEGER NOT NULL,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE CASCADE,
+    component TEXT NOT NULL,
+    level TEXT NOT NULL,
+    run INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    UNIQUE (producer, component, run, seq)
+);
+
+CREATE INDEX diagnostics_machine ON diagnostics (machine_id, id);
+
+CREATE INDEX diagnostics_producer ON diagnostics (producer, id);
+
+CREATE INDEX diagnostics_received ON diagnostics (received_at);
+
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,
@@ -105,6 +140,45 @@ CREATE TABLE package_files (
     uploaded_by INTEGER REFERENCES admins (id) ON DELETE SET NULL,
     uploaded_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+CREATE TABLE project_file_revisions (
+    file_id INTEGER NOT NULL REFERENCES project_files (id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    blob_id INTEGER NOT NULL REFERENCES blobs (id),
+    machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
+    published_at INTEGER NOT NULL,
+    PRIMARY KEY (file_id, revision)
+) WITHOUT ROWID;
+
+CREATE TABLE project_files (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    -- Lowercase path, for the same reason as projects.name_key.
+    path_key TEXT NOT NULL,
+    blob_id INTEGER NOT NULL REFERENCES blobs (id),
+    revision INTEGER NOT NULL,
+    change INTEGER NOT NULL,
+    UNIQUE (project_id, path_key)
+);
+
+CREATE INDEX project_files_blob ON project_files (blob_id);
+
+CREATE INDEX project_files_change ON project_files (project_id, change);
+
+CREATE TABLE projects (
+    id INTEGER PRIMARY KEY,
+    -- Random: tells apart two projects of the same number on two servers.
+    uid TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    -- Lowercase name: the project is a folder, and macOS and Windows ignore
+    -- case.
+    name_key TEXT NOT NULL UNIQUE,
+    created_by INTEGER REFERENCES machines (id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    -- Position of the last change, the cursor of the machines.
+    last_change INTEGER NOT NULL DEFAULT 0
+);
 
 CREATE TABLE server_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),

@@ -6,16 +6,18 @@
 mod args;
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
+use banc_agent::project;
 use banc_agent::update::{self, apply};
-use banc_platform::logging::{self, LogConfig};
+use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
+use banc_proto::diagnostics::Component;
 use banc_proto::local::{InviteInput, Request, Response};
 
 const NAME: &str = env!("CARGO_PKG_NAME");
@@ -28,7 +30,7 @@ fn main() -> ExitCode {
         Err(error) => {
             // The logs are not necessarily open: the error also goes to
             // standard error, which the service manager reads.
-            tracing::error!("stopped on error: {error:#}");
+            tracing::error!(name: "stopped_on_error", "stopped on error: {error:#}");
             let _ = writeln!(std::io::stderr(), "{NAME}: {error:#}");
             ExitCode::FAILURE
         }
@@ -44,7 +46,7 @@ fn start() -> anyhow::Result<u32> {
             let code = banc_platform::service::run(move || match run(options) {
                 Ok(()) => 0,
                 Err(error) => {
-                    tracing::error!("stopped on error: {error:#}");
+                    tracing::error!(name: "stopped_on_error", "stopped on error: {error:#}");
                     1
                 }
             })?;
@@ -63,6 +65,31 @@ fn start() -> anyhow::Result<u32> {
             ask(socket, Request::Enroll { invite, name })
         }
         args::Command::Status { socket } => ask(socket, Request::Status),
+        args::Command::Update { socket } => ask(socket, Request::InstallUpdate),
+        args::Command::Publish { file, socket } => {
+            let hash = client_runtime()?.block_on(banc_agent::files::publish(
+                &socket.unwrap_or_else(paths::agent_socket),
+                &file,
+            ))?;
+            print(&format!("{hash}\n"))?;
+            Ok(0)
+        }
+        args::Command::Fetch {
+            hash,
+            destination,
+            socket,
+        } => {
+            client_runtime()?.block_on(banc_agent::files::fetch(
+                &socket.unwrap_or_else(paths::agent_socket),
+                hash,
+                &destination,
+            ))?;
+            Ok(0)
+        }
+        args::Command::Project { action, socket } => {
+            let socket = socket.unwrap_or_else(paths::agent_socket);
+            client_runtime()?.block_on(run_project(&socket, action))
+        }
         args::Command::InstallService => {
             let program = std::env::current_exe().context("locating the agent binary")?;
             banc_platform::service::install(&program).context("installing the service")?;
@@ -87,7 +114,8 @@ fn run(options: args::Options) -> anyhow::Result<()> {
     };
     let mut log = LogConfig::new(log_dir, NAME);
     log.stderr = options.stderr;
-    let _log_guard = logging::init(&log)?;
+    let (tx, rx) = capture::channel();
+    let _log_guard = capture::init(&log, Component::Agent, tx.clone())?;
 
     // A folder given on the command line holds the secrets too: for
     // development, without touching the system keychain.
@@ -120,7 +148,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
         .build()
         .context("starting the runtime")?;
 
-    tracing::info!(version = VERSION, "agent started");
+    tracing::info!(name: "started", version = VERSION, "agent started");
     let updates = if options.service {
         keep_running();
         update::Settings::for_this_machine(config.state_dir.clone())?
@@ -134,14 +162,14 @@ fn run(options: args::Options) -> anyhow::Result<()> {
         if let (Some(settings), Some(monitor)) = (updates, monitor) {
             tokio::spawn(update::watch(settings, monitor));
         }
-        banc_agent::run(config, async {
+        banc_agent::run_with_diagnostics(config, (tx, rx), async {
             if let Err(error) = banc_platform::signal::shutdown().await {
-                tracing::error!("waiting for the shutdown signal: {error}");
+                tracing::error!(name: "signal_failed", "waiting for the shutdown signal: {error}");
             }
         })
         .await
     })?;
-    tracing::info!("agent stopped");
+    tracing::info!(name: "stopped", "agent stopped");
     Ok(())
 }
 
@@ -154,11 +182,15 @@ fn keep_running() {
     match session {
         Ok(session) if session.exists() => {
             if let Err(error) = banc_platform::service::keep_running(&session) {
-                tracing::warn!("setting up the automatic start: {error}");
+                tracing::warn!(name: "autostart_failed", "setting up the automatic start: {error}");
             }
         }
-        Ok(session) => tracing::debug!(session = %session.display(), "no session helper"),
-        Err(error) => tracing::warn!("locating the session helper: {error}"),
+        Ok(session) => {
+            tracing::debug!(name: "session_missing", session = %session.display(), "no session helper")
+        }
+        Err(error) => {
+            tracing::warn!(name: "session_lookup_failed", "locating the session helper: {error}")
+        }
     }
 }
 
@@ -189,7 +221,7 @@ impl apply::Supervisor for SystemService {
                     .ok()??
                 {
                     Response::Status(status) => Some(status.version),
-                    Response::Error { .. } => None,
+                    _ => None,
                 }
             };
             tokio::time::timeout(Duration::from_secs(5), ask)
@@ -207,10 +239,11 @@ impl apply::Supervisor for SystemService {
 /// Runs from a copy of the old agent, started by the service.
 fn apply_update(pending: &std::path::Path) -> anyhow::Result<u32> {
     let log = LogConfig::new(paths::log_dir(Scope::System)?, "banc-agent-update");
-    let _log_guard = logging::init(&log)?;
+    let (tx, mut rx) = capture::channel();
+    let _log_guard = capture::init(&log, Component::Updater, tx)?;
     let text = std::fs::read(pending).context("reading the update")?;
     let pending: apply::Pending = serde_json::from_slice(&text).context("reading the update")?;
-    tracing::info!(version = %pending.version, from = VERSION, "applying an update");
+    tracing::info!(name: "update_applying", version = %pending.version, from = VERSION, "applying an update");
     let service = SystemService {
         socket: paths::agent_socket(),
         runtime: tokio::runtime::Builder::new_current_thread()
@@ -225,19 +258,77 @@ fn apply_update(pending: &std::path::Path) -> anyhow::Result<u32> {
         apply::Timing::REAL,
         &update::failed_file(&paths::state_dir(Scope::System)?),
     );
-    tracing::info!(?outcome, "update finished");
+    tracing::info!(name: "update_finished", ?outcome, "update finished");
+    rx.close();
+    service
+        .runtime
+        .block_on(capture::forward(rx, service.socket.clone()));
     banc_platform::service::finish_updater();
     Ok(0)
+}
+
+fn client_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")
+}
+
+/// Runs as the user. One JSON object per line: the window reads them.
+async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Result<u32> {
+    let result = match action {
+        args::ProjectAction::List => project::list(socket)
+            .await
+            .map(|projects| serde_json::json!({ "type": "projects", "projects": projects })),
+        args::ProjectAction::Create { name } => project::create(socket, &name)
+            .await
+            .map(|project| serde_json::json!({ "type": "created", "project": project })),
+        args::ProjectAction::Sync {
+            name,
+            volume,
+            originals,
+        } => sync_project(socket, &name, volume, originals)
+            .await
+            .map(|report| serde_json::json!({ "type": "done", "report": report })),
+    };
+    let (line, code) = match result {
+        Ok(line) => (line, 0),
+        Err(error) => (
+            serde_json::json!({ "type": "error", "code": error.code, "message": error.message }),
+            1,
+        ),
+    };
+    print(&format!("{line}\n"))?;
+    Ok(code)
+}
+
+async fn sync_project(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    originals: bool,
+) -> Result<project::Report, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    let volume = match volume {
+        Some(volume) => volume,
+        None => project::volume(socket).await?,
+    };
+    let options = project::Options {
+        originals,
+        ..project::Options::default()
+    };
+    project::sync(socket, &volume, &found, &options, |progress| {
+        // Nobody reading any more is no reason to stop half way.
+        let line = serde_json::json!({ "type": "progress", "progress": progress });
+        let _ = print(&format!("{line}\n"));
+    })
+    .await
 }
 
 /// Sends one request to the running agent and prints the answer.
 fn ask(socket: Option<PathBuf>, request: Request) -> anyhow::Result<u32> {
     let socket = socket.unwrap_or_else(paths::agent_socket);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("starting the runtime")?;
-    let response = runtime.block_on(async {
+    let response = client_runtime()?.block_on(async {
         let mut stream = banc_platform::local::connect(&socket)
             .await
             .with_context(|| format!("the agent does not answer on {}", socket.display()))?;

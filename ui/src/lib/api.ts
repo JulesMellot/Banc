@@ -141,6 +141,68 @@ export interface MachinePackages {
   report: WorkstationReport;
 }
 
+export interface Project {
+  id: number;
+  uid: string;
+  name: string;
+  files: number;
+  bytes: number;
+  at_depot: number;
+  created_at: number;
+}
+
+export const components = ['server', 'agent', 'session', 'window', 'updater'] as const;
+export const levels = ['error', 'warn', 'info', 'debug'] as const;
+type Component = (typeof components)[number];
+type Level = (typeof levels)[number];
+
+export interface DiagnosticFilter {
+  machine_id?: number;
+  component?: Component;
+  level?: Level;
+  before?: number;
+}
+
+export interface DiagnosticEvent {
+  id: number;
+  received_at: number;
+  machine_id: number | null;
+  component: Component;
+  level: Level;
+  code: string;
+  build: number[];
+  line: number;
+  run: number;
+  seq: number;
+  at_ms: number;
+  dropped: number;
+  fault?: string;
+  number?: number;
+  elapsed_ms?: number;
+  bytes?: number;
+  relayed?: boolean;
+  item?: number;
+}
+
+export interface Journal {
+  format: number;
+  generated_at: number;
+  events: DiagnosticEvent[];
+  more: boolean;
+  storage: { files: number; bytes: number; at_depot: number; single_copy: number };
+}
+
+export function diagnosticsUrl(filter: DiagnosticFilter, download = false): string {
+  const params = new URLSearchParams();
+  if (filter.machine_id !== undefined) params.set('machine_id', String(filter.machine_id));
+  if (filter.component) params.set('component', filter.component);
+  if (filter.level) params.set('level', filter.level);
+  if (download) params.set('export', 'true');
+  else if (filter.before !== undefined) params.set('before', String(filter.before));
+  const query = params.toString();
+  return '/api/v1/admin/diagnostics' + (query ? '?' + query : '');
+}
+
 /** An error answered by the server: `code` is stable, `message` is English. */
 export class ApiError extends Error {
   readonly status: number;
@@ -197,8 +259,12 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
     logout: () => request<void>('POST', '/api/v1/admin/logout'),
     me: () => request<Admin>('GET', '/api/v1/admin/me'),
     adminKey: () => request<AdminKey>('GET', '/api/v1/admin/admin-key'),
+    interfaceError: (issue: { rejection: boolean; line: number; column: number }) =>
+      request<void>('POST', '/api/v1/admin/diagnostics', issue),
+    diagnostics: (filter: DiagnosticFilter) => request<Journal>('GET', diagnosticsUrl(filter)),
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
+    projects: () => request<Project[]>('GET', '/api/v1/admin/projects'),
     invites: () => request<InviteRow[]>('GET', '/api/v1/admin/invites'),
     createInvite: (invite: NewInvite) =>
       request<InviteCreated>('POST', '/api/v1/admin/invites', invite),

@@ -162,6 +162,29 @@ fn running_version() -> Option<String> {
     status["version"].as_str().map(str::to_owned)
 }
 
+/// The new version is announced and left alone until a person agrees.
+fn agree_to(version: &str) -> anyhow::Result<()> {
+    let before = running_version();
+    wait_for(
+        &format!("version {version} is announced"),
+        Duration::from_secs(60),
+        || {
+            let Ok(text) = output(Command::new(installed("banc-agent")).arg("status")) else {
+                return false;
+            };
+            serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|status| {
+                status["update"]["phase"] == "available" && status["update"]["version"] == version
+            })
+        },
+    )?;
+    // Several checks later, nothing has moved.
+    std::thread::sleep(Duration::from_secs(10));
+    if before.is_none() || running_version() != before {
+        bail!("version {version} was installed without anyone agreeing");
+    }
+    run(Command::new(installed("banc-agent")).arg("update"))
+}
+
 fn wait_for(what: &str, limit: Duration, done: impl Fn() -> bool) -> anyhow::Result<()> {
     let start = Instant::now();
     while start.elapsed() < limit {
@@ -217,7 +240,15 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
         running_version().as_deref() == Some(FIRST)
     })?;
 
-    // 2. A working version replaces it, with nobody touching the machine.
+    // Registering over a running service brings it back every time.
+    for _ in 0..3 {
+        run(Command::new(installed("banc-agent")).args(["service", "install"]))?;
+        wait_for("the service is back", Duration::from_secs(30), || {
+            running_version().as_deref() == Some(FIRST)
+        })?;
+    }
+
+    // 2. A working version replaces it, once a person agrees.
     let programs = |version: &str| {
         [
             ("banc-agent", build_of(version, "banc-agent")),
@@ -225,6 +256,7 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
         ]
     };
     publish(&site, WORKING, programs(WORKING), &key)?;
+    agree_to(WORKING)?;
     wait_for("the update is installed", Duration::from_secs(240), || {
         running_version().as_deref() == Some(WORKING)
     })?;
@@ -254,6 +286,7 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
         ],
         &key,
     )?;
+    agree_to(BROKEN)?;
     wait_for(
         "the broken version is refused",
         Duration::from_secs(420),

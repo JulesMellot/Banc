@@ -7,8 +7,8 @@
 //! Nothing here runs a command on the workstation: the requests are the
 //! enrollment, which only works on a machine without a team, reading the
 //! status, a person saying a manual package is done, and asking the agent to
-//! look for a new version, which it only installs if the release key signed
-//! it.
+//! look for a new version or to install it, which it only does if the
+//! release key signed it.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +31,30 @@ pub enum Request {
     ConfirmManual {
         id: String,
     },
-    /// Look for a new version now, and try again a version that failed here.
+    /// Look for a new version now.
     CheckUpdate,
+    /// A person agreed to the new version: install the latest one, even if
+    /// it failed here before.
+    InstallUpdate,
+    /// Local helpers only send typed diagnostics. The agent assigns identity.
+    Diagnostics {
+        events: Vec<crate::diagnostics::Event>,
+    },
+    /// A file stream follows. Paths never cross the privilege boundary.
+    Publish {
+        hash: crate::hash::Hash,
+        size: u64,
+    },
+    Fetch {
+        hash: crate::hash::Hash,
+    },
+    /// Passed on to the server, as this machine.
+    Project {
+        request: crate::project::Request,
+    },
+    /// Creates the Banc volume if this machine does not have it yet, and
+    /// answers with its path. The caller does not choose the place.
+    PrepareVolume,
 }
 
 /// What the user gave: a clicked link, or the server address and the key.
@@ -48,6 +70,8 @@ pub enum InviteInput {
 pub enum Response {
     Status(AgentStatus),
     Error { code: String, message: String },
+    Project { reply: crate::project::Reply },
+    Volume { path: std::path::PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,16 +98,22 @@ pub enum UpdatePhase {
     Pending,
     Checking,
     UpToDate,
+    /// A new version waits for a person to agree.
+    Available,
     Downloading,
     WaitingForResolve,
     Installing,
     Failed,
+    /// From a newer agent. Without it, a window left open during an update
+    /// could not read the status at all.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateStatus {
     pub phase: UpdatePhase,
-    /// The version being installed, or the one that failed.
+    /// The version available, being installed, or the one that failed.
     pub version: Option<String>,
     /// Why the last attempt failed.
     pub error: Option<String>,
@@ -134,6 +164,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(UpdatePhase::WaitingForResolve).unwrap(),
             "waiting_for_resolve"
+        );
+        assert_eq!(
+            serde_json::to_value(Request::InstallUpdate).unwrap()["type"],
+            "install_update"
+        );
+        assert_eq!(
+            serde_json::from_value::<UpdatePhase>("invented_later".into()).unwrap(),
+            UpdatePhase::Unknown
         );
 
         let error = Response::Error {

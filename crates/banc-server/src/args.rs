@@ -9,6 +9,9 @@ Usage: banc-server --config <file> [options]
 
 Options:
   --config <file>  TOML configuration file (required)
+  --diagnostics    write a shareable JSON report to stdout and exit
+  --reset-password give an admin a new password, print it and exit
+  --admin <name>   the admin of --reset-password, needed if there are several
   --stderr         also copy the logs to standard error
   --version        print the version
   --help           print this help
@@ -23,6 +26,11 @@ pub struct Options {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
+    Diagnostics(PathBuf),
+    ResetPassword {
+        config: PathBuf,
+        admin: Option<String>,
+    },
     Help,
     Version,
 }
@@ -32,9 +40,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
 
     let mut config = None;
     let mut stderr = false;
+    let mut diagnostics = false;
+    let mut reset_password = false;
+    let mut admin = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("config") => config = Some(PathBuf::from(parser.value()?)),
+            Long("diagnostics") => diagnostics = true,
+            Long("reset-password") => reset_password = true,
+            Long("admin") => admin = Some(parser.value()?.string()?),
             Long("stderr") => stderr = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
@@ -42,7 +56,19 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }
     }
     let config = config.ok_or("the --config <file> option is required")?;
-    Ok(Command::Run(Options { config, stderr }))
+    if admin.is_some() && !reset_password {
+        return Err("--admin only goes with --reset-password".into());
+    }
+    if diagnostics && reset_password {
+        return Err("--diagnostics and --reset-password exclude each other".into());
+    }
+    if reset_password {
+        Ok(Command::ResetPassword { config, admin })
+    } else if diagnostics {
+        Ok(Command::Diagnostics(config))
+    } else {
+        Ok(Command::Run(Options { config, stderr }))
+    }
 }
 
 #[cfg(test)]
@@ -58,6 +84,33 @@ mod tests {
         assert!(parse_args(&[]).is_err());
         assert!(parse_args(&["--stderr"]).is_err());
         assert!(parse_args(&["--config"]).is_err());
+    }
+
+    #[test]
+    fn diagnostics_only_needs_the_config() {
+        assert_eq!(
+            parse_args(&["--config", "config.toml", "--diagnostics"]).unwrap(),
+            Command::Diagnostics("config.toml".into())
+        );
+        assert!(parse_args(&["--diagnostics"]).is_err());
+    }
+
+    #[test]
+    fn reset_password_with_or_without_a_name() {
+        let reset = |admin: Option<&str>| Command::ResetPassword {
+            config: "c.toml".into(),
+            admin: admin.map(str::to_owned),
+        };
+        let base = ["--config", "c.toml", "--reset-password"];
+        assert_eq!(parse_args(&base).unwrap(), reset(None));
+        assert_eq!(
+            parse_args(&[&base[..], &["--admin", "jules"]].concat()).unwrap(),
+            reset(Some("jules"))
+        );
+        assert!(parse_args(&["--reset-password"]).is_err());
+        // Never starts a server by mistake.
+        assert!(parse_args(&["--config", "c.toml", "--admin", "jules"]).is_err());
+        assert!(parse_args(&[&base[..], &["--diagnostics"]].concat()).is_err());
     }
 
     #[test]

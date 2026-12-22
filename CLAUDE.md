@@ -1,8 +1,8 @@
 # Banc
 
-Banc (working name) sets up the DaVinci Resolve workstations of an editing team. A central server on a VPS describes what each workstation must have. An agent installed on each machine (Mac, Windows, Linux) checks the workstation, installs what is missing, fetches proxies on demand, opens projects (in reservation mode or in Resolve collaboration) and sends renders to a dedicated machine. A NAS acts as the permanent depot for files.
+Banc (working name) sets up the DaVinci Resolve workstations of an editing team. A central server on a VPS describes what each workstation must have. An agent installed on each machine (Mac, Windows, Linux) checks the workstation, installs what is missing, fetches proxies on demand, opens projects (shared, in Resolve collaboration) and sends renders to a dedicated machine. A NAS acts as the permanent depot for files.
 
-The full plan, phase by phase, is in `docs/PLAN.md`. Read it before any task. Work on one phase at a time and only move to the next when its acceptance criteria pass.
+The specification is in `docs/PLAN.md`. The work left, cut into lots, is in `docs/ROADMAP.md`. Before any task, read the lot and the sections of the plan it cites. Do one lot at a time, and start it only when the lots it needs are merged.
 
 ## Non-negotiable principles
 
@@ -52,14 +52,14 @@ resolve-scripts/    embedded Python scripts
 migrations/         server SQL
 dev/                development configuration
 packaging/          pkg, msi, deb/rpm, Docker image (server and NAS depot)
-docs/               PLAN.md and technical notes
+docs/               PLAN.md (specification), ROADMAP.md (work left), technical notes
 ```
 
 ## Commands
 
 Details, with the tools to install, are in `docs/development.md`.
 
-- `cargo xtask check`: the same checks as CI on every push. Steps: `fmt`, `architecture`, `clippy`, `tests`, `migrations`, `frontend`, `app`, `python`, `deny`, `secrets`, `commits`. `cargo xtask check clippy tests` only runs the steps listed. The `app` step builds the Tauri window: on Linux it needs the WebKitGTK packages (`docs/development.md`).
+- `cargo xtask check`: the same checks as CI on every PR. Steps: `fmt`, `architecture`, `clippy`, `cross-clippy` (macOS and Windows code, from Linux), `tests`, `migrations`, `frontend`, `app`, `python`, `deny`, `secrets`, `commits`. `cargo xtask check clippy tests` only runs the steps listed. The `app` step builds the Tauri window: on Linux it needs the WebKitGTK packages (`docs/development.md`).
 - `cargo xtask dev-server`, `cargo xtask dev-agent`, `cargo xtask dev-ui`, `cargo xtask dev-app` (the server serves `ui/dist`: run `pnpm build` in `ui/` first, or use `dev-ui`, which proxies `/api` to the server; `dev-app` needs `dev-ui` running)
 - `packaging/server/smoke-test.sh`: checks the server's Docker image and Compose setup locally (ports 80 and 443 free)
 - `cargo xtask bundle-app`: the window with the agent and the session helper beside it, as an installer (ad-hoc signed on macOS). `--version` numbers it, `--payload <dir>` also writes the files of an update
@@ -73,7 +73,7 @@ Details, with the tools to install, are in `docs/development.md`.
 
 ## Status and decisions
 
-Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac and Windows, 2026-12-10). Phase 1 is coded and tested in CI; its acceptance criteria still need the hand test on a Mac, a Windows PC and a Linux workstation (`docs/phase1-checklist.md`). The detailed status is at the top of `docs/PLAN.md`; the server is described in `docs/server.md`, the workstation side in `docs/workstation.md`.
+Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac and Windows, 2026-12-10). Phase 1 is coded and tested in CI; its acceptance criteria still need the hand test on a Mac, a Windows PC and a Linux workstation (`docs/phase1-checklist.md`). The detailed status is at the top of `docs/ROADMAP.md`; the server is described in `docs/server.md`, the workstation side in `docs/workstation.md`.
 
 - **Rust toolchain pinned** in `rust-toolchain.toml`, so that clippy does not change its mind between two runs. Dependabot proposes version bumps.
 - **Dependency versions** declared once, in `[workspace.dependencies]` of the root `Cargo.toml`.
@@ -86,8 +86,8 @@ Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac 
 - **TypeScript 6**: `svelte-check` and `typescript-eslint` do not accept version 7 yet.
 - **Commit scope** optional for the `docs`, `build`, `ci` and `chore` types. `Refs:` line required. Dependabot commits exempt.
 - **Interface text** in `ui/src/lib/i18n/fr.json`, read through `t('key')`. Server error codes map to `error.<code>`.
-- **Python scripts**: Python 3.7 syntax until prototype P10 has answered.
-- **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. See `docs/ci.md`.
+- **Python scripts**: Python 3.7 syntax, since workstations may have any Python 3.
+- **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. A PR only waits for the fast checks; `full.yml` (macOS, real updates, idle measurement) runs after the merge and gates the release. The full CI is only for releases: do not put the `full-ci` label on a PR unless the user asks. See `docs/ci.md`.
 - **Languages**: everything in English, except the values in `ui/src/lib/i18n/fr.json`, which are the French interface text. The keys of that file are in English.
 
 Phase 1 decisions (server side):
@@ -122,7 +122,7 @@ Phase 1 decisions (workstation side):
 - **Interface text outside the web frontend**: the session helper reads the same `fr.json` (`include_str!`).
 - **Release profile optimized for size** (`opt-level = "s"`, fat LTO), except argon2, blake2 and blake3: the agent's code pages count in its resident memory. Agent binary 13 MB to 7.5 MB, enrolled agent 14.1 MB to 10.2 MB.
 - **iroh keep-alives**: a connected agent wakes up about twice a minute (QUIC keep-alive every 5 s per path, relay ping every 15 s), 0.03% CPU. iroh's defaults are kept: they keep NAT mappings open for phase 3's peer-to-peer. `QuicTransportConfig` is the knob if it ever matters on laptops.
-- **Automatic updates** (`banc_agent::update`): every hour the agent reads `update.json` from the GitHub releases, signed with the release key (domain `banc/update/1`, public half in `crates/banc-proto/release-key.pub`, private half in the `BANC_RELEASE_KEY` secret of the repository). Only a strictly newer version is accepted. Files are checked with BLAKE3, wait for Resolve to close, and are installed by a copy of the old agent running outside the service, which puts the old version back if the new one does not answer within 2 minutes.
+- **Automatic updates** (`banc_agent::update`): every hour the agent reads `update.json` from the GitHub releases, signed with the release key (domain `banc/update/1`, public half in `crates/banc-proto/release-key.pub`, private half in the `BANC_RELEASE_KEY` secret of the repository). Only a strictly newer version is accepted. A new version is announced in the window and the tray icon and waits for a person to agree (`Request::InstallUpdate`, decided 2026-12-22 because silent updates looked like a broken installation); a depot installs it without asking. Files are checked with BLAKE3, wait for Resolve to close, and are installed by a copy of the old agent running outside the service, which puts the old version back if the new one does not answer within 2 minutes.
 - **Releases are automatic** (`.github/workflows/release.yml`): a merge into `main` whose title is `feat`, `fix`, `perf` or `refactor` publishes a version. The number lives in the `vX.Y.Z` tags and reaches the programs through `BANC_VERSION` at build time: `Cargo.toml` stays at `0.0.0`, and a `0.0.0` build never updates itself.
 - **Always running**: `banc_platform::service::keep_running`, called at every start of the service, makes the service restart after a failure and starts the tray icon at login (a launchd agent on macOS, the `Run` key on Windows). The window stays a process that ends when it closes.
 - **Resolve edition unknown until Resolve answers**: Studio installs as "DaVinci Resolve" on macOS and Windows, so the installed files cannot tell it from the free edition. `ResolveInstall::edition` is `None` rather than a guess.
@@ -139,7 +139,8 @@ Phase 2 decisions:
 - **Fusion templates and scripts go in the all-users folders**, since the service has no user session. These paths, like the rest of section 11 of the plan, still have to be confirmed on real machines.
 - **Package detection rules are not done** (`file_exists`, `bundle_version`, `registry`, `ofx_bundle`, `font`, `command`): Banc knows what it installed itself and what a person confirmed for a manual package.
 - **Signing without a password**: the window reads the draft with a request signed by the admin key (`DraftRequest`, domain `banc/manifest-draft/1`, 5 minutes of clock tolerance) and publishes with the manifest's own signature. The web admin's "Enregistrer et publier" opens `banc://publish`, which carries nothing: the window fetches the draft, shows it, and only a click signs it.
-- **Update status** (`banc_agent::update::Monitor`): the window shows what the update is doing and why it failed, and `Request::CheckUpdate` looks for a version at once and gives a failed version another chance. A hand-over that never takes over is reported instead of waiting forever.
+- **Update status** (`banc_agent::update::Monitor`): the window shows what the update is doing and why it failed, `Request::CheckUpdate` looks for a version at once, and `Request::InstallUpdate` gives a failed version another chance. A hand-over that never takes over is reported instead of waiting forever.
+- **A silent service is not a missing one**: the window only offers the installation when `banc_platform::service::is_installed` says no. Otherwise it waits for the restart (`silence` in `ui/src/lib/agent.ts`). On macOS, `service::stop` waits until launchd has let go of the job, since a `bootstrap` right after `bootout` can be refused.
 - **An agent replaced by hand restarts itself**: dragging a new `Banc.app` replaces the files, not the running service. The agent compares its program's date at each local status request (the tray icon asks every minute) and exits, and the service manager starts the new one. For agents too old to do this, the window offers to restart the service.
 - **Opening projects**: `WorkstationReport::can_open_projects` is the gate, shown in the window and the admin. Phase 4 calls it when projects exist. Banc does not download the Resolve installer yet.
 
@@ -148,7 +149,14 @@ Phase 3 decisions:
 
 - **Transfer protocol of its own** (`banc_blobs::transfer`, ALPN `banc/blobs/1`) on `bao-tree` 0.17, not `iroh-blobs`: the latter is still at 0.x (0.105) and its file store needs `redb` and a multi-threaded runtime, which the agent does not run. `bao-tree` comes without its default features (they pull in `genawaiter` and `syn` 1).
 - **Groups of 16 KiB** (`BLOCK_SIZE`): the outboard keeps one pair of hashes per group, 0.4% of the file, and a transfer verifies and resumes at that grain. The hash is the plain BLAKE3 of the file, the same as the manifest's.
-- **Files stay where they are**: importing a project file writes only its outboard and a record (size, date) in the store. A different size or date makes the record void. The sender checks each group against the outboard before sending it, so a file damaged on its disk is reported, not spread.
+- **Agent boundary**. `banc-agent publish` and `fetch` keep user paths in the unprivileged CLI. The service holds private verified copies per machine identity. The depot follows catalog notices and catches up on reconnect. Access is team-wide. See [peer files](docs/peer-files.md).
+- **Diagnostics**. The server advertises `services` in the welcome. Extra authenticated streams carry typed diagnostic batches and catalog calls. Keep event names in `banc-proto` and French labels in sync. Only allowlisted fields leave the process. See [team diagnostics](docs/diagnostics.md).
+- **Direct store imports**: importing a project file writes only its outboard and a record (size, date) in the store. A different size or date makes the record void. The sender checks each group against the outboard before sending it, so a file damaged on its disk is reported, not spread.
+- **Shared projects** (`banc_proto::project`, `banc_server::projects`, `banc_agent::project`): the class of a file follows from its path and is never stored. The server arbitrates revisions: a commit carries the revision it started from, and a late one gets a derived name. See [projects](docs/projects.md).
+- **The synchronization runs as the user**, in `banc-agent project sync`, never in the service: the window starts that program and reads one JSON object per line. The decision per path is a pure function (`decide`). Banc never deletes a project file, and a file deleted on a workstation comes back.
+- **Paths from the server are data to check**: `valid_path` on both sides refuses anything that leaves the project, is hidden, or does not exist on one of the three systems.
+- **Banc volume** (`banc_platform::volume`): created by the service at the first synchronization, so no extra step and no administrator prompt. The local endpoint takes no path: a local user cannot make the service write somewhere else. macOS turns ownership off so that a standard account can write. Written from P1, not run on real machines yet.
+- **No more prototypes** (2026-12-22): P3 to P12 are dropped. Section 12 of the plan gives the choice made for each unconfirmed Resolve behavior, and its fallback.
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
 ## Commits and CI
@@ -157,7 +165,7 @@ Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 
 - Run `cargo xtask check` before every commit. Do not create a commit if it fails, and never bypass a check (`--no-verify`, an `#[allow]` added to silence clippy, a disabled test).
 - Messages in the `type(scope): description` format, description in English starting with a verb in the imperative mood, 72 characters at most. Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`. Scopes: `server`, `agent`, `session`, `blobs`, `tunnel`, `resolve`, `platform`, `proto`, `ui`, `scripts`, `packaging`, `ci`, `docs`.
-- A commit does one thing. The message footer cites the phase and the prototype (`Refs: phase 3, P5`).
+- A commit does one thing. The message footer cites the phase (`Refs: phase 3`).
 - Never push directly to `main`. One `type/short-topic` branch per task, then a PR whose title follows the same convention.
 - A PR is only ready when all checks are green. If a check fails, fix the cause.
 - Every new behavior comes with its tests in the same PR.
@@ -172,9 +180,9 @@ Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 - Interface text is in French, in `ui/src/lib/i18n/fr.json`. Everything else (code, comments, logs, errors, command-line help, tests, docs, commits) is in English.
 - Every function that compares a local state with a manifest or a file list has tests. This is the heart of the product.
 - Every write to a private Resolve file (preferences, library list) goes through `banc-resolve`, happens with Resolve closed, keeps a backup copy, and first checks that the format is the expected one. If the format has changed, write nothing and switch to guided mode.
-- Before coding a function that depends on a Resolve behavior, check that the matching prototype in section 12 of the plan has an answer in `docs/prototypes.md`.
+- A function that depends on an unconfirmed Resolve behavior follows section 12 of the plan: check the result, have a fallback that loses nothing, and add a check to `bridge-check`.
 - Measure memory and CPU at rest at the end of each phase (`cargo xtask idle-bench`) and record the result in `docs/measurements.md`.
 
 ## What cannot be tested in CI
 
-Resolve does not exist in CI. `banc-resolve` provides a fake used by the tests. Real tests are done by hand on a machine with Resolve Studio, using each phase's checklist in `docs/PLAN.md`.
+Resolve does not exist in CI. `banc-resolve` provides a fake used by the tests. Real tests are done by hand on a machine with Resolve Studio, as listed in section 7 of `docs/ROADMAP.md`.

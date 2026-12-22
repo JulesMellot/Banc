@@ -4,6 +4,8 @@ The server is one Docker image, `ghcr.io/julesmellot/banc-server`, for amd64 and
 
 There is no setting to fill in. The server learns its address when you create the first admin. Its data lives in the `banc-data` volume: keep it, it holds the team's database and the server's identity.
 
+For a JSON report from the web admin or the VPS shell, see [team diagnostics](../../docs/diagnostics.md).
+
 ## On Coolify
 
 1. Point your domain's DNS record to the Coolify server.
@@ -36,6 +38,18 @@ Docker with Compose is enough. Caddy obtains the certificate.
 3. Open TCP 80, TCP 443 and UDP 443 on the firewall, nothing else.
 4. `docker compose up -d`
 5. `docker compose exec banc-server cat /var/lib/banc/setup-token` gives the first-admin code for `https://<domain>`.
+
+## Forgotten admin password
+
+In the service's **Terminal** on Coolify or Dokploy, run:
+
+```sh
+banc-reset-password
+```
+
+On a plain VPS, run `docker compose exec banc-server banc-reset-password` instead.
+
+The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
 
 ## Updating
 

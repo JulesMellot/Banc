@@ -12,16 +12,19 @@
     type MachinePackages,
     type ManifestView,
     type NewInvite,
+    type Project,
     type StoredFile,
   } from '../lib/api';
   import { errorMessage, nowSeconds } from '../lib/format';
   import { t } from '../lib/i18n';
   import { activeMachines, attention } from '../lib/overview';
+  import Diagnostics from './Diagnostics.svelte';
   import Invites from './Invites.svelte';
   import Machines from './Machines.svelte';
   import Overview from './Overview.svelte';
   import PackageGrid from './PackageGrid.svelte';
   import Packages from './Packages.svelte';
+  import Projects from './Projects.svelte';
 
   let {
     admin,
@@ -29,12 +32,14 @@
     onSessionExpired,
   }: { admin: Admin; onLogout: () => void; onSessionExpired: () => void } = $props();
 
-  type Page = 'overview' | 'machines' | 'packages' | 'invites';
+  type Page = 'overview' | 'projects' | 'machines' | 'packages' | 'invites' | 'diagnostics';
   const PAGES: { page: Page; hash: string }[] = [
     { page: 'overview', hash: '#/' },
+    { page: 'projects', hash: '#/projets' },
     { page: 'machines', hash: '#/postes' },
     { page: 'packages', hash: '#/paquets' },
     { page: 'invites', hash: '#/invitations' },
+    { page: 'diagnostics', hash: '#/diagnostics' },
   ];
 
   const pageFromHash = (hash: string): Page =>
@@ -43,6 +48,7 @@
   let page = $state<Page>(pageFromHash(window.location.hash));
   let adminKey = $state<AdminKey | null>(null);
   let machines = $state<Machine[]>([]);
+  let projects = $state<Project[]>([]);
   let invites = $state<InviteRow[]>([]);
   let manifest = $state<ManifestView | null>(null);
   let files = $state<StoredFile[]>([]);
@@ -53,7 +59,9 @@
 
   const items = $derived(attention(machines, grid, manifest, Boolean(adminKey?.fingerprint)));
   const counts = $derived({
+    diagnostics: 0,
     overview: items.length,
+    projects: projects.length,
     machines: activeMachines(machines).length,
     packages: manifest?.draft.packages.length ?? 0,
     invites: invites.filter((invite) => invite.status === 'pending').length,
@@ -77,9 +85,10 @@
 
   async function refresh() {
     await attempt(async () => {
-      [adminKey, machines, invites, manifest, files, grid] = await Promise.all([
+      [adminKey, machines, projects, invites, manifest, files, grid] = await Promise.all([
         api.adminKey(),
         api.machines(),
+        api.projects(),
         api.invites(),
         api.manifest(),
         api.packageFiles(),
@@ -173,6 +182,8 @@
       <p class="muted" aria-live="polite">{t('common.loading')}</p>
     {:else if page === 'overview'}
       <Overview {machines} {grid} {manifest} {invites} {items} {now} />
+    {:else if page === 'projects'}
+      <Projects {projects} {now} />
     {:else if page === 'machines'}
       <Machines {machines} {grid} {now} onRevoke={revokeMachine} />
       <PackageGrid {machines} {grid} manifest={manifest?.published?.manifest ?? null} />
@@ -180,6 +191,8 @@
       {#if manifest}
         <Packages view={manifest} {files} {attempt} onChanged={refresh} />
       {/if}
+    {:else if page === 'diagnostics'}
+      <Diagnostics {machines} {onSessionExpired} />
     {:else}
       <Invites
         {invites}

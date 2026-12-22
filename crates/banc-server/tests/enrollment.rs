@@ -320,6 +320,7 @@ async fn enrollment_then_control_channel_then_revocation() {
             machine_id: enrolled.machine_id,
             heartbeat_secs: 300,
             packages: true,
+            services: true,
         }
     );
     let online = wait_online(&harness, &cookie, true).await;
@@ -547,6 +548,34 @@ async fn admin_api_needs_a_session() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgotten_password_is_reset_next_to_the_running_server() {
+    let harness = Harness::start(false).await;
+    let cookie = harness.first_admin().await;
+
+    let database = harness.data_dir.join("banc.sqlite");
+    let login = banc_server::recovery::reset_password(&database, None, START).unwrap();
+    assert_eq!(login.name, "jules");
+
+    // The open session is closed.
+    let (status, _, _) = harness
+        .call(Method::GET, "/api/v1/admin/me", None, Some(&cookie))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for (password, expected) in [
+        (PASSWORD, StatusCode::UNAUTHORIZED),
+        (login.password.as_str(), StatusCode::OK),
+    ] {
+        let body = json!({ "name": "jules", "password": password });
+        let (status, _, _) = harness
+            .call(Method::POST, "/api/v1/admin/login", Some(body), None)
+            .await;
+        assert_eq!(status, expected);
+    }
+
+    harness.server.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_key_rules() {
     let harness = Harness::start(false).await;
     let cookie = harness.first_admin().await;
@@ -692,4 +721,170 @@ async fn server_key_survives_a_restart() {
     let second = server::start(&config, Arc::new(|| START)).await.unwrap();
     assert_eq!(second.endpoint_id, id);
     second.shutdown().await.unwrap();
+}
+
+async fn rpc(
+    connection: &iroh::endpoint::Connection,
+    request: &banc_proto::services::Request,
+) -> banc_proto::services::Reply {
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    control::write_frame(&mut send, request).await.unwrap();
+    send.finish().unwrap();
+    control::read_frame(&mut recv).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn diagnostics_are_authenticated_bounded_and_safe_to_share() {
+    use banc_proto::diagnostics::{Component, Event, BATCH};
+    use banc_proto::services::{Reply, Request as Service};
+
+    let harness = Harness::start(false).await;
+    let machine = SecretKey::generate();
+    let (cookie, enrolled) = harness.enrolled(&machine).await;
+    let endpoint = agent_endpoint(machine, None).await;
+    let (connection, _send, _recv, _) = say_hello(&endpoint, harness.direct_addr()).await;
+    let event: Event = serde_json::from_value(json!({
+        "component":"agent", "level":"error", "code":"package_failed", "fault":"hash_mismatch",
+        "build":[1,2,3], "line":8, "at_ms":12345, "run":12, "seq":1, "dropped":0
+    }))
+    .unwrap();
+    let mut invalid = serde_json::to_value(event).unwrap();
+    invalid["message"] = json!("private");
+    assert!(serde_json::from_value::<Event>(invalid).is_err());
+    let batch = Service::Diagnostics {
+        events: vec![event, event],
+    };
+    assert!(matches!(rpc(&connection, &batch).await, Reply::Ok));
+    for events in [
+        vec![Event {
+            component: Component::Server,
+            ..event
+        }],
+        vec![event; BATCH + 1],
+    ] {
+        tokio::time::sleep(Duration::from_millis(270)).await;
+        assert!(matches!(
+            rpc(&connection, &Service::Diagnostics { events }).await,
+            Reply::Refused
+        ));
+    }
+
+    let path = "/api/v1/admin/diagnostics?export=true";
+    assert_eq!(
+        harness.call(Method::GET, path, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, _, data) = harness.call(Method::GET, path, None, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["events"].as_array().unwrap().len(), 1);
+    let row = &data["events"][0];
+    assert_eq!(row["machine_id"], enrolled.machine_id);
+    assert_eq!(row["received_at"], START);
+    assert_eq!(row["fault"], "hash_mismatch");
+    assert_eq!(data["machines"][0]["resolve"], "21.1");
+    let offline =
+        banc_server::diagnostics::export(&harness.data_dir.join("banc.sqlite"), START).unwrap();
+    let offline = serde_json::to_value(offline).unwrap();
+    assert_eq!(offline["events"], data["events"]);
+    assert_eq!(offline["machines"][0]["online"], Value::Null);
+    let text = data.to_string();
+    for private in [
+        "Station 3",
+        "station-3.local",
+        "Léa",
+        &endpoint.id().to_string(),
+        &cookie,
+    ] {
+        assert!(!text.contains(private), "{text}");
+    }
+    for filter in [
+        "machine_id=999",
+        "component=server",
+        "level=debug",
+        "before=1",
+    ] {
+        let path = format!("/api/v1/admin/diagnostics?{filter}");
+        let (_, _, result) = harness.call(Method::GET, &path, None, Some(&cookie)).await;
+        assert_eq!(result["events"], json!([]));
+    }
+    harness.advance(15 * 86400);
+    let journal =
+        banc_server::diagnostics::read(&harness.server.state, &Default::default()).unwrap();
+    assert!(journal.events.is_empty());
+    endpoint.close().await;
+    harness.server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn web_interface_diagnostics_require_an_admin_and_refuse_free_text() {
+    let harness = Harness::start(false).await;
+    let cookie = harness.first_admin().await;
+    let path = "/api/v1/admin/diagnostics";
+    let issue = json!({"rejection":false, "line":8, "column":1});
+    let post = |body, session| harness.call(Method::POST, path, Some(body), session);
+    assert_eq!(post(issue.clone(), None).await.0, StatusCode::UNAUTHORIZED);
+    let mut invalid = issue.clone();
+    invalid["message"] = json!("private");
+    assert_eq!(
+        post(invalid, Some(&cookie)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(post(issue, Some(&cookie)).await.0, StatusCode::NO_CONTENT);
+    harness.server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn catalog_only_authorizes_active_peers_for_an_announced_hash() {
+    use banc_proto::hash::Hash;
+    use banc_proto::services::{Reply, Request as Service};
+    let harness = Harness::start(false).await;
+    let secret = SecretKey::generate();
+    let (cookie, _) = harness.enrolled(&secret).await;
+    let author = agent_endpoint(secret, None).await;
+    let (connection, _send, _recv, _) = say_hello(&author, harness.direct_addr()).await;
+    let hash = Hash::of(b"data");
+    let peer = SecretKey::generate();
+    let check = Service::Authorize {
+        peer: peer.public(),
+        hash,
+    };
+    assert!(matches!(
+        rpc(&connection, &Service::Missing { after: 0 }).await,
+        Reply::Refused
+    ));
+    assert!(matches!(
+        rpc(&connection, &Service::Announce { hash, size: 0 }).await,
+        Reply::Refused
+    ));
+    assert!(matches!(
+        rpc(&connection, &Service::Announce { hash, size: 4 }).await,
+        Reply::Ok
+    ));
+    assert!(matches!(
+        rpc(&connection, &Service::Announce { hash, size: 9 }).await,
+        Reply::Refused
+    ));
+    assert!(matches!(rpc(&connection, &check).await, Reply::Refused));
+    let invite = harness.invite(&cookie).await;
+    let (_, info) = harness.enroll(&invite, &peer).await;
+    let reader = agent_endpoint(peer, None).await;
+    let (_reader_conn, _send2, _recv2, _) = say_hello(&reader, harness.direct_addr()).await;
+    assert!(matches!(rpc(&connection, &check).await, Reply::Ok));
+    let other = Service::Authorize {
+        peer: reader.id(),
+        hash: Hash::of(b"other"),
+    };
+    assert!(matches!(rpc(&connection, &other).await, Reply::Refused));
+    let revoke = format!("/api/v1/admin/machines/{}/revoke", info["machine_id"]);
+    assert_eq!(
+        harness
+            .call(Method::POST, &revoke, None, Some(&cookie))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(matches!(rpc(&connection, &check).await, Reply::Refused));
+    author.close().await;
+    reader.close().await;
+    harness.server.shutdown().await.unwrap();
 }

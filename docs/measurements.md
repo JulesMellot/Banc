@@ -2,7 +2,7 @@
 
 Targets from section 10 of the plan: agent service under 15 MB of RAM, session helper under 10 MB, CPU at 0%.
 
-`cargo xtask idle-bench` starts the agent built in release mode and reads `/proc` for 60 seconds, three times: the agent alone, the agent enrolled and connected to a server with its relay (10 seconds after its enrollment), then the session helper next to it. Memory is resident memory, `VmRSS`, shared pages included. The CPU allowance is 0.1% of elapsed time, i.e. six clock ticks over 60 seconds. The command fails beyond that, and `pr.yml` runs it on every PR.
+`cargo xtask idle-bench` starts the agent built in release mode and reads `/proc` for 60 seconds, three times: the agent alone, the agent enrolled and connected to a server with its relay (10 seconds after its enrollment), then the session helper next to it. Memory is resident memory, `VmRSS`, shared pages included. The CPU allowance is 0.1% of elapsed time, i.e. six clock ticks over 60 seconds. The command fails beyond that, and `full.yml` runs it before every release.
 
 | Phase | Date | Machine | Agent, memory | Agent, CPU | Session helper |
 |---|---|---|---|---|---|
@@ -43,3 +43,15 @@ macOS and Windows: by hand, step 6 of `docs/phase1-checklist.md`. On those OSes 
 | Agent, enrolled and connected | 10.8 MB | 0.03% |
 
 macOS and Windows remain to be measured by hand.
+
+## Phase 3 and team diagnostics, 2026-12-20
+
+Local Linux x86_64 release build with the file service, catalog connection and diagnostic collection enabled. This shorter run used `cargo xtask idle-bench --seconds 30`.
+
+| Process | Resident memory | CPU ticks over 30 s |
+|---|---|---|
+| Agent, not enrolled | 5.6 MB | 0 |
+| Agent, enrolled and connected | 11.5 MB | 0 |
+| Session helper | 3.1 MB | 0 |
+
+This measures idle processes. Transfer memory, the depot under load and other operating systems need separate measurements.

@@ -58,10 +58,17 @@ pub enum ServerMessage {
         /// and would close the connection on a package report.
         #[serde(default)]
         packages: bool,
+        /// Extra streams for diagnostics and the team file catalog.
+        #[serde(default)]
+        services: bool,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
     ManifestPublished { version: u64 },
+    /// A depot should check the catalog for missing copies.
+    CatalogChanged,
+    /// Recheck peer access before serving any more data.
+    PermissionsChanged,
 }
 
 /// Close codes of the control connection.
@@ -156,6 +163,22 @@ mod tests {
         }
         let end: Option<AgentMessage> = read_frame(&mut reader).await.unwrap();
         assert_eq!(end, None);
+    }
+
+    #[test]
+    fn older_servers_do_not_enable_additional_streams() {
+        let message = serde_json::from_str::<ServerMessage>(
+            r#"{"type":"welcome","machine_id":17,"heartbeat_secs":300,"packages":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            message,
+            ServerMessage::Welcome {
+                services: false,
+                packages: true,
+                ..
+            }
+        ));
     }
 
     #[tokio::test]
