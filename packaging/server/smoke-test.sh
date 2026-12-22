@@ -53,7 +53,7 @@ wait_for_info() {
 }
 
 $compose up -d --wait --wait-timeout 90 banc-server
-# GitHub's arm64 machines sometimes still hold port 443 for a moment.
+# On GitHub's machines, port 443 is sometimes in use for an unknown reason.
 tries=0
 until $compose up -d caddy; do
   tries=$((tries + 1))
