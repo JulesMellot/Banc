@@ -31,6 +31,7 @@ const PASSWORD: &str = "correct horse battery staple";
 struct Harness {
     _dir: tempfile::TempDir,
     data_dir: std::path::PathBuf,
+    config: Config,
     server: Running,
     time: Arc<AtomicI64>,
 }
@@ -55,15 +56,27 @@ impl Harness {
         );
         let config = Config::parse(&text, dir.path()).unwrap();
         let time = Arc::new(AtomicI64::new(START));
-        let clock_time = time.clone();
-        let clock = Arc::new(move || clock_time.load(Ordering::SeqCst));
-        let server = server::start(&config, clock).await.unwrap();
+        let server = Self::serve(&config, &time).await;
         Self {
             _dir: dir,
             data_dir,
+            config,
             server,
             time,
         }
+    }
+
+    async fn serve(config: &Config, time: &Arc<AtomicI64>) -> Running {
+        let time = time.clone();
+        let clock = Arc::new(move || time.load(Ordering::SeqCst));
+        server::start(config, clock).await.unwrap()
+    }
+
+    /// Stops the server and starts it again on the same data.
+    async fn restart(self) -> Self {
+        self.server.shutdown().await.unwrap();
+        let server = Self::serve(&self.config, &self.time).await;
+        Self { server, ..self }
     }
 
     fn advance(&self, seconds: i64) {
@@ -887,4 +900,165 @@ async fn catalog_only_authorizes_active_peers_for_an_announced_hash() {
     author.close().await;
     reader.close().await;
     harness.server.shutdown().await.unwrap();
+}
+
+mod versions {
+    use banc_proto::hash::Hash;
+    use banc_proto::project::{Reply, Request as Ask, Version};
+    use banc_proto::services::{Reply as Answer, Request as Service};
+    use iroh::endpoint::{Connection, RecvStream, SendStream};
+
+    use super::*;
+
+    /// A connected workstation. The streams keep its session open.
+    struct Station {
+        endpoint: Endpoint,
+        connection: Connection,
+        _streams: (SendStream, RecvStream),
+    }
+
+    impl Station {
+        async fn connect(harness: &Harness, secret: &SecretKey) -> Self {
+            let endpoint = agent_endpoint(secret.clone(), None).await;
+            let (connection, send, recv, _) = say_hello(&endpoint, harness.direct_addr()).await;
+            Self {
+                endpoint,
+                connection,
+                _streams: (send, recv),
+            }
+        }
+
+        async fn ask(&self, request: Ask) -> Reply {
+            match rpc(&self.connection, &Service::Project { request }).await {
+                Answer::Project { reply } => reply,
+                other => panic!("project reply expected: {other:?}"),
+            }
+        }
+
+        async fn announce(&self, content: &[u8]) -> Hash {
+            let hash = Hash::of(content);
+            let size = content.len() as u64;
+            let answer = rpc(&self.connection, &Service::Announce { hash, size }).await;
+            assert!(matches!(answer, Answer::Ok));
+            hash
+        }
+
+        async fn publish(&self, project: i64, hash: Hash, base: Option<u32>) -> Version {
+            let comment = "Montage".to_owned();
+            let request = Ask::PublishVersion {
+                project,
+                hash,
+                base,
+                comment,
+            };
+            match self.ask(request).await {
+                Reply::Published { version } => version,
+                other => panic!("version expected: {other:?}"),
+            }
+        }
+
+        async fn versions(&self, project: i64) -> Vec<Version> {
+            let before = None;
+            match self.ask(Ask::Versions { project, before }).await {
+                Reply::Versions { versions } => versions,
+                other => panic!("versions expected: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn versions_survive_races_a_restart_and_a_revocation() {
+        let harness = Harness::start(false).await;
+        let (one, two) = (SecretKey::generate(), SecretKey::generate());
+        let (cookie, _) = harness.enrolled(&one).await;
+        let invite = harness.invite(&cookie).await;
+        let (status, info) = harness.enroll(&invite, &two).await;
+        assert_eq!(status, StatusCode::OK);
+        let first = Station::connect(&harness, &one).await;
+        let second = Station::connect(&harness, &two).await;
+        let name = "Film".to_owned();
+        let Reply::Created { project } = first.ask(Ask::Create { name }).await else {
+            panic!("project expected");
+        };
+        let film = project.id;
+
+        // Two workstations publish at the same time, from the same version.
+        let mut kept = Vec::new();
+        for round in 0..5u8 {
+            let base = kept.last().map(|version: &Version| version.number);
+            let ours = first.announce(&[round, 1]).await;
+            let theirs = second.announce(&[round, 2]).await;
+            let (a, b) = tokio::join!(
+                first.publish(film, ours, base),
+                second.publish(film, theirs, base),
+            );
+            assert_eq!((a.hash, a.base, b.hash, b.base), (ours, base, theirs, base));
+            kept.extend([a, b]);
+            kept.sort_by_key(|version| version.number);
+        }
+        let numbers: Vec<u32> = kept.iter().map(|version| version.number).collect();
+        assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
+        kept.reverse();
+        assert_eq!(first.versions(film).await, kept);
+        first.endpoint.close().await;
+        second.endpoint.close().await;
+
+        let harness = harness.restart().await;
+        let first = Station::connect(&harness, &one).await;
+        let second = Station::connect(&harness, &two).await;
+        assert_eq!(first.versions(film).await, kept);
+        // Published before the restart, asked again after it.
+        let last = kept
+            .iter()
+            .find(|version| version.hash == Hash::of(&[4, 2]));
+        let last = last.unwrap();
+        assert_eq!(&second.publish(film, last.hash, last.base).await, last);
+        let next = first.announce(b"next").await;
+        assert_eq!(first.publish(film, next, Some(10)).await.number, 11);
+
+        let revoke = format!("/api/v1/admin/machines/{}/revoke", info["machine_id"]);
+        let (status, _, _) = harness
+            .call(Method::POST, &revoke, None, Some(&cookie))
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            close_code(&second.connection).await,
+            u64::from(close::REVOKED)
+        );
+        assert!(second.connection.open_bi().await.is_err());
+        let again = second
+            .endpoint
+            .connect(harness.direct_addr(), control::ALPN)
+            .await
+            .unwrap();
+        assert_eq!(close_code(&again).await, u64::from(close::UNKNOWN_MACHINE));
+        // What it published stays.
+        assert_eq!(first.versions(film).await[1..], kept);
+
+        first.endpoint.close().await;
+        second.endpoint.close().await;
+        harness.server.shutdown().await.unwrap();
+    }
+
+    /// What a server of today does with a request of tomorrow: no answer on
+    /// that stream, and the connection goes on.
+    #[tokio::test]
+    async fn an_unknown_request_does_not_break_the_connection() {
+        let harness = Harness::start(false).await;
+        let secret = SecretKey::generate();
+        harness.enrolled(&secret).await;
+        let station = Station::connect(&harness, &secret).await;
+        let unknown = json!({
+            "type": "project", "request": { "type": "invented_later", "project": 1 }
+        });
+        let (mut send, mut recv) = station.connection.open_bi().await.unwrap();
+        control::write_frame(&mut send, &unknown).await.unwrap();
+        send.finish().unwrap();
+        let answer = control::read_frame::<_, Answer>(&mut recv).await;
+        assert!(!matches!(answer, Ok(Some(_))), "{answer:?}");
+        let reply = station.ask(Ask::List { after: 0 }).await;
+        assert!(matches!(reply, Reply::Projects { .. }));
+        station.endpoint.close().await;
+        harness.server.shutdown().await.unwrap();
+    }
 }

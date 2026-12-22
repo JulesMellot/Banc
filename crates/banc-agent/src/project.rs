@@ -54,7 +54,7 @@ impl ProjectError {
             Refusal::BadName => "bad_name",
             Refusal::NameTaken => "project_name_taken",
             Refusal::Immutable => "project_immutable",
-            Refusal::NotAnnounced | Refusal::NotAllowed => "bad_request",
+            Refusal::NotAnnounced | Refusal::NotAllowed | Refusal::BadComment => "bad_request",
         };
         Self::new(code, format!("refused by the server: {reason:?}"))
     }

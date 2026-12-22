@@ -16,6 +16,11 @@ pub const MAX_NAME: usize = 200;
 pub const FOLDERS: [&str; 5] = ["Rushes", "Audio", "Graphics", "Media", "Exports"];
 /// Local metadata of a project, never published.
 pub const LOCAL_DIR: &str = ".banc";
+/// Longest comment of a version, in characters.
+pub const MAX_COMMENT: usize = 500;
+/// Versions per page: with the longest comments, a page still fits in a
+/// control frame.
+pub const VERSIONS_PAGE: usize = 16;
 
 /// How a file is distributed and whether it may change (section 5 of the
 /// plan). It follows from the path, so that nobody has to choose it.
@@ -91,6 +96,30 @@ pub fn valid_path(path: &str) -> bool {
     path.len() <= MAX_PATH && path.split('/').all(valid_name)
 }
 
+/// Whether this can be the comment of a version. Empty is fine.
+pub fn valid_comment(comment: &str) -> bool {
+    comment.chars().count() <= MAX_COMMENT
+        && !comment
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+/// A published `.drp`. It never changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub number: u32,
+    pub hash: Hash,
+    pub size: u64,
+    /// Who published it, and from which machine.
+    pub user: String,
+    pub machine: String,
+    pub published_at: i64,
+    pub comment: String,
+    /// The version it started from, when there is one.
+    #[serde(default)]
+    pub base: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: i64,
@@ -138,6 +167,24 @@ pub enum Request {
         hash: Hash,
         base: u32,
     },
+    /// Keeps a `.drp` this machine has announced, under the next number.
+    /// `base` is the version it started from, when there is one. The exact
+    /// same request again answers with the version it already made.
+    PublishVersion {
+        project: i64,
+        hash: Hash,
+        #[serde(default)]
+        base: Option<u32>,
+        #[serde(default)]
+        comment: String,
+    },
+    /// The versions before this number, newest first, one page. Without a
+    /// number, from the newest.
+    Versions {
+        project: i64,
+        #[serde(default)]
+        before: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +199,7 @@ pub enum Refusal {
     /// content.
     Immutable,
     NotAllowed,
+    BadComment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +224,12 @@ pub enum Reply {
     },
     Refused {
         reason: Refusal,
+    },
+    Published {
+        version: Version,
+    },
+    Versions {
+        versions: Vec<Version>,
     },
 }
 
@@ -262,9 +316,61 @@ mod tests {
         let projects = Reply::Projects {
             projects: vec![project; crate::services::PAGE],
         };
-        for reply in [reply, projects] {
+        let name = "🎬".repeat(crate::enroll::MAX_NAME_LEN);
+        let version = Version {
+            number: u32::MAX,
+            hash: Hash::of(b"x"),
+            size: u64::MAX,
+            user: name.clone(),
+            machine: name,
+            published_at: i64::MAX,
+            comment: "🎬".repeat(MAX_COMMENT),
+            base: Some(u32::MAX),
+        };
+        let versions = Reply::Versions {
+            versions: vec![version; VERSIONS_PAGE],
+        };
+        for reply in [reply, projects, versions] {
             let json = serde_json::to_vec(&crate::services::Reply::Project { reply }).unwrap();
             assert!(json.len() < 60 * 1024, "{}", json.len());
         }
+    }
+
+    #[test]
+    fn an_older_peer_refuses_the_version_requests() {
+        #[derive(Debug, Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum OldRequest {
+            Create { name: String },
+        }
+        let create = Request::Create {
+            name: "Film".to_owned(),
+        };
+        let json = serde_json::to_string(&create).unwrap();
+        let OldRequest::Create { name } = serde_json::from_str(&json).unwrap();
+        assert_eq!(name, "Film");
+        for request in [
+            Request::Versions {
+                project: 1,
+                before: None,
+            },
+            Request::PublishVersion {
+                project: 1,
+                hash: Hash::of(b"x"),
+                base: Some(2),
+                comment: String::new(),
+            },
+        ] {
+            let json = serde_json::to_string(&request).unwrap();
+            assert!(serde_json::from_str::<OldRequest>(&json).is_err());
+        }
+    }
+
+    #[test]
+    fn comments() {
+        assert!(valid_comment("") && valid_comment("Montage validé\n\tà étalonner"));
+        assert!(valid_comment(&"é".repeat(MAX_COMMENT)));
+        assert!(!valid_comment(&"é".repeat(MAX_COMMENT + 1)));
+        assert!(!valid_comment("a\0b"));
     }
 }

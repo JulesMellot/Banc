@@ -18,3 +18,4 @@ pub mod relay_proxy;
 pub mod server;
 pub mod state;
 pub mod store;
+pub mod versions;

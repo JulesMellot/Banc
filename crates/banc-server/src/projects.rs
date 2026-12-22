@@ -3,6 +3,7 @@
 //! The server only arbitrates. It never sees a file, and refuses to list
 //! one that the asking machine has not announced.
 
+use banc_proto::hash::Hash;
 use banc_proto::machine::MachineRole;
 use banc_proto::project::{
     valid_name, valid_path, Class, Project, ProjectFile, Refusal, Reply, Request,
@@ -10,7 +11,8 @@ use banc_proto::project::{
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::store::{log_event, Actor, MachineRow, Result};
+use crate::store::{log_event, parse, Actor, MachineRow, Result};
+use crate::versions;
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
@@ -56,6 +58,7 @@ pub fn answer(
             })
         }
         Request::Files { project, after } => files(db, project, after),
+        Request::Versions { project, before } => versions::list(db, project, before),
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),
         Request::Create { name } => create(db, machine, name.trim(), uid, now),
@@ -68,24 +71,38 @@ pub fn answer(
             if !valid_path(&path) {
                 return Ok(refused(Refusal::BadName));
             }
-            // Only a content this machine says it holds.
-            let blob = db
-                .query_row(
-                    "SELECT b.id FROM blobs b JOIN blob_locations l ON l.blob_id = b.id
-                     WHERE b.hash = ?1 AND l.machine_id = ?2",
-                    params![hash.to_string(), machine.id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(blob) = blob else {
+            let Some(blob) = announced(db, machine, &hash)? else {
                 return Ok(refused(Refusal::NotAnnounced));
             };
             commit(db, machine, project, &path, blob, base, now)
         }
+        Request::PublishVersion {
+            project,
+            hash,
+            base,
+            comment,
+        } => {
+            let Some(blob) = announced(db, machine, &hash)? else {
+                return Ok(refused(Refusal::NotAnnounced));
+            };
+            versions::publish(db, machine, project, blob, base, comment.trim(), now)
+        }
     }
 }
 
-fn refused(reason: Refusal) -> Reply {
+/// The content behind a hash, only if this machine says it holds it.
+fn announced(db: &Connection, machine: &MachineRow, hash: &Hash) -> Result<Option<i64>> {
+    Ok(db
+        .query_row(
+            "SELECT b.id FROM blobs b JOIN blob_locations l ON l.blob_id = b.id
+             WHERE b.hash = ?1 AND l.machine_id = ?2",
+            params![hash.to_string(), machine.id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub(crate) fn refused(reason: Refusal) -> Reply {
     Reply::Refused { reason }
 }
 
@@ -143,16 +160,9 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
          ORDER BY f.change LIMIT ?3",
     )?;
     let rows = query.query_map(params![project, after, PAGE as i64], |row| {
-        let hash: String = row.get(1)?;
         Ok(ProjectFile {
             path: row.get(0)?,
-            hash: hash.parse().map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    1,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
-                )
-            })?,
+            hash: parse(row, 1)?,
             size: row.get::<_, i64>(2)?.unsigned_abs(),
             revision: row.get(3)?,
             change: row.get(4)?,
@@ -323,24 +333,23 @@ fn day_and_month(now: i64) -> (i64, i64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use banc_proto::hash::Hash;
+pub(crate) mod tests {
     use banc_proto::keys::SecretKey;
 
     use super::*;
     use crate::store::active_machine;
 
     /// 2026-11-11 at noon.
-    const NOW: i64 = 1_794_398_400;
+    pub(crate) const NOW: i64 = 1_794_398_400;
 
-    struct Team {
+    pub(crate) struct Team {
         db: Connection,
-        project: i64,
+        pub(crate) project: i64,
     }
 
     impl Team {
         /// Machines 1 (Paul), 2 (Léa/Zoé) and 3, the depot.
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let mut db = crate::db::open_in_memory().unwrap();
             for (seed, user, role) in [
                 (1u8, "Paul", "workstation"),
@@ -369,12 +378,12 @@ mod tests {
             }
         }
 
-        fn ask(&mut self, machine: u8, request: Request) -> Reply {
+        pub(crate) fn ask(&mut self, machine: u8, request: Request) -> Reply {
             let machine = active_machine(&self.db, &key(machine)).unwrap().unwrap();
             answer(&mut self.db, &machine, request, "uid-2", NOW).unwrap()
         }
 
-        fn announce(&self, machine: u8, content: &[u8]) -> Hash {
+        pub(crate) fn announce(&self, machine: u8, content: &[u8]) -> Hash {
             let hash = Hash::of(content);
             self.db
                 .execute(
