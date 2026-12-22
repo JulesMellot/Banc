@@ -1,8 +1,15 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::{LAUNCHD_LABEL, SESSION_LABEL, UPDATER_LABEL};
+
+/// How long a stopping job is given to leave launchd. launchd kills it well
+/// before that.
+const STOP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many times a refused start is tried again, one second apart.
+const START_RETRIES: u32 = 10;
 
 fn plist_path() -> PathBuf {
     Path::new("/Library/LaunchDaemons").join(format!("{LAUNCHD_LABEL}.plist"))
@@ -19,10 +26,13 @@ fn session_plist_path() -> PathBuf {
 
 pub(super) fn install(program: &Path) -> std::io::Result<()> {
     // Replace a previous registration.
-    let _ = launchctl(&["bootout", &format!("system/{LAUNCHD_LABEL}")]);
-    let path = plist_path();
-    std::fs::write(&path, super::launchd_plist(program))?;
-    launchctl(&["bootstrap", "system", &path.to_string_lossy()])
+    stop()?;
+    std::fs::write(plist_path(), super::launchd_plist(program))?;
+    start()
+}
+
+pub(super) fn is_installed() -> bool {
+    plist_path().exists()
 }
 
 pub(super) fn uninstall() -> std::io::Result<()> {
@@ -37,14 +47,49 @@ pub(super) fn uninstall() -> std::io::Result<()> {
     }
 }
 
-/// `bootout` returns once the job has stopped. Already stopped is fine.
+/// `bootout` may return while the agent is still closing its connections,
+/// and launchd refuses to start a job that has not left yet: waits until it
+/// is gone. Already stopped is fine.
 pub(super) fn stop() -> std::io::Result<()> {
     let _ = launchctl(&["bootout", &format!("system/{LAUNCHD_LABEL}")]);
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while is_loaded() {
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::other("the service did not stop"));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     Ok(())
 }
 
+/// Starts the job, or does nothing if launchd already has it. A refusal is
+/// tried again: a machine must not stay without its service.
 pub(super) fn start() -> std::io::Result<()> {
-    launchctl(&["bootstrap", "system", &plist_path().to_string_lossy()])
+    let path = plist_path();
+    let mut retries = START_RETRIES;
+    loop {
+        if is_loaded() {
+            return Ok(());
+        }
+        match launchctl(&["bootstrap", "system", &path.to_string_lossy()]) {
+            Err(error) if retries > 0 => {
+                tracing::debug!("starting the service: {error}, trying again");
+                retries -= 1;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether launchd knows the job, running or not.
+fn is_loaded() -> bool {
+    Command::new("/bin/launchctl")
+        .args(["print", &format!("system/{LAUNCHD_LABEL}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `KeepAlive` already restarts the service. Installs the tray icon for the

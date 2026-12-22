@@ -42,6 +42,12 @@ pub fn install(program: &Path) -> std::io::Result<()> {
     os::install(program)
 }
 
+/// Whether the agent is registered, running or not. Needs no rights: the
+/// window asks, to tell a service that restarts from one never installed.
+pub fn is_installed() -> bool {
+    os::is_installed()
+}
+
 /// Stops the agent and removes its registration. Its data stays.
 pub fn uninstall() -> std::io::Result<()> {
     os::uninstall()
