@@ -329,6 +329,7 @@ name = "banc-agent"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "banc-blobs",
  "banc-platform",
  "banc-proto",
  "banc-resolve",
@@ -368,7 +369,9 @@ name = "banc-platform"
 version = "0.0.0"
 dependencies = [
  "apple-native-keyring-store",
+ "banc-proto",
  "gethostname",
+ "getrandom 0.4.4",
  "keyring-core",
  "tao",
  "tempfile",

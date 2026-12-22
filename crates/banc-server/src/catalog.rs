@@ -1,0 +1,217 @@
+//! Additional streams on a machine's authenticated control connection.
+//! Addresses are scoped to a live session. Content and locations persist.
+
+use std::time::Duration;
+
+use banc_platform::logging::capture::Record;
+use banc_proto::control::{read_frame, write_frame};
+use banc_proto::diagnostics::{Component, BATCH};
+use banc_proto::hash::Hash;
+use banc_proto::keys::PublicKey;
+use banc_proto::machine::MachineRole;
+use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, PAGE};
+use iroh::endpoint::Connection;
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+
+use crate::state::AppState;
+use crate::store::{self, Result};
+
+#[derive(Serialize, Debug)]
+pub struct Summary {
+    pub files: i64,
+    pub bytes: u64,
+    pub at_depot: i64,
+    pub single_copy: i64,
+}
+
+pub fn summary(db: &rusqlite::Connection) -> Result<Summary> {
+    Ok(db.query_row(
+        "SELECT count(*), total(size), coalesce(sum(depot),0), coalesce(sum(copies = 1),0)
+         FROM (SELECT b.size, count(m.id) AS copies, max(coalesce(m.role = 'depot',0)) AS depot
+               FROM blobs b LEFT JOIN blob_locations l ON l.blob_id = b.id
+               LEFT JOIN machines m ON m.id = l.machine_id AND m.revoked_at IS NULL GROUP BY b.id)",
+        [],
+        |r| {
+            Ok(Summary {
+                files: r.get(0)?,
+                bytes: r.get::<_, f64>(1)? as u64,
+                at_depot: r.get(2)?,
+                single_copy: r.get(3)?,
+            })
+        },
+    )?)
+}
+
+pub async fn serve(state: &AppState, connection: &Connection) {
+    // At most one extra frame in memory per machine. A stalled request
+    // cannot stall the heartbeat, and a diagnostic storm is throttled.
+    let mut next_batch = tokio::time::Instant::now();
+    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+        let handle = async {
+            let Ok(Some(request)) = read_frame::<_, Request>(&mut recv).await else {
+                return;
+            };
+            let reply = if matches!(request, Request::Diagnostics { .. })
+                && tokio::time::Instant::now() < next_batch
+            {
+                Reply::Retry
+            } else {
+                if matches!(request, Request::Diagnostics { .. }) {
+                    next_batch = tokio::time::Instant::now() + Duration::from_millis(250);
+                }
+                answer(
+                    state,
+                    connection.remote_id(),
+                    connection.stable_id(),
+                    request,
+                )
+                .unwrap_or_else(|error| {
+                    tracing::error!(name: "catalog_failed", "service request: {error:#}");
+                    Reply::Retry
+                })
+            };
+            let _ = write_frame(&mut send, &reply).await;
+            let _ = send.finish();
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
+    }
+}
+
+fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) -> Result<Reply> {
+    let now = state.now();
+    let mut db = state.db();
+    let Some(machine) = store::active_machine(&db, &key)? else {
+        return Ok(Reply::Refused);
+    };
+    let id = machine.id;
+    match request {
+        Request::Diagnostics { events } => {
+            if events.is_empty()
+                || events.len() > BATCH
+                || events.iter().any(|e| e.component == Component::Server)
+            {
+                return Ok(Reply::Refused);
+            }
+            let records: Vec<_> = events
+                .into_iter()
+                .map(|event| Record {
+                    machine: Some(id),
+                    event,
+                })
+                .collect();
+            crate::diagnostics::append(&mut db, id, &records, now)?;
+        }
+        Request::Ready { addresses } => {
+            if addresses.len() > MAX_ADDRS || !state.connections.ready(&key, session, addresses) {
+                return Ok(Reply::Refused);
+            }
+            state.connections.catalog.send_replace(());
+        }
+        Request::Announce { hash, size } => {
+            if size > banc_proto::services::MAX_SIZE || (size == 0) != (hash == Hash::of(&[])) {
+                return Ok(Reply::Refused);
+            }
+            let size = size as i64;
+            let tx = db.transaction()?;
+            tx.execute(
+                "INSERT INTO blobs(hash,size,published_at) VALUES (?1,?2,?3)
+                ON CONFLICT(hash) DO NOTHING",
+                params![hash.to_string(), size, now],
+            )?;
+            let changed = tx.execute(
+                "INSERT INTO blob_locations(blob_id,machine_id,reported_at)
+                 SELECT id,?2,?3 FROM blobs WHERE hash = ?1 AND size = ?4
+                 ON CONFLICT(blob_id,machine_id) DO UPDATE SET reported_at = excluded.reported_at",
+                params![hash.to_string(), id, now, size],
+            )?;
+            if changed == 0 {
+                return Ok(Reply::Refused);
+            }
+            tx.commit()?;
+            if machine.role != MachineRole::Depot {
+                state.connections.catalog.send_replace(());
+            }
+        }
+        Request::Withdraw { hash } => {
+            db.execute(
+                "DELETE FROM blob_locations WHERE machine_id = ?1 AND
+                blob_id = (SELECT id FROM blobs WHERE hash = ?2)",
+                params![id, hash.to_string()],
+            )?;
+            state.connections.catalog.send_replace(());
+        }
+        Request::Authorize { peer, hash } => {
+            let allowed: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM blobs b JOIN blob_locations l ON l.blob_id = b.id
+                 WHERE b.hash = ?1 AND l.machine_id = ?2) AND
+                 EXISTS(SELECT 1 FROM machines WHERE public_key = ?3 AND revoked_at IS NULL)",
+                params![hash.to_string(), id, peer.as_bytes()],
+                |r| r.get(0),
+            )?;
+            if !allowed || peer == key || !state.connections.is_connected(&peer) {
+                return Ok(Reply::Refused);
+            }
+        }
+        Request::Sources { hash } => {
+            let Some(size) = db
+                .query_row(
+                    "SELECT size FROM blobs WHERE hash = ?1",
+                    [hash.to_string()],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+            else {
+                return Ok(Reply::Refused);
+            };
+            let mut query = db.prepare(
+                "SELECT m.public_key, m.role FROM machines m JOIN blob_locations l ON l.machine_id = m.id
+                 JOIN blobs b ON l.blob_id = b.id WHERE b.hash = ?1 AND m.id <> ?2
+                 AND m.revoked_at IS NULL ORDER BY l.reported_at DESC, m.id")?;
+            let rows = query.query_map(params![hash.to_string(), id], |r| {
+                Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut peers = Vec::new();
+            for row in rows {
+                let (bytes, role) = row?;
+                let (Ok(key), Ok(role)) = (PublicKey::from_bytes(&bytes), role.parse()) else {
+                    continue;
+                };
+                if let Some(addresses) = state.connections.addresses(&key) {
+                    peers.push(Source {
+                        key,
+                        role,
+                        addresses,
+                    });
+                    if peers.len() == 32 {
+                        break;
+                    }
+                }
+            }
+            return Ok(Reply::Sources {
+                size: size as u64,
+                peers,
+            });
+        }
+        Request::Missing { after } if machine.role == MachineRole::Depot => {
+            let mut query = db.prepare(
+                "SELECT b.id, b.hash FROM blobs b WHERE b.id > ?1 AND NOT EXISTS
+                 (SELECT 1 FROM blob_locations l WHERE l.blob_id = b.id AND l.machine_id = ?2)
+                 ORDER BY b.id LIMIT ?3",
+            )?;
+            let rows = query.query_map(params![after, id, PAGE as i64], |r| {
+                Ok((r.get(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut files = Vec::new();
+            for row in rows {
+                let (id, hash) = row?;
+                if let Ok(hash) = hash.parse::<Hash>() {
+                    files.push((id, hash));
+                }
+            }
+            return Ok(Reply::Missing { files });
+        }
+        Request::Missing { .. } => return Ok(Reply::Refused),
+    }
+    Ok(Reply::Ok)
+}

@@ -11,6 +11,7 @@ pub struct CommandError {
 
 impl CommandError {
     pub fn new(code: &str, message: impl std::fmt::Display) -> Self {
+        tracing::warn!(name: "command_failed", fault = code, "window command failed: {code}");
         Self {
             code: code.to_owned(),
             message: message.to_string(),
@@ -19,3 +20,8 @@ impl CommandError {
 }
 
 pub type CommandResult<T> = Result<T, CommandError>;
+
+#[tauri::command]
+pub fn interface_error(issue: banc_proto::diagnostics::InterfaceError) {
+    banc_platform::logging::capture::interface_error(issue);
+}

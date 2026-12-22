@@ -12,7 +12,7 @@
 //! store needs `redb` and a multi-threaded runtime, which the agent does not
 //! have.
 
-pub mod hash;
+pub use banc_proto::hash;
 mod io;
 pub mod store;
 pub mod transfer;

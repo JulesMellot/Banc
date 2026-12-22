@@ -12,8 +12,10 @@ use std::time::Duration;
 use banc_proto::control::{self, close, AgentMessage, FrameError, ServerMessage};
 use banc_proto::local::Connection as ConnectionState;
 use banc_proto::machine::Inventory;
+use banc_proto::services::{Reply, Request, MAX_ADDRS};
 use iroh::endpoint::{Connection, ConnectionError, Endpoint, RecvStream};
 use iroh::{EndpointAddr, RelayUrl};
+use tokio::sync::{watch, Notify};
 
 use crate::state::Enrolled;
 use crate::Shared;
@@ -31,21 +33,56 @@ enum End {
     Revoked,
 }
 
+/// The optional services of this enrollment only. Old tasks never inherit
+/// a subsequent team's connection or access to its store.
+#[derive(Default)]
+pub struct Link {
+    pub server: watch::Sender<Option<Connection>>,
+    pub catalog: Notify,
+    pub permissions: watch::Sender<()>,
+}
+
+impl Link {
+    pub async fn request(&self, request: Request) -> anyhow::Result<Reply> {
+        let connection = self
+            .server
+            .borrow()
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("team services offline"))?;
+        let exchange = async {
+            let (mut send, mut recv) = connection.open_bi().await?;
+            control::write_frame(&mut send, &request).await?;
+            send.finish()?;
+            control::read_frame(&mut recv)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("no service reply"))
+        };
+        tokio::time::timeout(CONNECT_TIMEOUT, exchange).await?
+    }
+}
+
 /// Keeps the connection up. Returns only when the machine is revoked.
-pub async fn maintain(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>) {
+pub async fn maintain(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>, link: &Link) {
     let addr = server_addr(enrolled);
     let mut wait = FIRST_RETRY;
     loop {
         shared.set_connection(ConnectionState::Connecting);
         let started = tokio::time::Instant::now();
-        match session(endpoint, addr.clone(), shared).await {
+        let result = session(endpoint, addr.clone(), shared, link).await;
+        link.server.send_replace(None);
+        link.permissions.send_replace(());
+        match result {
             Ok(End::Revoked) => {
-                tracing::warn!("the server no longer knows this machine: revoked");
+                tracing::warn!(name: "machine_revoked", "the server no longer knows this machine: revoked");
                 shared.set_connection(ConnectionState::Revoked);
                 return;
             }
-            Ok(End::Closed) => tracing::info!("connection to the server closed"),
-            Err(error) => tracing::info!("connection to the server failed: {error:#}"),
+            Ok(End::Closed) => {
+                tracing::info!(name: "connection_closed", "connection to the server closed")
+            }
+            Err(error) => {
+                tracing::info!(name: "connection_failed", number = wait.as_secs(), "connection to the server failed: {error:#}")
+            }
         }
         shared.set_connection(ConnectionState::Connecting);
         if started.elapsed() >= STABLE {
@@ -54,6 +91,13 @@ pub async fn maintain(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Sha
         tokio::time::sleep(wait).await;
         wait = next_wait(wait);
     }
+}
+
+pub fn relayed(connection: &Connection) -> bool {
+    connection
+        .paths()
+        .iter()
+        .any(|path| path.is_selected() && path.is_relay())
 }
 
 fn next_wait(wait: Duration) -> Duration {
@@ -81,11 +125,13 @@ async fn session(
     endpoint: &Endpoint,
     addr: EndpointAddr,
     shared: &Arc<Shared>,
+    link: &Link,
 ) -> anyhow::Result<End> {
     let connection = tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(addr, control::ALPN))
         .await
         .map_err(|_| anyhow::anyhow!("timed out"))??;
     let mut inventory = shared.inventory();
+    record_resolve(&inventory);
     let hello = AgentMessage::Hello {
         agent_version: banc_proto::VERSION.to_owned(),
         inventory: inventory.clone(),
@@ -104,16 +150,18 @@ async fn session(
         welcome = tokio::time::timeout(CONNECT_TIMEOUT, control::read_frame::<_, ServerMessage>(&mut recv)) => welcome,
         reason = connection.closed() => return Ok(end_of(&reason)),
     };
-    let (heartbeat, delivers_packages) = match welcome {
+    let (heartbeat, delivers_packages, services) = match welcome {
         Ok(Ok(Some(ServerMessage::Welcome {
             heartbeat_secs,
             machine_id,
             packages,
+            services,
         }))) => {
-            tracing::info!(machine = machine_id, "connected to the server");
+            tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
             (
                 Duration::from_secs(heartbeat_secs.clamp(10, 3600)),
                 packages,
+                services,
             )
         }
         Ok(Ok(Some(_))) => anyhow::bail!("welcome expected"),
@@ -121,6 +169,23 @@ async fn session(
         Ok(Err(error)) => return closed_or(&connection, error.into()),
         Err(_) => anyhow::bail!("no welcome from the server"),
     };
+    if services {
+        link.server.send_replace(Some(connection.clone()));
+        let addresses = endpoint
+            .addr()
+            .ip_addrs()
+            .take(MAX_ADDRS)
+            .copied()
+            .collect();
+        if matches!(
+            link.request(Request::Ready { addresses }).await,
+            Ok(Reply::Ok)
+        ) {
+            link.catalog.notify_one();
+        } else {
+            tracing::warn!(name: "transfer_unavailable", "could not register file service");
+        }
+    }
     shared.set_connection(ConnectionState::Connected);
 
     let mut ticker = tokio::time::interval(heartbeat);
@@ -131,12 +196,13 @@ async fn session(
     shared.package_wake.notify_one();
     let mut reports = shared.report.subscribe();
     reports.mark_changed();
-    let notices = listen(&mut recv, shared);
+    let notices = listen(&mut recv, shared, link);
     tokio::pin!(notices);
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 let current = shared.inventory();
+                if current.resolve != inventory.resolve { record_resolve(&current); }
                 let message = next_message(&inventory, &current);
                 inventory = current;
                 control::write_frame(&mut send, &message).await?;
@@ -156,16 +222,28 @@ async fn session(
 
 /// Follows what the server announces, until its side of the stream ends. A
 /// message this version does not know is skipped.
-async fn listen(recv: &mut RecvStream, shared: &Shared) {
+async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
     loop {
         match control::read_frame::<_, ServerMessage>(recv).await {
             Ok(Some(ServerMessage::ManifestPublished { version })) => {
-                tracing::info!(version, "a new manifest is available");
+                tracing::info!(name: "manifest_available", version, "a new manifest is available");
                 shared.package_wake.notify_one();
+            }
+            Ok(Some(ServerMessage::CatalogChanged)) => link.catalog.notify_one(),
+            Ok(Some(ServerMessage::PermissionsChanged)) => {
+                link.permissions.send_replace(());
             }
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,
         }
+    }
+}
+
+fn record_resolve(inventory: &Inventory) {
+    if inventory.resolve.is_some() {
+        tracing::debug!(name: "resolve_detected", "Resolve detected");
+    } else {
+        tracing::debug!(name: "resolve_missing", "Resolve not detected");
     }
 }
 

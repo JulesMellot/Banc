@@ -1,7 +1,24 @@
+import { invoke } from '@tauri-apps/api/core';
 import { mount } from 'svelte';
 
 import './styles.css';
 import App from './App.svelte';
+
+import { inWindow } from './lib/agent';
+import { api } from './lib/api';
+
+let nextReport = 0;
+function report(rejection: boolean, line = 0, column = 0) {
+  // Avoid loops if rendering the error state itself fails.
+  const now = Date.now();
+  if (now < nextReport) return;
+  nextReport = now + 5000;
+  const issue = { rejection, line, column };
+  const sent = inWindow() ? invoke('interface_error', { issue }) : api.interfaceError(issue);
+  void sent.catch(() => undefined);
+}
+window.addEventListener('error', (event) => report(false, event.lineno, event.colno));
+window.addEventListener('unhandledrejection', () => report(true));
 
 const target = document.getElementById('app');
 if (!target) {

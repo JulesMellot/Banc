@@ -11,6 +11,8 @@ Usage:
   banc-agent enroll <link> [--name <name>] join a team with a banc://join link
   banc-agent enroll --server <url> --key <key> [--name <name>]
   banc-agent status                        show the agent's state
+  banc-agent publish <file>                share a file and print its hash
+  banc-agent fetch <hash> <destination>    fetch a shared file under a new name
   banc-agent service install|uninstall     register or remove the system service
   banc-agent update-apply <file>           install a downloaded update (started by the agent)
 
@@ -48,6 +50,15 @@ pub enum Command {
         socket: Option<PathBuf>,
     },
     Status {
+        socket: Option<PathBuf>,
+    },
+    Publish {
+        file: PathBuf,
+        socket: Option<PathBuf>,
+    },
+    Fetch {
+        hash: banc_blobs::Hash,
+        destination: PathBuf,
         socket: Option<PathBuf>,
     },
     InstallService,
@@ -108,6 +119,17 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             }),
             _ => Err("enroll needs a link, or --server and --key".into()),
         },
+        (Some("publish"), [file]) => Ok(Command::Publish {
+            file: file.into(),
+            socket,
+        }),
+        (Some("fetch"), [hash, destination]) => Ok(Command::Fetch {
+            hash: hash
+                .parse()
+                .map_err(|_| lexopt::Error::from("invalid BLAKE3 hash"))?,
+            destination: destination.into(),
+            socket,
+        }),
         (Some("status"), []) => Ok(Command::Status { socket }),
         (Some("service"), [action]) if action == "install" => Ok(Command::InstallService),
         (Some("service"), [action]) if action == "uninstall" => Ok(Command::UninstallService),
@@ -188,6 +210,23 @@ mod tests {
 
     #[test]
     fn other_commands() {
+        let hash = banc_blobs::Hash::of(b"data");
+        assert_eq!(
+            parse_args(&["publish", "file"]).unwrap(),
+            Command::Publish {
+                file: "file".into(),
+                socket: None
+            }
+        );
+        assert_eq!(
+            parse_args(&["fetch", &hash.to_string(), "file", "--socket", "/s"]).unwrap(),
+            Command::Fetch {
+                hash,
+                destination: "file".into(),
+                socket: Some("/s".into())
+            }
+        );
+        assert!(parse_args(&["fetch", "../", "file"]).is_err());
         assert_eq!(
             parse_args(&["status"]).unwrap(),
             Command::Status { socket: None }

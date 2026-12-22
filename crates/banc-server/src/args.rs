@@ -9,6 +9,7 @@ Usage: banc-server --config <file> [options]
 
 Options:
   --config <file>  TOML configuration file (required)
+  --diagnostics    write a shareable JSON report to stdout and exit
   --stderr         also copy the logs to standard error
   --version        print the version
   --help           print this help
@@ -23,6 +24,7 @@ pub struct Options {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
+    Diagnostics(PathBuf),
     Help,
     Version,
 }
@@ -32,9 +34,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
 
     let mut config = None;
     let mut stderr = false;
+    let mut diagnostics = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("config") => config = Some(PathBuf::from(parser.value()?)),
+            Long("diagnostics") => diagnostics = true,
             Long("stderr") => stderr = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
@@ -42,7 +46,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }
     }
     let config = config.ok_or("the --config <file> option is required")?;
-    Ok(Command::Run(Options { config, stderr }))
+    if diagnostics {
+        Ok(Command::Diagnostics(config))
+    } else {
+        Ok(Command::Run(Options { config, stderr }))
+    }
 }
 
 #[cfg(test)]
@@ -58,6 +66,15 @@ mod tests {
         assert!(parse_args(&[]).is_err());
         assert!(parse_args(&["--stderr"]).is_err());
         assert!(parse_args(&["--config"]).is_err());
+    }
+
+    #[test]
+    fn diagnostics_only_needs_the_config() {
+        assert_eq!(
+            parse_args(&["--config", "config.toml", "--diagnostics"]).unwrap(),
+            Command::Diagnostics("config.toml".into())
+        );
+        assert!(parse_args(&["--diagnostics"]).is_err());
     }
 
     #[test]

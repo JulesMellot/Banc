@@ -16,6 +16,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY .cargo/ .cargo/
 COPY crates/ crates/
 COPY migrations/ migrations/
+ARG BANC_REVISION
 RUN cargo build --release --locked -p banc-server --bin banc-server
 
 FROM debian:trixie-slim

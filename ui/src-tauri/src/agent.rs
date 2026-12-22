@@ -9,7 +9,7 @@ use crate::error::{CommandError, CommandResult};
 
 /// The agent's endpoint: `BANC_AGENT_SOCKET` for development, the system
 /// one otherwise.
-fn endpoint() -> PathBuf {
+pub fn endpoint() -> PathBuf {
     std::env::var_os("BANC_AGENT_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(banc_platform::paths::agent_socket)
@@ -133,7 +133,7 @@ pub fn start_session() {
     };
     let session = exe.with_file_name(format!("banc-session{}", std::env::consts::EXE_SUFFIX));
     if let Err(error) = std::process::Command::new(&session).spawn() {
-        tracing::warn!(session = %session.display(), "cannot start the tray icon: {error}");
+        tracing::warn!(name: "tray_start_failed", session = %session.display(), "cannot start the tray icon: {error}");
     }
 }
 

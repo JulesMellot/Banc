@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, client } from './api';
+import { ApiError, client, diagnosticsUrl } from './api';
 
 function respond(status: number, body?: unknown): typeof fetch {
   return async () =>
@@ -52,5 +52,18 @@ describe('client', () => {
       .info()
       .catch((e: unknown) => e);
     expect((error as ApiError).code).toBe('unknown');
+  });
+});
+
+describe('diagnostic exports', () => {
+  it('exports the complete selection independently of the visible page', () => {
+    const filter = { component: 'agent', machine_id: 3, level: 'error', before: 45 } as const;
+    expect(diagnosticsUrl(filter)).toBe(
+      '/api/v1/admin/diagnostics?machine_id=3&component=agent&level=error&before=45',
+    );
+    expect(diagnosticsUrl(filter, true)).toBe(
+      '/api/v1/admin/diagnostics?machine_id=3&component=agent&level=error&export=true',
+    );
+    expect(diagnosticsUrl({}, true)).toBe('/api/v1/admin/diagnostics?export=true');
   });
 });

@@ -91,7 +91,25 @@ where
     let Some(request) = read_frame::<_, Request>(recv).await? else {
         return Ok(Served::Nothing);
     };
-    if request.ranges.len() > MAX_BOUNDARIES {
+    serve_request(store, request, send).await
+}
+
+/// Allows the caller to check access to the precise hash requested before
+/// the first disk access. The caller must pass the same request it checked.
+pub async fn serve_request<W: AsyncWrite + Unpin>(
+    store: &Store,
+    request: Request,
+    send: &mut W,
+) -> Result<Served, TransferError> {
+    let chunks = request.size.div_ceil(1024);
+    if request.ranges.is_empty()
+        || request.ranges.len() > MAX_BOUNDARIES
+        || request.ranges.windows(2).any(|pair| pair[0] >= pair[1])
+        || request
+            .ranges
+            .chunks(2)
+            .any(|pair| pair[0] >= chunks || pair.get(1).is_some_and(|end| *end > chunks))
+    {
         return Err(TransferError::BadRequest);
     }
     let hash = request.hash;
@@ -116,6 +134,11 @@ where
             EncodeError::Io(error) => TransferError::Io(error),
             other => TransferError::Io(std::io::Error::other(other.to_string())),
         });
+    if matches!(sent, Err(TransferError::LocalCorrupt(_))) {
+        // Invalidate before any further await. A disconnected peer may
+        // cancel this task while it is closing its stream.
+        store.invalidate(hash)?;
+    }
     // Closed in every case, so that the receiver stops waiting.
     let closed = send.shutdown().await;
     sent?;
@@ -137,14 +160,38 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    download_inner(store, hash, size, send, recv, true).await
+}
+
+/// Also used by the local service, which must keep its write half open
+/// for the server's acknowledgement after receiving the last byte.
+pub async fn receive_upload<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    store: &Store,
+    hash: Hash,
+    size: u64,
+    send: &mut W,
+    recv: &mut R,
+) -> Result<Entry, TransferError> {
+    download_inner(store, hash, size, send, recv, false).await
+}
+
+async fn download_inner<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    store: &Store,
+    hash: Hash,
+    size: u64,
+    send: &mut W,
+    recv: &mut R,
+    finish_request: bool,
+) -> Result<Entry, TransferError> {
     if let Some(entry) = store.entry(hash)?.filter(|entry| entry.size == size) {
         return Ok(entry);
     }
     let mut partial = store.begin(hash, size)?;
     let missing = partial.missing();
     if missing.is_empty() {
-        // One request per stream, and none is needed.
-        send.shutdown().await?;
+        if finish_request {
+            send.shutdown().await?;
+        }
     } else {
         let request = Request {
             hash,
@@ -152,7 +199,9 @@ where
             ranges: request_ranges(&missing),
         };
         write_frame(send, &request).await?;
-        send.shutdown().await?;
+        if finish_request {
+            send.shutdown().await?;
+        }
         match read_frame::<_, Answer>(recv).await? {
             Some(Answer::Found) => {}
             Some(Answer::NotFound) => return Err(TransferError::NotFound),
@@ -441,6 +490,31 @@ mod tests {
         assert!(matches!(served, Err(TransferError::LocalCorrupt(h)) if h == entry.hash));
         assert!(received.is_err());
         assert_eq!(f.receiver.entry(entry.hash).unwrap(), None);
+        assert_eq!(f.sender.entry(entry.hash).unwrap(), None);
+        assert_eq!(fs::read(&f.source).unwrap(), damaged);
+    }
+
+    #[tokio::test]
+    async fn malformed_ranges_are_refused_before_any_file_data_is_sent() {
+        let (f, entry) = fixture(&content(4096)).await;
+        for ranges in [
+            vec![],
+            vec![0, 0],
+            vec![2, 1],
+            vec![0, 3, 2, 4],
+            vec![4],
+            vec![0, u64::MAX],
+        ] {
+            let request = Request {
+                hash: entry.hash,
+                size: entry.size,
+                ranges,
+            };
+            let mut out = Vec::new();
+            let result = serve_request(&f.sender, request, &mut out).await;
+            assert!(matches!(result, Err(TransferError::BadRequest)));
+            assert!(out.is_empty());
+        }
     }
 
     #[tokio::test]

@@ -162,6 +162,17 @@ impl Store {
         }))
     }
 
+    /// Forget the index entry after a verification failure, even if the
+    /// damaged file still matches its recorded length and modification time.
+    /// The original file may belong to a user and must never be removed.
+    pub(crate) fn invalidate(&self, hash: Hash) -> Result<(), StoreError> {
+        let _guard = Busy::take(&self.busy, hash)?;
+        match fs::remove_file(self.path("blobs", hash, "json")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => Ok(result?),
+        }
+    }
+
     /// A complete file opened for sending, with its outboard.
     pub(crate) fn open_blob(
         &self,

@@ -256,7 +256,9 @@ name = "banc-platform"
 version = "0.0.0"
 dependencies = [
  "apple-native-keyring-store",
+ "banc-proto",
  "gethostname",
+ "getrandom 0.4.3",
  "keyring-core",
  "thiserror 2.0.21",
  "tokio",

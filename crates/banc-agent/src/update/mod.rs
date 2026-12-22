@@ -167,7 +167,7 @@ pub async fn watch(settings: Settings, monitor: Arc<Monitor>) {
                 // The copy of the agent stops this service when it succeeds.
                 // Still running after that long: it never took over.
                 tokio::time::sleep(settings.takeover).await;
-                tracing::error!(%version, "the update did not start");
+                tracing::error!(name: "update_start_failed", %version, "the update did not start");
                 monitor.set(
                     UpdatePhase::Failed,
                     Some(version),
@@ -175,7 +175,7 @@ pub async fn watch(settings: Settings, monitor: Arc<Monitor>) {
                 );
             }
             Err(error) => {
-                tracing::warn!("update check failed: {error:#}");
+                tracing::warn!(name: "update_check_failed", "update check failed: {error:#}");
                 monitor.set(UpdatePhase::Failed, None, Some(format!("{error:#}")));
             }
         }
@@ -207,21 +207,21 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
         });
     }
     let Some(files) = release.files(&settings.platform) else {
-        tracing::debug!(platform = settings.platform, "no release for this platform");
+        tracing::debug!(name: "release_missing", platform = settings.platform, "no release for this platform");
         return Ok(Checked::UpToDate);
     };
-    tracing::info!(%version, "downloading an update");
+    tracing::info!(name: "update_downloading", %version, "downloading an update");
     monitor.set(UpdatePhase::Downloading, Some(version), None);
     download_all(&client, settings, &release, files, &work).await?;
 
     while banc_platform::machine::resolve_running() {
         monitor.set(UpdatePhase::WaitingForResolve, Some(version), None);
-        tracing::debug!("update waiting for Resolve to close");
+        tracing::debug!(name: "update_waiting", "update waiting for Resolve to close");
         tokio::time::sleep(RESOLVE_POLL).await;
     }
     monitor.set(UpdatePhase::Installing, Some(version), None);
     hand_over(settings, &root, &work, version, files)?;
-    tracing::info!(%version, "installing the update");
+    tracing::info!(name: "update_installing", %version, "installing the update");
     Ok(Checked::HandedOver(version))
 }
 
