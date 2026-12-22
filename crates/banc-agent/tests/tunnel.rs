@@ -506,11 +506,12 @@ async fn no_tunnel_without_a_database_nor_on_a_depot() {
     let lea = Agent::join(&without, "lea", 1, MachineRole::Workstation).await;
     let nas = Agent::join(&with, "nas", 1, MachineRole::Depot).await;
     for agent in [lea, nas] {
+        // Held here: an agent that tried to open it would say `PortTaken`.
+        let _held = TcpListener::bind(agent.library).await.unwrap();
         agent.set_resolve(true);
         // Longer than several checks.
         for _ in 0..20 {
             assert_eq!(agent.tunnel().await, TunnelState::Off);
-            assert!(agent.is_closed().await);
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         agent.stop().await;
