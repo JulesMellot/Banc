@@ -356,6 +356,34 @@ async fn a_machine_revoked_before_a_restart_can_still_join_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopping_agent_answers_its_last_clients_then_disappears() {
+    let dir = tempfile::tempdir().unwrap();
+    // Each stop is one chance to catch a request that is dropped.
+    for _ in 0..20 {
+        let agent = Agent::start(dir.path());
+        let socket = agent.socket.clone();
+        agent.ask(&Request::Status).await;
+
+        let mut clients = Vec::new();
+        for _ in 0..3 {
+            let mut stream = banc_platform::local::connect(&socket).await.unwrap();
+            control::write_frame(&mut stream, &Request::Status)
+                .await
+                .unwrap();
+            clients.push(stream);
+        }
+        let read = async {
+            for mut stream in clients {
+                let answer: Option<Response> = control::read_frame(&mut stream).await.unwrap();
+                assert!(matches!(answer, Some(Response::Status(_))), "{answer:?}");
+            }
+        };
+        tokio::join!(agent.stop(), read);
+        assert!(banc_platform::local::connect(&socket).await.is_err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_invitation_leaves_a_revoked_machine_as_it_was() {
     let server = Server::start().await;
     let dir = tempfile::tempdir().unwrap();

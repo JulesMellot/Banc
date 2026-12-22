@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
 use tokio::net::windows::named_pipe::{
@@ -10,6 +11,7 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
 pub type ServerStream = NamedPipeServer;
 pub type ClientStream = NamedPipeClient;
@@ -37,6 +39,50 @@ impl Listener {
         // The next client gets a new instance of the pipe.
         let fresh = create(&self.name, false)?;
         Ok(std::mem::replace(&mut self.next, fresh))
+    }
+
+    /// A client connects to the waiting instance without the agent's help:
+    /// dropping it would drop that client's request. An instance without a
+    /// client is disconnected, which refuses the next ones at once, while
+    /// its handle only closes when Tokio has seen the end of its last
+    /// operation.
+    pub(super) async fn close(self) -> Vec<ServerStream> {
+        if has_client(&self.next) && self.next.connect().await.is_ok() {
+            return vec![self.next];
+        }
+        let _ = self.next.disconnect();
+        Vec::new()
+    }
+}
+
+/// Whether a client is on this instance, asked to Windows: Tokio may not
+/// have seen it yet.
+fn has_client(pipe: &NamedPipeServer) -> bool {
+    // SAFETY: the handle is valid while `pipe` is borrowed; every output
+    // pointer is optional.
+    let peeked = unsafe {
+        PeekNamedPipe(
+            pipe.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    peeked != 0
+}
+
+/// The name exists until the last handle of the last instance is closed.
+/// Until then, a new agent could not take it.
+pub(super) async fn released(endpoint: &Path) {
+    for _ in 0..100 {
+        match ClientOptions::new().open(endpoint) {
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            _ => return,
+        }
     }
 }
 

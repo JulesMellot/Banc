@@ -1,6 +1,7 @@
 //! The agent's local endpoint: requests from the interface.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use banc_platform::local::{LocalListener, ServerStream};
 use banc_platform::volume::VolumeError;
@@ -8,27 +9,52 @@ use banc_proto::control;
 use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::invite::Invite;
 use banc_proto::local::{InviteInput, Request, Response};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 
 use crate::enroll::{self, EnrollError};
 use crate::Shared;
 
-/// Answers requests until the listener fails.
-pub async fn serve(mut listener: LocalListener, shared: Arc<Shared>) {
+/// How long the requests in progress have to finish when the agent stops.
+/// Short enough for the service managers, which kill a slow service.
+const DRAIN: Duration = Duration::from_secs(2);
+
+/// Answers requests until `stop`, then finishes the ones already received.
+pub async fn serve(
+    mut listener: LocalListener,
+    shared: Arc<Shared>,
+    mut stop: oneshot::Receiver<()>,
+) {
+    let mut requests = JoinSet::new();
     loop {
-        match listener.accept().await {
-            Ok(stream) => {
-                let shared = shared.clone();
-                tokio::spawn(async move {
-                    if let Err(error) = handle(stream, &shared).await {
-                        tracing::debug!(name: "local_request_failed", "local request: {error:#}");
-                    }
-                });
-            }
-            Err(error) => {
-                tracing::error!(name: "local_listener_failed", "local endpoint: {error}");
-                return;
-            }
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok(stream) => {
+                    requests.spawn(answer_one(stream, shared.clone()));
+                }
+                Err(error) => {
+                    tracing::error!(name: "local_listener_failed", "local endpoint: {error}");
+                    break;
+                }
+            },
+            // Forgets the finished requests.
+            Some(_) = requests.join_next() => {}
+            _ = &mut stop => break,
         }
+    }
+    for stream in listener.close().await {
+        requests.spawn(answer_one(stream, shared.clone()));
+    }
+    let drained = async { while requests.join_next().await.is_some() {} };
+    if tokio::time::timeout(DRAIN, drained).await.is_err() {
+        tracing::warn!(name: "local_requests_cut", "stopping before the end of a local request");
+        requests.shutdown().await;
+    }
+}
+
+async fn answer_one(stream: ServerStream, shared: Arc<Shared>) {
+    if let Err(error) = handle(stream, &shared).await {
+        tracing::debug!(name: "local_request_failed", "local request: {error:#}");
     }
 }
 
