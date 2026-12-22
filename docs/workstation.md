@@ -1,6 +1,6 @@
 # The workstation
 
-Phase 1 status of the three programs installed on a workstation: the agent, the window and the session helper. The server side is in `docs/server.md`.
+The agent, window and session helper work together on the workstation. See [the server](server.md), [peer file commands](peer-files.md) and [team diagnostics](diagnostics.md).
 
 ## Three programs
 
@@ -18,6 +18,8 @@ A Unix socket (`/run/banc/agent.sock` on Linux, `/var/run/banc/agent.sock` on ma
 
 One request per connection, framed like the control channel (`banc_proto::control::write_frame`). The requests are in `banc_proto::local`:
 
+- `diagnostics` forwards a bounded batch of typed events from the window, session helper or updater.
+- `publish` and `fetch` start verified byte streams for the requested hash. Local paths stay with the caller.
 - `status`: version, enrollment (server, machine, roles, admin key fingerprint, connection state), inventory, packages, automatic update;
 - `check_update`: looks for a new version now. Only a version signed with the release key is installed;
 - `confirm_manual`: a person followed the instructions of a manual package;
@@ -112,4 +114,4 @@ The download site is not trusted: the release key decides, and its private half 
 
 ## Resource use at rest
 
-See `docs/measurements.md`. On Linux: agent 5.2 MB alone, 10.2 MB enrolled and connected, about 2 CPU ticks a minute for iroh's keep-alives; session helper 2.9 MB.
+See [measurements](measurements.md). The latest Linux run measured the agent at 5.6 MB alone and 11.5 MB connected, and the session helper at 3.1 MB.

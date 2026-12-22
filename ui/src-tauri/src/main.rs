@@ -13,9 +13,16 @@ mod error;
 mod links;
 mod server;
 
+use banc_platform::logging::{capture, LogConfig};
+use banc_platform::paths::{self, Scope};
+use banc_proto::diagnostics::Component;
 use tauri::Manager;
 
 fn main() {
+    let (tx, rx) = capture::channel();
+    let _guard = paths::log_dir(Scope::User).ok().and_then(|dir| {
+        capture::init(&LogConfig::new(dir, "banc-app"), Component::Window, tx).ok()
+    });
     let result = tauri::Builder::default()
         // A second launch (a link clicked while the window is open) hands
         // its link over and exits.
@@ -28,12 +35,15 @@ fn main() {
         .manage(admin::PendingKey::default())
         .manage(admin::PendingManifest::default())
         .manage(links::Links::default())
-        .setup(|app| {
+        .setup(move |app| {
+            tauri::async_runtime::spawn(capture::forward(rx, agent::endpoint()));
+            tracing::info!(name: "window_opened", "window opened");
             links::watch(app);
             agent::start_session();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            error::interface_error,
             agent::agent_status,
             agent::enroll,
             agent::confirm_manual,
@@ -54,6 +64,6 @@ fn main() {
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
-        tracing::error!("window stopped: {error}");
+        tracing::error!(name: "stopped_on_error", "window stopped: {error}");
     }
 }

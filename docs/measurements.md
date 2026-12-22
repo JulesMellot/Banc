@@ -43,3 +43,15 @@ macOS and Windows: by hand, step 6 of `docs/phase1-checklist.md`. On those OSes 
 | Agent, enrolled and connected | 10.8 MB | 0.03% |
 
 macOS and Windows remain to be measured by hand.
+
+## Phase 3 and team diagnostics, 2026-12-20
+
+Local Linux x86_64 release build with the file service, catalog connection and diagnostic collection enabled. This shorter run used `cargo xtask idle-bench --seconds 30`.
+
+| Process | Resident memory | CPU ticks over 30 s |
+|---|---|---|
+| Agent, not enrolled | 5.6 MB | 0 |
+| Agent, enrolled and connected | 11.5 MB | 0 |
+| Session helper | 3.1 MB | 0 |
+
+This measures idle processes. Transfer memory, the depot under load and other operating systems need separate measurements.

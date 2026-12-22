@@ -4,6 +4,8 @@ The server is one Docker image, `ghcr.io/julesmellot/banc-server`, for amd64 and
 
 There is no setting to fill in. The server learns its address when you create the first admin. Its data lives in the `banc-data` volume: keep it, it holds the team's database and the server's identity.
 
+For a JSON report from the web admin or the VPS shell, see [team diagnostics](../../docs/diagnostics.md).
+
 ## On Coolify
 
 1. Point your domain's DNS record to the Coolify server.

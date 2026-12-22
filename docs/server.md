@@ -1,6 +1,6 @@
 # The server
 
-Phase 1 status of `banc-server`: what it serves, how a machine joins the team, and how to run it.
+This guide covers setup and enrollment. See [team diagnostics](diagnostics.md) for the VPS journal and export, and [peer files](peer-files.md) for the file catalog.
 
 ## Parts
 
@@ -63,6 +63,8 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/login` | no | Opens a 12-hour session (cookie `banc_session`, `HttpOnly`, `SameSite=Strict`) |
 | `POST /api/v1/admin/logout` | yes | Ends the session |
 | `GET /api/v1/admin/me` | yes | Current admin |
+| `GET /api/v1/admin/diagnostics` | yes | Latest 100 events. Optional `machine_id`, `level`, `component`, `before` (exclusive event ID). `export=true` downloads all matching events with a technical snapshot. |
+| `POST /api/v1/admin/diagnostics` | yes | Report an uncaught web interface error with only `rejection` (boolean), `line` and `column` (unsigned integers). |
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |
 | `GET`, `POST /api/v1/admin/invites` | yes | List, create (answer contains the link and the key, once) |
 | `POST /api/v1/admin/invites/{id}/revoke` | yes | Cancel a pending invitation |

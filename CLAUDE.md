@@ -148,7 +148,9 @@ Phase 3 decisions:
 
 - **Transfer protocol of its own** (`banc_blobs::transfer`, ALPN `banc/blobs/1`) on `bao-tree` 0.17, not `iroh-blobs`: the latter is still at 0.x (0.105) and its file store needs `redb` and a multi-threaded runtime, which the agent does not run. `bao-tree` comes without its default features (they pull in `genawaiter` and `syn` 1).
 - **Groups of 16 KiB** (`BLOCK_SIZE`): the outboard keeps one pair of hashes per group, 0.4% of the file, and a transfer verifies and resumes at that grain. The hash is the plain BLAKE3 of the file, the same as the manifest's.
-- **Files stay where they are**: importing a project file writes only its outboard and a record (size, date) in the store. A different size or date makes the record void. The sender checks each group against the outboard before sending it, so a file damaged on its disk is reported, not spread.
+- **Agent boundary**. `banc-agent publish` and `fetch` keep user paths in the unprivileged CLI. The service holds private verified copies per machine identity. The depot follows catalog notices and catches up on reconnect. Access is team-wide. See [peer files](docs/peer-files.md).
+- **Diagnostics**. The server advertises `services` in the welcome. Extra authenticated streams carry typed diagnostic batches and catalog calls. Keep event names in `banc-proto` and French labels in sync. Only allowlisted fields leave the process. See [team diagnostics](docs/diagnostics.md).
+- **Direct store imports**: importing a project file writes only its outboard and a record (size, date) in the store. A different size or date makes the record void. The sender checks each group against the outboard before sending it, so a file damaged on its disk is reported, not spread.
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
 ## Commits and CI

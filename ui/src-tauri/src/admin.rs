@@ -125,7 +125,7 @@ pub fn confirm(
         .map_err(|e| CommandError::new("keychain", e))?;
     let answer = info(key);
     *pending = None;
-    tracing::info!(fingerprint = %answer.fingerprint, "admin key created");
+    tracing::info!(name: "admin_key_created", fingerprint = %answer.fingerprint, "admin key created");
     Ok(answer)
 }
 
@@ -147,7 +147,7 @@ pub fn restore(store: &SecretStore, code: &str) -> CommandResult<KeyInfo> {
     store
         .set(SECRET_NAME, &key.to_bytes())
         .map_err(|e| CommandError::new("keychain", e))?;
-    tracing::info!("admin key restored from its recovery code");
+    tracing::info!(name: "admin_key_restored", "admin key restored from its recovery code");
     Ok(info(&key))
 }
 
@@ -204,7 +204,7 @@ pub async fn manifest_publish(pending: tauri::State<'_, PendingManifest>) -> Com
     let signed = SignedManifest::sign(&key, &session.manifest)
         .map_err(|e| CommandError::new("bad_manifest", e))?;
     crate::server::publish(&session, &signed).await?;
-    tracing::info!(version = session.manifest.version, "manifest published");
+    tracing::info!(name: "manifest_published", version = session.manifest.version, "manifest published");
     Ok(session.manifest.version)
 }
 
