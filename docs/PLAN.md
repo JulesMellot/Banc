@@ -592,7 +592,7 @@ An answer within minutes: all of `ci.yml`, including clippy for macOS and Window
 
 ### `full.yml` workflow, after a merge and before a version is published
 
-What costs more. Nothing is published if it fails. The `full-ci` label runs it on a PR.
+What costs more. Nothing is published if it fails. It is only for releases: the `full-ci` label can run it on a PR, when a person asks for it.
 
 - **Three-OS matrix**: clippy and tests on macOS and Windows. The `banc-platform` code differs per OS; a check on Linux alone does not cover it.
 - **Build of every target**: Linux amd64 and arm64, macOS arm64 and amd64, Windows amd64.

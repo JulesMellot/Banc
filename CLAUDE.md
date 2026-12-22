@@ -87,7 +87,7 @@ Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac 
 - **Commit scope** optional for the `docs`, `build`, `ci` and `chore` types. `Refs:` line required. Dependabot commits exempt.
 - **Interface text** in `ui/src/lib/i18n/fr.json`, read through `t('key')`. Server error codes map to `error.<code>`.
 - **Python scripts**: Python 3.7 syntax, since workstations may have any Python 3.
-- **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. A PR only waits for the fast checks; `full.yml` (macOS, real updates, idle measurement) runs after the merge and gates the release. Label a PR that touches macOS code or updates `full-ci`. See `docs/ci.md`.
+- **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. A PR only waits for the fast checks; `full.yml` (macOS, real updates, idle measurement) runs after the merge and gates the release. The full CI is only for releases: do not put the `full-ci` label on a PR unless the user asks. See `docs/ci.md`.
 - **Languages**: everything in English, except the values in `ui/src/lib/i18n/fr.json`, which are the French interface text. The keys of that file are in English.
 
 Phase 1 decisions (server side):

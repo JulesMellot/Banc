@@ -102,6 +102,7 @@ These files are touched by many lots:
 | This file | Each PR ticks its own lot in section 6, nothing else. |
 
 - **Everything merged is published.** A `feat` or `fix` merge makes a release. A lot that is only half of a feature must not show anything in the interface.
+- **The full CI is only for releases.** A lot is ready when the fast checks of its PR are green. Do not add the `full-ci` label or start `full.yml`. If the release then fails, fixing it comes before any new lot.
 - **Do not widen a lot.** Something missing or wrong elsewhere goes in the PR description.
 - **Unconfirmed Resolve behavior** follows section 12 of the plan: check the result, have a fallback, add a check to the bridge self-test (lot 4.1).
 
