@@ -12,9 +12,11 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+banc-proto.workspace = true
+getrandom.workspace = true
 gethostname.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["signal", "sync", "macros", "net", "time"] }
+tokio = { workspace = true, features = ["signal", "sync", "macros", "net", "time", "rt"] }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true

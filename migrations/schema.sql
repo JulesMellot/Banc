@@ -19,6 +19,41 @@ CREATE TABLE admins (
     created_at INTEGER NOT NULL
 );
 
+CREATE TABLE blob_locations (
+    blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    reported_at INTEGER NOT NULL,
+    PRIMARY KEY (blob_id, machine_id)
+) WITHOUT ROWID;
+
+CREATE INDEX blob_locations_machine ON blob_locations (machine_id);
+
+CREATE TABLE blobs (
+    id INTEGER PRIMARY KEY,
+    hash TEXT UNIQUE NOT NULL CHECK (length(hash) = 64),
+    size INTEGER NOT NULL CHECK (size >= 0),
+    published_at INTEGER NOT NULL
+);
+
+CREATE TABLE diagnostics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    received_at INTEGER NOT NULL,
+    producer INTEGER NOT NULL,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE CASCADE,
+    component TEXT NOT NULL,
+    level TEXT NOT NULL,
+    run INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    UNIQUE (producer, component, run, seq)
+);
+
+CREATE INDEX diagnostics_machine ON diagnostics (machine_id, id);
+
+CREATE INDEX diagnostics_producer ON diagnostics (producer, id);
+
+CREATE INDEX diagnostics_received ON diagnostics (received_at);
+
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,

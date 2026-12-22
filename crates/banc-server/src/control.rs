@@ -4,6 +4,7 @@
 //! the machine key, the database says whether it belongs to the team.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,11 +26,19 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(HEARTBEAT_INTERVAL.as_secs()
 /// The open control connections, by machine key.
 #[derive(Debug, Default)]
 pub struct Registry {
-    connections: Mutex<HashMap<PublicKey, Connection>>,
+    connections: Mutex<HashMap<PublicKey, Session>>,
+    pub(crate) catalog: watch::Sender<()>,
+    permissions: watch::Sender<()>,
+}
+
+#[derive(Debug)]
+struct Session {
+    connection: Connection,
+    addresses: Option<Vec<SocketAddr>>,
 }
 
 impl Registry {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PublicKey, Connection>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PublicKey, Session>> {
         self.connections
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -38,8 +47,15 @@ impl Registry {
     /// Records a connection. An older connection of the same machine is
     /// closed: an agent only keeps one.
     fn register(&self, key: PublicKey, connection: Connection) {
-        if let Some(old) = self.lock().insert(key, connection) {
-            old.close(close::PROTOCOL.into(), b"replaced by a new connection");
+        if let Some(old) = self.lock().insert(
+            key,
+            Session {
+                connection,
+                addresses: None,
+            },
+        ) {
+            old.connection
+                .close(close::PROTOCOL.into(), b"replaced by a new connection");
         }
     }
 
@@ -48,7 +64,7 @@ impl Registry {
         let mut connections = self.lock();
         if connections
             .get(key)
-            .is_some_and(|connection| connection.stable_id() == stable_id)
+            .is_some_and(|s| s.connection.stable_id() == stable_id)
         {
             connections.remove(key);
         }
@@ -58,16 +74,42 @@ impl Registry {
         self.lock().contains_key(key)
     }
 
+    pub(crate) fn ready(
+        &self,
+        key: &PublicKey,
+        session: usize,
+        addresses: Vec<SocketAddr>,
+    ) -> bool {
+        let mut connections = self.lock();
+        let Some(current) = connections.get_mut(key) else {
+            return false;
+        };
+        if current.connection.stable_id() != session {
+            return false;
+        }
+        current.addresses = Some(addresses);
+        true
+    }
+
+    pub(crate) fn addresses(&self, key: &PublicKey) -> Option<Vec<SocketAddr>> {
+        self.lock().get(key)?.addresses.clone()
+    }
+
     /// Cuts the connection of a revoked machine.
     pub fn disconnect(&self, key: &PublicKey) {
         if let Some(connection) = self.lock().remove(key) {
-            connection.close(close::REVOKED.into(), b"machine revoked");
+            connection
+                .connection
+                .close(close::REVOKED.into(), b"machine revoked");
         }
+        self.permissions.send_replace(());
     }
 
     pub fn close_all(&self) {
         for (_, connection) in self.lock().drain() {
-            connection.close(close::SHUTDOWN.into(), b"server shutting down");
+            connection
+                .connection
+                .close(close::SHUTDOWN.into(), b"server shutting down");
         }
     }
 }
@@ -110,12 +152,12 @@ async fn serve(state: &AppState, connection: Connection) {
     let machine = match store::active_machine(&state.db(), &key) {
         Ok(Some(machine)) => machine,
         Ok(None) => {
-            tracing::info!(key = %key.fmt_short(), "control connection refused: unknown machine");
+            tracing::info!(name: "unknown_machine", key = %key.fmt_short(), "control connection refused: unknown machine");
             connection.close(close::UNKNOWN_MACHINE.into(), b"unknown machine");
             return;
         }
         Err(error) => {
-            tracing::error!("control connection: database error: {error:#}");
+            tracing::error!(name: "database_failed", "control connection: database error: {error:#}");
             connection.close(close::SHUTDOWN.into(), b"server error");
             return;
         }
@@ -125,20 +167,29 @@ async fn serve(state: &AppState, connection: Connection) {
     let manifests = state.manifest_version.subscribe();
     match handshake(state, &connection, machine.id).await {
         Ok((send, mut recv)) => {
-            state.connections.register(key, connection.clone());
-            tracing::info!(machine = machine.id, name = %machine.name, "machine connected");
+            {
+                let db = state.db();
+                // Revocation may have raced the hello.
+                if !matches!(store::active_machine(&db, &key), Ok(Some(_))) {
+                    connection.close(close::REVOKED.into(), b"machine revoked");
+                    return;
+                }
+                state.connections.register(key, connection.clone());
+            }
+            tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests) => End::Closed,
+                () = announce(send, manifests, &state.connections, machine.role == banc_proto::machine::MachineRole::Depot) => End::Closed,
+                () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
             if let End::Refused(code, reason) = end {
                 connection.close(code.into(), reason.as_bytes());
             }
-            tracing::info!(machine = machine.id, ?end, "machine disconnected");
+            tracing::info!(name: "disconnected", machine = machine.id, ?end, "machine disconnected");
         }
         Err(End::Refused(code, reason)) => {
-            tracing::info!(machine = machine.id, reason, "control handshake failed");
+            tracing::info!(name: "handshake_failed", machine = machine.id, reason, "control handshake failed");
             connection.close(code.into(), reason.as_bytes());
         }
         Err(End::Closed) => {}
@@ -175,13 +226,14 @@ async fn handshake(
         state.now(),
     );
     if let Err(error) = recorded {
-        tracing::error!(machine = machine_id, "recording the hello: {error:#}");
+        tracing::error!(name: "hello_failed", machine = machine_id, "recording the hello: {error:#}");
         return Err(End::Refused(close::SHUTDOWN, "server error"));
     }
     let welcome = ServerMessage::Welcome {
         machine_id,
         heartbeat_secs: HEARTBEAT_INTERVAL.as_secs(),
         packages: true,
+        services: true,
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -189,17 +241,25 @@ async fn handshake(
     Ok((send, recv))
 }
 
-/// Tells the agent about each new manifest, until the connection is cut.
-async fn announce(mut send: SendStream, mut manifests: watch::Receiver<u64>) {
-    while manifests.changed().await.is_ok() {
-        let version = *manifests.borrow_and_update();
-        let notice = ServerMessage::ManifestPublished { version };
+/// Only notices. Each independent request travels on its own stream.
+async fn announce(
+    mut send: SendStream,
+    mut manifests: watch::Receiver<u64>,
+    registry: &Registry,
+    depot: bool,
+) {
+    let mut catalog = registry.catalog.subscribe();
+    let mut permissions = registry.permissions.subscribe();
+    loop {
+        let notice = tokio::select! {
+            _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
+            _ = catalog.changed(), if depot => ServerMessage::CatalogChanged,
+            _ = permissions.changed() => ServerMessage::PermissionsChanged,
+        };
         if control::write_frame(&mut send, &notice).await.is_err() {
             return;
         }
     }
-    // The server is stopping: `follow` ends with the connection.
-    std::future::pending::<()>().await;
 }
 
 /// Heartbeats and reports until the connection ends.
@@ -224,7 +284,7 @@ async fn follow(state: &AppState, recv: &mut RecvStream, machine_id: i64) -> End
             AgentMessage::Hello { .. } => return End::Refused(close::PROTOCOL, "second hello"),
         };
         if let Err(error) = result {
-            tracing::error!(
+            tracing::error!(name: "report_failed",
                 machine = machine_id,
                 "recording a control message: {error:#}"
             );

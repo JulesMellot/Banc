@@ -33,6 +33,18 @@ pub enum Request {
     },
     /// Look for a new version now, and try again a version that failed here.
     CheckUpdate,
+    /// Local helpers only send typed diagnostics. The agent assigns identity.
+    Diagnostics {
+        events: Vec<crate::diagnostics::Event>,
+    },
+    /// A file stream follows. Paths never cross the privilege boundary.
+    Publish {
+        hash: crate::hash::Hash,
+        size: u64,
+    },
+    Fetch {
+        hash: crate::hash::Hash,
+    },
 }
 
 /// What the user gave: a clicked link, or the server address and the key.

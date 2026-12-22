@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use banc_platform::local::{LocalListener, ServerStream};
 use banc_proto::control;
+use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::invite::Invite;
 use banc_proto::local::{InviteInput, Request, Response};
 
@@ -18,12 +19,12 @@ pub async fn serve(mut listener: LocalListener, shared: Arc<Shared>) {
                 let shared = shared.clone();
                 tokio::spawn(async move {
                     if let Err(error) = handle(stream, &shared).await {
-                        tracing::debug!("local request: {error:#}");
+                        tracing::debug!(name: "local_request_failed", "local request: {error:#}");
                     }
                 });
             }
             Err(error) => {
-                tracing::error!("local endpoint: {error}");
+                tracing::error!(name: "local_listener_failed", "local endpoint: {error}");
                 return;
             }
         }
@@ -34,6 +35,38 @@ async fn handle(mut stream: ServerStream, shared: &Arc<Shared>) -> anyhow::Resul
     let Some(request) = control::read_frame::<_, Request>(&mut stream).await? else {
         return Ok(());
     };
+    match request {
+        Request::Diagnostics { events } => {
+            let valid = !events.is_empty()
+                && events.len() <= BATCH
+                && events.iter().all(|e| {
+                    matches!(
+                        e.component,
+                        Component::Window | Component::Session | Component::Updater
+                    )
+                });
+            let accepted = valid
+                && shared
+                    .diagnostics
+                    .try_reserve_many(events.len())
+                    .is_ok_and(|slots| {
+                        for (slot, event) in slots.zip(events) {
+                            slot.send(banc_platform::logging::capture::Record {
+                                machine: None,
+                                event,
+                            });
+                        }
+                        true
+                    });
+            control::write_frame(&mut stream, &accepted).await?;
+            return Ok(());
+        }
+        Request::Publish { .. } | Request::Fetch { .. } => {
+            let files = crate::lock(&shared.files).clone();
+            return crate::files::local_request(files, request, stream).await;
+        }
+        _ => {}
+    }
     let response = answer(request, shared).await;
     control::write_frame(&mut stream, &response).await?;
     // The tray icon asks every minute: no timer of its own for this.
@@ -50,6 +83,9 @@ fn error(code: &str, message: impl Into<String>) -> Response {
 
 pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
     match request {
+        Request::Diagnostics { .. } | Request::Publish { .. } | Request::Fetch { .. } => {
+            error("bad_request", "stream required")
+        }
         Request::Status => Response::Status(shared.status()),
         Request::Enroll { invite, name } => enroll_request(invite, name, shared).await,
         Request::ConfirmManual { id } => {
@@ -90,7 +126,7 @@ async fn enroll_request(
     if !shared.can_enroll() {
         return error("already_enrolled", "this machine already belongs to a team");
     }
-    tracing::info!(server = %invite.server, name, "enrolling");
+    tracing::info!(name: "enrolling", server = %invite.server, name, "enrolling");
     let result = async {
         let client = enroll::http_client()?;
         enroll::enroll(&client, &invite, &name).await
@@ -100,15 +136,15 @@ async fn enroll_request(
         Ok((key, answer)) => match shared.complete_enrollment(&invite.server, &name, key, answer) {
             Ok(()) => Response::Status(shared.status()),
             Err(e) => {
-                tracing::error!("saving the enrollment: {e:#}");
+                tracing::error!(name: "enrollment_save_failed", "saving the enrollment: {e:#}");
                 error("storage", format!("{e:#}"))
             }
         },
         Err(e) => {
             if matches!(e, EnrollError::AdminKeyMismatch) {
-                tracing::error!(server = %invite.server, "enrollment refused: {e}");
+                tracing::error!(name: "admin_key_mismatch", server = %invite.server, "enrollment refused: {e}");
             } else {
-                tracing::info!("enrollment failed: {e}");
+                tracing::info!(name: "enrollment_failed", fault = e.code().as_str(), "enrollment failed: {e}");
             }
             error(&e.code(), e.to_string())
         }

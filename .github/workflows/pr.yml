@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f packaging/server/Dockerfile -t banc-server:latest .
+      - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t banc-server:latest .
       - run: packaging/server/smoke-test.sh
 
   update:

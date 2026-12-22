@@ -56,6 +56,14 @@ alt=$(curl -skI --max-time 5 https://localhost/ | grep -i '^alt-svc' || true)
 $compose exec -T banc-server test -s /var/lib/banc/setup-token ||
   fail "no setup token written"
 
+report=$($compose exec -T banc-server banc-server --config /run/banc/banc-server.toml --diagnostics)
+echo "$report" | grep -q '"code":"started"' || fail "server startup missing from diagnostics"
+if [ -n "${GITHUB_SHA:-}" ]; then
+  echo "$report" | grep -Fq "\"server_revision\":\"$GITHUB_SHA\"" || fail "wrong server revision"
+fi
+status=$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://localhost/api/v1/admin/diagnostics)
+[ "$status" = 401 ] || fail "unauthenticated diagnostics request answered $status"
+
 # The server keeps its identity when the container is replaced.
 $compose up -d --force-recreate --wait --wait-timeout 90 banc-server
 wait_for_info

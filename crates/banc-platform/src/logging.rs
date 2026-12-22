@@ -3,6 +3,8 @@
 //! One file per day, `<name>.<YYYY-MM-DD>.log`, and the oldest are deleted
 //! beyond `keep_files`. Writing happens off the calling thread.
 
+pub mod capture;
+
 use std::path::PathBuf;
 
 use tracing::level_filters::LevelFilter;
@@ -81,6 +83,13 @@ pub fn init(config: &LogConfig) -> Result<LogGuard, LogError> {
 pub fn build(
     config: &LogConfig,
 ) -> Result<(Box<dyn Subscriber + Send + Sync>, LogGuard), LogError> {
+    build_with(config, None)
+}
+
+fn build_with(
+    config: &LogConfig,
+    capture: Option<capture::Capture>,
+) -> Result<(Box<dyn Subscriber + Send + Sync>, LogGuard), LogError> {
     std::fs::create_dir_all(&config.dir).map_err(|source| LogError::CreateDir {
         dir: config.dir.clone(),
         source,
@@ -113,7 +122,12 @@ pub fn build(
             .with_writer(std::io::stderr)
             .with_filter(filter)
     });
-    let subscriber = Registry::default().with(file).with(stderr);
+    let capture = capture.map(|layer| {
+        layer.with_filter(tracing_subscriber::filter::filter_fn(|meta| {
+            meta.is_event() && meta.target().starts_with("banc_") && *meta.level() <= Level::DEBUG
+        }))
+    });
+    let subscriber = Registry::default().with(file).with(stderr).with(capture);
     Ok((Box::new(subscriber), LogGuard { _worker: worker }))
 }
 

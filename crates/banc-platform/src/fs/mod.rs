@@ -55,6 +55,22 @@ pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     os::create_private_dir(path)
 }
 
+/// Create a persistent private folder once. Existing contents are never removed.
+pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match os::create_private_dir(path) {
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && std::fs::symlink_metadata(path)?.is_dir() =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
 /// Creates a symbolic link, as found inside macOS bundles. Windows refuses:
 /// a package made for it does not contain any.
 pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {

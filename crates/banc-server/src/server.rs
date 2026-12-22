@@ -134,7 +134,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
             .await
     });
 
-    tracing::info!(
+    tracing::info!(name: "listening",
         http = %http_addr,
         iroh = ?iroh.endpoint().bound_sockets(),
         relay = ?relay_addr,
@@ -203,7 +203,7 @@ fn load_or_create_key(path: &Path) -> anyhow::Result<SecretKey> {
             let text = data_encoding::HEXLOWER.encode(&key.to_bytes());
             banc_platform::fs::write_private(path, text.as_bytes())
                 .with_context(|| format!("writing the server key {}", path.display()))?;
-            tracing::info!(file = %path.display(), "server key created");
+            tracing::info!(name: "server_key_created", file = %path.display(), "server key created");
             Ok(key)
         }
         Err(error) => {
@@ -230,7 +230,7 @@ fn prepare_setup(state: &AppState, data_dir: &Path) -> anyhow::Result<()> {
         hash: auth::token_hash(token.as_bytes()),
         file: Some(file.clone()),
     });
-    tracing::warn!(
+    tracing::warn!(name: "setup_required",
         file = %file.display(),
         url = state.public_url().as_deref().unwrap_or("not known yet"),
         "no admin yet: open the web admin and enter the token from this file"

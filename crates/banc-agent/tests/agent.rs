@@ -74,12 +74,16 @@ impl Server {
 
     /// A pending invitation, as the admin would send it.
     fn invite(&self, token: u8) -> Invite {
+        self.invite_for(token, MachineRole::Workstation)
+    }
+
+    fn invite_for(&self, token: u8, role: MachineRole) -> Invite {
         let token = InviteToken::from_bytes([token; 32]);
         let new = store::NewInvite {
             token_hash: &banc_server::auth::token_hash(token.as_bytes()),
             user_name: "Léa",
             person_role: PersonRole::Editor,
-            machine_role: MachineRole::Workstation,
+            machine_role: role,
             admin_key: &self.admin_key.public(),
             created_by: 1,
         };
@@ -868,4 +872,176 @@ async fn a_build_that_does_not_update_itself_says_so() {
     };
     assert_eq!(status.update, None);
     agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn published_file_survives_its_author_and_the_depot_restarting() {
+    tokio::time::timeout(Duration::from_secs(45), async {
+        let server = Server::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let author = Agent::start(&dir.path().join("a"));
+        let depot_dir = dir.path().join("d");
+        let depot = Agent::start(&depot_dir);
+        let reader = Agent::start(&dir.path().join("b"));
+        for (i, (agent, role)) in [
+            (&author, MachineRole::Workstation),
+            (&depot, MachineRole::Depot),
+            (&reader, MachineRole::Workstation),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let invite = server.invite_for(i as u8 + 1, role);
+            let result = agent.ask(&enroll_link(&invite)).await;
+            assert!(matches!(result, Response::Status(_)), "{result:?}");
+            agent.wait_connection(Connection::Connected).await;
+        }
+        let source = dir.path().join("private-name.mov");
+        let data = vec![45u8; 1_000_123];
+        std::fs::write(&source, &data).unwrap();
+        let hash = banc_agent::files::publish(&author.socket, &source)
+            .await
+            .unwrap();
+        assert_eq!(hash, banc_blobs::Hash::of(&data));
+        let state = &server.running.state;
+        for _ in 0..200 {
+            if banc_server::catalog::summary(&state.db()).unwrap().at_depot == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let summary = banc_server::catalog::summary(&state.db()).unwrap();
+        assert_eq!(summary.files, 1);
+        assert_eq!(summary.bytes, data.len() as u64);
+        assert_eq!(summary.at_depot, 1);
+        assert_eq!(summary.single_copy, 0);
+        author.stop().await;
+        depot.stop().await;
+        let depot = Agent::start(&depot_dir);
+        depot.wait_connection(Connection::Connected).await;
+        let dest = dir.path().join("received");
+        banc_agent::files::fetch(&reader.socket, hash, &dest)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        std::fs::write(&dest, b"edited").unwrap();
+        assert!(banc_agent::files::fetch(&reader.socket, hash, &dest)
+            .await
+            .is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"edited");
+        let missing = dir.path().join("unknown");
+        assert!(banc_agent::files::fetch(
+            &reader.socket,
+            banc_blobs::Hash::of(b"unknown"),
+            &missing
+        )
+        .await
+        .is_err());
+        assert!(!missing.exists());
+        reader.stop().await;
+        depot.stop().await;
+        server.running.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn window_diagnostics_reach_the_vps_through_the_agent_and_relay() {
+    use banc_platform::logging::capture::{self, Record};
+    use banc_proto::diagnostics::{Code, Event};
+
+    let server = Server::start_relay_only().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = Agent::start(dir.path());
+    agent.ask(&enroll_link(&server.invite(1))).await;
+    agent.wait_connection(Connection::Connected).await;
+    let event: Event = serde_json::from_str(
+        r#"{"component":"window","code":"window_opened","level":"debug",
+        "build":[1,2,3],"line":1,"at_ms":2,"run":3,"seq":4,"dropped":0}"#,
+    )
+    .unwrap();
+    let (tx, rx) = capture::channel();
+    tx.send(Record {
+        machine: None,
+        event,
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    capture::forward(rx, agent.socket.clone()).await;
+    let state = &server.running.state;
+    let mut received = false;
+    for _ in 0..100 {
+        let journal = banc_server::diagnostics::read(state, &Default::default()).unwrap();
+        if let Some(row) = journal.events.first() {
+            assert_eq!(row.machine_id, Some(server.machines()[0].id));
+            assert_eq!(row.event.code, Code::WindowOpened);
+            received = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(received);
+    agent.stop().await;
+    server.running.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_diagnostics_survive_both_processes_restarting() {
+    use banc_platform::logging::capture::{self, Record};
+    use banc_proto::diagnostics::Event;
+
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = Agent::start(dir.path());
+    agent.ask(&enroll_link(&server.invite(1))).await;
+    agent.wait_connection(Connection::Connected).await;
+    let machine = server.machines().remove(0);
+    let addr = server.running.iroh_addrs()[0];
+    let path = server._dir.path().join("data");
+    let config = ServerConfig::parse(
+        &format!("data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n[http]\nlisten = \"127.0.0.1:0\"\n\
+                  [iroh]\nlisten = \"{addr}\"\npublic_addrs = [\"{addr}\"]\n[relay]\nenabled = false\n", path.display()),
+        server._dir.path()).unwrap();
+    server.running.shutdown().await.unwrap();
+    agent.wait_connection(Connection::Connecting).await;
+    let event: Event = serde_json::from_str(
+        r#"{"component":"session","code":"restart_failed","level":"error",
+        "build":[1,2,3],"line":2,"at_ms":200,"run":54,"seq":1,"dropped":0}"#,
+    )
+    .unwrap();
+    let (tx, rx) = capture::channel();
+    tx.send(Record {
+        machine: None,
+        event,
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    capture::forward(rx, agent.socket.clone()).await;
+    let outbox = dir
+        .path()
+        .join("state/identities")
+        .join(&machine.public_key)
+        .join("diagnostics.json");
+    // Stop immediately after local acceptance, without waiting for a save.
+    agent.stop().await;
+    assert!(outbox.is_file());
+    let running = server::start(&config, Arc::new(|| NOW)).await.unwrap();
+    let agent = Agent::start(dir.path());
+    agent.wait_connection(Connection::Connected).await;
+    for _ in 0..100 {
+        if std::fs::read(&outbox).is_ok_and(|bytes| bytes == b"[]") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read(&outbox).unwrap(), b"[]");
+    let journal = banc_server::diagnostics::read(&running.state, &Default::default()).unwrap();
+    assert_eq!(journal.events.len(), 1);
+    assert_eq!(journal.events[0].event, event);
+    assert_eq!(journal.events[0].machine_id, Some(machine.id));
+    agent.stop().await;
+    running.shutdown().await.unwrap();
 }

@@ -50,6 +50,33 @@ pub enum SyncError {
     State(#[from] serde_json::Error),
 }
 
+impl SyncError {
+    fn fault(&self) -> &'static str {
+        match self {
+            Self::Network(_) => "network",
+            Self::FileMissing => "missing",
+            Self::HashMismatch => "hash_mismatch",
+            Self::State(_) => "state",
+            Self::Io(_) | Self::Install(InstallError::Io(_)) => "io",
+            Self::Install(InstallError::Conflict(_)) => "conflict",
+            Self::Install(InstallError::Archive(_)) => "archive",
+            Self::Install(InstallError::NoFont) => "font",
+            Self::Install(InstallError::Installer(_)) => "installer",
+            Self::Install(InstallError::Killed) => "killed",
+            Self::Install(InstallError::TimedOut) => "timeout",
+            Self::Install(InstallError::NotInstallable) => "unsupported",
+        }
+    }
+
+    fn number(&self) -> Option<i32> {
+        match self {
+            Self::Io(e) | Self::Install(InstallError::Io(e)) => e.raw_os_error(),
+            Self::Install(InstallError::Installer(code)) => Some(*code),
+            _ => None,
+        }
+    }
+}
+
 fn network(error: impl std::fmt::Display) -> SyncError {
     SyncError::Network(error.to_string())
 }
@@ -115,9 +142,21 @@ pub fn accept(stored: &mut Stored, signed: SignedManifest) -> Result<bool, Strin
         Ok(manifest) => {
             let new = current != Some(manifest.version);
             stored.manifest = Some(signed);
+            if new {
+                tracing::info!(name: "manifest_accepted", version = manifest.version, "new manifest accepted");
+            }
             Ok(new)
         }
-        Err(error) => Err(error.to_string()),
+        Err(error) => {
+            use banc_proto::manifest::ManifestError;
+            let fault = match error {
+                ManifestError::BadSignature => "bad_signature",
+                ManifestError::Malformed(_) => "bad_manifest",
+                ManifestError::Older { .. } => "older",
+            };
+            tracing::error!(name: "manifest_refused", fault, "manifest refused: {error}");
+            Err(error.to_string())
+        }
     }
 }
 
@@ -149,7 +188,7 @@ pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>)
         let unfinished = match pass(endpoint, enrolled, shared, &mut attempts).await {
             Ok(unfinished) => unfinished,
             Err(error) => {
-                tracing::info!("packages: {error}");
+                tracing::info!(name: "sync_failed", fault = error.fault(), number = error.number(), "packages: {error}");
                 true
             }
         };
@@ -184,7 +223,9 @@ async fn pass(
     apply_confirmations(&mut stored, shared);
 
     // The server may be away: the last manifest still applies.
-    let connection = connect(endpoint, enrolled).await;
+    let connection = connect(endpoint, enrolled).await.inspect_err(|error| {
+        tracing::warn!(name: "manifest_fetch_failed", fault = error.fault(), "package connection failed: {error}");
+    });
     let mut refused = None;
     let mut reachable = false;
     if let Ok(connection) = &connection {
@@ -194,17 +235,17 @@ async fn pass(
                 match accept(&mut stored, signed) {
                     Ok(true) => {
                         attempts.failures.clear();
-                        tracing::info!("new manifest accepted");
                     }
                     Ok(false) => {}
                     Err(reason) => {
-                        tracing::error!("manifest refused: {reason}");
                         refused = Some(short_error(&reason));
                     }
                 }
             }
             Ok(None) => reachable = true,
-            Err(error) => tracing::info!("fetching the manifest: {error}"),
+            Err(error) => {
+                tracing::info!(name: "manifest_fetch_failed", fault = error.fault(), number = error.number(), "fetching the manifest: {error}")
+            }
         }
     }
     save(dir, &stored)?;
@@ -253,10 +294,10 @@ async fn pass(
             }
             // The network comes back by itself: nothing to hold against the package.
             Err(SyncError::Network(reason)) => {
-                tracing::info!(package = %id, "package delayed: {reason}");
+                tracing::info!(name: "package_delayed", item = banc_proto::diagnostics::item_tag(id.as_bytes()), package = %id, "package delayed: {reason}");
             }
             Err(error) => {
-                tracing::error!(package = %id, "package not installed: {error}");
+                tracing::error!(name: "package_failed", fault = error.fault(), number = error.number(), item = banc_proto::diagnostics::item_tag(id.as_bytes()), package = %id, "package not installed: {error}");
                 attempts
                     .failures
                     .insert(id, (error.to_string(), Instant::now()));
@@ -301,7 +342,7 @@ fn apply_confirmations(stored: &mut Stored, shared: &Shared) {
                 .any(|build| build.kind == PackageKind::Manual)
         });
         if let Some(package) = manual {
-            tracing::info!(package = %id, version = %package.version, "manual package confirmed");
+            tracing::info!(name: "manual_confirmed", item = banc_proto::diagnostics::item_tag(id.as_bytes()), package = %id, version = %package.version, "manual package confirmed");
             stored.local.insert(
                 id,
                 LocalPackage {
@@ -361,13 +402,13 @@ async fn put_in_place(
     let work = shared.state_dir.join(DOWNLOADS_DIR);
     let places = shared.places.clone();
     let (task_build, task_path, name) = (build.clone(), path.to_path_buf(), file.name.clone());
-    tracing::info!(package = %package.id, version = %package.version, "installing");
+    tracing::info!(name: "package_installing", item = banc_proto::diagnostics::item_tag(package.id.as_bytes()), package = %package.id, version = %package.version, "installing");
     let files = tokio::task::spawn_blocking(move || {
         install::install(&task_build, &task_path, &name, &work, &owned, &places)
     })
     .await
     .map_err(|error| std::io::Error::other(error.to_string()))??;
-    tracing::info!(package = %package.id, version = %package.version, "installed");
+    tracing::info!(name: "package_installed", item = banc_proto::diagnostics::item_tag(package.id.as_bytes()), package = %package.id, version = %package.version, "installed");
     stored.local.insert(
         package.id.clone(),
         LocalPackage {
@@ -386,14 +427,14 @@ async fn remove(id: &str, stored: &mut Stored, shared: &Arc<Shared>) -> Result<(
     };
     if local.files.is_empty() {
         // An installer's files are known to its vendor only.
-        tracing::warn!(package = %id, "dropped from the manifest: left installed");
+        tracing::warn!(name: "package_retained", item = banc_proto::diagnostics::item_tag(id.as_bytes()), package = %id, "dropped from the manifest: left installed");
     } else {
         let places = shared.places.clone();
         let (kind, files) = (local.kind, local.files);
         tokio::task::spawn_blocking(move || install::remove(kind, &files, &places))
             .await
             .map_err(|error| std::io::Error::other(error.to_string()))??;
-        tracing::info!(package = %id, "removed");
+        tracing::info!(name: "package_removed", item = banc_proto::diagnostics::item_tag(id.as_bytes()), package = %id, "removed");
     }
     stored.local.remove(id);
     Ok(())

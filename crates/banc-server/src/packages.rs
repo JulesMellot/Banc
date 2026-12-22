@@ -186,7 +186,7 @@ impl PackagesProtocol {
                 return;
             };
             if let Err(error) = self.answer(&mut send, &mut recv).await {
-                tracing::info!("package delivery: {error:#}");
+                tracing::info!(name: "package_delivery_failed", "package delivery: {error:#}");
                 return;
             }
         }
@@ -206,7 +206,7 @@ impl ProtocolHandler for PackagesProtocol {
         if matches!(known, Ok(Some(_))) {
             self.serve(&connection).await;
         } else {
-            tracing::info!(key = %key.fmt_short(), "package delivery refused: unknown machine");
+            tracing::info!(name: "package_delivery_refused", key = %key.fmt_short(), "package delivery refused: unknown machine");
             connection.close(control::close::UNKNOWN_MACHINE.into(), b"unknown machine");
         }
         Ok(())

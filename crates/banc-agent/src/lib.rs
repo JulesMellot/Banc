@@ -8,7 +8,9 @@
 //! server, and on a 5-minute timer for the heartbeat. Nothing else runs.
 
 pub mod control;
+mod diagnostics;
 pub mod enroll;
+pub mod files;
 pub mod install;
 pub mod local;
 pub mod packages;
@@ -24,6 +26,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use banc_platform::local::LocalListener;
+use banc_platform::logging::capture;
 use banc_platform::secrets::SecretStore;
 use banc_proto::enroll::EnrollResponse;
 use banc_proto::keys::{Fingerprint, SecretKey};
@@ -123,6 +126,8 @@ pub struct Shared {
     /// The program, and when it was written when this agent started.
     program: Option<(PathBuf, SystemTime)>,
     replaced: Notify,
+    diagnostics: capture::Sender,
+    files: Mutex<Option<Arc<files::Files>>>,
 }
 
 /// Held during an enrollment.
@@ -141,7 +146,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    fn new(config: &Config, enrolled: Option<(Enrolled, SecretKey)>) -> Self {
+    fn new(
+        config: &Config,
+        enrolled: Option<(Enrolled, SecretKey)>,
+        diagnostics: capture::Sender,
+    ) -> Self {
         Self {
             state_dir: config.state_dir.clone(),
             secrets: config.secrets.clone(),
@@ -161,6 +170,8 @@ impl Shared {
                 .as_ref()
                 .and_then(|path| Some((path.clone(), modified(path)?))),
             replaced: Notify::new(),
+            diagnostics,
+            files: Mutex::new(None),
         }
     }
 
@@ -259,7 +270,7 @@ impl Shared {
         };
         state::save_key(&self.secrets, &key)?;
         state::save(&self.state_dir, &enrolled)?;
-        tracing::info!(
+        tracing::info!(name: "enrolled",
             machine = enrolled.machine_id,
             server = %enrolled.server,
             admin_key = %Fingerprint::of(&enrolled.admin_key),
@@ -273,23 +284,38 @@ impl Shared {
 
 /// Runs the agent until `shutdown` completes.
 pub async fn run(config: Config, shutdown: impl Future<Output = ()>) -> anyhow::Result<()> {
+    run_with_diagnostics(config, capture::channel(), shutdown).await
+}
+
+pub async fn run_with_diagnostics(
+    config: Config,
+    (tx, rx): (capture::Sender, capture::Receiver),
+    shutdown: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
     let enrolled = load(&config)?;
     if enrolled.is_none() {
-        tracing::info!("not enrolled yet, waiting for an invitation");
+        tracing::info!(name: "waiting_for_invite", "not enrolled yet, waiting for an invitation");
     }
-    let shared = Arc::new(Shared::new(&config, enrolled));
-    tokio::select! {
-        result = serve(&config, shared.clone(), shutdown) => result,
-        () = shared.replaced.notified() => {
-            // An error: every service manager restarts a program that failed.
-            anyhow::bail!("the program was replaced, restarting on the new version")
+    let shared = Arc::new(Shared::new(&config, enrolled, tx));
+    let mut replaced = false;
+    let stop = async {
+        tokio::select! {
+            () = shutdown => {}
+            () = shared.replaced.notified() => replaced = true,
         }
+    };
+    serve(&config, shared.clone(), rx, stop).await?;
+    if replaced {
+        // An error: every service manager restarts a program that failed.
+        anyhow::bail!("the program was replaced, restarting on the new version");
     }
+    Ok(())
 }
 
 async fn serve(
     config: &Config,
     shared: Arc<Shared>,
+    mut rx: capture::Receiver,
     shutdown: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let listener = LocalListener::bind(&config.socket)
@@ -317,17 +343,47 @@ async fn serve(
             Err(error) => break Err(error),
         };
         endpoint = Some(bound.clone());
+        let root = config
+            .state_dir
+            .join("identities")
+            .join(bound.id().to_string());
+        let pending = root.join("diagnostics.json");
+        let link = Arc::new(control::Link::default());
+        let files = files::Files::open(&root, &bound, &enrolled, link.clone())
+            .inspect_err(
+                |error| tracing::error!(name: "storage_failed", "opening file store: {error:#}"),
+            )
+            .ok()
+            .map(Arc::new);
+        *lock(&shared.files) = files.clone();
+        let services = async {
+            if let Some(files) = files {
+                files.run().await;
+            }
+            std::future::pending::<()>().await;
+        };
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let mut journal = Box::pin(diagnostics::run(&link, &mut rx, &pending, stopped));
         tokio::select! {
-            () = sync::run(&bound, &enrolled, &shared) => {
+            () = sync::run(&bound, &enrolled, &shared), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
                 // Never ends by itself.
                 break Ok(());
             }
-            () = control::maintain(&bound, &enrolled, &shared) => {
+            () = services => break Ok(()),
+            () = &mut journal => break Ok(()),
+            () = control::maintain(&bound, &enrolled, &shared, &link) => {
+                drop(journal);
+                *lock(&shared.files) = None;
                 // Revoked: nothing left to do until a new invitation.
                 tokio::select! {
                     changed = receiver.changed() => {
                         bound.close().await;
                         endpoint = None;
+                        // Keep events from the previous identity out of the
+                        // new team, even when a helper is still writing.
+                        for _ in 0..rx.len() {
+                            let _ = rx.try_recv();
+                        }
                         if changed.is_err() {
                             break Ok(());
                         }
@@ -335,7 +391,12 @@ async fn serve(
                     () = &mut shutdown => break Ok(()),
                 }
             }
-            () = &mut shutdown => break Ok(()),
+            () = &mut shutdown => {
+                tracing::info!(name: "stopping", "stopping agent");
+                let _ = stop.send(());
+                journal.await;
+                break Ok(());
+            }
         }
     };
     local.abort();
@@ -353,11 +414,11 @@ fn load(config: &Config) -> anyhow::Result<Option<(Enrolled, SecretKey)>> {
     };
     match state::load_key(&config.secrets)? {
         Some(key) => {
-            tracing::info!(machine = enrolled.machine_id, server = %enrolled.server, "enrolled");
+            tracing::info!(name: "enrollment_loaded", machine = enrolled.machine_id, server = %enrolled.server, "enrolled");
             Ok(Some((enrolled, key)))
         }
         None => {
-            tracing::error!("enrollment found without its machine key: enroll again");
+            tracing::error!(name: "machine_key_missing", "enrollment found without its machine key: enroll again");
             Ok(None)
         }
     }
@@ -378,6 +439,7 @@ async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
     };
     Endpoint::builder(presets::Minimal)
         .secret_key(key)
+        .alpns(vec![banc_blobs::transfer::ALPN.to_vec()])
         .relay_mode(relay_mode)
         .bind()
         .await
