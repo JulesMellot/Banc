@@ -422,7 +422,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 3.8 Depot image for a NAS
 - [ ] 3.9 VPS cache
 - [x] 4.1 Resolve bridge
-- [ ] 4.2 Project versions, server side
+- [x] 4.2 Project versions, server side
 - [ ] 4.3 Ingest: verified copy of a card
 - [ ] 4.4 Create and open a project in Resolve
 - [ ] 4.5 Project versions on the workstation

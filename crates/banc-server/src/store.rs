@@ -1056,7 +1056,7 @@ fn public_key(bytes: &[u8]) -> Option<PublicKey> {
     PublicKey::from_bytes(&bytes).ok()
 }
 
-fn parse<T>(row: &Row<'_>, index: usize) -> rusqlite::Result<T>
+pub(crate) fn parse<T>(row: &Row<'_>, index: usize) -> rusqlite::Result<T>
 where
     T: FromStr,
     T::Err: std::error::Error + Send + Sync + 'static,

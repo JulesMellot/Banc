@@ -40,6 +40,23 @@ The class follows from the path.
 
 `.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file.
 
+## Versions
+
+The server keeps numbered versions of a project: exported `.drp` files, to render, restore or archive it. No command and no window screen uses them yet. The messages are in `banc_proto::project`, the rules in `banc_server::versions`.
+
+| Request | Answer |
+|---|---|
+| `publish_version`: project, hash, comment, and `base`, the version it started from when there is one | `published`, with the version and its number |
+| `versions`: project, and `before` to read further back | `versions`, newest first, 16 at most |
+
+- **No lock**: the server gives the next number. Two people who publish at the same time get two versions, and `base` shows that they started from the same one.
+- **A version never changes.** To bring an old one back, publish its content again with the latest number as `base`: it becomes the newest.
+- **A request sent again** after a lost answer gets the version it already made. The same machine, content, `base` and comment make the same request.
+- The machine must have announced the content, like any project file, and the depot copies it. A comment has 500 characters at most.
+- A `base` the server does not know, after a restored backup, is left out rather than refused.
+
+An older server closes the stream of a request it does not know, without an answer, and keeps the connection.
+
 ## The Banc volume
 
 | OS | What the service does |
