@@ -5,8 +5,13 @@ inputs:
     description: Extra targets, separated by spaces.
     default: ''
   cache-key:
-    description: Key that tells apart the caches of different jobs.
+    description: >-
+      Name of the cache. Jobs that build the same thing share one, whatever
+      the workflow. Empty: no cache.
     default: ''
+  save:
+    description: Save the cache at the end. "false" for a job that borrows another job's cache.
+    default: 'true'
   workspaces:
     description: Cargo workspaces to cache, as Swatinem/rust-cache expects them.
     default: ". -> target"
@@ -24,6 +29,8 @@ runs:
         fi
         rustc --version
     - uses: Swatinem/rust-cache@v2
+      if: inputs.cache-key != ''
       with:
-        key: ${{ inputs.cache-key }}
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save }}
         workspaces: ${{ inputs.workspaces }}

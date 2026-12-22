@@ -1,12 +1,18 @@
 # A PR title becomes the commit message on main (squash merge), so it
 # follows the same convention as commits. Separate from pr.yml so that a
-# corrected title does not rerun the three-OS matrix.
+# corrected title does not rerun the other checks.
 # The job name `PR title` is a required check in the main ruleset.
 name: PR title
 
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+
+env:
+  # As in ci.yml, to share its cache.
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 permissions:
   contents: read
@@ -24,6 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
+        with:
+          cache-key: quick
+          save: 'false'
       - env:
           TITLE: ${{ github.event.pull_request.title }}
         run: cargo xtask pr-title "$TITLE"

@@ -31,6 +31,27 @@ jobs:
           tool: cargo-deny@0.20.2
       - run: cargo deny --locked check advisories
 
+  caches:
+    name: Drop the caches of closed PRs
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Beyond 10 GB GitHub evicts caches, and the PRs rebuild everything.
+      - run: |
+          gh cache list --limit 1000 --json ref --jq '.[].ref' | sort -u \
+            | sed -n 's|^refs/pull/\([0-9]*\)/merge$|\1|p' \
+            | while read -r number; do
+                state=$(gh pr view "$number" --json state --jq .state)
+                if [ "$state" != OPEN ]; then
+                  gh cache delete --all --ref "refs/pull/$number/merge"
+                fi
+              done
+
   # To be wired up in phase 3 (see docs/ci.md): long integration tests,
   # large files, network cut simulated during a transfer, resume.
 
