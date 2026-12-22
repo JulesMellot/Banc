@@ -24,6 +24,11 @@ updates:
     groups:
       window:
         patterns: ['*']
+    ignore:
+      # Same reason as above: this workspace also builds banc-platform, and
+      # an update here would change the root Cargo.toml without its lock file.
+      - dependency-name: windows-sys
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
 
   - package-ecosystem: rust-toolchain
     directory: /
