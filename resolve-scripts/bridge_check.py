@@ -38,7 +38,6 @@ RATE = 48000
 NOT_TRIED_HERE = (
     ("locked_bin", "needs a second workstation in a collaborative project"),
     ("start_resolve_for_render", "Resolve is already open"),
-    ("shared_library", "finding and selecting a library comes with lot 5.3"),
     ("collaboration_latency", "needs a shared library (lot 5.4)"),
     ("silent_package_installation", "does not involve Resolve"),
 )
@@ -310,6 +309,42 @@ def check_current_database(bench):
     return verdict(facts, "type_known", "named", "address_as_expected")
 
 
+def address_form(entry):
+    """How Resolve writes the address of a library, without the address."""
+    address = entry.get("IpAddress")
+    if not address:
+        return "missing"
+    if address in ("127.0.0.1", "127.0.0.2"):
+        return "as_expected"
+    return "with_port" if ":" in address else "other"
+
+
+def check_select_library(bench):
+    """Finds the current library in Resolve's list, and selects it again.
+
+    That is what joining the team's library does, without leaving the user's.
+    It closes the temporary project, so this check is the last one.
+    """
+    wanted = bridge.current_database(bench.manager)
+    listed = bridge.call(bench.manager, "GetDatabaseList") or []
+    entry = next((one for one in listed if bridge.describe_database(one) == wanted), None)
+    facts = {
+        "list_given": bool(listed),
+        "current_in_list": entry is not None,
+        "address_form": address_form(bridge.need(bench.manager, "GetCurrentDatabase")),
+    }
+    if entry is None:
+        return DIFFERS, facts
+    facts["fields"] = sorted(entry)
+    if not bridge.call(bench.manager, "SaveProject"):
+        return NOT_TRIED, {"reason": "the temporary project could not be saved"}
+    facts["accepted"] = bool(bridge.call(bench.manager, "SetCurrentDatabase", entry))
+    facts["still_current"] = bridge.current_database(bench.manager) == wanted
+    # Banc waits for no open project: this tells what Resolve calls none.
+    facts["no_project_after"] = bridge.call(bench.manager, "GetCurrentProject") is None
+    return verdict(facts, "current_in_list", "accepted", "still_current", "no_project_after")
+
+
 # In this order: some use what an earlier one left in the workbench.
 CHECKS = (
     ("project_id", check_project_id),
@@ -321,6 +356,7 @@ CHECKS = (
     ("render", check_render),
     ("proxy_link", check_proxy_link),
     ("current_database", check_current_database),
+    ("select_library", check_select_library),
 )
 
 

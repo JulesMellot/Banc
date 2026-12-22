@@ -7,6 +7,7 @@
 
 mod args;
 mod bridge_check;
+mod library;
 mod preferences;
 mod text;
 
@@ -41,6 +42,7 @@ static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 /// What the program does instead of staying in the session.
 enum Task {
     BridgeCheck,
+    Library(library::Step),
     Preferences { confirm: bool },
 }
 
@@ -64,6 +66,7 @@ fn run() -> anyhow::Result<ExitCode> {
     let (options, task) = match command {
         args::Command::Run(options) => (options, None),
         args::Command::BridgeCheck(options) => (options, Some(Task::BridgeCheck)),
+        args::Command::Library { options, step } => (options, Some(Task::Library(step))),
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
         }
@@ -85,6 +88,10 @@ fn run() -> anyhow::Result<ExitCode> {
         Some(Task::BridgeCheck) => {
             let succeeded = bridge_check::run(rx, socket)?;
             return Ok(ExitCode::from(u8::from(!succeeded)));
+        }
+        Some(Task::Library(step)) => {
+            library::run(step, rx, socket)?;
+            return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Preferences { confirm }) => {
             preferences::run(confirm, rx, socket)?;
@@ -216,14 +223,7 @@ fn restart_if_updated(started_from: Option<SystemTime>) {
 
 /// The agent's state, `None` if it does not answer.
 async fn agent_status(socket: &std::path::Path) -> Option<AgentStatus> {
-    let mut stream = banc_platform::local::connect(socket).await.ok()?;
-    control::write_frame(&mut stream, &Request::Status)
-        .await
-        .ok()?;
-    match control::read_frame::<_, Response>(&mut stream)
-        .await
-        .ok()??
-    {
+    match ask(socket, &Request::Status).await? {
         Response::Status(status) => Some(status),
         _ => None,
     }
@@ -239,6 +239,12 @@ fn program(variable: &str, name: &str) -> Option<PathBuf> {
 
 fn agent_program() -> PathBuf {
     program("BANC_AGENT_BIN", "banc-agent").unwrap_or_else(|| "banc-agent".into())
+}
+
+async fn ask(socket: &std::path::Path, request: &Request) -> Option<Response> {
+    let mut stream = banc_platform::local::connect(socket).await.ok()?;
+    control::write_frame(&mut stream, request).await.ok()?;
+    control::read_frame(&mut stream).await.ok()?
 }
 
 /// Opens the window: `BANC_APP_BIN`, or the application next to this

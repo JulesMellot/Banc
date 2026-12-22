@@ -79,6 +79,9 @@ pub enum Request {
     KeepRevision {
         hash: crate::hash::Hash,
     },
+    /// Asked to the server each time, never kept by the agent. A person needs
+    /// it once, to declare the shared library in Resolve.
+    LibraryPassword,
     /// Waits for the next change made to a project by another machine.
     /// Answered after [`WAIT_LIMIT`] at the latest, with no project. Without
     /// `after`, answered at once with the present position.
@@ -171,6 +174,9 @@ pub enum Response {
         /// `None`: any project may have changed, the agent was not connected
         /// all the time.
         projects: Option<Vec<i64>>,
+    },
+    LibraryPassword {
+        password: crate::library::Password,
     },
 }
 

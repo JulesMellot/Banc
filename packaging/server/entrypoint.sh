@@ -60,6 +60,11 @@ admin_ui = "/usr/share/banc/admin"
 listen = "0.0.0.0:443"
 public_addrs = [$public_addrs]
 
+# Off until banc-postgres has written its password (COMPOSE_PROFILES).
+[collaboration]
+postgres = "banc-postgres:5432"
+password_file = "/var/lib/banc-postgres/password"
+
 [relay]
 enabled = true
 listen = "127.0.0.1:3340"

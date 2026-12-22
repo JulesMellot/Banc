@@ -39,12 +39,24 @@ export interface UpdateStatus {
   error: string | null;
 }
 
+/** The way to the shared library (`banc_proto::local::TunnelState`). */
+export type TunnelState =
+  | 'off'
+  | 'waiting_for_resolve'
+  | 'open'
+  | 'port_taken'
+  | 'port_failed'
+  | 'server_unreachable'
+  | 'database_unreachable'
+  | 'unknown';
+
 export interface AgentStatus {
   version: string;
   enrollment: Enrollment | null;
   inventory: Inventory;
   packages?: WorkstationReport | null;
   update?: UpdateStatus | null;
+  tunnel?: TunnelState;
 }
 
 export interface SyncProgress {
@@ -96,6 +108,68 @@ export interface SyncState {
   /** Those of the last days, the latest last. */
   conflicts: { at: number; path: string; kept_as: string }[];
 }
+
+/** Where this user stands with the shared library (`banc-session library`). */
+export type LibraryState = { prepared: boolean } & (
+  | {
+      state:
+        | 'off'
+        | 'joined'
+        | 'resolve_closed'
+        | 'settings_pending'
+        | 'not_declared'
+        | 'project_open'
+        | 'project_not_saved'
+        | 'not_selected';
+    }
+  | {
+      state: 'blocked';
+      reason: 'port_taken' | 'port_failed' | 'server_unreachable' | 'database_unreachable';
+    }
+  | { state: 'unverified'; reason: string }
+);
+
+export type LibraryStep = 'look' | 'when_idle' | 'close_project' | 'confirm';
+
+export interface LibraryValues {
+  name: string;
+  address: string;
+  user: string;
+  password: string;
+}
+
+/** Whether there is a library to join at the end of the tunnel. */
+export function libraryOffered(tunnel: TunnelState): boolean {
+  return tunnel !== 'off' && tunnel !== 'unknown';
+}
+
+/**
+ * Whether to look again in a moment, once a look ended. `library` is null if
+ * none succeeded yet. `tunnel` is its state now: it may have changed during
+ * the look, or miss that Resolve was closed and opened again. Only a tunnel
+ * that waits for Resolve is sure to change, and to wake the window, later.
+ */
+export function libraryMayChange(library: LibraryState | null, tunnel: TunnelState): boolean {
+  if (!libraryOffered(tunnel) || library?.state === 'joined') {
+    return false;
+  }
+  const resting = library?.state === 'resolve_closed' || library?.state === 'off';
+  return !(resting && tunnel === 'waiting_for_resolve');
+}
+
+/**
+ * What to ask next without the person. Resolve is not asked twice to open a
+ * library it did not open: from then on Banc only looks.
+ */
+export function nextLibraryStep(library: LibraryState | null): LibraryStep {
+  const failed =
+    library?.state === 'not_selected' ||
+    (library?.state === 'unverified' && library.reason === 'timed_out');
+  return failed ? 'look' : 'when_idle';
+}
+
+/** Resolve gives the same silence while it starts: said only if it lasts. */
+export const SILENCE_MS = 60_000;
 
 /** What the server proposes to publish. */
 export interface Proposal {
@@ -172,6 +246,8 @@ export function commands(call: Invoke = invoke) {
     resolveSettings: () => run<ResolveSettings>('resolve_settings'),
     confirmResolveSettings: () => run<ResolveSettings>('resolve_settings_confirm'),
     projectStates: (names: string[]) => run<Record<string, SyncState>>('project_states', { names }),
+    library: (step: LibraryStep) => run<LibraryState>('library_step', { step }),
+    libraryValues: () => run<LibraryValues>('library_values'),
   };
 }
 

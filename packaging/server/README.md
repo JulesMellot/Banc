@@ -63,9 +63,9 @@ The team's projects live in one shared Resolve library, a PostgreSQL database ne
 
 There is nothing else to fill in: the password is generated at the first start. The database has no public port, and Banc is the only way in. Do not add a domain or a port to `banc-postgres`.
 
-Workstations cannot join the library yet: that arrives with the next versions of Banc.
+The server notices the library within a few seconds, without a restart. On each workstation, open Banc with Resolve open: the window shows four values to paste once into Resolve, then opens the library by itself.
 
-To turn it off, remove the variable and deploy again. If `banc-postgres` and `banc-postgres-backup` are still running, stop the application and start it again. The data and the backups stay in their volumes.
+To turn it off, remove the variable and deploy again. If `banc-postgres` and `banc-postgres-backup` are still running, stop the application and start it again. The data, the backups and the password stay in their volumes, so workstations still see a library, but an unreachable one.
 
 ### Backups
 

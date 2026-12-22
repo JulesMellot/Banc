@@ -10,6 +10,7 @@
 mod admin;
 mod agent;
 mod error;
+mod library;
 mod links;
 mod preferences;
 mod project;
@@ -65,6 +66,8 @@ fn main() {
             admin::manifest_prepare,
             admin::manifest_publish,
             admin::manifest_cancel,
+            library::library_step,
+            library::library_values,
             links::pending_link,
             preferences::resolve_settings,
             preferences::resolve_settings_confirm,

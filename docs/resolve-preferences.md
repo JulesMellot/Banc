@@ -16,7 +16,7 @@ These files belong to a person, so `banc-session` writes them, as the user. The 
 
 There is no timer. If something must be written while Resolve is open, one process of the user sleeps until Resolve ends (kqueue on macOS, a process handle on Windows), then checks again. When the files are already right, nothing waits.
 
-Nothing is read or written before the Banc volume exists, which is at the first synchronization.
+Nothing is read or written before the Banc volume exists, which is at the first synchronization, or when joining the [shared library](workstation.md#joining-the-library).
 
 ## What is written
 

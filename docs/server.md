@@ -28,7 +28,7 @@ Two optional containers next to the server, from one image (`packaging/server/po
 
 - **Address**: `banc-postgres:5432`, from the server's container only. No port is published. `compose.yaml` puts the two on an `internal` network that Caddy does not join. The platforms' `docker-compose.yml` uses the project's own network instead: a second network on the `banc` service could send Coolify's proxy to the wrong one.
 - **One account, one database**, both named `banc`. The account owns its database and is not a superuser: a workstation cannot run a program on the server through it. The superuser only answers on the Unix socket, whose volume the backup container shares.
-- **Password**: 40 hexadecimal characters generated at the first start, in the `password` file of the `banc-postgres-secret` volume. Its group, 10001, is the server's, so the server only needs that volume mounted read-only to hand the password to workstations. Deleting the file and restarting `banc-postgres` generates another.
+- **Password**: 40 hexadecimal characters generated at the first start, in the `password` file of the `banc-postgres-secret` volume. Its group, 10001, is the server's, so the server reads it through a read-only mount of that volume, and no other account can. Both images create the folder with the same rights, because a new volume takes those of the first container that mounts it. Deleting the file and restarting `banc-postgres` generates another, which the server hands out at the next request.
 - **Volumes**: `banc-postgres-data`, `banc-postgres-secret`, `banc-postgres-socket` (nothing to keep) and `banc-backups`.
 - **Major versions**: the image's tag names it, because PostgreSQL 19 cannot read the files of 18. Moving on goes through a backup and a restore.
 - **Memory**: PostgreSQL is limited to 1 GB. See [measurements](measurements.md).
@@ -73,9 +73,15 @@ The shared library of Resolve is a PostgreSQL database that only the server can 
 # PostgreSQL of the shared library, host:port, as this server reaches it.
 # A name is looked up at each connection. Without this key, no tunnel.
 postgres = "banc-postgres:5432"
+# File holding the password of the library's account. The library is off until
+# this file exists. Without this key, the library is on at once, and Banc does
+# not know its password.
+password_file = "/var/lib/banc-postgres/password"
 ```
 
-`banc-postgres:5432` is the database of the Compose setups (above); next to a server without containers, `127.0.0.1:5432`. The key holds an address only: no user, no password, no `postgres://`. The server starts whether the database answers or not. **Not wired yet**: `packaging/server/entrypoint.sh` does not write this key, so turning the `collaboration` profile on does not open the tunnel by itself.
+`banc-postgres:5432` is the database of the Compose setups (above); next to a server without containers, `127.0.0.1:5432`. The key holds an address only: no user, no password, no `postgres://`. The server starts whether the database answers or not.
+
+In Docker, `packaging/server/entrypoint.sh` always writes both keys. Without the `collaboration` profile the password file never appears, and the library stays off. The server looks for it every 10 seconds, a single file lookup, and stops looking once it is there: turning the profile on needs no restart of the server. It then tells the connected agents (`library_available` on the control channel) and writes the `library_available` event. Turning the profile off again leaves the file in its volume, so workstations are still offered a library, whose database is unreachable.
 
 - **One destination.** Each TCP connection of a workstation is one iroh stream, and the server connects every stream to this address. Nothing in the protocol lets a workstation name another one.
 - **Who may open one.** An enrolled machine that has not been revoked, checked against the database when the tunnel opens and each time a machine is revoked. A revoked machine loses its connections to PostgreSQL at once.
@@ -83,6 +89,10 @@ postgres = "banc-postgres:5432"
 - **Diagnostics.** `tunnel_opened` and `tunnel_closed` per workstation, `tunnel_refused`, and `tunnel_failed` with the fault `database_unreachable` when PostgreSQL does not answer.
 
 The agents learn from the welcome of the control channel (`tunnel: true`) that there is a database. They are not told which.
+
+### The library's password
+
+A workstation asks for it on its authenticated connection (`library_password`, an extra stream of `banc/control/1`), only when a person opens the four values in the window. The server reads the file at each request and keeps nothing. It refuses a depot and a machine that is not enrolled or is revoked. Each delivery is written in the journal (`library_password_sent`, with the machine), and an unreadable file too (`library_password_failed`). The password itself is in no event, log or error: its type, `banc_proto::library::Password`, does not print it. The web admin never shows it.
 
 ## HTTP API
 

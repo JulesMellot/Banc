@@ -18,7 +18,9 @@ use banc_platform::{machine, process};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::bridge::{Bridge, BridgeError, Observation, Watch, CLIPS_PER_CALL};
+use crate::bridge::{
+    Bridge, BridgeError, Database, Join, Joining, Observation, Watch, CLIPS_PER_CALL,
+};
 
 /// Time given to one observation, everything included.
 const OBSERVE_LIMIT: Duration = Duration::from_secs(60);
@@ -135,6 +137,13 @@ impl ScriptBridge {
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
         self.call(&[BRIDGE, BRIDGE_CHECK], &json!({}), CHECK_LIMIT)
+    }
+
+    /// One command of `bridge.py`.
+    fn ask<T: serde::de::DeserializeOwned>(&mut self, request: &Value) -> Result<T, BridgeError> {
+        let answer = self.call(&[BRIDGE], request, self.settings.limit)?;
+        serde_json::from_value(answer)
+            .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
     }
 
     fn call(
@@ -311,9 +320,11 @@ impl Bridge for ScriptBridge {
             request["clips"] = json!(index);
             request["clips"]["limit"] = json!(CLIPS_PER_CALL);
         }
-        let answer = self.call(&[BRIDGE], &request, self.settings.limit)?;
-        serde_json::from_value(answer)
-            .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
+        self.ask(&request)
+    }
+
+    fn join(&mut self, wanted: &Database, how: Join) -> Result<Joining, BridgeError> {
+        self.ask(&json!({ "command": "join", "library": wanted, "how": how }))
     }
 }
 

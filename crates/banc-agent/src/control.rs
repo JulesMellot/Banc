@@ -242,6 +242,9 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
                 link.permissions.send_replace(());
             }
             Ok(Some(ServerMessage::ProjectChanged { project })) => shared.changes.project(project),
+            Ok(Some(ServerMessage::LibraryAvailable)) => {
+                link.tunnel.send_replace(true);
+            }
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,
         }

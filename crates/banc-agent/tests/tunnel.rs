@@ -16,7 +16,7 @@ use banc_platform::secrets::SecretStore;
 use banc_proto::control;
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
-use banc_proto::local::{InviteInput, Request, Response, TunnelState};
+use banc_proto::local::{Connection, InviteInput, Request, Response, TunnelState};
 use banc_proto::machine::{Inventory, MachineRole, PersonRole};
 use banc_server::config::Config as ServerConfig;
 use banc_server::server::{self, Running};
@@ -97,6 +97,11 @@ struct Server {
 
 impl Server {
     async fn start(postgres: Option<SocketAddr>, relay_only: bool) -> Self {
+        Self::with_password(postgres, relay_only, false).await
+    }
+
+    /// With `password`, the library waits for [`Server::password_file`].
+    async fn with_password(postgres: Option<SocketAddr>, relay_only: bool, password: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let http = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -111,7 +116,12 @@ impl Server {
             format!("\"127.0.0.1:{udp_port}\"")
         };
         let collaboration = postgres.map_or(String::new(), |address| {
-            format!("[collaboration]\npostgres = \"{address}\"\n")
+            let file = if password {
+                "password_file = \"password\"\n"
+            } else {
+                ""
+            };
+            format!("[collaboration]\npostgres = \"{address}\"\n{file}")
         });
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:{http_port}\"\n\
@@ -134,6 +144,10 @@ impl Server {
             running,
             admin_key,
         }
+    }
+
+    fn password_file(&self) -> PathBuf {
+        self.dir.path().join("password")
     }
 
     async fn restart(self) -> Self {
@@ -290,6 +304,27 @@ impl Agent {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         panic!("the tunnel is {state:?}, not {expected:?}");
+    }
+
+    async fn wait_connected(&self) {
+        for _ in 0..400 {
+            if let Response::Status(status) = self.ask(&Request::Status).await {
+                if status.enrollment.unwrap().connection == Connection::Connected {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never connected");
+    }
+
+    /// The password, or the code of the refusal.
+    async fn password(&self) -> Result<String, String> {
+        match self.ask(&Request::LibraryPassword).await {
+            Response::LibraryPassword { password } => Ok(password.reveal().to_owned()),
+            Response::Error { code, .. } => Err(code),
+            other => panic!("password expected: {other:?}"),
+        }
     }
 
     fn set_resolve(&self, running: bool) {
@@ -518,4 +553,73 @@ async fn no_tunnel_without_a_database_nor_on_a_depot() {
     }
     without.stop().await;
     with.stop().await;
+}
+
+/// The database's container starts after the server and the workstations.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_library_turned_on_later_reaches_connected_workstations() {
+    let database = Database::start().await;
+    let server = Server::with_password(Some(database.address), false, true).await;
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    lea.set_resolve(true);
+    lea.wait_connected().await;
+    assert_eq!(lea.tunnel().await, TunnelState::Off);
+    assert_eq!(lea.password().await, Err("library_unavailable".to_owned()));
+
+    std::fs::write(server.password_file(), "first\n").unwrap();
+    lea.wait_tunnel(TunnelState::Open).await;
+    lea.open().await;
+    lea.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_password_goes_to_workstations_of_the_team_only() {
+    let database = Database::start().await;
+    let server = Server::with_password(Some(database.address), false, true).await;
+    std::fs::write(server.password_file(), "first\n").unwrap();
+    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
+    let nas = Agent::join(&server, "nas", 2, MachineRole::Depot).await;
+    lea.wait_connected().await;
+    nas.wait_connected().await;
+    assert_eq!(lea.password().await.as_deref(), Ok("first"));
+    assert_eq!(nas.password().await, Err("library_unavailable".to_owned()));
+
+    // Generated again: no restart needed.
+    std::fs::write(server.password_file(), "second\n").unwrap();
+    assert_eq!(lea.password().await.as_deref(), Ok("second"));
+    // Nothing of it stays with the agent.
+    for entry in walk(lea._dir.path()) {
+        let content = std::fs::read(&entry).unwrap();
+        let found = content.windows(6).any(|part| part == b"second");
+        assert!(!found, "{}", entry.display());
+    }
+
+    server.revoke("lea");
+    lea.wait_tunnel(TunnelState::Off).await;
+    assert!(lea.password().await.is_err());
+    lea.stop().await;
+    nas.stop().await;
+    server.stop().await;
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            files.extend(walk(&entry.path()));
+        } else if kind.is_file() {
+            files.push(entry.path());
+        }
+    }
+    files
+}
+
+#[test]
+fn resolve_is_told_the_address_the_agent_listens_on() {
+    use banc_proto::library::{ADDRESS, PORT};
+    let told = SocketAddr::new(ADDRESS.parse().unwrap(), PORT);
+    assert_eq!(told, banc_tunnel::LOCAL_ADDR);
 }

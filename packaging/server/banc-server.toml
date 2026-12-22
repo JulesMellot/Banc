@@ -39,6 +39,17 @@ listen = "127.0.0.1:3340"
 # Public URL of the relay. Default: public_url.
 # url = "https://relay.mycompany.com"
 
+# The team's shared Resolve library. Without this section, there is none. In
+# Docker, it is off until the `collaboration` profile starts PostgreSQL.
+# [collaboration]
+# PostgreSQL, host:port, as this server reaches it. The only place the
+# workstations' tunnels lead to.
+# postgres = "banc-postgres:5432"
+# File holding the password of the library's account, handed to a workstation
+# that joins. The library is off until this file exists. Without this key, the
+# library is on at once, and Banc does not know its password.
+# password_file = "/var/lib/banc-postgres/password"
+
 [logs]
 # Log folder, one file per day. Default: /var/log/banc.
 # dir = "/var/log/banc"

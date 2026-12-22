@@ -162,6 +162,11 @@ impl Files {
         }
     }
 
+    /// A request to the server that is not about files.
+    pub async fn ask_server(&self, request: Request) -> anyhow::Result<Reply> {
+        self.link.request(request).await
+    }
+
     /// Tells the team that this machine lost a file, if it did. Without its
     /// record, the next synchronization checks a file of the volume again,
     /// and announces it if it is back.

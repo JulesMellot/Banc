@@ -76,6 +76,9 @@ pub enum ServerMessage {
     /// Another machine changed the files of this project. Only a notice: the
     /// workstation decides whether and when to look at them.
     ProjectChanged { project: i64 },
+    /// The server now has a database for the shared library, as if the
+    /// welcome had said `tunnel: true`.
+    LibraryAvailable,
 }
 
 /// Close codes of the control connection.

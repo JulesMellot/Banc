@@ -17,6 +17,8 @@ services:
       - library
     volumes:
       - banc-data:/var/lib/banc
+      # Empty until PostgreSQL has generated the library's password.
+      - banc-postgres-secret:/var/lib/banc-postgres:ro
     tmpfs:
       - /run/banc:uid=10001,gid=10001,mode=0700
     read_only: true

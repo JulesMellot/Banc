@@ -9,6 +9,7 @@ None of this has run on a real Resolve yet. The tests use a simulated scripting 
 ```rust
 pub trait Bridge: Send {
     fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError>;
+    fn join(&mut self, library: &Database, how: Join) -> Result<Joining, BridgeError>;
 }
 ```
 
@@ -27,7 +28,7 @@ One call for everything, rather than one per question, because each call starts 
 
 ### Shared database only
 
-Banc only looks at the projects of the shared database (decided 2026-12-22). For a project of a local database, the script reads neither its name, nor its identifier, nor its clips, and `project_withheld` is true. A database is shared (`Database::is_shared`) when it is a PostgreSQL server at an address other than `127.0.0.1`, `localhost` or `::1`. `127.0.0.2` is Banc's tunnel. Without an address, or with an unknown type, it counts as local. That it is shared does not prove that it is the team's: lot 5.3 compares the name and the address.
+Banc only looks at the projects of the shared database (decided 2026-12-22). For a project of a local database, the script reads neither its name, nor its identifier, nor its clips, and `project_withheld` is true. A database is shared (`Database::is_shared`) when it is a PostgreSQL server at an address other than `127.0.0.1`, `localhost` or `::1`. `127.0.0.2` is Banc's tunnel. Without an address, or with an unknown type, it counts as local. That it is shared does not prove that it is the team's: `Database::is` compares the name and the address.
 
 `Watch::local_projects` lifts this. Only the self-test uses it, for its own temporary project.
 
@@ -40,6 +41,26 @@ The caller keeps a `ClipIndex` and records each clip it has taken in charge. A c
 - The index holds one project. Another project, even a copy with the same clip identifiers, starts over.
 - A known clip whose path changes is not given again.
 - `path` is `None` for a timeline, a compound clip or a generator. An image sequence has a path that names no file.
+
+### Joining a library
+
+`join` looks for a library in Resolve's list (`GetDatabaseList`) and selects it (`SetCurrentDatabase`). It gives nothing about the other libraries, not even their number.
+
+| `Join` | What it may do |
+|---|---|
+| `Look` | nothing: it only looks |
+| `WhenIdle` | select the library if no project is open |
+| `CloseProject` | save the open project first. If it cannot be saved, nothing changes. |
+
+| `Joining` | Meaning |
+|---|---|
+| `Joined` | the library is the current one, read back from Resolve |
+| `NotDeclared` | Resolve's list does not have it |
+| `Unrecognized` | a PostgreSQL library has its name, but Resolve does not give a usable address: a person has to say |
+| `ProjectOpen`, `ProjectNotSaved` | nothing was changed |
+| `NotSelected` | declared, but not the current library |
+
+How Resolve writes the address of a PostgreSQL library is not confirmed, hence `Unrecognized`. `select_library` in the self-test tells.
 
 ### Errors
 
@@ -96,7 +117,7 @@ A test of another crate uses `FakeBridge` and arranges `FakeBridge::world`.
 
 `banc-session bridge-check` tries on a real Resolve what section 12 of the plan assumes, and prints a JSON report. It saves the open project, creates a temporary one, works in it, deletes it and opens the first one again. It stops before doing anything if the open project cannot be saved.
 
-1. Open Resolve on a saved project, on a local library. Nobody else should be working in the project.
+1. Open Resolve on a saved project, on a local library. Nobody else should be working in the project. Run it once more with the shared library open: only that shows how Resolve writes its address.
 2. Run the command, and do not touch Resolve until it ends (six minutes at most):
 
    | System | Command |

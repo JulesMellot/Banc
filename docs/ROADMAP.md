@@ -19,7 +19,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Diagnostics | Team journal and JSON export | |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44) | Never run on a real Resolve; creating and opening projects (4.4) |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
-| Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48) | The two are not connected yet: joining the library (5.3, in progress), then 5.4 |
+| Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56) | Never run on a real Resolve; several people in one project (5.4) |
 | Rendering | Nothing | Phase 6 |
 
 **Released.** 0.8.0 (2026-12-22) has the transfers (#34), the projects (#38), the announced updates (#39) and the password reset (#40), with installers for macOS and Windows. Merged since, for the next version: #43 to #48 and #51. The section 7 tests of 0.8.0 on a Mac and a PC are still to be done.
@@ -432,7 +432,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 4.8 Proxies and import into bins
 - [x] 5.1 PostgreSQL and its backups
 - [x] 5.2 PostgreSQL tunnel
-- [ ] 5.3 Joining the shared library
+- [x] 5.3 Joining the shared library
 - [ ] 5.4 Several people in one project
 - [ ] 5.5 Changing the Resolve version
 - [ ] 6.1 Renders made in Resolve

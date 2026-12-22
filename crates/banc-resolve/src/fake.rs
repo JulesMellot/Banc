@@ -9,8 +9,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{
-    self, Bridge, BridgeError, Clip, Database, DatabaseKind, Observation, ResolveInfo, TrackKind,
-    Watch, CLIPS_PER_CALL,
+    self, Bridge, BridgeError, Clip, Database, DatabaseKind, Join, Joining, Observation,
+    ResolveInfo, TrackKind, Watch, CLIPS_PER_CALL,
 };
 
 /// The time limit the fake says it reached, without waiting.
@@ -23,6 +23,12 @@ pub struct World {
     pub product: String,
     pub version: String,
     pub database: Database,
+    /// The other libraries declared in Resolve.
+    pub other_databases: Vec<Database>,
+    /// Resolve does not connect to the library asked for.
+    pub library_unreachable: bool,
+    /// Resolve does not save the open project.
+    pub unsaved: bool,
     pub fault: Option<Fault>,
     pub projects: Vec<Project>,
     /// Identifier of the open project.
@@ -95,6 +101,9 @@ impl Default for World {
                 name: "banc".to_owned(),
                 address: Some("127.0.0.2".to_owned()),
             },
+            other_databases: Vec::new(),
+            library_unreachable: false,
+            unsaved: false,
             fault: None,
             projects: Vec::new(),
             current_project: None,
@@ -115,6 +124,18 @@ impl World {
         });
         let last = self.projects.len() - 1;
         &mut self.projects[last]
+    }
+
+    /// Fails like the real Resolve would.
+    fn answers(&self) -> Result<(), BridgeError> {
+        Err(match self.fault {
+            None => return Ok(()),
+            Some(Fault::Closed) => BridgeError::ResolveClosed,
+            Some(Fault::ScriptingDisabled) => BridgeError::ScriptingDisabled,
+            Some(Fault::PythonMissing) => BridgeError::PythonMissing("none found".to_owned()),
+            Some(Fault::Refuses) => BridgeError::Refused("fake".to_owned()),
+            Some(Fault::Hangs) => BridgeError::TimedOut(FAKE_LIMIT),
+        })
     }
 
     fn open_project(&self) -> Option<&Project> {
@@ -200,16 +221,7 @@ impl Bridge for FakeBridge {
     fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError> {
         self.calls += 1;
         let world = &self.world;
-        match world.fault {
-            None => {}
-            Some(Fault::Closed) => return Err(BridgeError::ResolveClosed),
-            Some(Fault::ScriptingDisabled) => return Err(BridgeError::ScriptingDisabled),
-            Some(Fault::PythonMissing) => {
-                return Err(BridgeError::PythonMissing("none found".to_owned()))
-            }
-            Some(Fault::Refuses) => return Err(BridgeError::Refused("fake".to_owned())),
-            Some(Fault::Hangs) => return Err(BridgeError::TimedOut(FAKE_LIMIT)),
-        }
+        world.answers()?;
         let mut observation = Observation {
             resolve: ResolveInfo {
                 product: world.product.clone(),
@@ -240,5 +252,40 @@ impl Bridge for FakeBridge {
             observation.timeline = project.open_timeline();
         }
         Ok(observation)
+    }
+
+    fn join(&mut self, wanted: &Database, how: Join) -> Result<Joining, BridgeError> {
+        self.calls += 1;
+        let world = &mut self.world;
+        world.answers()?;
+        if world.database.is(wanted) {
+            return Ok(Joining::Joined);
+        }
+        let others = &world.other_databases;
+        let Some(index) = others.iter().position(|one| one.is(wanted)) else {
+            let mut all = others.iter().chain([&world.database]);
+            return Ok(if all.any(|one| one.may_be(wanted)) {
+                Joining::Unrecognized
+            } else {
+                Joining::NotDeclared
+            });
+        };
+        if how == Join::Look {
+            return Ok(Joining::NotSelected);
+        }
+        if world.open_project().is_some() {
+            if how == Join::WhenIdle {
+                return Ok(Joining::ProjectOpen);
+            }
+            if world.unsaved {
+                return Ok(Joining::ProjectNotSaved);
+            }
+        }
+        world.current_project = None;
+        if world.library_unreachable {
+            return Ok(Joining::NotSelected);
+        }
+        std::mem::swap(&mut world.database, &mut world.other_databases[index]);
+        Ok(Joining::Joined)
     }
 }

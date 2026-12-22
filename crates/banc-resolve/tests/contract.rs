@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use banc_resolve::bridge::{
-    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Observation, TrackKind, Watch,
-    CLIPS_PER_CALL,
+    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Join, Joining, Observation, TrackKind,
+    Watch, CLIPS_PER_CALL,
 };
 use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Timeline, World};
 use banc_resolve::script::{ScriptBridge, Settings};
@@ -147,6 +147,10 @@ contract!(
     unusual_names_and_paths,
     items_of_the_current_timeline,
     projects_of_a_local_database_are_withheld,
+    the_library_is_selected_when_no_project_is_open,
+    an_open_project_is_never_closed_unasked,
+    a_library_that_is_not_ours_is_left_alone,
+    a_library_that_resolve_does_not_open,
     errors_are_told_apart,
 );
 
@@ -425,6 +429,137 @@ fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
     assert!(!case.observe(watch).project_withheld);
 }
 
+fn library(name: &str, address: Option<&str>) -> Database {
+    Database {
+        kind: DatabaseKind::PostgreSql,
+        name: name.to_owned(),
+        address: address.map(str::to_owned),
+    }
+}
+
+fn ours() -> Database {
+    library("banc", Some("127.0.0.2"))
+}
+
+fn local() -> Database {
+    Database {
+        kind: DatabaseKind::Disk,
+        name: "Mes projets".to_owned(),
+        address: None,
+    }
+}
+
+/// On a local library, with these others declared.
+fn on_local(case: &mut dyn Case, others: &[Database]) {
+    case.change(&|world| {
+        world.database = local();
+        world.other_databases = others.to_vec();
+    });
+}
+
+fn join(case: &mut dyn Case, how: Join) -> Joining {
+    case.bridge().join(&ours(), how).unwrap()
+}
+
+fn current(case: &mut dyn Case) -> Database {
+    case.observe(Watch::default()).database
+}
+
+fn the_library_is_selected_when_no_project_is_open(case: &mut dyn Case) {
+    on_local(case, &[library("films", Some("192.168.1.10"))]);
+    assert_eq!(join(case, Join::WhenIdle), Joining::NotDeclared);
+    assert_eq!(current(case), local());
+
+    // The person declares it.
+    case.change(&|world| world.other_databases.push(ours()));
+    assert_eq!(join(case, Join::Look), Joining::NotSelected);
+    assert_eq!(current(case), local());
+    assert_eq!(join(case, Join::WhenIdle), Joining::Joined);
+    assert_eq!(current(case), ours());
+
+    // Already there: an open project does not matter.
+    case.change(&|world| {
+        world.open_new("p1", "Film");
+    });
+    for how in [Join::Look, Join::WhenIdle, Join::CloseProject] {
+        assert_eq!(join(case, how), Joining::Joined);
+    }
+    assert!(case.observe(Watch::default()).project.is_some());
+
+    // Written with its port.
+    on_local(case, &[library("banc", Some("127.0.0.2:5432"))]);
+    case.change(&|world| world.current_project = None);
+    assert_eq!(join(case, Join::WhenIdle), Joining::Joined);
+}
+
+fn an_open_project_is_never_closed_unasked(case: &mut dyn Case) {
+    // Whichever library it belongs to.
+    for current in [local(), library("films", Some("192.168.1.10"))] {
+        with_clips(case);
+        case.change(&|world| {
+            world.database = current.clone();
+            world.other_databases = vec![ours()];
+            world.unsaved = false;
+        });
+        let watch = Watch {
+            local_projects: true,
+            ..Watch::default()
+        };
+        let still_open = |case: &mut dyn Case| {
+            let seen = case.observe(watch);
+            assert_eq!(seen.database, current);
+            assert_eq!(seen.project.unwrap().id, "p1");
+        };
+        assert_eq!(join(case, Join::WhenIdle), Joining::ProjectOpen);
+        still_open(case);
+
+        // The person agreed, but the project would be lost.
+        case.change(&|world| world.unsaved = true);
+        assert_eq!(join(case, Join::CloseProject), Joining::ProjectNotSaved);
+        still_open(case);
+
+        case.change(&|world| world.unsaved = false);
+        assert_eq!(join(case, Join::CloseProject), Joining::Joined);
+        let seen = case.observe(watch);
+        assert_eq!((seen.database, seen.project), (ours(), None));
+    }
+}
+
+fn a_library_that_is_not_ours_is_left_alone(case: &mut dyn Case) {
+    let mut disk = ours();
+    disk.kind = DatabaseKind::Disk;
+    for other in [
+        library("banc", Some("127.0.0.1")),
+        library("banc", Some("192.168.1.10")),
+        library("Banc", Some("127.0.0.2")),
+        disk,
+    ] {
+        on_local(case, std::slice::from_ref(&other));
+        assert_eq!(
+            join(case, Join::CloseProject),
+            Joining::NotDeclared,
+            "{other:?}"
+        );
+        assert_eq!(current(case), local());
+    }
+    // Resolve does not say where it is: listed, or in use.
+    on_local(case, &[library("banc", None)]);
+    assert_eq!(join(case, Join::CloseProject), Joining::Unrecognized);
+    assert_eq!(current(case), local());
+    case.change(&|world| {
+        world.database = library("banc", None);
+        world.other_databases = vec![local()];
+    });
+    assert_eq!(join(case, Join::CloseProject), Joining::Unrecognized);
+}
+
+fn a_library_that_resolve_does_not_open(case: &mut dyn Case) {
+    on_local(case, &[ours()]);
+    case.change(&|world| world.library_unreachable = true);
+    assert_eq!(join(case, Join::WhenIdle), Joining::NotSelected);
+    assert_eq!(current(case), local());
+}
+
 fn errors_are_told_apart(case: &mut dyn Case) {
     with_clips(case);
     for (fault, code) in [
@@ -434,6 +569,8 @@ fn errors_are_told_apart(case: &mut dyn Case) {
     ] {
         case.change(&|world| world.fault = Some(fault));
         let error = case.bridge().observe(&Watch::default()).unwrap_err();
+        assert_eq!(error.code(), code, "{error}");
+        let error = case.bridge().join(&ours(), Join::WhenIdle).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
     }
     // It works again as soon as the cause is gone.
@@ -530,6 +667,18 @@ fn one_call_at_a_time_in_the_session() {
     other.lock().unwrap();
     let error = case.bridge.observe(&Watch::default()).unwrap_err();
     assert!(matches!(error, BridgeError::TimedOut(_)), "{error}");
+}
+
+#[test]
+fn looking_for_the_library_changes_nothing() {
+    let mut case = Simulated::new();
+    with_clips(&mut case);
+    on_local(&mut case, &[ours()]);
+    assert_eq!(join(&mut case, Join::Look), Joining::NotSelected);
+    assert_eq!(join(&mut case, Join::WhenIdle), Joining::ProjectOpen);
+    assert!(case.calls().is_empty());
+    assert_eq!(join(&mut case, Join::CloseProject), Joining::Joined);
+    assert_eq!(case.calls(), ["SaveProject", "SetCurrentDatabase"]);
 }
 
 // The self-test, on the simulated Resolve.

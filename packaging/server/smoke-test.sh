@@ -104,6 +104,12 @@ only_the_server() {
 }
 only_the_server "$compose"
 server=$($compose ps -q banc-server)
+# Asked to the running server: did it notice the library by itself?
+library_offered() {
+  $1 exec -T "$2" banc-server --config /run/banc/banc-server.toml --diagnostics |
+    grep -q '"code":"library_available"'
+}
+if library_offered "$compose" banc-server; then fail "a library is offered without PostgreSQL"; fi
 export COMPOSE_PROFILES=collaboration
 $compose up -d --wait --wait-timeout 90 banc-server banc-postgres
 $compose up -d banc-postgres-backup
@@ -128,6 +134,15 @@ server_reaches_postgres() {
     fail "the server cannot reach PostgreSQL"
 }
 server_reaches_postgres "$compose" banc-server
+wait_for_library() {
+  tries=0
+  until library_offered "$1" "$2"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || fail "the running server does not notice the library"
+    sleep 1
+  done
+}
+wait_for_library "$compose" banc-server
 reaches "$compose" --network banc-smoke_library || fail "PostgreSQL does not answer on its own network"
 unreachable_from_outside "$compose"
 if reaches "$compose" --network "container:$($compose ps -q caddy)"; then
@@ -137,6 +152,21 @@ fi
 # One account, one database, never Resolve's default password.
 library_password=$($compose exec -T banc-postgres cat /var/lib/banc-postgres/password)
 [ "${#library_password}" -ge 32 ] || fail "no password generated for the shared library"
+# The server's account reads it, another one does not, and nobody writes there.
+secret=/var/lib/banc-postgres
+[ "$($compose exec -T banc-server cat $secret/password)" = "$library_password" ] ||
+  fail "the server cannot read the library's password"
+[ "$($compose exec -T banc-server stat -c '%a %g' $secret $secret/password | tr '\n' ' ')" = "2750 10001 640 10001 " ] ||
+  fail "the password of the library has other rights than expected"
+if $compose exec -T --user 12345:12345 banc-server cat $secret/password 2>/dev/null; then
+  fail "any account can read the library's password"
+fi
+if $compose exec -T banc-server touch $secret/new 2>/dev/null; then
+  fail "the server can write next to the library's password"
+fi
+if $compose logs --no-color | grep -Fq "$library_password"; then
+  fail "the library's password is in the logs"
+fi
 # Through the network, like the server: the socket is the superuser's.
 library() {
   $compose exec -T -e PGPASSWORD="$library_password" banc-postgres \
@@ -210,6 +240,9 @@ old_password=$library_password
 library_password=$($compose exec -T banc-postgres cat /var/lib/banc-postgres/password)
 [ "$library_password" != "$old_password" ] || fail "the password is not generated again"
 [ "$(projects)" = "episode 1, episode 2" ] || fail "the new password does not open the library"
+[ "$($compose exec -T banc-server cat $secret/password)" = "$library_password" ] ||
+  fail "the server does not see the new password"
+[ "$($compose ps -q banc-server)" = "$server" ] || fail "the server was replaced"
 
 # On a hosting platform: an installed server, updated, then the library.
 unset COMPOSE_PROFILES
@@ -221,6 +254,8 @@ $platform up -d
 $platform up -d --wait --wait-timeout 90 banc banc-postgres
 [ "$($platform ps -q banc)" = "$server" ] || fail "turning PostgreSQL on replaced the platform's server"
 server_reaches_postgres "$platform" banc
+wait_for_library "$platform" banc
+$platform exec -T banc test -r $secret/password || fail "the platform's server cannot read the password"
 unreachable_from_outside "$platform"
 unset COMPOSE_PROFILES
 # Coolify pulls the image of every service: off, there is only the server's.
