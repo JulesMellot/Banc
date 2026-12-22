@@ -15,7 +15,7 @@ Usage:
   banc-agent fetch <hash> <destination>    fetch a shared file under a new name
   banc-agent project list                  show the team's projects
   banc-agent project create <name>         create a project
-  banc-agent project sync [--originals] [--volume <dir>] <name>
+  banc-agent project sync [--originals] [--automatic] [--volume <dir>] <name>
                                            publish and fetch its files
   banc-agent update                        install the latest version now
   banc-agent service install|uninstall     register or remove the system service
@@ -24,6 +24,8 @@ Usage:
 Options:
   --volume <dir>     folder of the projects (default: the Banc volume)
   --originals        also fetch the rushes and exports
+  --automatic        nobody asked: leave a rush, a proxy or an export alone
+                     until nothing was written to it for a minute
   --state-dir <dir>  data folder (default: the system one; secrets go there too)
   --socket <path>    local endpoint of the agent
   --log-dir <dir>    write the logs to this folder
@@ -58,6 +60,7 @@ pub enum ProjectAction {
         name: String,
         volume: Option<PathBuf>,
         originals: bool,
+        automatic: bool,
     },
 }
 
@@ -110,6 +113,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut key = None;
     let mut volume: Option<PathBuf> = None;
     let mut originals = false;
+    let mut automatic = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -122,6 +126,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("key") => key = Some(text(parser.value()?)?),
             Long("volume") => volume = Some(parser.value()?.into()),
             Long("originals") => originals = true,
+            Long("automatic") => automatic = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             Value(value) if subcommand.is_none() => subcommand = Some(text(value)?),
@@ -132,8 +137,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let socket = options.socket.clone();
     let syncs = subcommand.as_deref() == Some("project")
         && positional.first().is_some_and(|action| action == "sync");
-    if (volume.is_some() || originals) && !syncs {
-        return Err("--volume and --originals go with `project sync`".into());
+    if (volume.is_some() || originals || automatic) && !syncs {
+        return Err("--volume, --originals and --automatic go with `project sync`".into());
     }
     match (subcommand.as_deref(), positional.as_slice()) {
         (None, []) => {
@@ -181,6 +186,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 name: name.clone(),
                 volume,
                 originals,
+                automatic,
             },
             socket,
         }),
@@ -329,7 +335,8 @@ mod tests {
                 action: ProjectAction::Sync {
                     name: "Film".to_owned(),
                     volume: Some("/v".into()),
-                    originals: true
+                    originals: true,
+                    automatic: false,
                 },
                 socket: None
             }
@@ -337,6 +344,7 @@ mod tests {
         assert!(parse_args(&["project"]).is_err());
         assert!(parse_args(&["project", "sync"]).is_err());
         assert!(parse_args(&["project", "list", "--originals"]).is_err());
+        assert!(parse_args(&["project", "list", "--automatic"]).is_err());
         assert!(parse_args(&["--volume", "/v"]).is_err());
     }
 

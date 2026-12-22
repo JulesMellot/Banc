@@ -10,6 +10,8 @@
 //! look for a new version or to install it, which it only does if the
 //! release key signed it.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::keys::Fingerprint;
@@ -77,6 +79,25 @@ pub enum Request {
     KeepRevision {
         hash: crate::hash::Hash,
     },
+    /// Waits for the next change made to a project by another machine.
+    /// Answered after [`WAIT_LIMIT`] at the latest, with no project. Without
+    /// `after`, answered at once with the present position.
+    NextChange {
+        #[serde(default)]
+        after: Option<Position>,
+    },
+}
+
+/// Longest wait of a [`Request::NextChange`].
+pub const WAIT_LIMIT: Duration = Duration::from_secs(300);
+
+/// Up to where a caller of [`Request::NextChange`] knows the changes, so
+/// that none is lost between two requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    /// Tells apart two runs of the agent.
+    pub run: u64,
+    pub change: u64,
 }
 
 /// Most hashes in a [`Request::Held`].
@@ -145,6 +166,12 @@ pub enum Response {
         holdings: Vec<Holding>,
     },
     RevisionKept,
+    Changes {
+        position: Position,
+        /// `None`: any project may have changed, the agent was not connected
+        /// all the time.
+        projects: Option<Vec<i64>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

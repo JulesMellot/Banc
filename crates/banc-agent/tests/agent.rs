@@ -33,6 +33,7 @@ use banc_proto::project::Project;
 use banc_server::config::Config as ServerConfig;
 use banc_server::server::{self, Running};
 use banc_server::store;
+use banc_session::sync::Conflicts;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -1038,6 +1039,7 @@ impl Studio {
         let options = Options {
             originals,
             settle: Duration::from_millis(20),
+            quiet: Duration::from_millis(20),
         };
         let socket = &self.agents[who].socket;
         let volume = self.volume(who);
@@ -1390,6 +1392,189 @@ async fn two_concurrent_changes_give_two_files_everywhere() {
         assert_eq!(studio.read(who, kept), b"from lea!");
     }
     studio.close().await;
+}
+
+/// The session helper of a workstation, with a Resolve that the test opens
+/// and closes.
+struct Helper {
+    resolve: Arc<AtomicBool>,
+    conflicts: Conflicts,
+    task: JoinHandle<()>,
+}
+
+impl Helper {
+    fn start(studio: &Studio, who: usize) -> Self {
+        let conflicts = Conflicts::default();
+        let resolve = Arc::new(AtomicBool::new(false));
+        let mut settings = banc_session::sync::Settings::new(
+            studio.agents[who].socket.clone(),
+            Some(studio.volume(who)),
+            env!("CARGO_BIN_EXE_banc-agent").into(),
+            conflicts.clone(),
+        );
+        settings.check = Duration::from_millis(50);
+        let running = resolve.clone();
+        settings.resolve = Arc::new(move || Some(running.load(Ordering::SeqCst)));
+        Self {
+            resolve,
+            conflicts,
+            task: tokio::spawn(banc_session::sync::run(settings)),
+        }
+    }
+
+    fn resolve(&self, open: bool) {
+        self.resolve.store(open, Ordering::SeqCst);
+    }
+}
+
+impl Studio {
+    async fn close_with(self, helpers: [Helper; 2]) {
+        for helper in helpers {
+            helper.task.abort();
+        }
+        self.close().await;
+    }
+}
+
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never happened: {what}");
+}
+
+/// The project on both workstations, and their session helpers.
+async fn two_helpers() -> (Studio, Helper, Helper) {
+    let studio = Studio::open().await;
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    let (paul, lea) = (Helper::start(&studio, 0), Helper::start(&studio, 1));
+    (studio, paul, lea)
+}
+
+impl Studio {
+    fn has(&self, who: usize, path: &str, content: &[u8]) -> bool {
+        std::fs::read(self.file(who, path)).is_ok_and(|read| read == content)
+    }
+
+    /// What the window reads about the last synchronization.
+    fn last_sync(&self, who: usize) -> serde_json::Value {
+        serde_json::from_slice(&self.read(who, ".banc/last.json")).unwrap()
+    }
+}
+
+/// Nobody runs a command: Resolve opens and closes, and the files follow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn files_follow_while_resolve_is_open() {
+    let (studio, paul, lea) = two_helpers().await;
+    // Léa works. Paul opens Resolve with a new file: it reaches her through
+    // a notice, long before the next round.
+    lea.resolve(true);
+    studio.write(0, "Audio/opening.wav", b"opening");
+    studio.write(0, "Exports/v1.mov", b"may still be rendering");
+    paul.resolve(true);
+    eventually("the first file", || {
+        studio.has(1, "Audio/opening.wav", b"opening")
+    })
+    .await;
+    eventually("the record of Paul", || {
+        studio.last_sync(0)["report"]["issues"][0]["kind"] == "busy"
+    })
+    .await;
+    let waiting = &studio.last_sync(0)["report"]["issues"][0]["path"];
+    assert_eq!(waiting, "Exports/v1.mov");
+
+    // What Paul did since goes out when he closes Resolve.
+    studio.write(0, "Audio/closing.wav", b"closing");
+    paul.resolve(false);
+    eventually("the last file", || {
+        studio.has(1, "Audio/closing.wav", b"closing")
+    })
+    .await;
+    studio.close_with([paul, lea]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_conflict_without_a_command_is_announced() {
+    let (studio, paul, lea) = two_helpers().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"from paul");
+    studio.sync(0, false).await;
+    studio.write(1, logo, b"from lea!");
+    lea.resolve(true);
+    eventually("the conflict", || lea.conflicts.waiting() == [logo]).await;
+    assert!(studio.has(1, logo, b"from paul"));
+    assert_eq!(studio.last_sync(1)["conflicts"][0]["path"], logo);
+    lea.conflicts.clear();
+    assert!(lea.conflicts.waiting().is_empty());
+    studio.close_with([paul, lea]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn nothing_arrives_while_resolve_is_closed() {
+    let (studio, paul, lea) = two_helpers().await;
+    studio.write(0, "Audio/away.wav", b"away");
+    studio.sync(0, false).await;
+    // Longer than a notice takes when Resolve is open.
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(!studio.file(1, "Audio/away.wav").exists());
+    lea.resolve(true);
+    eventually("the file of the absence", || {
+        studio.has(1, "Audio/away.wav", b"away")
+    })
+    .await;
+    studio.close_with([paul, lea]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn waiting_for_a_change_ends_with_the_change_or_with_the_agent() {
+    let studio = Studio::open().await;
+    let lea = &studio.agents[1];
+    let Response::Changes { position, projects } =
+        lea.ask(&Request::NextChange { after: None }).await
+    else {
+        panic!("a position expected");
+    };
+    assert_eq!(projects, None);
+    let wait = Request::NextChange {
+        after: Some(position),
+    };
+    studio.write(0, "Audio/a.wav", b"a");
+    let (answer, _) = tokio::join!(lea.ask(&wait), studio.sync(0, false));
+    let Response::Changes { position, projects } = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(projects, Some(vec![studio.project.id]));
+
+    // The author hears nothing of its own work. A stopping agent does not
+    // wait for those who wait.
+    let socket = lea.socket.clone();
+    let waiting = tokio::spawn(async move {
+        let mut stream = banc_platform::local::connect(&socket).await.unwrap();
+        let wait = Request::NextChange {
+            after: Some(position),
+        };
+        control::write_frame(&mut stream, &wait).await.unwrap();
+        control::read_frame::<_, Response>(&mut stream).await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waiting.is_finished());
+    let stopping = std::time::Instant::now();
+    studio.close().await;
+    assert!(stopping.elapsed() < Duration::from_secs(2));
+    assert!(matches!(
+        waiting.await.unwrap(),
+        Ok(Some(Response::Changes { .. }))
+    ));
+
+    let dir = tempfile::tempdir().unwrap();
+    let alone = Agent::start(dir.path());
+    let answer = alone.ask(&Request::NextChange { after: None }).await;
+    assert_eq!(error_code(&answer), "not_enrolled");
+    alone.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

@@ -9,6 +9,7 @@ use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::hash::Hash;
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
+use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, PAGE};
 use iroh::endpoint::Connection;
 use rusqlite::{params, OptionalExtension};
@@ -216,7 +217,23 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             let uid: [u8; 16] = crate::auth::random_bytes()
                 .map_err(|error| StoreError::Random(error.to_string()))?;
             let uid = data_encoding::HEXLOWER.encode(&uid);
+            let committed = match &request {
+                project::Request::Commit { project, .. } => Some(*project),
+                _ => None,
+            };
+            let position = |db: &rusqlite::Connection| match committed {
+                Some(project) => crate::projects::last_change(db, project),
+                None => Ok(None),
+            };
+            let before = position(&db)?;
             let reply = crate::projects::answer(&mut db, &machine, request, &uid, now)?;
+            // A commit sent twice changes nothing the second time.
+            if let Some(project) = committed.filter(|_| position(&db).is_ok_and(|p| p != before)) {
+                state
+                    .connections
+                    .projects
+                    .send_modify(|changes| changes.record(project, id));
+            }
             return Ok(Reply::Project { reply });
         }
     }

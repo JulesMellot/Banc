@@ -71,6 +71,7 @@ fn main() {
             project::project_list,
             project::project_create,
             project::project_sync,
+            project::project_states,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

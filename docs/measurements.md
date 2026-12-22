@@ -94,3 +94,22 @@ Added latency, `pgbench -S` (one small query and its answer), everything on the 
 | Tunnel, only the relay known | 0.35 and 0.41 ms | 1.15 ms |
 
 The tunnel adds 0.1 to 0.3 ms per round trip to that of the network. In the last row iroh may have found a direct path during the run. Nothing was measured over a real Internet link, which will dominate.
+
+## Phase 3, automatic synchronization, 2026-12-22
+
+`cargo xtask idle-bench` on Linux x86_64, Debian 13, release build. The session helper now has a project on its volume, so it looks for Resolve every 30 seconds.
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 5.7 MB | 0 |
+| Agent, enrolled and connected | 11.3 MB | 3 |
+| Session helper, Resolve closed | 3.6 MB | 1 |
+
+With Resolve open (a renamed `sleep`), after a synchronization that published one file, measured by hand over 30 seconds between two rounds:
+
+| Process | Resident memory | CPU ticks over 30 s |
+|---|---|---|
+| Agent | 11.8 MB | 1 |
+| Session helper | 3.7 MB | 0 |
+
+A synchronization is a separate process, not counted here. macOS runs `pgrep` for each look, about 15 ms: 0.05% expected, to be measured there. The tray icon of macOS and Windows is not in these figures.

@@ -8,7 +8,7 @@ The agent, window and session helper work together on the workstation. See [the 
 |---|---|---|---|
 | `banc-agent` | system service (root, LocalSystem) | always | Machine key, enrollment, connection to the server, inventory |
 | `banc-app` (the window) | the user | while the window is open | `banc://` links, joining a team, the workstation's state, the admin key |
-| `banc-session` | the user | the whole session | Tray icon with the agent's state (macOS, Windows) |
+| `banc-session` | the user | the whole session | Tray icon with the agent's state (macOS, Windows), automatic synchronization while Resolve is open |
 
 The window and the tray icon never talk to the server about the workstation: they ask the agent, over its local endpoint. The one exception is the admin key, which belongs to a person, not to the machine: the window registers it on the server itself.
 
@@ -23,6 +23,7 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `status`: version, enrollment (server, machine, roles, admin key fingerprint, connection state), inventory, packages, automatic update, tunnel to the shared library;
 - `check_update`: looks for a new version now;
 - `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
+- `next_change`: waits for another machine to change a project, 5 minutes at most, and answers with the numbers of the projects, which `project` lists anyway. The caller gives the position of its last answer, so nothing is lost in between. Eight callers wait at the same time at most; the next ones get `busy`;
 - `confirm_manual`: a person followed the instructions of a manual package;
 - `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
@@ -113,7 +114,11 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 ## Tray icon
 
-`banc-session` shows an icon in the menu bar (macOS, no Dock icon) or the notification area (Windows). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. On Linux there is no icon yet: `tray-icon` needs GTK there; the helper waits for the end of the session. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
+`banc-session` shows an icon in the menu bar (macOS, no Dock icon) or the notification area (Windows). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. A conflict between two versions of a file takes the place of the state until the icon is used. On Linux there is no icon yet: `tray-icon` needs GTK there; the helper waits for the end of the session. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
+
+## Automatic synchronization
+
+`banc-session` looks for Resolve every 30 seconds, as soon as the workstation has a project, and synchronizes while it runs. See [projects](projects.md#without-anyone-asking). If it is not running ("Quitter"), nothing synchronizes by itself.
 
 ## Resolve bridge
 
@@ -153,4 +158,4 @@ A window left open during an update is still the old program: it offers to reope
 
 ## Resource use at rest
 
-See [measurements](measurements.md). The latest Linux run measured the agent at 5.6 MB alone and 11.5 MB connected, and the session helper at 3.1 MB.
+See [measurements](measurements.md). The latest Linux run measured the agent at 5.7 MB alone and 11.3 MB connected, and the session helper at 3.6 MB.

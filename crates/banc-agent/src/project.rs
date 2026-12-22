@@ -21,12 +21,12 @@ use banc_platform::local;
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::local::{Holding, PlacedFile, Registration, Request, Response, HELD_PAGE};
 use banc_proto::project::{
-    self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, LOCAL_DIR,
+    self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, INDEX, LAST_SYNC,
+    LOCAL_DIR,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-const INDEX: &str = "index.json";
 /// Files received at the same time.
 const PARALLEL: usize = 4;
 /// Conflicts call for another look at the list. Someone who publishes faster
@@ -35,6 +35,13 @@ const PASSES: usize = 4;
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// A file written more recently than this may still be growing.
 pub const SETTLE: Duration = Duration::from_secs(2);
+/// The same for a rush, a proxy or an export in a synchronization nobody
+/// asked for. Published too early, such a file could never be corrected.
+pub const QUIET: Duration = Duration::from_secs(60);
+/// Conflicts stay in the record of the last synchronization this long, and
+/// no more than this many.
+const CONFLICTS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+const MAX_CONFLICTS_KEPT: usize = 20;
 
 /// `code` is stable: the window shows the French text of `error.<code>`.
 #[derive(Debug, thiserror::Error)]
@@ -234,11 +241,18 @@ impl Stamp {
         })
     }
 
-    fn is_recent(&self, settle: Duration) -> bool {
-        self.modified
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age < settle)
+    /// `None` for a date in the future, from another clock.
+    fn age(&self) -> Option<Duration> {
+        self.modified?.elapsed().ok()
     }
+}
+
+/// Whether nobody is writing a file any more. `before` and `now` are two
+/// looks at it, a moment apart, and `age` the time since its last change: a
+/// slow program may write nothing between the two looks, and a copy may
+/// already carry the old date of its source.
+fn is_settled(before: Option<Stamp>, now: Stamp, age: Option<Duration>, quiet: Duration) -> bool {
+    before == Some(now) && age.is_none_or(|age| age >= quiet)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -352,7 +366,28 @@ fn place(root: &Path, path: &str) -> anyhow::Result<PathBuf> {
 pub struct Options {
     /// Also fetch the files that are only fetched on demand.
     pub originals: bool,
+    /// Time between two looks at a new file, see [`SETTLE`].
     pub settle: Duration,
+    /// For the files that never change once published, see [`QUIET`].
+    pub quiet: Duration,
+}
+
+impl Options {
+    /// For a synchronization that no person asked for.
+    pub fn automatic() -> Self {
+        Self {
+            quiet: QUIET,
+            ..Self::default()
+        }
+    }
+
+    fn quiet(&self, path: &str) -> Duration {
+        if Class::of(path).is_mutable() {
+            self.settle
+        } else {
+            self.quiet.max(self.settle)
+        }
+    }
 }
 
 impl Default for Options {
@@ -360,6 +395,7 @@ impl Default for Options {
         Self {
             originals: false,
             settle: SETTLE,
+            quiet: SETTLE,
         }
     }
 }
@@ -483,9 +519,88 @@ pub async fn sync(
     // What was done counts, even if the server went away in the middle.
     let saved = run.save();
     let _ = fs::remove_dir_all(&work);
+    let result = result.and_then(|()| Ok(saved?));
+    let last = private.join(LAST_SYNC);
+    // Only information for the window: the files matter more.
+    let _ = LastSync::read(&last)
+        .after(&run.report, result.as_ref().err(), SystemTime::now())
+        .write(&last);
     result?;
-    saved?;
     Ok(run.report)
+}
+
+/// How the last synchronizations of a project went on this workstation, by
+/// hand or not. The window shows it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct LastSync {
+    /// Unix time of the last one that went to its end, and its report.
+    at: Option<i64>,
+    report: Option<serde_json::Value>,
+    /// Set when a later one failed.
+    failed: Option<FailedSync>,
+    /// The latest last. Each report only has its own.
+    conflicts: Vec<PastConflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct FailedSync {
+    at: i64,
+    code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct PastConflict {
+    at: i64,
+    path: String,
+    kept_as: String,
+}
+
+impl LastSync {
+    /// Missing or unreadable, it starts again from nothing.
+    fn read(path: &Path) -> Self {
+        fs::read(path)
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self, path: &Path) -> anyhow::Result<()> {
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, serde_json::to_vec(self)?)?;
+        Ok(fs::rename(&temporary, path)?)
+    }
+
+    fn after(mut self, report: &Report, error: Option<&ProjectError>, now: SystemTime) -> Self {
+        let now = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        // A conflict of a synchronization that failed later is real too.
+        let new = report.conflicts.iter().map(|conflict| PastConflict {
+            at: now,
+            path: conflict.path.clone(),
+            kept_as: conflict.kept_as.clone(),
+        });
+        self.conflicts.extend(new);
+        self.conflicts
+            .retain(|conflict| now - conflict.at < CONFLICTS_KEPT.as_secs() as i64);
+        let extra = self.conflicts.len().saturating_sub(MAX_CONFLICTS_KEPT);
+        self.conflicts.drain(..extra);
+        match error {
+            Some(error) => {
+                self.failed = Some(FailedSync {
+                    at: now,
+                    code: error.code.clone(),
+                });
+            }
+            None => {
+                self.at = Some(now);
+                self.report = serde_json::to_value(report).ok();
+                self.failed = None;
+            }
+        }
+        self
+    }
 }
 
 struct Run<'a> {
@@ -701,19 +816,17 @@ impl Run<'_> {
                 .get(path)
                 .is_none_or(|known| known.stamp != *stamp)
         };
-        let settle = self.options.settle;
-        if found
-            .files
-            .iter()
-            .any(|(path, stamp)| unknown(path, stamp) && stamp.is_recent(settle))
-        {
-            tokio::time::sleep(settle).await;
-            found = scan(&self.root)?;
-            // Still recent after the wait: written in the meantime.
+        if found.files.iter().any(|(path, stamp)| unknown(path, stamp)) {
+            tokio::time::sleep(self.options.settle).await;
+            let before = std::mem::replace(&mut found, scan(&self.root)?).files;
             let moving: Vec<_> = found
                 .files
                 .iter()
-                .filter(|(path, stamp)| unknown(path, stamp) && stamp.is_recent(settle))
+                .filter(|(path, stamp)| {
+                    let before = before.get(*path).copied();
+                    let quiet = self.options.quiet(path);
+                    unknown(path, stamp) && !is_settled(before, **stamp, stamp.age(), quiet)
+                })
                 .map(|(path, _)| path.clone())
                 .collect();
             for path in moving {
@@ -1169,6 +1282,80 @@ mod tests {
             decide(None, None, version(b"a", 1), Class::Proxy, false),
             Decision::Fetch
         );
+    }
+
+    #[test]
+    fn a_file_still_being_written_waits() {
+        let stamp = |size, second| Stamp {
+            size,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(second)),
+        };
+        let now = stamp(10, 100);
+        let secs = Duration::from_secs;
+        let settled = |before, age| is_settled(before, now, age, secs(2));
+        assert!(settled(Some(now), Some(secs(2))));
+        assert!(
+            !settled(None, Some(secs(500))),
+            "appeared between the looks"
+        );
+        assert!(!settled(Some(stamp(9, 100)), Some(secs(500))), "grew");
+        assert!(!settled(Some(stamp(10, 99)), Some(secs(500))), "written");
+        assert!(!settled(Some(now), Some(secs(1))), "changed a moment ago");
+        assert!(settled(Some(now), None), "dated by a clock in advance");
+        assert!(!is_settled(Some(now), now, Some(secs(59)), QUIET));
+    }
+
+    #[test]
+    fn only_what_never_changes_waits_longer_without_a_person() {
+        let automatic = Options::automatic();
+        for path in [
+            "Exports/v1.mov",
+            "Rushes/D01/A.mov",
+            "Rushes/D01/Proxy/A.mov",
+        ] {
+            assert_eq!(automatic.quiet(path), QUIET, "{path}");
+            assert_eq!(Options::default().quiet(path), SETTLE, "{path}");
+        }
+        assert_eq!(automatic.quiet("Audio/a.wav"), SETTLE);
+    }
+
+    #[test]
+    fn the_last_synchronization_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LAST_SYNC);
+        let at = |second| SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+        let mut report = Report {
+            published: 3,
+            ..Report::default()
+        };
+        report.conflicts.push(Conflict {
+            path: "a.png".to_owned(),
+            kept_as: "a (Paul, 11-11).png".to_owned(),
+        });
+        let first = LastSync::read(&path).after(&report, None, at(1_000));
+        first.write(&path).unwrap();
+        assert_eq!(LastSync::read(&path), first);
+
+        // A failure keeps what is known of the last good one.
+        let error = ProjectError::new("server_unreachable", "x");
+        let failed = first.after(&Report::default(), Some(&error), at(2_000));
+        assert_eq!(failed.at, Some(1_000));
+        assert_eq!(failed.report.as_ref().unwrap()["published"], 3);
+        assert_eq!(failed.failed.as_ref().unwrap().code, "server_unreachable");
+        assert_eq!(failed.conflicts.len(), 1);
+
+        let good = failed.clone().after(&Report::default(), None, at(3_000));
+        assert_eq!((good.at, &good.failed), (Some(3_000), &None));
+        assert_eq!(good.conflicts, failed.conflicts, "still to be seen");
+        let later = 3_000 + CONFLICTS_KEPT.as_secs();
+        let much_later = good.after(&Report::default(), None, at(later));
+        assert_eq!(much_later.conflicts, []);
+
+        report.conflicts = vec![report.conflicts[0].clone(); 50];
+        let many = much_later.after(&report, None, at(later));
+        assert_eq!(many.conflicts.len(), MAX_CONFLICTS_KEPT);
+        fs::write(&path, b"{").unwrap();
+        assert_eq!(LastSync::read(&path), LastSync::default());
     }
 
     #[test]

@@ -289,7 +289,8 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             name,
             volume,
             originals,
-        } => sync_project(socket, &name, volume, originals)
+            automatic,
+        } => sync_project(socket, &name, volume, originals, automatic)
             .await
             .map(|report| serde_json::json!({ "type": "done", "report": report })),
     };
@@ -309,15 +310,21 @@ async fn sync_project(
     name: &str,
     volume: Option<PathBuf>,
     originals: bool,
+    automatic: bool,
 ) -> Result<project::Report, project::ProjectError> {
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
         None => project::volume(socket).await?,
     };
+    let defaults = if automatic {
+        project::Options::automatic()
+    } else {
+        project::Options::default()
+    };
     let options = project::Options {
         originals,
-        ..project::Options::default()
+        ..defaults
     };
     project::sync(socket, &volume, &found, &options, |progress| {
         // Nobody reading any more is no reason to stop half way.

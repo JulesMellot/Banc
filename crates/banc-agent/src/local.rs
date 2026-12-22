@@ -8,7 +8,7 @@ use banc_platform::volume::VolumeError;
 use banc_proto::control;
 use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::invite::Invite;
-use banc_proto::local::{InviteInput, Request, Response};
+use banc_proto::local::{InviteInput, Request, Response, WAIT_LIMIT};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
@@ -42,6 +42,8 @@ pub async fn serve(
             _ = &mut stop => break,
         }
     }
+    // Nothing more to wait for.
+    shared.changes.stop();
     for stream in listener.close().await {
         requests.spawn(answer_one(stream, shared.clone()));
     }
@@ -92,6 +94,13 @@ async fn handle(mut stream: ServerStream, shared: &Arc<Shared>) -> anyhow::Resul
             let files = crate::lock(&shared.files).clone();
             return crate::files::local_request(files, request, stream).await;
         }
+        Request::NextChange { after } if shared.enrolled().is_some() => {
+            let next = shared.changes.next(after, WAIT_LIMIT, &mut stream).await;
+            if let Some(response) = next {
+                control::write_frame(&mut stream, &response).await?;
+            }
+            return Ok(());
+        }
         _ => {}
     }
     let response = answer(request, shared).await;
@@ -113,6 +122,7 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
         Request::Diagnostics { .. } | Request::Publish { .. } | Request::Fetch { .. } => {
             error("bad_request", "stream required")
         }
+        Request::NextChange { .. } => error("not_enrolled", "this machine has not joined a team"),
         Request::Status => Response::Status(shared.status()),
         Request::Project { request } => {
             let files = crate::lock(&shared.files).clone();

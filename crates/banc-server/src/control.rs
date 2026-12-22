@@ -13,7 +13,9 @@ use banc_proto::keys::PublicKey;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
+use crate::notices::{self, ProjectChanges};
 use crate::state::AppState;
 use crate::store;
 
@@ -29,6 +31,7 @@ pub struct Registry {
     connections: Mutex<HashMap<PublicKey, Session>>,
     pub(crate) catalog: watch::Sender<()>,
     permissions: watch::Sender<()>,
+    pub(crate) projects: watch::Sender<ProjectChanges>,
 }
 
 #[derive(Debug)]
@@ -170,6 +173,8 @@ async fn serve(state: &AppState, connection: Connection) {
 
     // Before the welcome: a manifest published from now on is announced.
     let manifests = state.manifest_version.subscribe();
+    let projects = state.connections.projects.subscribe();
+    let seen = projects.borrow().latest();
     match handshake(state, &connection, machine.id).await {
         Ok((send, mut recv)) => {
             {
@@ -184,7 +189,7 @@ async fn serve(state: &AppState, connection: Connection) {
             tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests, &state.connections, machine.role == banc_proto::machine::MachineRole::Depot) => End::Closed,
+                () = announce(send, manifests, &state.connections, &machine, (projects, seen)) => End::Closed,
                 () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
@@ -252,8 +257,11 @@ async fn announce(
     mut send: SendStream,
     mut manifests: watch::Receiver<u64>,
     registry: &Registry,
-    depot: bool,
+    machine: &store::MachineRow,
+    (mut projects, mut seen): (watch::Receiver<ProjectChanges>, u64),
 ) {
+    let depot = machine.role == banc_proto::machine::MachineRole::Depot;
+    let mut quiet_until = Instant::now();
     let mut catalog = registry.catalog.subscribe();
     let mut permissions = registry.permissions.subscribe();
     loop {
@@ -261,6 +269,20 @@ async fn announce(
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
             _ = catalog.changed(), if depot => ServerMessage::CatalogChanged,
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
+            // The depot follows the catalog instead.
+            changes = notices::next(&mut projects, seen, quiet_until), if !depot => {
+                let Some(changes) = changes else { return };
+                let news = changes.since(seen, machine.id);
+                seen = changes.latest();
+                quiet_until = Instant::now() + notices::QUIET;
+                for project in news {
+                    let notice = ServerMessage::ProjectChanged { project };
+                    if control::write_frame(&mut send, &notice).await.is_err() {
+                        return;
+                    }
+                }
+                continue;
+            }
         };
         if control::write_frame(&mut send, &notice).await.is_err() {
             return;

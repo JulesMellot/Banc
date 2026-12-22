@@ -143,15 +143,19 @@ fn create(
     Ok(Reply::Created { project })
 }
 
-fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
-    let latest = db
+/// Last position of the project's history, `None` for an unknown project.
+pub fn last_change(db: &Connection, project: i64) -> Result<Option<i64>> {
+    Ok(db
         .query_row(
             "SELECT last_change FROM projects WHERE id = ?1",
             [project],
             |row| row.get(0),
         )
-        .optional()?;
-    let Some(latest) = latest else {
+        .optional()?)
+}
+
+fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
+    let Some(latest) = last_change(db, project)? else {
         return Ok(refused(Refusal::UnknownProject));
     };
     let mut query = db.prepare(
