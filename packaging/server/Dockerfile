@@ -23,6 +23,10 @@ FROM debian:trixie-slim
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin banc \
     && install -d -o banc -g banc -m 0700 /var/lib/banc /run/banc
+# The volume of the library's password takes its rights from the first container
+# that mounts it, this one or PostgreSQL's: the same in both images. The owner
+# is PostgreSQL's account there.
+RUN install -d -o 999 -g banc -m 2750 /var/lib/banc-postgres
 COPY --from=server /src/target/release/banc-server /usr/local/bin/banc-server
 COPY --from=admin /src/ui/dist/ /usr/share/banc/admin/
 COPY packaging/server/entrypoint.sh /usr/local/bin/banc-entrypoint

@@ -18,14 +18,34 @@ pub const PAGE: usize = 64;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    Diagnostics { events: Vec<Event> },
-    Ready { addresses: Vec<SocketAddr> },
-    Announce { hash: Hash, size: u64 },
-    Withdraw { hash: Hash },
-    Sources { hash: Hash },
-    Authorize { peer: PublicKey, hash: Hash },
-    Missing { after: i64 },
-    Project { request: crate::project::Request },
+    Diagnostics {
+        events: Vec<Event>,
+    },
+    Ready {
+        addresses: Vec<SocketAddr>,
+    },
+    Announce {
+        hash: Hash,
+        size: u64,
+    },
+    Withdraw {
+        hash: Hash,
+    },
+    Sources {
+        hash: Hash,
+    },
+    Authorize {
+        peer: PublicKey,
+        hash: Hash,
+    },
+    Missing {
+        after: i64,
+    },
+    Project {
+        request: crate::project::Request,
+    },
+    /// A person declares the shared library in Resolve. Never for a depot.
+    LibraryPassword,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,4 +64,5 @@ pub enum Reply {
     Sources { size: u64, peers: Vec<Source> },
     Missing { files: Vec<(i64, Hash)> },
     Project { reply: crate::project::Reply },
+    LibraryPassword { password: crate::library::Password },
 }

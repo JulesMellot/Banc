@@ -142,6 +142,10 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 None => error("not_enrolled", "this machine has not joined a team"),
             }
         }
+        Request::LibraryPassword => {
+            let files = crate::lock(&shared.files).clone();
+            crate::library::password(files).await
+        }
         Request::Enroll { invite, name } => enroll_request(invite, name, shared).await,
         Request::ConfirmManual { id } => {
             shared.confirm_manual(id);

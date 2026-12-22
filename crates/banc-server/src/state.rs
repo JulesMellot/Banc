@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use tokio::sync::watch;
 
 use crate::control::Registry;
+use crate::library::Library;
 
 /// Current time in Unix seconds. Replaced in tests.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -42,9 +43,8 @@ pub struct AppState {
     pub relay_addr: OnceLock<SocketAddr>,
     /// Where the content of the package files is kept.
     pub packages_dir: PathBuf,
-    /// The shared library's PostgreSQL, `host:port`. Without it there is no
-    /// tunnel, and the agents are told so.
-    pub postgres: Option<String>,
+    /// The shared library. Without it there is no tunnel.
+    pub library: Option<Library>,
     /// Version of the latest manifest: connected agents follow it.
     pub manifest_version: watch::Sender<u64>,
 }
@@ -87,7 +87,7 @@ impl AppState {
             admin_ui,
             relay_addr: OnceLock::new(),
             packages_dir,
-            postgres: None,
+            library: None,
             manifest_version: watch::Sender::new(latest),
         }
     }

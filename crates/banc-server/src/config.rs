@@ -106,6 +106,11 @@ pub struct CollaborationConfig {
     /// reaches it. The only place the workstations' tunnels lead to. When
     /// absent, there is no tunnel.
     pub postgres: Option<String>,
+    /// File that holds the password of the library, written by the database's
+    /// container. The library is offered to the workstations once this file
+    /// exists, even if that is after the server started. When absent, the
+    /// library is offered at once, and its password is not handed out.
+    pub password_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -209,6 +214,14 @@ impl Config {
             return Err(ConfigError::Invalid(
                 "collaboration.postgres must be host:port",
             ));
+        }
+        if let Some(file) = &config.collaboration.password_file {
+            if config.collaboration.postgres.is_none() || file.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.password_file needs a path, and collaboration.postgres",
+                ));
+            }
+            config.collaboration.password_file = Some(base.join(file));
         }
         config.data_dir = base.join(&config.data_dir);
         config.logs.dir = config.logs.dir.map(|dir| base.join(dir));
@@ -353,6 +366,18 @@ mod tests {
             "postgres://banc:secret@postgres:5432",
         ] {
             assert!(matches!(with(bad), Err(ConfigError::Invalid(_))), "{bad}");
+        }
+        let config = with("db:5432\"\npassword_file = \"secret/password").unwrap();
+        assert_eq!(
+            config.collaboration.password_file,
+            Some(PathBuf::from("/etc/banc/secret/password"))
+        );
+        for bad in [
+            "password_file = \"/p\"",
+            "postgres = \"db:5432\"\npassword_file = \"\"",
+        ] {
+            let config = parse(&format!("{MINIMAL}\n[collaboration]\n{bad}"));
+            assert!(matches!(config, Err(ConfigError::Invalid(_))), "{bad}");
         }
     }
 

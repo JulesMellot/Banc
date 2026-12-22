@@ -11,6 +11,7 @@ pub mod enroll;
 pub mod hash;
 pub mod invite;
 pub mod keys;
+pub mod library;
 pub mod local;
 pub mod machine;
 pub mod manifest;

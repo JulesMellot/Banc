@@ -236,6 +236,11 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             }
             return Ok(Reply::Project { reply });
         }
+        Request::LibraryPassword => {
+            // Released first: this reads a file.
+            drop(db);
+            return Ok(crate::library::password(state, &machine));
+        }
     }
     Ok(Reply::Ok)
 }

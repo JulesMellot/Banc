@@ -15,6 +15,7 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::library::{self, Library};
 use crate::notices::{self, ProjectChanges};
 use crate::state::AppState;
 use crate::store;
@@ -171,10 +172,11 @@ async fn serve(state: &AppState, connection: Connection) {
         }
     };
 
-    // Before the welcome: a manifest published from now on is announced.
+    // Before the welcome: what changes from now on is announced.
     let manifests = state.manifest_version.subscribe();
     let projects = state.connections.projects.subscribe();
     let seen = projects.borrow().latest();
+    let library = state.library.as_ref().map(Library::subscribe);
     match handshake(state, &connection, machine.id).await {
         Ok((send, mut recv)) => {
             {
@@ -189,7 +191,7 @@ async fn serve(state: &AppState, connection: Connection) {
             tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests, &state.connections, &machine, (projects, seen)) => End::Closed,
+                () = announce(send, manifests, library, &state.connections, &machine, (projects, seen)) => End::Closed,
                 () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
@@ -244,7 +246,7 @@ async fn handshake(
         heartbeat_secs: HEARTBEAT_INTERVAL.as_secs(),
         packages: true,
         services: true,
-        tunnel: state.postgres.is_some(),
+        tunnel: state.library.as_ref().is_some_and(Library::is_offered),
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -256,6 +258,7 @@ async fn handshake(
 async fn announce(
     mut send: SendStream,
     mut manifests: watch::Receiver<u64>,
+    mut library: Option<watch::Receiver<bool>>,
     registry: &Registry,
     machine: &store::MachineRow,
     (mut projects, mut seen): (watch::Receiver<ProjectChanges>, u64),
@@ -283,6 +286,7 @@ async fn announce(
                 }
                 continue;
             }
+            () = library::became_available(&mut library) => ServerMessage::LibraryAvailable,
         };
         if control::write_frame(&mut send, &notice).await.is_err() {
             return;

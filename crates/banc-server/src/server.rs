@@ -17,6 +17,7 @@ use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
 use crate::auth;
 use crate::config::Config;
 use crate::control::ControlProtocol;
+use crate::library::{self, Library};
 use crate::packages::PackagesProtocol;
 use crate::state::{AppState, Clock, SetupToken};
 use crate::tunnel::TunnelProtocol;
@@ -37,6 +38,7 @@ pub struct Running {
     http_stop: tokio::sync::oneshot::Sender<()>,
     iroh: IrohRouter,
     relay: Option<iroh_relay::server::Server>,
+    library: tokio::task::JoinHandle<()>,
 }
 
 /// Starts everything. Listening addresses with port 0 get a free port,
@@ -81,7 +83,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         config.http.admin_ui.clone(),
         config.packages_dir(),
     );
-    state.postgres.clone_from(&config.collaboration.postgres);
+    state.library = Library::new(&config.collaboration);
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
 
@@ -121,11 +123,12 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let mut protocols = IrohRouter::builder(endpoint)
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
         .accept(delivery::ALPN, PackagesProtocol::new(state.clone()));
-    if let Some(postgres) = &config.collaboration.postgres {
-        let tunnel = TunnelProtocol::new(state.clone(), postgres);
+    if let Some(library) = &state.library {
+        let tunnel = TunnelProtocol::new(state.clone(), library.postgres());
         protocols = protocols.accept(banc_tunnel::ALPN, tunnel);
     }
     let iroh = protocols.spawn();
+    let library = tokio::spawn(library::wait(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
         .await
@@ -157,6 +160,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         http_stop,
         iroh,
         relay,
+        library,
     })
 }
 
@@ -168,6 +172,7 @@ impl Running {
 
     pub async fn shutdown(self) -> anyhow::Result<()> {
         let _ = self.http_stop.send(());
+        self.library.abort();
         self.state.connections.close_all();
         self.iroh
             .shutdown()
