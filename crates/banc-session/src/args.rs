@@ -12,6 +12,7 @@ banc-session: Banc session helper
 Usage: banc-session [options]
        banc-session bridge-check [options]
        banc-session library [--look | --close-project | --confirm] [options]
+       banc-session open [--close-project] [options] <name>
        banc-session preferences [--confirm] [options]
 
 bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
@@ -23,6 +24,11 @@ library connects DaVinci Resolve to the shared library of the team, once, and
 prints a JSON state. It leaves an open project alone, unless --close-project
 says to save it and close it. --look changes nothing. --confirm says that a
 person joined the library by hand.
+
+open synchronizes a project of the team, starts DaVinci Resolve if needed, then
+opens the project in the shared library, or creates it there. It prints one
+JSON state per line, the last one being `opened` or `blocked`. It leaves an
+open project alone, unless --close-project says to save it and close it.
 
 preferences sets the Banc volume and local scripting in the preferences of
 DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
@@ -49,8 +55,20 @@ pub struct Options {
 pub enum Command {
     Run(Options),
     BridgeCheck(Options),
-    Library { options: Options, step: Step },
-    Preferences { options: Options, confirm: bool },
+    Library {
+        options: Options,
+        step: Step,
+    },
+    Open {
+        options: Options,
+        name: String,
+        /// The open project may be saved and closed.
+        agreed: bool,
+    },
+    Preferences {
+        options: Options,
+        confirm: bool,
+    },
     Help,
     Version,
 }
@@ -61,6 +79,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut options = Options::default();
     let mut command = None;
     let mut confirm = false;
+    let mut agreed = false;
+    let mut project = None;
     let mut step = Step::Join(Join::WhenIdle);
     while let Some(arg) = parser.next()? {
         match arg {
@@ -73,11 +93,16 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("confirm") if command == Some("preferences") => confirm = true,
             Long("confirm") if command == Some("library") => step = Step::Confirm,
             Long("look") if command == Some("library") => step = Step::Join(Join::Look),
+            Long("close-project") if command == Some("open") => agreed = true,
             Long("close-project") if command == Some("library") => {
                 step = Step::Join(Join::CloseProject);
             }
             Value(name) if command.is_none() && name == "library" => {
                 command = Some("library");
+            }
+            Value(name) if command.is_none() && name == "open" => command = Some("open"),
+            Value(name) if command == Some("open") && project.is_none() => {
+                project = Some(name.into_string()?);
             }
             Value(name) if command.is_none() && name == "bridge-check" => {
                 command = Some("bridge-check");
@@ -91,6 +116,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     Ok(match command {
         Some("bridge-check") => Command::BridgeCheck(options),
         Some("library") => Command::Library { options, step },
+        Some("open") => Command::Open {
+            options,
+            name: project.ok_or("open needs the name of a project")?,
+            agreed,
+        },
         Some(_) => Command::Preferences { options, confirm },
         None => Command::Run(options),
     })
@@ -179,6 +209,25 @@ mod tests {
         }
         assert!(parse_args(&["--look"]).is_err());
         assert!(parse_args(&["preferences", "--close-project"]).is_err());
+    }
+
+    #[test]
+    fn open() {
+        for (args, name, agreed) in [
+            (&["open", "Film"][..], "Film", false),
+            (&["open", "--close-project", "--", "-Film"], "-Film", true),
+            (&["open", "open"], "open", false),
+        ] {
+            let expected = Command::Open {
+                options: Options::default(),
+                name: name.to_owned(),
+                agreed,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        assert!(parse_args(&["open"]).is_err());
+        assert!(parse_args(&["open", "Film", "Clip"]).is_err());
+        assert!(parse_args(&["open", "--confirm", "Film"]).is_err());
     }
 
     #[test]

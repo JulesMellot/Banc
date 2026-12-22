@@ -31,10 +31,10 @@ pub fn without_console(command: &mut std::process::Command) {
 
 /// launchd ends what remains of a job's process group when the job ends.
 #[cfg(unix)]
-fn detach(command: &mut std::process::Command) {
+pub(crate) fn detach(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
 }
 
 #[cfg(not(unix))]
-fn detach(_command: &mut std::process::Command) {}
+pub(crate) fn detach(_command: &mut std::process::Command) {}

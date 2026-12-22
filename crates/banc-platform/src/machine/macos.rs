@@ -60,6 +60,23 @@ pub(super) fn resolve_running() -> Option<bool> {
     }
 }
 
+/// Through Launch Services, like a click in the Dock: a Resolve that is
+/// already starting is not started twice.
+pub(super) fn start_resolve() -> std::io::Result<()> {
+    let bundle = BUNDLES
+        .iter()
+        .find(|bundle| std::path::Path::new(bundle).is_dir())
+        .ok_or(std::io::ErrorKind::NotFound)?;
+    let status = Command::new("/usr/bin/open")
+        .args(["-a", bundle])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("open: {status}")))
+    }
+}
+
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
     let output = Command::new("/usr/bin/pgrep")
         .args(["-x", "Resolve"])

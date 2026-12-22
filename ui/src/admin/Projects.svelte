@@ -1,10 +1,18 @@
 <script lang="ts">
-  import type { Project } from '../lib/api';
+  import type { AdminProject } from '../lib/api';
   import { relativeTime } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
 
-  let { projects, now }: { projects: Project[]; now: number } = $props();
+  let {
+    projects,
+    now,
+    onForget,
+  }: {
+    projects: AdminProject[];
+    now: number;
+    onForget: (project: AdminProject) => void;
+  } = $props();
 </script>
 
 <section class="flush">
@@ -19,6 +27,7 @@
             <th>{t('projects.column.files')}</th>
             <th>{t('projects.column.size')}</th>
             <th>{t('projects.column.depot')}</th>
+            <th>{t('projects.column.resolve')}</th>
             <th>{t('projects.column.created')}</th>
           </tr>
         </thead>
@@ -32,6 +41,16 @@
                 <span class="pill" class:ok={project.at_depot === project.files}>
                   {project.at_depot} / {project.files}
                 </span>
+              </td>
+              <td>
+                {#if project.resolve}
+                  {project.resolve}
+                  <button class="ghost small" onclick={() => onForget(project)}>
+                    {t('projects.forget')}
+                  </button>
+                {:else}
+                  {t('projects.never_opened')}
+                {/if}
               </td>
               <td>{relativeTime(project.created_at, now)}</td>
             </tr>

@@ -166,6 +166,14 @@ CREATE INDEX project_files_blob ON project_files (blob_id);
 
 CREATE INDEX project_files_change ON project_files (project_id, change);
 
+CREATE TABLE project_templates (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    settings TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE project_versions (
     project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     number INTEGER NOT NULL CHECK (number > 0),
@@ -192,6 +200,14 @@ CREATE TABLE projects (
     created_at INTEGER NOT NULL,
     -- Position of the last change, the cursor of the machines.
     last_change INTEGER NOT NULL DEFAULT 0
+, template TEXT);
+
+CREATE TABLE resolve_projects (
+    project_id INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+    resolve_id TEXT UNIQUE,
+    name TEXT,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
+    at INTEGER NOT NULL
 );
 
 CREATE TABLE server_settings (

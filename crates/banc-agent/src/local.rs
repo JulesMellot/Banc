@@ -171,6 +171,10 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
 
 async fn prepare_volume() -> Response {
     let made = tokio::task::spawn_blocking(|| {
+        // The project opens without it: Resolve keeps its own folders.
+        if let Err(error) = banc_platform::local_media::prepare() {
+            tracing::warn!(name: "storage_failed", fault = "io", "creating Resolve's local folder: {error}");
+        }
         let existed = banc_platform::volume::path().is_dir();
         banc_platform::volume::ensure().map(|path| (path, existed))
     });

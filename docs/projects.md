@@ -1,6 +1,6 @@
 # Shared projects
 
-A project is a folder that has the same content on every workstation, at the same path. This is the file side of phase 3. Nothing here opens Resolve yet.
+A project is a folder that has the same content on every workstation, at the same path. [Opening it in Resolve](#opening-in-resolve) gives it a project of the shared library.
 
 ## Using it
 
@@ -10,6 +10,8 @@ The same from a terminal, as the editor:
 
 ```sh
 banc-agent project create "Film"
+banc-agent project templates
+banc-agent project create --template 1 "Clip"
 banc-agent project sync "Film"
 banc-agent project sync --originals "Film"
 banc-agent project list
@@ -43,7 +45,7 @@ The class follows from the path.
 
 ## Without anyone asking
 
-While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. Until projects open from Banc (lot 4.4), the first synchronization stays a click.
+While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. The first synchronization is a click, on **Synchroniser** or **Ouvrir dans Resolve**.
 
 | When | What |
 |---|---|
@@ -60,6 +62,50 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 - **Rushes and exports of the others** are still fetched on request only.
 
 `.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it (macOS and Windows; Linux has no icon). Only the person whose version was renamed is told.
+
+## Opening in Resolve
+
+**Ouvrir dans Resolve** runs `banc-session open <project>`, which prints one JSON line per state and ends with `opened` or `blocked`.
+
+1. The workstation is checked: enrolled, Resolve in the right version, required packages installed (`WorkstationReport::block`), and a shared library on the server.
+2. The project is synchronized. If an automatic file did not arrive, the opening stops and names it.
+3. Resolve is started if it is closed, once. It gets 60 seconds to appear and 4 minutes to be ready. A Resolve already open gets a minute to answer.
+4. Resolve goes to the team's library.
+5. The project is opened, or created there, then set up.
+
+**At the same time as something else.** Only one synchronization runs in a project, whoever started it. An opening waits for the other one for 2 minutes, then says that the project is being synchronized: publishing a big card can take longer than that. A [card being copied](ingest.md) does not prevent the opening, which publishes the files already verified on the way. One opening at a time per user.
+
+**An open project stays open.** The answer is `project_open`, and the window offers to save it and go on (`--close-project`).
+
+### Which project of Resolve
+
+The server keeps, for each project, the identifier Resolve gave to its own (`resolve_projects`). `.banc/resolve.json` is this workstation's copy, written before the server is told: an opening cut short finds its project again instead of making a second one.
+
+- **A name proves nothing.** Another project with the same name is left alone, and ours keeps the name `Film (1a2b3c4d)`, with the start of its identifier in Banc.
+- **Renamed in Resolve**, it is found by its identifier. Banc looks through the library for 90 seconds at most, opening other projects on the way. If Resolve refuses the project that has the known name, because someone has it open for instance, Banc stops at once and opens no other. If it is not found, open it by hand in Resolve and press the button again: Banc recognizes it.
+- **Deleted in Resolve**, it is not made again silently. An admin clicks "Supprimé dans Resolve ?" in the web admin, and the next opening creates a new one.
+
+### Two people at once
+
+The server lets one machine at a time create the project, for 5 minutes. The other waits, 90 seconds at most, then opens the same one. If two are created all the same, for instance after a cut network, the first one the server hears of wins. The other stays in the library, and the window gives its name.
+
+If the first person is stopped after taking their turn, because a project is open and they do not agree to close it, the others are told that the project is being created until the 5 minutes are over.
+
+### Settings
+
+An admin makes the templates in the web admin. A project keeps the settings of its template as they were when it was created. They are data to check, on both sides: closed lists and ranges (`banc_proto::template`).
+
+| Setting | When |
+|---|---|
+| Resolution, frame rate, color management | once, in a new and empty project |
+| Capture and render folders | at each opening, in the project's folder |
+| Cache and stills | at each opening, on the workstation's own disk: `/Users/Shared/Banc`, `C:\Users\Public\Banc` or `/var/lib/banc-resolve` |
+| Proxy location, "Render in Place" | by hand: Resolve has no documented key. The window says so when the project is created |
+| Proxy format | kept for proxy generation (lot 4.8) |
+
+A setting that Resolve refuses is listed in the window. The project is open all the same.
+
+Resolve keeps the cache and stills folders in the project, which is shared. Their path is therefore the same on every machine of an OS, and Banc does not write it again when it is already right. Two Macs, or two PCs, do not disturb each other. **A Mac and a PC still do**: the last one to open the project gives the other a folder that does not exist there, and stills already made can disappear from the gallery. To settle in lot 5.4.
 
 ## Versions
 

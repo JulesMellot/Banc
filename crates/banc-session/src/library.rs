@@ -71,7 +71,7 @@ struct Answer {
 }
 
 /// The team's library, as Resolve would describe it.
-fn wanted() -> Database {
+pub fn wanted() -> Database {
     Database {
         kind: DatabaseKind::PostgreSql,
         name: library::NAME.to_owned(),
@@ -244,10 +244,7 @@ impl Workstation for Here<'_> {
     }
 
     fn library_answers(&mut self) -> bool {
-        let address = library::ADDRESS
-            .parse::<Ipv4Addr>()
-            .map(|ip| SocketAddr::from((ip, library::PORT)));
-        address.is_ok_and(|address| postgres_answers(address, ANSWER_LIMIT).unwrap_or(false))
+        answers()
     }
 
     fn settings_pending(&mut self) -> bool {
@@ -257,6 +254,14 @@ impl Workstation for Here<'_> {
     fn bridge(&mut self) -> &mut dyn Bridge {
         &mut self.bridge
     }
+}
+
+/// Whether a PostgreSQL answers at the end of the tunnel.
+pub fn answers() -> bool {
+    let address = library::ADDRESS
+        .parse::<Ipv4Addr>()
+        .map(|ip| SocketAddr::from((ip, library::PORT)));
+    address.is_ok_and(|address| postgres_answers(address, ANSWER_LIMIT).unwrap_or(false))
 }
 
 /// Opens a connection and leaves before giving a name or a password.

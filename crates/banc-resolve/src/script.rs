@@ -19,11 +19,16 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bridge::{
-    Bridge, BridgeError, Database, Join, Joining, Observation, Watch, CLIPS_PER_CALL,
+    Bridge, BridgeError, Database, Join, Joining, Observation, Opening, Order, Settled, Setup,
+    Watch, CLIPS_PER_CALL,
 };
 
 /// Time given to one observation, everything included.
 const OBSERVE_LIMIT: Duration = Duration::from_secs(60);
+/// Opening a large project takes time, and so does looking for a renamed one,
+/// which stops by itself after [`SEARCH_LIMIT`].
+const OPEN_LIMIT: Duration = Duration::from_secs(180);
+const SEARCH_LIMIT: Duration = Duration::from_secs(90);
 /// The self-test stops by itself before, to clean up.
 const CHECK_LIMIT: Duration = Duration::from_secs(360);
 /// Time given to one Python to load Resolve's module.
@@ -64,6 +69,8 @@ pub struct Settings {
     pub lock: PathBuf,
     /// Time given to one observation.
     pub limit: Duration,
+    /// Time given to open a project.
+    pub open_limit: Duration,
 }
 
 pub struct ScriptBridge {
@@ -121,6 +128,7 @@ impl ScriptBridge {
             env,
             lock: paths::state_dir(Scope::User)?.join("resolve-bridge.lock"),
             limit: OBSERVE_LIMIT,
+            open_limit: OPEN_LIMIT,
         }))
     }
 
@@ -141,7 +149,15 @@ impl ScriptBridge {
 
     /// One command of `bridge.py`.
     fn ask<T: serde::de::DeserializeOwned>(&mut self, request: &Value) -> Result<T, BridgeError> {
-        let answer = self.call(&[BRIDGE], request, self.settings.limit)?;
+        self.ask_within(request, self.settings.limit)
+    }
+
+    fn ask_within<T: serde::de::DeserializeOwned>(
+        &mut self,
+        request: &Value,
+        limit: Duration,
+    ) -> Result<T, BridgeError> {
+        let answer = self.call(&[BRIDGE], request, limit)?;
         serde_json::from_value(answer)
             .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
     }
@@ -325,6 +341,23 @@ impl Bridge for ScriptBridge {
 
     fn join(&mut self, wanted: &Database, how: Join) -> Result<Joining, BridgeError> {
         self.ask(&json!({ "command": "join", "library": wanted, "how": how }))
+    }
+
+    fn open(&mut self, order: &Order) -> Result<Opening, BridgeError> {
+        let request = json!({
+            "command": "open",
+            "library": order.library,
+            "target": order.target,
+            "leave": order.leave,
+            "search_seconds": SEARCH_LIMIT.as_secs(),
+        });
+        self.ask_within(&request, self.settings.open_limit)
+    }
+
+    fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError> {
+        let mut request = json!(setup);
+        request["command"] = json!("set_up");
+        self.ask(&request)
     }
 }
 

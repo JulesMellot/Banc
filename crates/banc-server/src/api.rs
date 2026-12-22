@@ -7,6 +7,7 @@
 //! Every admin request that changes something takes a JSON body, which a
 //! cross-site form cannot send.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
@@ -14,18 +15,20 @@ use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use banc_proto::enroll::{self, EnrollRequest, EnrollResponse, ServerInfo};
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{AdminKeyRegistration, Fingerprint, PublicKey};
 use banc_proto::machine::{MachineRole, PersonRole};
 use banc_proto::manifest::{self, DraftRequest, Manifest, SignedManifest};
+use banc_proto::project::Project;
+use banc_proto::template::{NamedTemplate, Template};
 use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
-use crate::{auth, packages, relay_proxy};
+use crate::{auth, packages, relay_proxy, resolve_link, templates};
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "banc_session";
@@ -55,6 +58,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/admin/invites/{id}/revoke", post(revoke_invite))
         .route("/api/v1/admin/machines", get(list_machines))
         .route("/api/v1/admin/projects", get(list_projects))
+        .route(
+            "/api/v1/admin/projects/{id}/forget-resolve",
+            post(forget_resolve_project),
+        )
+        .route(
+            "/api/v1/admin/templates",
+            get(list_templates).post(save_template),
+        )
+        .route("/api/v1/admin/templates/{id}", delete(delete_template))
         .route(
             "/api/v1/admin/diagnostics",
             get(diagnostics).post(interface_error),
@@ -694,11 +706,91 @@ async fn list_machines(
     Ok(Json(views))
 }
 
+#[derive(Serialize)]
+struct ProjectView {
+    #[serde(flatten)]
+    project: Project,
+    /// Name of its project in Resolve, once someone opened it.
+    resolve: Option<String>,
+}
+
 async fn list_projects(
     State(state): State<Arc<AppState>>,
     _admin: AdminSession,
-) -> AppResult<Json<Vec<banc_proto::project::Project>>> {
-    Ok(Json(crate::projects::all(&state.db())?))
+) -> AppResult<Json<Vec<ProjectView>>> {
+    let db = state.db();
+    let mut names: HashMap<_, _> = resolve_link::names(&db)?.into_iter().collect();
+    let views = crate::projects::all(&db)?
+        .into_iter()
+        .map(|project| ProjectView {
+            resolve: names.remove(&project.id),
+            project,
+        })
+        .collect();
+    Ok(Json(views))
+}
+
+async fn forget_resolve_project(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<i64>,
+) -> AppResult<StatusCode> {
+    if resolve_link::forget(&mut state.db(), admin.id, id, state.now())? {
+        tracing::info!(name: "resolve_project_forgotten", admin = admin.id, number = id, "project {id} will get another project in Resolve");
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+async fn list_templates(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+) -> AppResult<Json<Vec<NamedTemplate>>> {
+    Ok(Json(templates::all(&state.db())?))
+}
+
+#[derive(Deserialize)]
+struct TemplateRequest {
+    name: String,
+    #[serde(flatten)]
+    template: Template,
+}
+
+async fn save_template(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Body(request): Body<TemplateRequest>,
+) -> AppResult<StatusCode> {
+    let name = request.name.trim();
+    let now = state.now();
+    let saved = templates::save(&mut state.db(), admin.id, name, &request.template, now)?;
+    match saved {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(templates::Refused::BadName) => {
+            Err(ApiError::bad_request("bad_name", "invalid template name"))
+        }
+        Err(templates::Refused::BadSettings) => Err(ApiError::bad_request(
+            "bad_template",
+            "invalid template settings",
+        )),
+        Err(templates::Refused::TooMany) => Err(ApiError::bad_request(
+            "too_many_templates",
+            "too many templates",
+        )),
+    }
+}
+
+async fn delete_template(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<i64>,
+) -> AppResult<StatusCode> {
+    if templates::delete(&mut state.db(), admin.id, id, state.now())? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
 }
 
 async fn revoke_machine(

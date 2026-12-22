@@ -22,14 +22,19 @@ pub async fn project_list() -> CommandResult<Value> {
 }
 
 #[tauri::command]
-pub async fn project_create(name: String) -> CommandResult<Value> {
-    run(
-        "project",
-        vec!["create".to_owned(), "--".to_owned(), name],
-        "project",
-        |_| {},
-    )
-    .await
+pub async fn project_templates() -> CommandResult<Value> {
+    let args = vec!["templates".to_owned()];
+    run("project", args, "templates", |_| {}).await
+}
+
+#[tauri::command]
+pub async fn project_create(name: String, template: Option<i64>) -> CommandResult<Value> {
+    let mut args = vec!["create".to_owned()];
+    if let Some(template) = template {
+        args.extend(["--template".to_owned(), template.to_string()]);
+    }
+    args.extend(["--".to_owned(), name]);
+    run("project", args, "project", |_| {}).await
 }
 
 #[tauri::command]

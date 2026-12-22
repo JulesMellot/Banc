@@ -2,7 +2,15 @@
 // They return the agent's state or throw { code, message }.
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Manifest, MachineRole, PersonRole, Project, WorkstationReport } from './api';
+import type {
+  Manifest,
+  MachineRole,
+  PersonRole,
+  Project,
+  ProjectTemplate,
+  WorkstationReport,
+} from './api';
+import { hasMessage, type MessageKey } from './i18n';
 
 export type ConnectionState = 'connecting' | 'connected' | 'revoked';
 
@@ -107,6 +115,82 @@ export interface SyncState {
   failed: { at: number; code: string } | null;
   /** Those of the last days, the latest last. */
   conflicts: { at: number; path: string; kept_as: string }[];
+}
+
+/** Where the opening in Resolve is (`banc-session open`). */
+export type OpenProgress =
+  | { state: 'synchronizing'; done: number; total: number }
+  | { state: 'starting_resolve' | 'connecting' | 'opening' }
+  | { state: 'waiting'; by: string };
+
+/** How it ended. */
+export type OpenResult =
+  | {
+      state: 'opened';
+      name: string;
+      created: boolean;
+      refused: (
+        'resolution' | 'frame_rate' | 'color' | 'cache' | 'stills' | 'capture' | 'render'
+      )[];
+      unchecked: boolean;
+      duplicate: string | null;
+    }
+  | { state: 'blocked'; reason: string; detail: string[] };
+
+/** A key of fr.json with its values. */
+export interface Message {
+  key: MessageKey;
+  values?: Record<string, string | number>;
+}
+
+export function openProgress(progress: OpenProgress | null): Message {
+  if (progress === null) {
+    return { key: 'open.progress.synchronizing' };
+  }
+  switch (progress.state) {
+    case 'synchronizing':
+      return progress.total > 0
+        ? { key: 'open.progress.files', values: { done: progress.done, total: progress.total } }
+        : { key: 'open.progress.synchronizing' };
+    case 'waiting':
+      return { key: 'open.progress.waiting', values: { by: progress.by } };
+    default:
+      return { key: `open.progress.${progress.state}` };
+  }
+}
+
+/** What keeps the project closed, in words. */
+export function openBlock(result: Extract<OpenResult, { state: 'blocked' }>): Message {
+  const [first = ''] = result.detail;
+  const keys: Record<string, string> = {
+    error: `error.${first}`,
+    library: `library.blocked.${first}`,
+  };
+  const key = keys[result.reason] ?? `open.blocked.${result.reason}`;
+  return hasMessage(key)
+    ? { key, values: { detail: result.detail.join(', ') } }
+    : { key: 'error.unknown' };
+}
+
+/** What to tell once the project is open. */
+export function openNotes(
+  result: Extract<OpenResult, { state: 'opened' }>,
+  project: string,
+): Message[] {
+  const notes: Message[] = [];
+  if (result.duplicate !== null) {
+    notes.push({ key: 'open.duplicate', values: { name: result.duplicate } });
+  }
+  if (result.name !== project) {
+    notes.push({ key: 'open.other_name', values: { name: result.name } });
+  }
+  if (result.unchecked) {
+    notes.push({ key: 'open.unchecked' });
+  }
+  if (result.created) {
+    notes.push({ key: 'open.by_hand' });
+  }
+  return notes;
 }
 
 /** Where this user stands with the shared library (`banc-session library`). */
@@ -286,7 +370,11 @@ export function commands(call: Invoke = invoke) {
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),
     projects: () => run<Project[]>('project_list'),
-    createProject: (name: string) => run<Project>('project_create', { name }),
+    projectTemplates: () => run<ProjectTemplate[]>('project_templates'),
+    createProject: (name: string, template: number | null) =>
+      run<Project>('project_create', { name, template }),
+    openProject: (name: string, closeProject: boolean) =>
+      run<OpenResult>('project_open', { name, closeProject }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
     chooseSource: () => run<string | null>('ingest_choose'),

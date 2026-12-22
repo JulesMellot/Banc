@@ -18,6 +18,7 @@ pub mod manifest;
 pub mod packages;
 pub mod project;
 pub mod services;
+pub mod template;
 mod text;
 pub mod update;
 

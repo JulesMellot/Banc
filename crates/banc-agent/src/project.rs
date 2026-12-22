@@ -24,6 +24,7 @@ use banc_proto::project::{
     self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, INDEX, LAST_SYNC,
     LOCAL_DIR,
 };
+use banc_proto::template::NamedTemplate;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
@@ -67,6 +68,7 @@ impl ProjectError {
             Refusal::BadName => "bad_name",
             Refusal::NameTaken => "project_name_taken",
             Refusal::Immutable => "project_immutable",
+            Refusal::UnknownTemplate => "template_unknown",
             Refusal::NotAnnounced | Refusal::NotAllowed | Refusal::BadComment => "bad_request",
         };
         Self::new(code, format!("refused by the server: {reason:?}"))
@@ -141,10 +143,19 @@ pub async fn find(socket: &Path, name: &str) -> Result<Project> {
         .ok_or_else(|| ProjectError::refused(Refusal::UnknownProject))
 }
 
-pub async fn create(socket: &Path, name: &str) -> Result<Project> {
+pub async fn create(socket: &Path, name: &str, template: Option<i64>) -> Result<Project> {
     let name = name.to_owned();
-    match ask_server(socket, project::Request::Create { name }).await? {
+    let request = project::Request::Create { name, template };
+    match ask_server(socket, request).await? {
         Reply::Created { project } => Ok(project),
+        _ => Err(ProjectError::unexpected()),
+    }
+}
+
+/// The templates the admin made for new projects.
+pub async fn templates(socket: &Path) -> Result<Vec<NamedTemplate>> {
+    match ask_server(socket, project::Request::Templates).await? {
+        Reply::Templates { templates } => Ok(templates),
         _ => Err(ProjectError::unexpected()),
     }
 }

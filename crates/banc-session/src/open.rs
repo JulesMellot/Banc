@@ -1,0 +1,786 @@
+//! `banc-session open`: "Ouvrir dans Resolve". Synchronizes the project,
+//! starts Resolve if needed, opens the project in the team's library or
+//! creates it there, and gives it its settings. The window runs it and shows
+//! each state. Every wait has an end, and every refusal a reason.
+//!
+//! See `docs/projects.md` for what happens when two people do it at once.
+
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use banc_platform::local_media;
+use banc_platform::logging::capture;
+use banc_platform::machine;
+use banc_platform::paths::{self, Scope};
+use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
+use banc_proto::packages::Block;
+use banc_proto::project::{
+    self, provisional_name, valid_name, valid_path, Project, Refusal, Reply, ResolveLink,
+    ResolveProject, LOCAL_DIR, RESOLVE_PROJECT,
+};
+use banc_proto::template::Template;
+use banc_resolve::bridge::{
+    Bridge, BridgeError, Join, Joining, Leave, Opening, Order, SettingOutcome, Settled, Setup,
+    Target,
+};
+use banc_resolve::preferences::{Outcome, Preferences};
+use banc_resolve::script::ScriptBridge;
+use banc_resolve::settings::{self, LocalFolders};
+use serde::{Deserialize, Serialize};
+use tokio::runtime::Runtime;
+
+use crate::{agent_program, ask, library, preferences};
+
+/// Time given to the agent to take the events before this program ends.
+const REPORT_TIME: Duration = Duration::from_secs(2);
+/// Between two looks at something that is about to change.
+const POLL: Duration = Duration::from_secs(3);
+/// For a Resolve that Banc started to appear among the programs.
+const APPEARS: Duration = Duration::from_secs(60);
+/// Then to be ready. Resolve starts slowly on a cold disk.
+const STARTS: Duration = Duration::from_secs(240);
+/// For a Resolve that was already open: it may have just been started.
+const ANSWERS: Duration = Duration::from_secs(60);
+/// While someone else creates the project.
+const CREATED: Duration = Duration::from_secs(90);
+/// While the session helper synchronizes the same project.
+const SYNCING: Duration = Duration::from_secs(120);
+/// Paths given to the window.
+const MAX_SHOWN: usize = 5;
+
+/// Where the opening is. The last one is `opened` or `blocked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum State {
+    Synchronizing {
+        done: u64,
+        total: u64,
+    },
+    StartingResolve,
+    Connecting,
+    /// Someone else is creating the project in Resolve.
+    Waiting {
+        by: String,
+    },
+    Opening,
+    Opened {
+        /// Its name in Resolve.
+        name: String,
+        created: bool,
+        /// Settings that Resolve refused ([`settings::Key::code`]).
+        refused: Vec<&'static str>,
+        /// The settings could not be checked.
+        unchecked: bool,
+        /// Someone created the project at the same time. This one, made
+        /// here, stays in the library under this name.
+        duplicate: Option<String>,
+    },
+    /// `reason` is a key of the interface text, `detail` what goes with it:
+    /// a code, names or paths.
+    Blocked {
+        reason: &'static str,
+        detail: Vec<String>,
+    },
+}
+
+fn blocked(reason: &'static str) -> State {
+    let detail = Vec::new();
+    State::Blocked { reason, detail }
+}
+
+fn blocked_by(reason: &'static str, detail: impl Into<String>) -> State {
+    let detail = vec![detail.into()];
+    State::Blocked { reason, detail }
+}
+
+/// What a synchronization left.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Synced {
+    folder: PathBuf,
+    /// Automatic files that did not arrive.
+    missing: Vec<String>,
+}
+
+/// What the opening needs from the workstation, replaced in tests. The
+/// errors are codes of the interface text.
+trait Station {
+    fn status(&mut self) -> Option<AgentStatus>;
+    fn find(&mut self, name: &str) -> Result<Project, String>;
+    fn server(&mut self, request: project::Request) -> Result<Reply, String>;
+    fn sync(&mut self, name: &str, say: &mut dyn FnMut(State)) -> Result<Synced, String>;
+    /// `None` when the OS cannot tell.
+    fn resolve_running(&mut self) -> Option<bool>;
+    fn start_resolve(&mut self) -> io::Result<()>;
+    /// Whether the preferences wait for Resolve to close.
+    fn settings_pending(&mut self) -> bool;
+    fn library_answers(&mut self) -> bool;
+    /// Folders on this workstation's own disk, created. The same path on
+    /// every machine of an OS.
+    fn local_folders(&mut self) -> io::Result<LocalFolders>;
+    fn bridge(&mut self) -> &mut dyn Bridge;
+    fn pause(&mut self, time: Duration);
+    /// Time since the program started.
+    fn now(&mut self) -> Duration;
+}
+
+/// `banc-session open`: one state per line of JSON.
+pub fn run(
+    name: &str,
+    agreed: bool,
+    events: capture::Receiver,
+    socket: PathBuf,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let dir = paths::state_dir(Scope::User)?;
+    fs::create_dir_all(&dir).context("creating the data folder")?;
+    let lock = fs::File::create(dir.join("open.lock")).context("creating the lock")?;
+    // The window may be gone: that is no reason to stop half way.
+    let mut say = |state: State| {
+        if let Ok(line) = serde_json::to_string(&state) {
+            let mut stdout = io::stdout();
+            let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
+        }
+    };
+    // One at a time: a second one could start Resolve twice.
+    let state = if lock.try_lock().is_ok() {
+        let mut here = Here {
+            runtime: &runtime,
+            socket: &socket,
+            volume,
+            bridge: ScriptBridge::new()?,
+            started: Instant::now(),
+        };
+        open(&mut here, name, agreed, &mut say)
+    } else {
+        blocked("already_opening")
+    };
+    say(state);
+
+    // `forward` only returns when the program ends.
+    if !events.is_empty() {
+        let _ = runtime.block_on(async {
+            tokio::time::timeout(REPORT_TIME, capture::forward(events, socket)).await
+        });
+    }
+    Ok(())
+}
+
+fn open(here: &mut impl Station, name: &str, agreed: bool, say: &mut dyn FnMut(State)) -> State {
+    let state = steps(here, name, agreed, say).unwrap_or_else(|blocked| blocked);
+    if let State::Blocked { reason, .. } = &state {
+        tracing::info!(name: "resolve_project_blocked", fault = reason, "project not opened in Resolve: {reason}");
+    }
+    state
+}
+
+/// The error is what blocks.
+fn steps(
+    here: &mut impl Station,
+    name: &str,
+    agreed: bool,
+    say: &mut dyn FnMut(State),
+) -> Result<State, State> {
+    gate(here)?;
+    let project = here.find(name).map_err(|code| blocked_by("error", code))?;
+    let synced = synchronize(here, &project.name, say)?;
+    if !synced.missing.is_empty() {
+        return Err(State::Blocked {
+            reason: "files_missing",
+            detail: synced.missing,
+        });
+    }
+    // The synchronization may have taken hours.
+    gate(here)?;
+    reach_library(here, agreed, say)?;
+    enter(here, &project, &synced.folder, agreed, say)
+}
+
+/// What must be right on the workstation before anything is started.
+fn gate(here: &mut impl Station) -> Result<(), State> {
+    let status = here
+        .status()
+        .ok_or_else(|| blocked_by("error", "agent_unreachable"))?;
+    if !preferences::wanted(&status) {
+        return Err(blocked_by("error", "not_enrolled"));
+    }
+    if status.inventory.resolve.is_none() {
+        return Err(blocked("resolve_missing"));
+    }
+    match status.packages.as_ref().and_then(|report| report.block()) {
+        Some(Block::ResolveVersion(required)) => {
+            return Err(blocked_by("resolve_version", required.unwrap_or_default()))
+        }
+        Some(Block::Packages(detail)) => {
+            let reason = "packages";
+            return Err(State::Blocked { reason, detail });
+        }
+        None => {}
+    }
+    tunnel(status.tunnel)
+}
+
+/// The states of the tunnel that no wait can change.
+fn tunnel(state: TunnelState) -> Result<(), State> {
+    match state {
+        TunnelState::Off | TunnelState::Unknown => Err(blocked("no_library")),
+        TunnelState::PortTaken | TunnelState::PortFailed => Err(no_way(state)),
+        _ => Ok(()),
+    }
+}
+
+/// The library cannot be reached.
+fn no_way(state: TunnelState) -> State {
+    blocked_by(
+        "library",
+        match state {
+            TunnelState::PortTaken => "port_taken",
+            TunnelState::PortFailed => "port_failed",
+            TunnelState::ServerUnreachable => "server_unreachable",
+            _ => "database_unreachable",
+        },
+    )
+}
+
+fn synchronize(
+    here: &mut impl Station,
+    name: &str,
+    say: &mut dyn FnMut(State),
+) -> Result<Synced, State> {
+    let start = here.now();
+    say(State::Synchronizing { done: 0, total: 0 });
+    loop {
+        match here.sync(name, say) {
+            Ok(synced) => return Ok(synced),
+            // The session helper is doing it.
+            Err(code) if code == "project_syncing" && here.now() - start < SYNCING => {
+                here.pause(POLL);
+            }
+            Err(code) => return Err(blocked_by("error", code)),
+        }
+    }
+}
+
+/// Resolve open, on the team's library. Starts it once at most.
+fn reach_library(
+    here: &mut impl Station,
+    agreed: bool,
+    say: &mut dyn FnMut(State),
+) -> Result<(), State> {
+    // In doubt, it is running: Banc never starts a second one.
+    let started = here.resolve_running() == Some(false);
+    if started {
+        say(State::StartingResolve);
+        if let Err(error) = here.start_resolve() {
+            tracing::warn!(name: "resolve_start_failed", fault = "io", "starting Resolve: {error}");
+            return Err(blocked("resolve_not_started"));
+        }
+        tracing::info!(name: "resolve_started", "Resolve started to open a project");
+    }
+    let limit = if started { STARTS } else { ANSWERS };
+    let start = here.now();
+    let mut seen = false;
+    loop {
+        let Some(waiting) = look(here, agreed, started)? else {
+            return Ok(());
+        };
+        let spent = here.now() - start;
+        if waiting == blocked("resolve_closed") {
+            if !started || seen {
+                return Err(waiting);
+            }
+            if spent >= APPEARS {
+                return Err(blocked("resolve_not_started"));
+            }
+        } else {
+            if !seen {
+                say(State::Connecting);
+            }
+            seen = true;
+        }
+        if spent >= limit {
+            return Err(waiting);
+        }
+        here.pause(POLL);
+    }
+}
+
+/// `None` once Resolve is on the library. Otherwise what is still missing,
+/// which a wait may bring. The error is what a wait cannot change.
+fn look(here: &mut impl Station, agreed: bool, started: bool) -> Result<Option<State>, State> {
+    if here.resolve_running() == Some(false) {
+        return Ok(Some(blocked("resolve_closed")));
+    }
+    let Some(status) = here.status() else {
+        return Ok(Some(blocked_by("error", "agent_unreachable")));
+    };
+    tunnel(status.tunnel)?;
+    // Resolve would freeze on a library that does not answer. The agent
+    // opens the tunnel a few seconds after Resolve starts.
+    if status.tunnel == TunnelState::WaitingForResolve || !here.library_answers() {
+        let state = here.status().map_or(status.tunnel, |status| status.tunnel);
+        return Ok(Some(no_way(state)));
+    }
+    let how = if agreed {
+        Join::CloseProject
+    } else {
+        Join::WhenIdle
+    };
+    Err(match here.bridge().join(&library::wanted(), how) {
+        Ok(Joining::Joined) => return Ok(None),
+        Ok(Joining::NotDeclared) => blocked("library_not_declared"),
+        Ok(Joining::Unrecognized) => blocked("library_unrecognized"),
+        Ok(Joining::NotSelected) => blocked("library_not_selected"),
+        Ok(Joining::ProjectOpen) => blocked("project_open"),
+        Ok(Joining::ProjectNotSaved) => blocked("project_not_saved"),
+        Err(BridgeError::ResolveClosed) => return Ok(Some(blocked("resolve_closed"))),
+        // The same silence while Resolve starts.
+        Err(BridgeError::ScriptingDisabled) => {
+            let pending = here.settings_pending();
+            return Ok(Some(blocked(if pending {
+                "settings_pending"
+            } else {
+                "scripting_disabled"
+            })));
+        }
+        Err(BridgeError::Refused(_)) => return Ok(Some(blocked("resolve_busy"))),
+        Err(BridgeError::TimedOut(_)) if started => return Ok(Some(blocked("resolve_busy"))),
+        Err(error) => failed(&error),
+    })
+}
+
+fn failed(error: &BridgeError) -> State {
+    blocked(match error {
+        BridgeError::ResolveClosed => "resolve_closed",
+        BridgeError::ScriptingDisabled => "scripting_disabled",
+        BridgeError::PythonMissing(_) => "python_missing",
+        BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
+        BridgeError::Failed(_) => "bridge_failed",
+    })
+}
+
+/// The project of Resolve as this workstation knows it, in `.banc/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    #[serde(flatten)]
+    project: ResolveProject,
+    /// The team knows it. Otherwise it was created here, and the server did
+    /// not hear of it: the next opening must not create a second one.
+    shared: bool,
+}
+
+impl Record {
+    fn load(file: &Path) -> Option<Self> {
+        let record: Self = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        record.project.is_valid().then_some(record)
+    }
+
+    fn save(&self, file: &Path) -> io::Result<()> {
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let temporary = file.with_extension("tmp");
+        fs::write(&temporary, serde_json::to_vec(self)?)?;
+        fs::rename(temporary, file)
+    }
+}
+
+/// Opens the project of Resolve that the team uses, or creates it.
+fn enter(
+    here: &mut impl Station,
+    project: &Project,
+    folder: &Path,
+    agreed: bool,
+    say: &mut dyn FnMut(State),
+) -> Result<State, State> {
+    let file = folder.join(LOCAL_DIR).join(RESOLVE_PROJECT);
+    let provisional = provisional_name(&project.name, &project.uid);
+    let mut leave = if agreed { Leave::Agreed } else { Leave::Never };
+    let mut duplicate = None;
+    // Once more after a project deleted in Resolve, and after one that
+    // someone else recorded first.
+    for _ in 0..3 {
+        let (link, template) = turn(here, project.id, say)?;
+        let (target, linked) = match link {
+            ResolveLink::Linked { project } => (Some(project), true),
+            _ => {
+                let pending = Record::load(&file).filter(|record| !record.shared);
+                (pending.map(|record| record.project), false)
+            }
+        };
+        let order = Order {
+            library: library::wanted(),
+            target: match target.clone() {
+                Some(ResolveProject { id, name }) => Target::Known { id, name },
+                None => Target::New {
+                    name: provisional.clone(),
+                },
+            },
+            leave: leave.clone(),
+        };
+        say(State::Opening);
+        let opening = here.bridge().open(&order).map_err(|error| failed(&error))?;
+        let (opened, created) = match opening {
+            Opening::Opened { project, created } => (project, created),
+            Opening::OtherLibrary => return Err(blocked("library_not_selected")),
+            Opening::ProjectOpen => return Err(blocked("project_open")),
+            Opening::ProjectNotSaved => return Err(blocked("project_not_saved")),
+            Opening::NotLoaded => {
+                let name = target.map_or(provisional, |project| project.name);
+                return Err(blocked_by("not_loaded", name));
+            }
+            Opening::NotFound if !linked => {
+                // Created here, never shared, and deleted since.
+                forget(&file);
+                continue;
+            }
+            Opening::NotFound => {
+                let name = target.map_or(provisional, |project| project.name);
+                return Err(blocked_by("not_found", name));
+            }
+        };
+        let resolve = ResolveProject {
+            id: opened.id,
+            name: opened.name,
+        };
+        // Before the server hears of it: this program may be stopped.
+        remember(&file, &resolve, linked);
+        if !linked {
+            let kept = share(here, project.id, &resolve)?;
+            if kept.id != resolve.id {
+                tracing::warn!(name: "resolve_project_duplicate", number = project.id, "project {} was created twice in Resolve: the first one is kept", project.id);
+                forget(&file);
+                if created {
+                    leave = Leave::Only { id: resolve.id };
+                }
+                duplicate = Some(resolve.name);
+                continue;
+            }
+            remember(&file, &resolve, true);
+        }
+        let ready = set_up(here, project, folder, &resolve, template.as_ref());
+        let (name, refused) = match ready {
+            Some((name, refused)) => (name, Some(refused)),
+            None => (resolve.name.clone(), None),
+        };
+        let current = ResolveProject {
+            id: resolve.id,
+            name,
+        };
+        // Set up just now, or renamed in Resolve. The next opening tells the
+        // server again if it does not hear it.
+        if linked && target.as_ref() != Some(&current) || current.name != resolve.name {
+            let _ = share(here, project.id, &current);
+            remember(&file, &current, true);
+        }
+        tracing::info!(name: "resolve_project_opened", number = project.id, "project {} opened in Resolve", project.id);
+        return Ok(State::Opened {
+            name: current.name,
+            created,
+            unchecked: refused.is_none(),
+            refused: refused.unwrap_or_default(),
+            duplicate,
+        });
+    }
+    Err(blocked("resolve_busy"))
+}
+
+/// This machine's turn: what to open, or the right to create it.
+fn turn(
+    here: &mut impl Station,
+    project: i64,
+    say: &mut dyn FnMut(State),
+) -> Result<(ResolveLink, Option<Template>), State> {
+    let start = here.now();
+    let mut said = false;
+    loop {
+        let reply = here
+            .server(project::Request::OpenInResolve { project })
+            .map_err(|code| blocked_by("error", code))?;
+        let Reply::Resolve { link, template } = reply else {
+            return Err(blocked_by("error", "bad_request"));
+        };
+        let ResolveLink::Creating { by } = link else {
+            if matches!(&link, ResolveLink::Linked { project } if !project.is_valid()) {
+                return Err(blocked_by("error", "bad_request"));
+            }
+            return Ok((link, template));
+        };
+        if here.now() - start >= CREATED {
+            return Err(blocked_by("being_created", by));
+        }
+        if !said {
+            say(State::Waiting { by });
+            said = true;
+        }
+        here.pause(POLL);
+    }
+}
+
+/// Tells the server, which answers with the project the team keeps.
+fn share(
+    here: &mut impl Station,
+    project: i64,
+    resolve: &ResolveProject,
+) -> Result<ResolveProject, State> {
+    let resolve = resolve.clone();
+    match here.server(project::Request::LinkResolve { project, resolve }) {
+        Ok(Reply::Resolve {
+            link: ResolveLink::Linked { project },
+            ..
+        }) if project.is_valid() => Ok(project),
+        Ok(_) => Err(blocked_by("not_shared", "bad_request")),
+        Err(code) => Err(blocked_by("not_shared", code)),
+    }
+}
+
+fn remember(file: &Path, project: &ResolveProject, shared: bool) {
+    let project = project.clone();
+    if let Err(error) = (Record { project, shared }).save(file) {
+        // The provisional name finds the project again without it.
+        tracing::warn!(name: "storage_failed", fault = "io", "remembering the project of Resolve: {error}");
+    }
+}
+
+fn forget(file: &Path) {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            tracing::warn!(name: "storage_failed", fault = "io", "forgetting the project of Resolve: {error}");
+        }
+        _ => {}
+    }
+}
+
+/// The project's name afterwards, and the settings that Resolve refused.
+/// `None` if they could not be checked: the project is open all the same.
+fn set_up(
+    here: &mut impl Station,
+    project: &Project,
+    folder: &Path,
+    resolve: &ResolveProject,
+    template: Option<&Template>,
+) -> Option<(String, Vec<&'static str>)> {
+    let local = here
+        .local_folders()
+        .map_err(|error| {
+            tracing::warn!(name: "storage_failed", fault = "io", "creating Resolve's local folders: {error}");
+        })
+        .ok()?;
+    let setup = Setup {
+        library: library::wanted(),
+        project: resolve.id.clone(),
+        provisional: provisional_name(&project.name, &project.uid),
+        name: project.name.clone(),
+        first: template.map(settings::of_template).unwrap_or_default(),
+        always: settings::folders(folder, &local),
+    };
+    let settled = here.bridge().set_up(&setup);
+    let Ok(Settled::Done { name, settings }) = settled else {
+        tracing::warn!(name: "resolve_setting_refused", number = project.id, "settings of project {} not checked: {settled:?}", project.id);
+        return None;
+    };
+    let mut refused = Vec::new();
+    for setting in settings {
+        if setting.outcome != SettingOutcome::Refused {
+            continue;
+        }
+        tracing::warn!(name: "resolve_setting_refused", number = project.id, "Resolve refused {} for project {}", setting.key.name(), project.id);
+        if !refused.contains(&setting.key.code()) {
+            refused.push(setting.key.code());
+        }
+    }
+    Some((name, refused))
+}
+
+/// This workstation.
+struct Here<'a> {
+    runtime: &'a Runtime,
+    socket: &'a Path,
+    volume: Option<PathBuf>,
+    bridge: ScriptBridge,
+    started: Instant,
+}
+
+/// The lines of `banc-agent project sync`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Line {
+    Progress {
+        progress: Progress,
+    },
+    Done {
+        report: Report,
+    },
+    Error {
+        code: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct Progress {
+    done: u64,
+    total: u64,
+}
+
+#[derive(Deserialize)]
+struct Report {
+    folder: PathBuf,
+    issues: Vec<Issue>,
+}
+
+#[derive(Deserialize)]
+struct Issue {
+    path: String,
+    kind: String,
+}
+
+/// A file that could not be published, or whose older version is here, does
+/// not keep the project closed: only what Resolve would show offline does.
+fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced, String> {
+    for line in output.lines().map_while(Result::ok) {
+        match serde_json::from_str(&line) {
+            Ok(Line::Progress { progress }) => {
+                let Progress { done, total } = progress;
+                say(State::Synchronizing { done, total });
+            }
+            Ok(Line::Done { report }) => {
+                let folder = report.folder;
+                let missing = report
+                    .issues
+                    .into_iter()
+                    .filter(|issue| issue.kind == "failed" && valid_path(&issue.path))
+                    .map(|issue| issue.path)
+                    .filter(|path| !folder.join(path).exists())
+                    .take(MAX_SHOWN)
+                    .collect();
+                return Ok(Synced { folder, missing });
+            }
+            Ok(Line::Error { code }) => return Err(code),
+            Ok(Line::Other) | Err(_) => {}
+        }
+    }
+    Err("internal".to_owned())
+}
+
+fn refusal(reason: Refusal) -> String {
+    match reason {
+        Refusal::UnknownProject => "project_unknown",
+        _ => "bad_request",
+    }
+    .to_owned()
+}
+
+impl Station for Here<'_> {
+    fn status(&mut self) -> Option<AgentStatus> {
+        match self.runtime.block_on(ask(self.socket, &Request::Status)) {
+            Some(Response::Status(status)) => Some(status),
+            _ => None,
+        }
+    }
+
+    fn find(&mut self, name: &str) -> Result<Project, String> {
+        let mut after = 0;
+        loop {
+            let Reply::Projects { projects } = self.server(project::Request::List { after })?
+            else {
+                return Err("bad_request".to_owned());
+            };
+            // Also ends on a server that would repeat itself.
+            if projects.first().is_none_or(|project| project.id <= after) {
+                return Err("project_unknown".to_owned());
+            }
+            for project in projects {
+                after = after.max(project.id);
+                // The name comes from the server, and is a folder here.
+                if project.name.to_lowercase() == name.to_lowercase() && valid_name(&project.name) {
+                    return Ok(project);
+                }
+            }
+        }
+    }
+
+    fn server(&mut self, request: project::Request) -> Result<Reply, String> {
+        let request = Request::Project { request };
+        match self.runtime.block_on(ask(self.socket, &request)) {
+            Some(Response::Project {
+                reply: Reply::Refused { reason },
+            }) => Err(refusal(reason)),
+            Some(Response::Project { reply }) => Ok(reply),
+            Some(Response::Error { code, .. }) => Err(code),
+            Some(_) => Err("bad_request".to_owned()),
+            None => Err("agent_unreachable".to_owned()),
+        }
+    }
+
+    fn sync(&mut self, name: &str, say: &mut dyn FnMut(State)) -> Result<Synced, String> {
+        let mut command = Command::new(agent_program());
+        command
+            .arg("--socket")
+            .arg(self.socket)
+            .args(["project", "sync"]);
+        if let Some(volume) = &self.volume {
+            command.arg("--volume").arg(volume);
+        }
+        command
+            .args(["--", name])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        banc_platform::process::without_console(&mut command);
+        let mut child = command.spawn().map_err(|_| "agent_missing".to_owned())?;
+        let synced = match child.stdout.take() {
+            Some(output) => read_sync(BufReader::new(output), say),
+            None => Err("internal".to_owned()),
+        };
+        let _ = child.wait();
+        synced
+    }
+
+    fn resolve_running(&mut self) -> Option<bool> {
+        machine::resolve_state()
+    }
+
+    fn start_resolve(&mut self) -> io::Result<()> {
+        machine::start_resolve()
+    }
+
+    fn settings_pending(&mut self) -> bool {
+        Preferences::new().is_ok_and(|preferences| preferences.check() == Outcome::ResolveOpen)
+    }
+
+    fn library_answers(&mut self) -> bool {
+        library::answers()
+    }
+
+    fn local_folders(&mut self) -> io::Result<LocalFolders> {
+        Ok(LocalFolders {
+            cache: local_media::create("cache")?,
+            stills: local_media::create("stills")?,
+        })
+    }
+
+    fn bridge(&mut self) -> &mut dyn Bridge {
+        &mut self.bridge
+    }
+
+    fn pause(&mut self, time: Duration) {
+        std::thread::sleep(time);
+    }
+
+    fn now(&mut self) -> Duration {
+        self.started.elapsed()
+    }
+}
+
+#[cfg(test)]
+#[path = "open_tests.rs"]
+mod tests;

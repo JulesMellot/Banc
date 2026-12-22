@@ -12,7 +12,7 @@ use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::versions;
+use crate::{resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
@@ -59,9 +59,16 @@ pub fn answer(
         }
         Request::Files { project, after } => files(db, project, after),
         Request::Versions { project, before } => versions::list(db, project, before),
+        Request::Templates => Ok(Reply::Templates {
+            templates: templates::all(db)?,
+        }),
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),
-        Request::Create { name } => create(db, machine, name.trim(), uid, now),
+        Request::Create { name, template } => create(db, machine, name.trim(), template, uid, now),
+        Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
+        Request::LinkResolve { project, resolve } => {
+            resolve_link::record(db, machine, project, resolve, now)
+        }
         Request::Commit {
             project,
             path,
@@ -110,6 +117,7 @@ fn create(
     db: &mut Connection,
     machine: &MachineRow,
     name: &str,
+    template: Option<i64>,
     uid: &str,
     now: i64,
 ) -> Result<Reply> {
@@ -117,10 +125,17 @@ fn create(
         return Ok(refused(Refusal::BadName));
     }
     let tx = db.transaction()?;
+    let settings = match template {
+        Some(id) => match templates::settings(&tx, id)? {
+            Some(settings) => Some(settings),
+            None => return Ok(refused(Refusal::UnknownTemplate)),
+        },
+        None => None,
+    };
     let inserted = tx.execute(
-        "INSERT INTO projects (uid, name, name_key, created_by, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (name_key) DO NOTHING",
-        params![uid, name, name.to_lowercase(), machine.id, now],
+        "INSERT INTO projects (uid, name, name_key, created_by, created_at, template)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (name_key) DO NOTHING",
+        params![uid, name, name.to_lowercase(), machine.id, now, settings],
     )?;
     if inserted == 0 {
         return Ok(refused(Refusal::NameTaken));
@@ -347,7 +362,7 @@ pub(crate) mod tests {
     pub(crate) const NOW: i64 = 1_794_398_400;
 
     pub(crate) struct Team {
-        db: Connection,
+        pub(crate) db: Connection,
         pub(crate) project: i64,
     }
 
@@ -371,6 +386,7 @@ pub(crate) mod tests {
             let paul = active_machine(&db, &key(1)).unwrap().unwrap();
             let request = Request::Create {
                 name: "Film".to_owned(),
+                template: None,
             };
             let Reply::Created { project } = answer(&mut db, &paul, request, "uid-1", NOW).unwrap()
             else {
@@ -383,8 +399,12 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn ask(&mut self, machine: u8, request: Request) -> Reply {
+            self.ask_at(machine, request, NOW)
+        }
+
+        pub(crate) fn ask_at(&mut self, machine: u8, request: Request, now: i64) -> Reply {
             let machine = active_machine(&self.db, &key(machine)).unwrap().unwrap();
-            answer(&mut self.db, &machine, request, "uid-2", NOW).unwrap()
+            answer(&mut self.db, &machine, request, "uid-2", now).unwrap()
         }
 
         pub(crate) fn announce(&self, machine: u8, content: &[u8]) -> Hash {
@@ -529,7 +549,16 @@ pub(crate) mod tests {
             ("..", Refusal::BadName),
         ] {
             let name = name.to_owned();
-            assert_eq!(team.ask(1, Request::Create { name }), refused(reason));
+            assert_eq!(
+                team.ask(
+                    1,
+                    Request::Create {
+                        name,
+                        template: None
+                    }
+                ),
+                refused(reason)
+            );
         }
     }
 

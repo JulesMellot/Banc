@@ -10,6 +10,8 @@ None of this has run on a real Resolve yet. The tests use a simulated scripting 
 pub trait Bridge: Send {
     fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError>;
     fn join(&mut self, library: &Database, how: Join) -> Result<Joining, BridgeError>;
+    fn open(&mut self, order: &Order) -> Result<Opening, BridgeError>;
+    fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError>;
 }
 ```
 
@@ -62,6 +64,34 @@ The caller keeps a `ClipIndex` and records each clip it has taken in charge. A c
 
 How Resolve writes the address of a PostgreSQL library is not confirmed, hence `Unrecognized`. `select_library` in the self-test tells.
 
+### Opening a project
+
+`open` opens a project of a library, or creates it. It reads the current library back before every change: on another one, it does nothing and answers `OtherLibrary`.
+
+| `Target` | What it does |
+|---|---|
+| `Known`: identifier and last name | Opens that project, whatever its name is now |
+| `New`: provisional name | Creates it under that name. If a project already has it, opens that one: it is what an interrupted creation left |
+
+Resolve opens a project by name only. `open` tries the last name first, then looks through the library: it opens the other projects one after the other and compares the identifier, for 90 seconds at most. If Resolve refuses a project that has the known name, the search stops there with `NotLoaded`: a colleague probably has it open, and may be working in the others too. A project whose name matches but not the identifier is never used.
+
+| `Leave` | What may happen to the project already open |
+|---|---|
+| `Never` | nothing: the answer is `ProjectOpen` |
+| `Only` | it may be left only if it has this identifier |
+| `Agreed` | it is saved, then left. If it cannot be saved, nothing changes: `ProjectNotSaved` |
+
+The empty, never saved project that Resolve starts with does not count as open, here and in `join`. A project that was never saved but holds something counts, and Banc does not ask Resolve to save it: that would open a dialog.
+
+`set_up` gives the open project its settings, and renames it. It answers `OtherProject` without touching anything if the open project is not the one named.
+
+- `first` (resolution, frame rate, color) only goes to a project that still has its provisional name and is empty. A project that holds a timeline or a clip is never changed this way.
+- `always` (capture, cache, stills and render folders) goes in at each opening.
+- Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder) or `Refused`. A setting that already has its value is not written: a new stills path could empty the gallery.
+- The name comes last. A project that still has its provisional name is one whose settings are not finished. If another project has the wanted name, the provisional one stays.
+
+The settings are a closed list (`banc_resolve::settings::Key`). A template of the server never names a Resolve setting.
+
 ### Errors
 
 | `BridgeError` | Meaning | How it is known |
@@ -70,7 +100,7 @@ How Resolve writes the address of a PostgreSQL library is not confirmed, hence `
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
-| `TimedOut` | the script was stopped | the time limit: one minute, waiting for its turn included |
+| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open` |
 | `Failed` | a bug or a damaged installation | anything else |
 
 Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.

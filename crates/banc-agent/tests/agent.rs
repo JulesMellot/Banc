@@ -29,7 +29,8 @@ use banc_proto::manifest::{
     SignedManifest,
 };
 use banc_proto::packages::{PackageState, WorkstationReport};
-use banc_proto::project::Project;
+use banc_proto::project::{Project, Reply, ResolveLink, ResolveProject};
+use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat, Template};
 use banc_server::config::Config as ServerConfig;
 use banc_server::server::{self, Running};
 use banc_server::store;
@@ -797,6 +798,10 @@ async fn nothing_is_installed_while_resolve_is_open() {
         .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(!installed.exists(), "Resolve is open");
+    assert!(
+        !server.report().unwrap().can_open_projects(),
+        "the package is required"
+    );
 
     open.store(false, Ordering::SeqCst);
     server
@@ -1011,7 +1016,9 @@ impl Studio {
             std::fs::create_dir(dir.path().join(name).join("volume")).unwrap();
             agents.push(agent);
         }
-        let project = project::create(&agents[0].socket, "Film").await.unwrap();
+        let project = project::create(&agents[0].socket, "Film", None)
+            .await
+            .unwrap();
         Self {
             server,
             dir,
@@ -1187,6 +1194,68 @@ fn damage(path: &Path) {
     std::fs::write(path, content).unwrap();
     let file = std::fs::File::options().write(true).open(path).unwrap();
     file.set_modified(modified).unwrap();
+}
+
+/// Two people press "Ouvrir dans Resolve" on a project that Resolve does not
+/// have yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
+    let studio = Studio::open().await;
+    let settings = Template {
+        width: 3840,
+        height: 2160,
+        frame_rate: FrameRate::F25,
+        color: ColorManagement::DavinciYrgb,
+        proxy: ProxyFormat::default(),
+    };
+    {
+        let mut db = studio.server.running.state.db();
+        banc_server::templates::save(&mut db, 1, "UHD 25p", &settings, NOW)
+            .unwrap()
+            .unwrap();
+    }
+    let paul = &studio.agents[0].socket;
+    let templates = project::templates(paul).await.unwrap();
+    assert_eq!(templates[0].name, "UHD 25p");
+    let error = project::create(paul, "Clip", Some(99)).await.unwrap_err();
+    assert_eq!(error.code, "template_unknown");
+    let project = project::create(paul, "Clip", Some(templates[0].id))
+        .await
+        .unwrap()
+        .id;
+
+    let ask = async |who: usize, request| {
+        let answer = studio.agents[who].ask(&Request::Project { request }).await;
+        let Response::Project {
+            reply: Reply::Resolve { link, template },
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(template, Some(settings));
+        link
+    };
+    let open = banc_proto::project::Request::OpenInResolve { project };
+    assert_eq!(ask(0, open.clone()).await, ResolveLink::Create);
+    let waiting = ask(1, open.clone()).await;
+    assert!(matches!(waiting, ResolveLink::Creating { .. }));
+
+    let made = |id: &str| ResolveProject {
+        id: id.to_owned(),
+        name: "Clip".to_owned(),
+    };
+    let link = |id| banc_proto::project::Request::LinkResolve {
+        project,
+        resolve: made(id),
+    };
+    let first = ResolveLink::Linked {
+        project: made("first"),
+    };
+    assert_eq!(ask(0, link("first")).await, first);
+    // Created all the same: the first one stays, and Léa learns it.
+    assert_eq!(ask(1, link("second")).await, first);
+    assert_eq!(ask(1, open).await, first);
+    studio.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
@@ -1632,7 +1701,7 @@ async fn a_damaged_rush_and_a_foreign_folder_are_reported_not_shared() {
         .unwrap_err();
     assert_eq!(error.code, "volume_missing");
     assert!(!unplugged.exists());
-    let error = project::create(socket, "FILM").await.unwrap_err();
+    let error = project::create(socket, "FILM", None).await.unwrap_err();
     assert_eq!(error.code, "project_name_taken");
     studio.close().await;
 }

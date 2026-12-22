@@ -589,10 +589,9 @@ async fn the_password_goes_to_workstations_of_the_team_only() {
     std::fs::write(server.password_file(), "second\n").unwrap();
     assert_eq!(lea.password().await.as_deref(), Ok("second"));
     // Nothing of it stays with the agent.
-    for entry in walk(lea._dir.path()) {
-        let content = std::fs::read(&entry).unwrap();
+    for (path, content) in contents(lea._dir.path()).await {
         let found = content.windows(6).any(|part| part == b"second");
-        assert!(!found, "{}", entry.display());
+        assert!(!found, "{}", path.display());
     }
 
     server.revoke("lea");
@@ -603,18 +602,33 @@ async fn the_password_goes_to_workstations_of_the_team_only() {
     server.stop().await;
 }
 
-fn walk(dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        if kind.is_dir() {
-            files.extend(walk(&entry.path()));
-        } else if kind.is_file() {
-            files.push(entry.path());
+/// Every file of the folder. The agent is running: when a file is renamed
+/// between the listing and the reading, everything is read again.
+async fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    for _ in 0..100 {
+        let mut files = Vec::new();
+        match read_all(dir, &mut files) {
+            Ok(()) => return files,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => panic!("{error}"),
         }
     }
-    files
+    panic!("the agent's files never stay in place");
+}
+
+fn read_all(dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            read_all(&entry.path(), files)?;
+        } else if kind.is_file() {
+            files.push((entry.path(), std::fs::read(entry.path())?));
+        }
+    }
+    Ok(())
 }
 
 #[test]

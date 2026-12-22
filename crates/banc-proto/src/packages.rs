@@ -63,6 +63,31 @@ pub struct PackageReport {
     /// What a person has to do, for a manual package.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// The manifest imposes it. Absent from an older agent.
+    #[serde(default)]
+    pub required: bool,
+}
+
+impl PackageReport {
+    /// Its absence keeps projects closed. A required package without a
+    /// build for this machine does not: nobody could do anything about it
+    /// here, and the admin sees it.
+    fn is_missing(&self) -> bool {
+        self.required
+            && matches!(
+                self.state,
+                PackageState::Pending | PackageState::Failed | PackageState::Manual
+            )
+    }
+}
+
+/// Why projects stay closed on a workstation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    /// The version of Resolve the team requires, when it is known.
+    ResolveVersion(Option<String>),
+    /// The required packages that are not in their place.
+    Packages(Vec<String>),
 }
 
 /// Where a workstation stands against the manifest.
@@ -85,7 +110,21 @@ pub struct WorkstationReport {
 impl WorkstationReport {
     /// Whether a project may be opened on this workstation.
     pub fn can_open_projects(&self) -> bool {
-        !self.resolve_mismatch
+        self.block().is_none()
+    }
+
+    /// What keeps projects closed, the version of Resolve first.
+    pub fn block(&self) -> Option<Block> {
+        if self.resolve_mismatch {
+            return Some(Block::ResolveVersion(self.resolve_required.clone()));
+        }
+        let missing: Vec<_> = self
+            .packages
+            .iter()
+            .filter(|package| package.is_missing())
+            .map(|package| package.id.clone())
+            .collect();
+        (!missing.is_empty()).then_some(Block::Packages(missing))
     }
 }
 
@@ -123,6 +162,33 @@ mod tests {
         assert!(WorkstationReport::default().can_open_projects());
     }
 
+    #[test]
+    fn a_missing_required_package_keeps_projects_closed() {
+        let report = |state, required| WorkstationReport {
+            packages: vec![PackageReport {
+                id: "lut".to_owned(),
+                version: None,
+                state,
+                error: None,
+                instructions: None,
+                required,
+            }],
+            ..WorkstationReport::default()
+        };
+        for state in [
+            PackageState::Pending,
+            PackageState::Failed,
+            PackageState::Manual,
+        ] {
+            let missing = Some(Block::Packages(vec!["lut".to_owned()]));
+            assert_eq!(report(state, true).block(), missing);
+            assert!(report(state, false).can_open_projects(), "optional");
+        }
+        for state in [PackageState::Installed, PackageState::Unavailable] {
+            assert!(report(state, true).can_open_projects());
+        }
+    }
+
     #[tokio::test]
     async fn the_largest_report_fits_in_one_frame() {
         let packages = (0..MAX_PACKAGES)
@@ -132,6 +198,7 @@ mod tests {
                 state: PackageState::Manual,
                 error: None,
                 instructions: Some("x".repeat(MAX_INSTRUCTIONS)),
+                required: true,
             })
             .collect();
         let report = WorkstationReport {
