@@ -73,7 +73,7 @@ How Resolve writes the address of a PostgreSQL library is not confirmed, hence `
 | `Known`: identifier and last name | Opens that project, whatever its name is now |
 | `New`: provisional name | Creates it under that name. If a project already has it, opens that one: it is what an interrupted creation left |
 
-Resolve opens a project by name only. `open` tries the last name first, then looks through the library: it opens the other projects one after the other and compares the identifier, for 90 seconds at most. A project whose name matches but not the identifier is never used.
+Resolve opens a project by name only. `open` tries the last name first, then looks through the library: it opens the other projects one after the other and compares the identifier, for 90 seconds at most. If Resolve refuses a project that has the known name, the search stops there with `NotLoaded`: a colleague probably has it open, and may be working in the others too. A project whose name matches but not the identifier is never used.
 
 | `Leave` | What may happen to the project already open |
 |---|---|
@@ -87,7 +87,7 @@ The empty, never saved project that Resolve starts with does not count as open, 
 
 - `first` (resolution, frame rate, color) only goes to a project that still has its provisional name and is empty. A project that holds a timeline or a clip is never changed this way.
 - `always` (capture, cache, stills and render folders) goes in at each opening.
-- Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder) or `Refused`. A setting that already has its value is not written.
+- Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder) or `Refused`. A setting that already has its value is not written: a new stills path could empty the gallery.
 - The name comes last. A project that still has its provisional name is one whose settings are not finished. If another project has the wanted name, the provisional one stays.
 
 The settings are a closed list (`banc_resolve::settings::Key`). A template of the server never names a Resolve setting.

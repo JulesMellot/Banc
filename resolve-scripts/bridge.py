@@ -360,13 +360,17 @@ def find_project(library, target, seconds):
 
     Resolve only opens by name, and gives the identifier of the open project
     only. After the projects with the known name, the others are opened one
-    after the other until the time is over: nothing is changed in them.
+    after the other until the time is over: nothing is changed in them. Unless
+    Resolve refused one with the known name: it is probably the right one, in
+    use by a colleague, and the others may be in use too.
     """
     manager = library.manager
     deadline = time.monotonic() + seconds
-    looked_at = None
+    looked_at = None  # Opened by this search.
     refused = False
     for same_name in (True, False):
+        if refused:
+            break
         for names in folders(manager):
             candidates = [name for name in names if (name == target["name"]) == same_name]
             # A new name often keeps a part of the old one.
@@ -378,12 +382,12 @@ def find_project(library, target, seconds):
                 project = library.change("LoadProject", name)
                 if project is None:
                     refused = refused or same_name
-                    looked_at = library.open_id()
+                    if library.open_id() != looked_at:
+                        looked_at = None
                     continue
                 looked_at = need(project, "GetUniqueId")
                 if looked_at == target["id"]:
                     return opened(project)
-    # The last one was opened by this search.
     if looked_at is not None and library.open_id() == looked_at:
         library.change("CloseProject", need(manager, "GetCurrentProject"))
     return {"state": "not_loaded" if refused else "not_found"}

@@ -60,6 +60,8 @@ If the service is not registered, the window offers to install it. A registered 
 | Machine key (`machine-key`) | `/Library/Application Support/Banc/secrets`, root, 0600 | Credential Manager (LocalSystem) | `/var/lib/banc/secrets`, root, 0600 |
 | Logs | `/Library/Logs/Banc` | `%ProgramData%\Banc\logs` | `/var/log/banc` |
 
+On Linux the service also creates `/var/lib/banc-resolve`, open to every user, for [Resolve's cache and stills](projects.md#settings). On macOS and Windows the user's own programs create that folder, in the one the system shares between users.
+
 A missing key next to an `agent.json` makes the agent forget the enrollment: the machine enrolls again with a new key.
 
 ## Connection to the server

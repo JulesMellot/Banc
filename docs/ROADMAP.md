@@ -13,12 +13,12 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
-| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (4.4) | Restore, freeing space |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58) | Restore, freeing space |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
-| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (4.4) | Never run on a real Resolve |
+| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56) | Never run on a real Resolve; several people in one project (5.4) |
 | Rendering | Nothing | Phase 6 |
@@ -326,6 +326,7 @@ Plan: section 7.
 
 - **Build**: turn Resolve's collaboration on where the API allows it, otherwise with one instruction. Before opening, check that automatic files are present. Show who has the project open. Warn above 40 ms of latency, and when the tunnel drops.
 - **Consolidation**: a bin locked by someone else means trying again later. The workstation that imported the clip does the replacement.
+- **To settle**: the cache and stills folders of a project open on a Mac and a PC. Resolve keeps one path for both, and each opening replaces the other's ([projects](projects.md#settings)).
 - **Done when** two workstations behind two home routers edit the same project, and music added by one is online for the other in under a minute.
 
 ### 5.5 Changing the Resolve version

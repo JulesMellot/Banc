@@ -354,6 +354,7 @@ class ProjectManager(Remote):
         if project is None or project["locked"]:
             return None
         WORLD["current_project"] = project["id"]
+        WORLD["opened"].append(project["id"])
         changed("LoadProject")
         return Project(project)
 

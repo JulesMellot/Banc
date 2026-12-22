@@ -36,6 +36,8 @@ pub struct World {
     pub projects: Vec<Project>,
     /// Identifier of the open project.
     pub current_project: Option<String>,
+    /// Identifiers of the projects opened by name, in order.
+    pub opened: Vec<String>,
     /// Names of the settings that Resolve does not change.
     pub fixed_settings: Vec<String>,
 }
@@ -119,6 +121,7 @@ impl Default for World {
             fault: None,
             projects: Vec::new(),
             current_project: None,
+            opened: Vec::new(),
             fixed_settings: Vec::new(),
         }
     }
@@ -157,6 +160,49 @@ impl World {
 
     fn saved_as(&self, name: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.saved && p.name == name)
+    }
+
+    fn load(&mut self, id: &str) {
+        self.opened.push(id.to_owned());
+        self.current_project = Some(id.to_owned());
+    }
+
+    /// Opens the projects one after the other, those with the name first,
+    /// until the right one.
+    fn search(&mut self, id: &str, name: &str) -> Opening {
+        let mut searched = false;
+        for same_name in [true, false] {
+            let mut refused = false;
+            for project in self.projects.clone() {
+                if !project.saved || (project.name == name) != same_name {
+                    continue;
+                }
+                if project.locked {
+                    refused |= same_name;
+                    continue;
+                }
+                self.load(&project.id);
+                searched = true;
+                if project.id == id {
+                    let project = project.describe();
+                    let created = false;
+                    return Opening::Opened { project, created };
+                }
+            }
+            if refused {
+                self.leave_searched(searched);
+                return Opening::NotLoaded;
+            }
+        }
+        self.leave_searched(searched);
+        Opening::NotFound
+    }
+
+    /// The search closes the last project it opened.
+    fn leave_searched(&mut self, searched: bool) {
+        if searched {
+            self.current_project = None;
+        }
     }
 
     /// Leaves the open project if `agreed` or if there is nothing in it.
@@ -230,7 +276,11 @@ impl Project {
                 _ => SettingOutcome::Refused,
             }
         } else {
-            self.settings.insert(name.to_owned(), setting.value.clone());
+            // The right value, written otherwise, is not written again.
+            let right = found.is_some_and(|found| settings::same(found, &setting.value));
+            if key == Key::RenderFolder || !right {
+                self.settings.insert(name.to_owned(), setting.value.clone());
+            }
             if key == Key::RenderFolder {
                 SettingOutcome::Accepted
             } else {
@@ -387,26 +437,18 @@ impl Bridge for FakeBridge {
             Some(Left::NotSaved) => return Ok(Opening::ProjectNotSaved),
             None => {}
         }
-        let (found, name) = match &order.target {
-            Target::Known { id, name } => {
-                let mut saved = world.projects.iter().filter(|one| one.saved);
-                (saved.find(|one| one.id == *id), name)
-            }
-            Target::New { name } => (world.saved_as(name), name),
+        let name = match &order.target {
+            Target::Known { id, name } => return Ok(world.search(id, name)),
+            Target::New { name } => name,
         };
-        if let Some(project) = found.filter(|project| !project.locked) {
+        if let Some(project) = world.saved_as(name) {
+            if project.locked {
+                return Ok(Opening::NotLoaded);
+            }
             let project = project.describe();
-            world.current_project = Some(project.id.clone());
+            world.load(&project.id);
             let created = false;
             return Ok(Opening::Opened { project, created });
-        }
-        if world.saved_as(name).is_some_and(|project| project.locked) {
-            return Ok(Opening::NotLoaded);
-        }
-        if matches!(order.target, Target::Known { .. }) {
-            // The search opened others, and closed the last one.
-            world.current_project = None;
-            return Ok(Opening::NotFound);
         }
         let id = format!("new-{}", world.projects.len() + 1);
         let project = world.open_new(&id, name).describe();

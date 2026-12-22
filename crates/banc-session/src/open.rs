@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use banc_platform::local_media;
 use banc_platform::logging::capture;
 use banc_platform::machine;
 use banc_platform::paths::{self, Scope};
@@ -117,7 +118,8 @@ trait Station {
     /// Whether the preferences wait for Resolve to close.
     fn settings_pending(&mut self) -> bool;
     fn library_answers(&mut self) -> bool;
-    /// Folders on this workstation's own disk, created.
+    /// Folders on this workstation's own disk, created. The same path on
+    /// every machine of an OS.
     fn local_folders(&mut self) -> io::Result<LocalFolders>;
     fn bridge(&mut self) -> &mut dyn Bridge;
     fn pause(&mut self, time: Duration);
@@ -153,7 +155,6 @@ pub fn run(
             runtime: &runtime,
             socket: &socket,
             volume,
-            local: dir.join("resolve"),
             bridge: ScriptBridge::new()?,
             started: Instant::now(),
         };
@@ -603,7 +604,6 @@ struct Here<'a> {
     runtime: &'a Runtime,
     socket: &'a Path,
     volume: Option<PathBuf>,
-    local: PathBuf,
     bridge: ScriptBridge,
     started: Instant,
 }
@@ -762,13 +762,10 @@ impl Station for Here<'_> {
     }
 
     fn local_folders(&mut self) -> io::Result<LocalFolders> {
-        let folders = LocalFolders {
-            cache: self.local.join("cache"),
-            stills: self.local.join("stills"),
-        };
-        fs::create_dir_all(&folders.cache)?;
-        fs::create_dir_all(&folders.stills)?;
-        Ok(folders)
+        Ok(LocalFolders {
+            cache: local_media::create("cache")?,
+            stills: local_media::create("stills")?,
+        })
     }
 
     fn bridge(&mut self) -> &mut dyn Bridge {

@@ -73,6 +73,8 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 4. Resolve goes to the team's library.
 5. The project is opened, or created there, then set up.
 
+**At the same time as something else.** Only one synchronization runs in a project, whoever started it. An opening waits for the other one for 2 minutes, then says that the project is being synchronized: publishing a big card can take longer than that. A [card being copied](ingest.md) does not prevent the opening, which publishes the files already verified on the way. One opening at a time per user.
+
 **An open project stays open.** The answer is `project_open`, and the window offers to save it and go on (`--close-project`).
 
 ### Which project of Resolve
@@ -80,7 +82,7 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 The server keeps, for each project, the identifier Resolve gave to its own (`resolve_projects`). `.banc/resolve.json` is this workstation's copy, written before the server is told: an opening cut short finds its project again instead of making a second one.
 
 - **A name proves nothing.** Another project with the same name is left alone, and ours keeps the name `Film (1a2b3c4d)`, with the start of its identifier in Banc.
-- **Renamed in Resolve**, it is found by its identifier. Banc looks through the library for 90 seconds at most, opening other projects on the way. After that, open it by hand in Resolve and press the button again: Banc recognizes it.
+- **Renamed in Resolve**, it is found by its identifier. Banc looks through the library for 90 seconds at most, opening other projects on the way. If Resolve refuses the project that has the known name, because someone has it open for instance, Banc stops at once and opens no other. If it is not found, open it by hand in Resolve and press the button again: Banc recognizes it.
 - **Deleted in Resolve**, it is not made again silently. An admin clicks "Supprimé dans Resolve ?" in the web admin, and the next opening creates a new one.
 
 ### Two people at once
@@ -97,13 +99,13 @@ An admin makes the templates in the web admin. A project keeps the settings of i
 |---|---|
 | Resolution, frame rate, color management | once, in a new and empty project |
 | Capture and render folders | at each opening, in the project's folder |
-| Cache and stills | at each opening, on this workstation's own disk, in the user's Banc folder |
+| Cache and stills | at each opening, on the workstation's own disk: `/Users/Shared/Banc`, `C:\Users\Public\Banc` or `/var/lib/banc-resolve` |
 | Proxy location, "Render in Place" | by hand: Resolve has no documented key. The window says so when the project is created |
 | Proxy format | kept for proxy generation (lot 4.8) |
 
 A setting that Resolve refuses is listed in the window. The project is open all the same.
 
-Resolve keeps the cache and stills folders in the project, which is shared. The last person who opens it sets them for everyone: what this does with two people at once has to be seen on real machines (lot 5.4).
+Resolve keeps the cache and stills folders in the project, which is shared. Their path is therefore the same on every machine of an OS, and Banc does not write it again when it is already right. Two Macs, or two PCs, do not disturb each other. **A Mac and a PC still do**: the last one to open the project gives the other a folder that does not exist there, and stills already made can disappear from the gallery. To settle in lot 5.4.
 
 ## Versions
 

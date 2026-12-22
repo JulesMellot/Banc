@@ -170,6 +170,8 @@ contract!(
     a_name_already_taken_is_left_to_its_project,
     a_project_that_holds_something_keeps_its_own_settings,
     a_refused_setting_does_not_stop_the_others,
+    a_folder_already_right_is_not_written,
+    a_project_in_use_stops_the_search,
     settings_are_for_the_open_project_only,
     errors_are_told_apart,
 );
@@ -744,6 +746,44 @@ fn a_project_that_cannot_be_opened(case: &mut dyn Case) {
     assert_eq!(case.world().projects.len(), 2, "no second one");
 }
 
+/// A colleague probably has it open, and works in the others.
+fn a_project_in_use_stops_the_search(case: &mut dyn Case) {
+    with_projects(
+        case,
+        &[
+            ("p1", "Film", ""),
+            ("p2", "Pub", ""),
+            ("p3", "Clip", "2026"),
+        ],
+    );
+    case.change(&|world| world.projects[0].locked = true);
+    let answer = open(case, known("p1", "Film"), Leave::Never);
+    assert_eq!(answer, Opening::NotLoaded);
+    assert!(case.world().opened.is_empty(), "no other one is opened");
+
+    // The person agreed to leave theirs, for nothing: it stays open.
+    case.change(&|world| world.current_project = Some("p2".to_owned()));
+    let answer = open(case, known("p1", "Film"), Leave::Agreed);
+    assert_eq!(answer, Opening::NotLoaded);
+    let world = case.world();
+    assert_eq!(world.current_project.as_deref(), Some("p2"));
+    assert!(world.opened.is_empty());
+
+    // Another project has the name too: it is looked at, and nothing else.
+    case.change(&|world| {
+        world.projects[2].name = "Film".to_owned();
+        world.current_project = None;
+    });
+    let answer = open(case, known("p1", "Film"), Leave::Never);
+    assert_eq!(answer, Opening::NotLoaded);
+    let world = case.world();
+    assert_eq!(world.opened, ["p3"]);
+    assert_eq!(world.current_project, None);
+    // Unless it is the right one.
+    let (id, ..) = opened(case, known("p3", "Film"), Leave::Never);
+    assert_eq!(id, "p3");
+}
+
 fn nothing_is_opened_in_another_library(case: &mut dyn Case) {
     with_projects(case, &[("p1", "Film", "")]);
     for other in [
@@ -914,6 +954,33 @@ fn a_refused_setting_does_not_stop_the_others(case: &mut dyn Case) {
             (Key::RenderFolder, SettingOutcome::Refused),
         ]
     );
+}
+
+/// Writing it again could empty the gallery, or disturb a colleague.
+fn a_folder_already_right_is_not_written(case: &mut dyn Case) {
+    let folders = [
+        (Key::StillsFolder, "/Users/Shared/Banc/stills"),
+        (Key::CacheFolder, r"C:\Users\Public\Banc\cache"),
+    ];
+    // As Resolve may write them back.
+    let kept = ["/Users/Shared/Banc/stills/", "C:/Users/Public/Banc/cache"];
+    case.change(&|world| {
+        let project = world.open_new("p1", "Film");
+        for ((key, _), value) in folders.iter().zip(kept) {
+            let name = key.name().to_owned();
+            project.settings.insert(name, value.to_owned());
+        }
+    });
+    let before = case.world().projects;
+    let always = folders.map(|(key, value)| setting(key, value)).to_vec();
+    let setup = Setup {
+        always,
+        ..setup("p1")
+    };
+    let (_, settings) = settle(case, &setup);
+    let applied = folders.map(|(key, _)| (key, SettingOutcome::Applied));
+    assert_eq!(settings, applied);
+    assert_eq!(case.world().projects, before);
 }
 
 fn settings_are_for_the_open_project_only(case: &mut dyn Case) {
@@ -1115,7 +1182,11 @@ fn the_self_test_leaves_resolve_as_it_was() {
         }
         let before = read(&case.file);
         let report = case.bridge.check().unwrap();
-        assert_eq!(read(&case.file), before);
+        let mut after = read(&case.file);
+        // Its own project, then the first one again.
+        assert_eq!(after.opened.pop().as_deref(), Some("p1"));
+        after.opened.clear();
+        assert_eq!(after, before);
 
         // Saved before it was closed.
         assert_eq!(case.calls()[..2], ["SaveProject", "CreateProject"]);

@@ -8,6 +8,7 @@ pub mod elevate;
 pub mod fonts;
 pub mod fs;
 pub mod local;
+pub mod local_media;
 pub mod logging;
 pub mod loopback;
 pub mod machine;
