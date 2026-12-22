@@ -1,6 +1,6 @@
 #!/bin/sh
 # Starts the Compose setup on this machine and checks what a VPS would serve.
-# Needs Docker, and ports 80 and 443 free.
+# Needs Docker, and ports 80 and 443 of 127.0.0.1 free.
 # Usage: smoke-test.sh [server image] [PostgreSQL image]
 set -eu
 
@@ -9,7 +9,18 @@ export BANC_IMAGE="${1:-banc-server:latest}"
 export BANC_POSTGRES_IMAGE="${2:-banc-server:postgres}"
 export BANC_DOMAIN=localhost
 export BANC_PUBLIC_IP=127.0.0.1
-compose="docker compose -p banc-smoke -f $here/compose.yaml"
+
+# Caddy on 127.0.0.1 only: some of GitHub's machines have a program that
+# listens on 127.0.0.2:443, and Docker then refuses 0.0.0.0:443.
+loopback=$(mktemp)
+cat >"$loopback" <<YAML
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:80:80/tcp"
+      - "127.0.0.1:443:443/tcp"
+YAML
+compose="docker compose -p banc-smoke -f $here/compose.yaml -f $loopback"
 
 alone=banc-smoke-alone
 
@@ -30,7 +41,7 @@ cleanup() {
   $compose down -v --timeout 10 >/dev/null 2>&1 || true
   $platform down -v --timeout 10 >/dev/null 2>&1 || true
   docker rm -f -v "$alone" >/dev/null 2>&1 || true
-  rm -f "$platform_images"
+  rm -f "$platform_images" "$loopback"
 }
 trap cleanup EXIT
 
@@ -53,16 +64,7 @@ wait_for_info() {
 }
 
 $compose up -d --wait --wait-timeout 90 banc-server
-# On GitHub's machines, port 443 is sometimes in use for an unknown reason.
-tries=0
-until $compose up -d caddy; do
-  tries=$((tries + 1))
-  if [ "$tries" -ge 6 ]; then
-    ss -Htanp '( sport = :80 or sport = :443 )' >&2 || true
-    fail "Caddy does not start"
-  fi
-  sleep 5
-done
+$compose up -d caddy
 wait_for_info
 
 first=$(info)
