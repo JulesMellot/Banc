@@ -51,9 +51,8 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
             packages: gcc-aarch64-linux-gnu
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-apple-darwin
+          # One job for both: macOS runners are the ones GitHub runs short of.
+          - target: aarch64-apple-darwin x86_64-apple-darwin
             os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -67,4 +66,10 @@ jobs:
         with:
           # No cache: five of them would push out those the PRs wait for.
           targets: ${{ matrix.target }}
-      - run: cargo xtask dist --target ${{ matrix.target }}
+      - shell: bash
+        env:
+          TARGETS: ${{ matrix.target }}
+        run: |
+          for target in $TARGETS; do
+            cargo xtask dist --target "$target"
+          done
