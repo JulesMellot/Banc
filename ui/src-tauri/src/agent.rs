@@ -77,6 +77,27 @@ pub async fn check_update() -> CommandResult<AgentStatus> {
     status_of(ask(&Request::CheckUpdate).await?)
 }
 
+/// Installs the new version: a person clicked.
+#[tauri::command]
+pub async fn install_update() -> CommandResult<AgentStatus> {
+    status_of(ask(&Request::InstallUpdate).await?)
+}
+
+/// Whether the service is registered on this machine, even if it does not
+/// answer right now.
+#[tauri::command]
+pub async fn agent_installed() -> bool {
+    tokio::task::spawn_blocking(banc_platform::service::is_installed)
+        .await
+        .unwrap_or(true)
+}
+
+/// Opens the window again, on the version an update has just installed.
+#[tauri::command]
+pub fn reopen(app: tauri::AppHandle) {
+    app.restart();
+}
+
 /// The version of the installed application.
 #[tauri::command]
 pub fn app_version(app: tauri::AppHandle) -> String {

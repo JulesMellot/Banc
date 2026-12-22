@@ -2,7 +2,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
 
-  import { commands, CommandError, type AgentStatus } from '../lib/agent';
+  import { commands, CommandError, silence, type AgentStatus, type Silence } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import AdminKey from './AdminKey.svelte';
@@ -10,12 +10,16 @@
   import Join from './Join.svelte';
   import Projects from './Projects.svelte';
   import Publish from './Publish.svelte';
+  import Silent from './Silent.svelte';
+  import UpdateBanner from './UpdateBanner.svelte';
   import Workstation from './Workstation.svelte';
 
   const banc = commands();
 
   let status = $state<AgentStatus | null>(null);
-  let agentMissing = $state(false);
+  // Set while the service does not answer.
+  let silent = $state<Silence | null>(null);
+  let silentSince = 0;
   let link = $state<string | null>(null);
   let error = $state('');
   let showAdmin = $state(false);
@@ -27,10 +31,14 @@
     error = '';
     try {
       status = await banc.status();
-      agentMissing = false;
+      silent = null;
     } catch (e) {
       if (e instanceof CommandError && e.code === 'agent_unreachable') {
-        agentMissing = true;
+        if (silent === null) {
+          silentSince = Date.now();
+        }
+        const installed = await banc.agentInstalled().catch(() => true);
+        silent = silence(installed, status?.update?.phase, Date.now() - silentSince);
       } else {
         error = errorMessage(e);
       }
@@ -78,10 +86,16 @@
   <h1>{t('app.name')}</h1>
   {#if error}<p role="alert">{error}</p>{/if}
 
+  {#if status && !silent}
+    <UpdateBanner {banc} {status} {appVersion} onChanged={(next) => (status = next)} />
+  {/if}
+
   {#if showAdmin}
     <AdminKey {banc} server={status?.enrollment?.server ?? ''} />
-  {:else if agentMissing}
+  {:else if silent === 'missing'}
     <Install {banc} onInstalled={refresh} />
+  {:else if silent}
+    <Silent {banc} state={silent} onRestarted={refresh} />
   {:else if status && !status.enrollment}
     <Join {banc} {link} onJoined={(next) => ((status = next), (link = null))} />
   {:else if status?.enrollment}

@@ -21,7 +21,8 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `diagnostics` forwards a bounded batch of typed events from the window, session helper or updater.
 - `publish` and `fetch` start verified byte streams for the requested hash. Local paths stay with the caller.
 - `status`: version, enrollment (server, machine, roles, admin key fingerprint, connection state), inventory, packages, automatic update;
-- `check_update`: looks for a new version now. Only a version signed with the release key is installed;
+- `check_update`: looks for a new version now;
+- `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
 - `confirm_manual`: a person followed the instructions of a manual package;
 - `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
@@ -47,7 +48,7 @@ iroh connection to the server: hello, heartbeat every 5 minutes
 
 If the server's admin key does not match the fingerprint, the agent refuses and keeps nothing: the link pointed to the wrong server, or the server is not trustworthy. The window says so (`error.admin_key_mismatch`).
 
-If the service is not installed, the window offers to install it. The OS asks for the administrator password once (`banc_platform::elevate`), then runs `banc-agent service install`, which registers and starts the service: systemd unit `banc-agent.service`, launchd daemon `com.banc.agent`, Windows service `BancAgent`.
+If the service is not registered, the window offers to install it. A registered service that does not answer is only restarting, most often for an update: the window says so and waits, and offers a restart (administrator password) after 45 seconds, or 5 minutes during an update. The OS asks for the administrator password once (`banc_platform::elevate`), then runs `banc-agent service install`, which registers and starts the service: systemd unit `banc-agent.service`, launchd daemon `com.banc.agent`, Windows service `BancAgent`.
 
 ## What the agent keeps
 
@@ -100,6 +101,9 @@ GitHub release ── update.json (signed) + one file per program
 agent, every hour ── newer version? signature valid? ── no ──▶ nothing
     │ yes
     ▼
+announced in the window and the tray icon ── nobody agrees ──▶ nothing
+    │ a person clicks "Installer la mise à jour" (a depot does not ask)
+    ▼
 downloads next to the application, checks each BLAKE3, waits for Resolve to close
     │
     ▼
@@ -111,6 +115,8 @@ copy of the old agent, outside the service
 ```
 
 The download site is not trusted: the release key decides, and its private half never reaches the VPS. An old signed version cannot be replayed, since only a newer version is accepted. Everything is written to the agent's logs (`banc-agent-update` for the installation), and the web admin shows each machine's version. `cargo xtask update-e2e` runs this whole path against a real system service, on each OS in CI.
+
+A window left open during an update is still the old program: it offers to reopen itself.
 
 ## Resource use at rest
 

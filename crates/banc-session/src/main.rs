@@ -92,7 +92,7 @@ fn run() -> anyhow::Result<()> {
         restart_if_updated(started_from);
         let socket = socket.clone();
         let text = Text::load();
-        async move { text.status_line(agent_status(&socket).await.as_ref()) }
+        async move { text.status(agent_status(&socket).await.as_ref()) }
     };
     match tray::run(icon, REFRESH, status, open_window) {
         Ok(()) => {}

@@ -17,6 +17,7 @@ Usage:
   banc-agent project create <name>         create a project
   banc-agent project sync [--originals] [--volume <dir>] <name>
                                            publish and fetch its files
+  banc-agent update                        install the latest version now
   banc-agent service install|uninstall     register or remove the system service
   banc-agent update-apply <file>           install a downloaded update (started by the agent)
 
@@ -82,6 +83,9 @@ pub enum Command {
     },
     Project {
         action: ProjectAction,
+        socket: Option<PathBuf>,
+    },
+    Update {
         socket: Option<PathBuf>,
     },
     InstallService,
@@ -163,6 +167,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             socket,
         }),
         (Some("status"), []) => Ok(Command::Status { socket }),
+        (Some("update"), []) => Ok(Command::Update { socket }),
         (Some("project"), [action]) if action == "list" => Ok(Command::Project {
             action: ProjectAction::List,
             socket,
@@ -278,6 +283,10 @@ mod tests {
         assert_eq!(
             parse_args(&["status"]).unwrap(),
             Command::Status { socket: None }
+        );
+        assert_eq!(
+            parse_args(&["update"]).unwrap(),
+            Command::Update { socket: None }
         );
         assert_eq!(
             parse_args(&["service", "install"]).unwrap(),

@@ -121,6 +121,7 @@ pub enum Code {
     TrayUnavailable,
     UnknownMachine,
     UpdateApplying,
+    UpdateAvailable,
     UpdateCheckFailed,
     UpdateDownloading,
     UpdateFailed,

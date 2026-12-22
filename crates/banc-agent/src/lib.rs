@@ -196,6 +196,15 @@ impl Shared {
         })
     }
 
+    /// Installs the latest version: a person agreed. `false` if this build
+    /// does not update itself.
+    pub fn install_update(&self) -> bool {
+        self.update.as_ref().is_some_and(|monitor| {
+            monitor.install_now();
+            true
+        })
+    }
+
     pub fn inventory(&self) -> Inventory {
         (self.inventory)()
     }
