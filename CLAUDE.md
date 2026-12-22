@@ -1,6 +1,6 @@
 # Banc
 
-Banc (working name) sets up the DaVinci Resolve workstations of an editing team. A central server on a VPS describes what each workstation must have. An agent installed on each machine (Mac, Windows, Linux) checks the workstation, installs what is missing, fetches proxies on demand, opens projects (in reservation mode or in Resolve collaboration) and sends renders to a dedicated machine. A NAS acts as the permanent depot for files.
+Banc (working name) sets up the DaVinci Resolve workstations of an editing team. A central server on a VPS describes what each workstation must have. An agent installed on each machine (Mac, Windows, Linux) checks the workstation, installs what is missing, fetches proxies on demand, opens projects (shared, in Resolve collaboration) and sends renders to a dedicated machine. A NAS acts as the permanent depot for files.
 
 The specification is in `docs/PLAN.md`. The work left, cut into lots, is in `docs/ROADMAP.md`. Before any task, read the lot and the sections of the plan it cites. Do one lot at a time, and start it only when the lots it needs are merged.
 
