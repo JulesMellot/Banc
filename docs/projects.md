@@ -80,6 +80,6 @@ Something else at that place is reported and left alone. The commands come from 
 ## Limits
 
 - A synchronization is started by hand. The automatic one, while Resolve is open, comes with the session helper.
-- The Mapped Mount is not written yet: a Mac project shows its clips offline on Windows until it is set by hand.
+- The Mapped Mount, without which a Mac project shows its clips offline on Windows, is set by Banc on macOS and Windows and by hand on Linux. See [Resolve's preferences](resolve-preferences.md).
 - No choice of disk in the window, no freeing of space, no restoring of an old revision, no deletion or renaming of a project. Moving a file publishes it at the new path, and the old path comes back.
 - Every member of the team sees every project.
