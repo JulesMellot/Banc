@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What is left to build, cut into lots that can each be given to one AI session. Written on 2026-12-22, from `main` at `f940cb1`.
+What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `f4c4318`.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what to build next, in what order, and what can run in parallel.
@@ -10,25 +10,18 @@ What is left to build, cut into lots that can each be given to one AI session. W
 
 | Area | On `main` | Missing |
 |---|---|---|
-| Joining a team, inventory, admin key | Done | Hand test on the three systems |
+| Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand | Automatic synchronization, restore, freeing space |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
-| Updates | Signed, automatic, with rollback | Signed installers, Linux packages |
+| Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
 | Resolve bridge | Version detection only | Everything (phase 4) |
 | Collaboration | Nothing: `banc-tunnel` is empty | Phase 5 |
 | Rendering | Nothing | Phase 6 |
 
-**Not released yet.** The latest release is 0.7.2 (2026-12-10), so no workstation has the transfers (#34) or the projects (#38). The release of #34 failed because GitHub had no macOS runner to give, not because of the code. The one of #38 was still waiting for a runner when this was written.
-
-**Already in progress, not to be given again:**
-
-| Branch | Folder | Files to stay away from until it merges |
-|---|---|---|
-| `feat/announced-updates` | `Banc` | `banc-agent/src/update/`, `banc-platform/src/{service,tray}/`, `banc-proto/src/local.rs`, `Window.svelte`, `Updates.svelte` |
-| `feat/admin-password-reset` | `Banc-admin-password-reset` | `banc-server/src/{args,main,store,recovery}.rs`, `packaging/server/` |
+**Not released yet.** The latest release is 0.7.2 (2026-12-10), so no workstation has the transfers (#34), the projects (#38), the announced updates (#39) or the password reset (#40). All are merged. The releases of #34 and #38 published nothing because macOS jobs were cancelled, not because a test failed. Lot 0.1 is ticked when a newer version is out.
 
 ## 2. Order
 
@@ -414,16 +407,45 @@ Plan: section 5, "NAS depot".
 
 ## 6. Progress
 
-Tick a lot in the PR that finishes it.
+Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
 
-- [ ] 0.1 · [ ] 0.2
-- [ ] 2.1 · [ ] 2.2
-- [ ] 3.1 · [ ] 3.2 · [ ] 3.3 · [ ] 3.4 · [ ] 3.5 · [ ] 3.6 · [ ] 3.7 · [ ] 3.8 · [ ] 3.9
-- [ ] 4.1 · [ ] 4.2 · [ ] 4.3 · [ ] 4.4 · [ ] 4.5 · [ ] 4.6 · [ ] 4.7 · [ ] 4.8
-- [ ] 5.1 · [ ] 5.2 · [ ] 5.3 · [ ] 5.4 · [ ] 5.5
-- [ ] 6.1 · [ ] 6.2 · [ ] 6.3 · [ ] 6.4
-- [ ] 7.1 · [ ] 7.2 · [ ] 7.3 · [ ] 7.4
-- [ ] 8.1 · [ ] 8.2 · [ ] 8.3
+- [ ] 0.1 Merge the two branches in progress, publish a release
+- [ ] 0.2 Unreliable Windows test, dependency updates
+- [ ] 2.1 Package detection rules
+- [ ] 2.2 Resolve installer
+- [ ] 3.1 One copy of each file instead of two
+- [ ] 3.2 Automatic synchronization while Resolve is open
+- [ ] 3.3 Mapped Mount and scripting preference
+- [ ] 3.4 Choice of the disk
+- [ ] 3.5 Several sources, upload limits
+- [ ] 3.6 Free up space, two-copy rule
+- [ ] 3.7 History, restore, retired files
+- [ ] 3.8 Depot image for a NAS
+- [ ] 3.9 VPS cache
+- [ ] 4.1 Resolve bridge
+- [ ] 4.2 Locks and project versions, server side
+- [ ] 4.3 Ingest: verified copy of a card
+- [ ] 4.4 Create and open a project in Resolve
+- [ ] 4.5 Reservation mode on the workstation
+- [ ] 4.6 Consolidation
+- [ ] 4.7 Originals of the current timeline
+- [ ] 4.8 Proxies and import into bins
+- [ ] 5.1 PostgreSQL and its backups
+- [ ] 5.2 PostgreSQL tunnel
+- [ ] 5.3 Joining the shared library
+- [ ] 5.4 Collaborative projects
+- [ ] 5.5 Changing the Resolve version
+- [ ] 6.1 Renders made in Resolve
+- [ ] 6.2 Render queue, server side
+- [ ] 6.3 Deferred and delegated renders
+- [ ] 6.4 Notifications
+- [ ] 7.1 Backups on the depot, monthly check
+- [ ] 7.2 Signed installers for macOS and Windows
+- [ ] 7.3 Linux packages and tray icon
+- [ ] 7.4 Admin sign-in: TOTP, rate limit
+- [ ] 8.1 Dashboard: copies, space, transfers
+- [ ] 8.2 Archiving a project
+- [ ] 8.3 User and admin guides
 
 ## 7. What only a person can do
 
