@@ -1,0 +1,51 @@
+# Everything too slow for a PR: the real macOS and Windows, the five targets,
+# a real update on each OS, the idle measurement. Called by release.yml (no
+# version is published unless it passes) and by a PR labelled `full-ci`.
+name: Full
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  platforms:
+    uses: ./.github/workflows/platforms.yml
+
+  idle:
+    name: Idle measurement
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: release
+      - run: cargo xtask idle-bench
+
+  update:
+    name: Update (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: update
+      - run: cargo xtask update-e2e --build
+      - name: Run a real update
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            target/debug/xtask.exe update-e2e --run
+          else
+            sudo target/debug/xtask update-e2e --run
+          fi

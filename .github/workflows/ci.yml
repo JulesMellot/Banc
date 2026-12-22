@@ -1,10 +1,10 @@
-# Fast checks, on Linux, on every push to any branch.
+# Fast checks, on Linux. Called by pr.yml, and by release.yml on main, which
+# also fills the caches the PRs start from.
 # Each job calls `cargo xtask check <step>`: the checks are defined in
-# crates/xtask, the same locally and here. pr.yml reuses this file.
+# crates/xtask, the same locally and here.
 name: CI
 
 on:
-  push:
   workflow_call:
 
 permissions:
@@ -13,18 +13,72 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # No debug information: faster builds, smaller caches.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  rust:
-    name: Rust (format, clippy, tests, migrations)
+  quick:
+    name: Format, conventions, scripts, dependencies, secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history: secrets and commits cover origin/main..HEAD.
+          fetch-depth: 0
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: quick
+      # Before any `cargo xtask`, which would silently update the file.
+      - name: Check that Cargo.lock is up to date
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2
+      - name: Install ruff and gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          pipx install ruff==0.16.9
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$HOME/.local/bin" gitleaks
+      - run: cargo xtask check fmt architecture commits secrets python deny
+
+  clippy:
+    name: Clippy (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
+        with:
+          cache-key: clippy
+      - run: cargo xtask check clippy
+
+  cross-clippy:
+    name: Clippy (macOS and Windows, from Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: cross-clippy
+      - run: cargo xtask check cross-clippy
+
+  tests:
+    name: Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: tests
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.151
-      - run: cargo xtask check fmt architecture clippy tests migrations
+      # The `migrations` step is one of these tests: no need to build it twice.
+      - run: cargo xtask check tests
 
   frontend:
     name: Frontend (lint, svelte-check, vitest, build)
@@ -32,6 +86,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
+        with:
+          cache-key: quick
+          save: 'false'
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: ui/package.json
@@ -41,66 +98,3 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
       - run: cargo xtask check frontend
-
-  app:
-    name: Window (Tauri, Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the Tauri prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev
-      - uses: ./.github/actions/rust
-        with:
-          cache-key: app
-          workspaces: |
-            . -> target
-            ui/src-tauri -> target
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny@0.20.2
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: ui/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
-      - run: cargo xtask check app
-
-  python:
-    name: Python scripts (ruff, compilation)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/rust
-      - run: pipx install ruff==0.16.9
-      - run: cargo xtask check python
-
-  deny:
-    name: cargo deny
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/rust
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny@0.20.2
-      - run: cargo xtask check deny
-
-  history:
-    name: Secrets and commit messages
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Full history: both checks cover origin/main..HEAD.
-          fetch-depth: 0
-      - uses: ./.github/actions/rust
-      - name: Install gitleaks
-        run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.30.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - run: cargo xtask check secrets commits
