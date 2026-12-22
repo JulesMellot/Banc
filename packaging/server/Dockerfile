@@ -26,7 +26,8 @@ RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin banc
 COPY --from=server /src/target/release/banc-server /usr/local/bin/banc-server
 COPY --from=admin /src/ui/dist/ /usr/share/banc/admin/
 COPY packaging/server/entrypoint.sh /usr/local/bin/banc-entrypoint
-RUN chmod 0755 /usr/local/bin/banc-entrypoint
+COPY packaging/server/reset-password.sh /usr/local/bin/banc-reset-password
+RUN chmod 0755 /usr/local/bin/banc-entrypoint /usr/local/bin/banc-reset-password
 USER banc
 VOLUME /var/lib/banc
 # HTTP: API, web admin and relay. UDP: optional direct iroh connections.

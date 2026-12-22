@@ -44,6 +44,20 @@ fn run() -> anyhow::Result<()> {
             serde_json::to_writer(std::io::stdout().lock(), &report)?;
             return print("\n");
         }
+        args::Command::ResetPassword { config, admin } => {
+            let config = Config::load(&config)?;
+            let login = banc_server::recovery::reset_password(
+                &config.database_path(),
+                admin.as_deref(),
+                state::system_clock()(),
+            )?;
+            return print(&format!(
+                "Admin:        {}\nNew password: {}\n\n\
+                 Keep it in a password manager: it is not shown again.\n\
+                 Every open session of this admin is closed.\n",
+                login.name, login.password
+            ));
+        }
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
