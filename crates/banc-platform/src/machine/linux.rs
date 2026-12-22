@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use super::ResolveFact;
 
 pub(super) fn os_version() -> Option<String> {
@@ -45,4 +47,16 @@ pub(super) fn resolve_running() -> Option<bool> {
         Some(1) => Some(false),
         _ => None,
     }
+}
+
+/// The user's `PATH`, then the usual folders, which a program started with
+/// the session may not have in its own.
+pub(super) fn python_interpreters() -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .chain(["/usr/bin", "/usr/local/bin"].map(PathBuf::from))
+        .map(|dir| dir.join("python3"))
+        .filter(|python| Path::is_file(python))
+        .collect()
 }

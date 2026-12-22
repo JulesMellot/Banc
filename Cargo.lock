@@ -405,6 +405,10 @@ version = "0.0.0"
 dependencies = [
  "banc-platform",
  "banc-proto",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -445,6 +449,7 @@ dependencies = [
  "anyhow",
  "banc-platform",
  "banc-proto",
+ "banc-resolve",
  "lexopt",
  "serde_json",
  "tokio",

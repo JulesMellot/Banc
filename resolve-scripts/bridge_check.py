@@ -1,0 +1,425 @@
+"""Tries on a real Resolve the behaviors Banc relies on (section 12 of docs/PLAN.md).
+
+Run by `banc-session bridge-check`. Saves the open project, works in a
+temporary one, deletes it and opens the first one again. The report holds no
+path and no name of the user's.
+
+To add a check: write a function that takes the Workbench and returns
+(status, facts), and add it to CHECKS.
+"""
+
+import math
+import os
+import platform
+import shutil
+import struct
+import tempfile
+import time
+import uuid
+import wave
+import zlib
+
+import bridge
+
+PREFIX = "Banc bridge-check "
+
+WORKS = "works"
+DIFFERS = "differs"
+FAILED = "failed"
+NOT_TRIED = "not_tried"
+
+# After this time, the remaining checks are skipped, to leave time to clean up.
+# banc_resolve::script stops the whole script after 6 minutes.
+TIME_FOR_CHECKS = 240
+TIME_FOR_RENDER = 90
+COMPLETE = 100
+RATE = 48000
+
+NOT_TRIED_HERE = (
+    ("locked_bin", "needs a second workstation in a collaborative project"),
+    ("start_resolve_for_render", "Resolve is already open"),
+    ("shared_library", "finding and selecting a library comes with lot 5.3"),
+    ("collaboration_latency", "needs a shared library (lot 5.4)"),
+    ("silent_package_installation", "does not involve Resolve"),
+)
+
+
+def write_tone(path, seconds, pitch):
+    with wave.open(path, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(RATE)
+        file.writeframes(
+            b"".join(
+                struct.pack("<h", int(8000 * math.sin(2 * math.pi * pitch * n / RATE)))
+                for n in range(RATE * seconds)
+            )
+        )
+
+
+def write_image(path, width=1920, height=1080):
+    """A plain grey PNG."""
+
+    def chunk(kind, data):
+        checksum = zlib.crc32(kind + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", checksum)
+
+    rows = (b"\x00" + b"\x80\x80\x80" * width) * height
+    with open(path, "wb") as file:
+        file.write(b"\x89PNG\r\n\x1a\n")
+        file.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)))
+        file.write(chunk(b"IDAT", zlib.compress(rows)))
+        file.write(chunk(b"IEND", b""))
+
+
+def same_file(first, second):
+    try:
+        return bool(first) and os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
+def verdict(facts, *needed):
+    """`works` if every needed fact is true."""
+    return (WORKS if all(facts[name] for name in needed) else DIFFERS), facts
+
+
+class Workbench:
+    """The temporary project and the files the checks share."""
+
+    def __init__(self, resolve, manager, project, folder):
+        self.resolve = resolve
+        self.manager = manager
+        self.project = project
+        self.pool = bridge.need(project, "GetMediaPool")
+        self.folder = folder
+        self.tone = None
+        self.rendered = None
+
+    def path(self, *names):
+        path = os.path.join(self.folder, *names)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return path
+
+    def import_file(self, path):
+        clips = bridge.call(self.pool, "ImportMedia", [path])
+        if not clips:
+            raise bridge.BridgeError(bridge.REFUSED, "ImportMedia returned nothing")
+        return clips[0]
+
+    def timeline(self, name, clip):
+        timeline = bridge.need(self.pool, "CreateTimelineFromClips", name, [clip])
+        bridge.call(self.project, "SetCurrentTimeline", timeline)
+        return timeline
+
+    def observe(self, **request):
+        """Observes the temporary project, whatever the database, and no other project."""
+        current = bridge.need(self.manager, "GetCurrentProject")
+        if bridge.need(current, "GetUniqueId") != bridge.need(self.project, "GetUniqueId"):
+            raise bridge.BridgeError(bridge.REFUSED, "the temporary project is no longer open")
+        request["local_projects"] = True
+        return bridge.observe(self.resolve, request)
+
+    def positions(self):
+        """Where each item of the current timeline sits, whatever its media."""
+        items = self.observe(timeline=True)["timeline"]["items"]
+        names = ("track", "track_index", "start", "end", "source_start", "source_end")
+        return [[item[name] for name in names] for item in items]
+
+
+def check_project_id(bench):
+    before = bridge.need(bench.project, "GetUniqueId")
+    saved = bool(bridge.call(bench.manager, "SaveProject"))
+    current = bridge.need(bench.manager, "GetCurrentProject")
+    facts = {"saved": saved, "id_kept": bridge.need(current, "GetUniqueId") == before}
+    return verdict(facts, "saved", "id_kept")
+
+
+def check_new_clips(bench):
+    everything = {"project": None, "known": [], "limit": 1000}
+    path = bench.path("media", "tone.wav")
+    write_tone(path, 2, 440)
+    empty = bench.observe(clips=everything)
+    bench.tone = bench.import_file(path)
+    first = bench.observe(clips=everything)
+    known = [clip["id"] for clip in first["clips"]]
+    again = bench.observe(clips={"project": first["project"]["id"], "known": known, "limit": 1000})
+    facts = {
+        "empty_at_first": empty["clips"] == [],
+        "found": len(first["clips"]) == 1,
+        "path_matches": any(same_file(clip["path"], path) for clip in first["clips"]),
+        "not_found_twice": again["clips"] == [],
+    }
+    return verdict(facts, "found", "path_matches", "not_found_twice")
+
+
+def check_timeline_items(bench):
+    bench.timeline("tone", bench.tone)
+    items = bench.observe(timeline=True)["timeline"]["items"]
+    identifier = bridge.need(bench.tone, "GetMediaId")
+    facts = {
+        "items": len(items),
+        "clip_found": any(item["clip"] == identifier for item in items),
+        "path_found": any(
+            same_file(item["path"], bench.path("media", "tone.wav")) for item in items
+        ),
+        "source_range": all(item["source_start"] is not None for item in items),
+    }
+    return verdict(facts, "clip_found", "path_found")
+
+
+def check_replace_clip(bench):
+    original = bench.path("media", "tone.wav")
+    copy = bench.path("copy", "tone.wav")
+    shutil.copyfile(original, copy)
+    identifier = bridge.need(bench.tone, "GetMediaId")
+    before = bench.positions()
+    accepted = bool(bridge.call(bench.tone, "ReplaceClip", copy))
+    facts = {
+        "timeline_not_empty": bool(before),
+        "accepted": accepted,
+        "path_changed": same_file(bridge.clip_path(bench.tone), copy),
+        "timeline_unchanged": bench.positions() == before,
+        "clip_id_kept": bridge.need(bench.tone, "GetMediaId") == identifier,
+        "back_accepted": bool(bridge.call(bench.tone, "ReplaceClip", original)),
+    }
+    facts["back_to_original"] = same_file(bridge.clip_path(bench.tone), original)
+    facts["timeline_unchanged_after_back"] = bench.positions() == before
+    return verdict(facts, *facts)
+
+
+def check_replace_open_file(bench):
+    """Replaces on the disk a file the open project uses, then has Resolve read it again."""
+    path = bench.path("media", "tone.wav")
+    newer = bench.path("media", "newer.wav")
+    write_tone(newer, 3, 880)
+    try:
+        os.replace(newer, path)
+    except OSError as error:
+        return DIFFERS, {"file_replaced": False, "error": bridge.describe_error(error)}
+    duration = bridge.call(bench.tone, "GetClipProperty", "Duration")
+    before = bench.positions()
+    facts = {
+        "file_replaced": True,
+        "reload_accepted": bool(bridge.call(bench.tone, "ReplaceClip", path)),
+        "timeline_unchanged": bench.positions() == before,
+    }
+    # The new file is one second longer.
+    facts["new_content_seen"] = bridge.call(bench.tone, "GetClipProperty", "Duration") != duration
+    return verdict(facts, *facts)
+
+
+def find_proxy_codec(project):
+    for description, name in (bridge.call(project, "GetRenderCodecs", "mov") or {}).items():
+        if "DNXHRLB" in (description + "|" + name).upper().replace(" ", ""):
+            return name
+    return None
+
+
+def check_proxy_format(bench):
+    codec = find_proxy_codec(bench.project)
+    if codec is None:
+        return DIFFERS, {"codec_found": False}
+    accepted = bridge.call(bench.project, "SetCurrentRenderFormatAndCodec", "mov", codec)
+    current = bridge.call(bench.project, "GetCurrentRenderFormatAndCodec") or {}
+    facts = {
+        "codec_found": True,
+        "accepted": bool(accepted),
+        "read_back": current.get("codec") == codec,
+    }
+    return verdict(facts, *facts)
+
+
+def wait_for_render(project, job):
+    deadline = time.monotonic() + TIME_FOR_RENDER
+    while True:
+        status = bridge.call(project, "GetRenderJobStatus", job) or {}
+        running = bridge.call(project, "IsRenderingInProgress")
+        if not running or time.monotonic() > deadline:
+            return status, not running
+        time.sleep(0.5)
+
+
+def check_render(bench):
+    """Renders a still in individual clips, as proxies will be, and follows the job."""
+    image = bench.path("media", "still.png")
+    write_image(image)
+    bench.timeline("still", bench.import_file(image))
+    output = os.path.dirname(bench.path("render", "file"))
+    project = bench.project
+    settings = {"TargetDir": output, "CustomName": "render", "SelectAllFrames": True}
+    facts = {
+        "individual_clips": bool(bridge.call(project, "SetCurrentRenderMode", 0)),
+        "settings_accepted": bool(bridge.call(project, "SetRenderSettings", settings)),
+    }
+    job = bridge.call(project, "AddRenderJob")
+    facts["job_added"] = bool(job)
+    if not job:
+        return DIFFERS, facts
+    facts["started"] = bool(bridge.call(project, "StartRendering", [job]))
+    status, finished = wait_for_render(project, job)
+    facts["finished_in_time"] = finished
+    facts["percentage_complete"] = status.get("CompletionPercentage") == COMPLETE
+    # Recorded to compare languages. Banc never reads the status.
+    facts["status_text"] = str(status.get("JobStatus"))
+    facts["status_fields"] = sorted(status)
+    files = [os.path.join(root, name) for root, _, names in os.walk(output) for name in names]
+    sizes = [os.path.getsize(path) for path in files]
+    time.sleep(1)
+    facts["files"] = len(files)
+    facts["size_stable"] = bool(files) and sizes == [os.path.getsize(path) for path in files]
+    if files:
+        bench.rendered = files[0]
+    return verdict(facts, "started", "finished_in_time", "percentage_complete", "size_stable")
+
+
+def check_proxy_link(bench):
+    """A proxy in `Proxy/` is linked by the import, and any other by LinkProxyMedia."""
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the rendered file"}
+    suffix = os.path.splitext(bench.rendered)[1]
+    original = bench.path("rushes", "A001" + suffix)
+    beside = bench.path("rushes", "Proxy", "A001" + suffix)
+    alone = bench.path("rushes", "A002" + suffix)
+    elsewhere = bench.path("elsewhere", "A002" + suffix)
+    for path in (original, beside, alone, elsewhere):
+        shutil.copyfile(bench.rendered, path)
+    clip = bench.import_file(original)
+    linked = bridge.call(clip, "GetClipProperty", "Proxy Media Path")
+    other = bench.import_file(alone)
+    facts = {
+        "linked_by_import": same_file(linked, beside),
+        "link_accepted": bool(bridge.call(other, "LinkProxyMedia", elsewhere)),
+    }
+    linked = bridge.call(other, "GetClipProperty", "Proxy Media Path")
+    facts["linked_by_call"] = same_file(linked, elsewhere)
+    return verdict(facts, *facts)
+
+
+def check_current_database(bench):
+    """The type and the address decide whether Banc looks at a project."""
+    database = bridge.current_database(bench.manager)
+    facts = {
+        "type": str(database["type"]),
+        "type_known": database["type"] in ("Disk", "PostgreSQL"),
+        "named": bool(database["name"]),
+        "address_given": database["address"] is not None,
+        "shared": bridge.is_shared(database),
+    }
+    facts["address_as_expected"] = facts["address_given"] == (facts["type"] == "PostgreSQL")
+    return verdict(facts, "type_known", "named", "address_as_expected")
+
+
+# In this order: some use what an earlier one left in the workbench.
+CHECKS = (
+    ("project_id", check_project_id),
+    ("new_clips", check_new_clips),
+    ("timeline_items", check_timeline_items),
+    ("replace_clip", check_replace_clip),
+    ("replace_open_file", check_replace_open_file),
+    ("proxy_format", check_proxy_format),
+    ("render", check_render),
+    ("proxy_link", check_proxy_link),
+    ("current_database", check_current_database),
+)
+
+
+def run_checks(bench):
+    deadline = time.monotonic() + TIME_FOR_CHECKS
+    results = []
+    for name, function in CHECKS:
+        if time.monotonic() > deadline:
+            status, facts = NOT_TRIED, {"reason": "out of time"}
+        else:
+            try:
+                status, facts = function(bench)
+            except Exception as error:
+                status, facts = FAILED, {"error": bridge.describe_error(error)}
+        results.append({"name": name, "status": status, "facts": facts})
+    for name, reason in NOT_TRIED_HERE:
+        results.append({"name": name, "status": NOT_TRIED, "facts": {"reason": reason}})
+    return results
+
+
+def attempt(function, *args):
+    """For the cleanup: a step that fails does not prevent the next ones."""
+    try:
+        return function(*args)
+    except Exception:
+        return None
+
+
+def our_projects(manager):
+    names = attempt(bridge.call, manager, "GetProjectListInCurrentFolder") or []
+    return sorted(name for name in names if name.startswith(PREFIX))
+
+
+def clean_up(manager, project, name, previous):
+    """Deletes the temporary project, and only it, then opens the previous one again."""
+    if attempt(bridge.call, project, "IsRenderingInProgress"):
+        attempt(bridge.call, project, "StopRendering")
+    attempt(bridge.call, manager, "CloseProject", project)
+    reopened = None
+    if previous is not None:
+        opened = attempt(bridge.call, manager, "LoadProject", previous["name"])
+        identifier = None if opened is None else attempt(bridge.call, opened, "GetUniqueId")
+        reopened = identifier == previous["id"]
+    attempt(bridge.call, manager, "DeleteProject", name)
+    left = our_projects(manager)
+    return {
+        "temporary_project_deleted": name not in left,
+        # None when no project was open.
+        "previous_project_reopened": reopened,
+        # Left by a check that was interrupted. To delete by hand.
+        "leftover_projects": left,
+    }
+
+
+def check(_request):
+    resolve = bridge.connect()
+    manager = bridge.need(resolve, "GetProjectManager")
+    report = {
+        "python": platform.python_version(),
+        "resolve": {
+            "product": bridge.need(resolve, "GetProductName"),
+            "version": bridge.need(resolve, "GetVersionString"),
+        },
+    }
+    page = attempt(bridge.call, resolve, "GetCurrentPage")
+    previous = None
+    current = bridge.call(manager, "GetCurrentProject")
+    if current is not None:
+        previous = {
+            "id": bridge.need(current, "GetUniqueId"),
+            "name": bridge.need(current, "GetName"),
+        }
+        # Creating a project closes this one.
+        if not bridge.call(manager, "SaveProject"):
+            raise bridge.BridgeError(
+                bridge.REFUSED,
+                "the open project could not be saved: save it in Resolve, then try again",
+            )
+    name = PREFIX + uuid.uuid4().hex
+    project = bridge.need(manager, "CreateProject", name)
+    folder = tempfile.mkdtemp(prefix="banc-bridge-check-")
+    try:
+        try:
+            bench = Workbench(resolve, manager, project, folder)
+            report["checks"] = run_checks(bench)
+        finally:
+            report["cleanup"] = clean_up(manager, project, name, previous)
+            if page:
+                attempt(bridge.call, resolve, "OpenPage", page)
+    finally:
+        # After the project is closed: Windows keeps open files.
+        shutil.rmtree(folder, ignore_errors=True)
+        report["cleanup"]["temporary_files_deleted"] = not os.path.exists(folder)
+    return report
+
+
+def main():
+    bridge.answer(check)
+
+
+if __name__ == "__main__":
+    main()

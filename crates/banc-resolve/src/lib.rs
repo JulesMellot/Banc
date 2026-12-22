@@ -1,11 +1,19 @@
 //! Bridge to DaVinci Resolve: version detection, Python script calls, fake
 //! for tests.
 //!
-//! Phase 1: which Resolve is installed. `banc-platform` reads the raw facts
+//! [`bridge::Bridge`] talks to the open Resolve, from the user session only.
+//! [`script::ScriptBridge`] is the real one, [`fake::FakeBridge`] the one of
+//! the tests.
+//!
+//! This file says which Resolve is installed. `banc-platform` reads the raw facts
 //! where each OS keeps them; this crate decides the edition and the
 //! version. The sources are to be confirmed on real machines (section 11 of
 //! the plan): each parser is tolerant and returns nothing rather than a
 //! guess.
+
+pub mod bridge;
+pub mod fake;
+pub mod script;
 
 use banc_platform::machine::{self, ResolveFact};
 use banc_proto::machine::{ResolveEdition, ResolveInstall};

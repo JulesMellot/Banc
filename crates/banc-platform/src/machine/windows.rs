@@ -1,10 +1,11 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
-    KEY_WOW64_64KEY, RRF_RT_REG_SZ,
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
 };
 
 use super::ResolveFact;
@@ -47,15 +48,37 @@ pub(super) fn resolve_facts() -> Vec<ResolveFact> {
 
 /// Asks `tasklist` for the processes with Resolve's image name.
 pub(super) fn resolve_running() -> Option<bool> {
-    let output = std::process::Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq Resolve.exe", "/FO", "CSV", "/NH"])
-        .output()
-        .ok()?;
+    let mut command = std::process::Command::new("tasklist");
+    command.args(["/FI", "IMAGENAME eq Resolve.exe", "/FO", "CSV", "/NH"]);
+    // The session helper asks too, on the user's screen.
+    crate::process::without_console(&mut command);
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
     Some(text.contains("\"resolve.exe\""))
+}
+
+/// Where every installer of Python registers itself (PEP 514).
+const PYTHON: &str = r"SOFTWARE\Python\PythonCore";
+
+/// The registered interpreters: those of the machine, where an administrator
+/// installs, then those of the user. The `py` launcher and the aliases of
+/// `WindowsApps` are avoided, since they can offer to install Python.
+pub(super) fn python_interpreters() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for version in super::newest_python_first(subkeys(root, PYTHON)) {
+            // Resolve's library is 64-bit.
+            if version.ends_with("-32") {
+                continue;
+            }
+            let key = format!(r"{PYTHON}\{version}\InstallPath");
+            found.extend(string_value(root, &key, "ExecutablePath").map(PathBuf::from));
+        }
+    }
+    found
 }
 
 fn wide(text: &str) -> Vec<u16> {

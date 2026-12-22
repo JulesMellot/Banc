@@ -68,6 +68,21 @@ pub fn resolve_dirs() -> Result<ResolveDirs, PathError> {
     os::resolve_dirs(&|name| std::env::var_os(name))
 }
 
+/// Where Resolve puts what an external script needs, for the variables of
+/// the same names in the `README.txt` of its `Developer/Scripting` folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveScripting {
+    /// `RESOLVE_SCRIPT_API`: holds `Modules/DaVinciResolveScript.py`.
+    pub api: PathBuf,
+    /// `RESOLVE_SCRIPT_LIB`: the `fusionscript` library.
+    pub library: PathBuf,
+}
+
+/// Resolve's scripting files on this machine.
+pub fn resolve_scripting() -> Result<ResolveScripting, PathError> {
+    os::resolve_scripting(&|name| std::env::var_os(name))
+}
+
 /// Required environment variable, refused if empty.
 fn required(env: Env<'_>, name: &'static str) -> Result<PathBuf, PathError> {
     match env(name) {

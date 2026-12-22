@@ -88,6 +88,10 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 `banc-session` shows an icon in the menu bar (macOS, no Dock icon) or the notification area (Windows). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. On Linux there is no icon yet: `tray-icon` needs GTK there; the helper waits for the end of the session. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
 
+## Resolve bridge
+
+`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). For now it does so only when a person runs `banc-session bridge-check`, which works next to the running helper.
+
 ## Staying on
 
 The service starts with the machine, before anyone logs in, and restarts after a failure: `KeepAlive` on macOS, `Restart=always` on Linux, failure actions on Windows. The window is not meant to stay open: it ends when it closes, and opens from the tray icon.
