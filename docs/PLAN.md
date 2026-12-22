@@ -6,7 +6,7 @@ Context: Banc is an internal tool for a company's salaried editors and colorists
 
 ## Where we are
 
-Updated 2026-12-20.
+Updated 2026-12-22. Prototypes P3 to P12 are on hold by decision, to move faster: what depends on them stays uncoded or marked as unconfirmed.
 
 | Step (section 14) | Status |
 |---|---|
@@ -16,7 +16,7 @@ Updated 2026-12-20.
 | Phase 1, server side | Done (PR #5): enrollment, invitations, machines, admin accounts, admin key registration, iroh endpoint with the control channel, relay restricted to the team, minimal web admin. See `docs/server.md`. |
 | Phase 1, workstation side | Coded and tested in CI: agent (machine key, enrollment, connection, heartbeat, inventory, Resolve detection, system service), window (`banc://` link, joining, workstation state, admin key with recovery code), session helper (tray icon on macOS and Windows), `idle-bench` extended. See `docs/workstation.md`. **Hand test on the three OSes pending**: `docs/phase1-checklist.md`. |
 | Phase 2, signed manifest | Coded and tested in CI: package store, manifest editor, signature in the window, delivery over iroh, installation (`copy`, `font`, `manual`, and the `pkg`, `msi`, `exe`, `deb`, `rpm`, `run` installers), machines-by-packages grid. Updates, one-click publication, LUT, font and Fusion template confirmed by hand (2026-11-19). **Still to test by hand**: an OFX plugin, the security checks and the other OSes in `docs/phase2-checklist.md`, prototype P9 for the team's real plugins. Not done: detection rules, download of the Resolve installer. |
-| Phase 3, volume and files | The [agent CLI and depot](peer-files.md) publish, replicate and fetch by hash through the persistent team catalog. Verified resume, direct connections and relay fallback are wired into the agent. Local integration tests cover three agents and depot restart. Pending work includes multi-network tests, parallel sources, the volume, the media cache and NAS distribution. |
+| Phase 3, volume and files | The [agent CLI and depot](peer-files.md) publish, replicate and fetch by hash through the persistent team catalog. Verified resume, direct connections and relay fallback are wired into the agent. [Shared projects](projects.md) give the files a path, a class and revisions: a workstation synchronizes a project folder from the window, on a Banc volume the service creates. Local integration tests cover two workstations and a depot. **To test by hand**: the creation of the volume on macOS and Windows. Pending work includes the Mapped Mount, automatic synchronization while Resolve is open, multi-network tests, parallel sources, freeing space, the media cache and NAS distribution. |
 | Phases 4 to 6 | Not started. |
 | Phase 8, diagnostics | [Team journal and JSON report](diagnostics.md) in the web admin and on the VPS. Local Linux tests cover replay after an outage, deduplication and data minimization. Other phase 8 work remains. |
 | Phase 7, distribution and updates | Started ahead of plan: signed automatic updates with rollback, automatic releases, start at login. Remaining: signed and notarized installers, `.deb`, `.rpm`, AppImage, depot image, nightly backup. |

@@ -11,6 +11,7 @@ mod admin;
 mod agent;
 mod error;
 mod links;
+mod project;
 mod server;
 
 use banc_platform::logging::{capture, LogConfig};
@@ -61,6 +62,9 @@ fn main() {
             admin::manifest_publish,
             admin::manifest_cancel,
             links::pending_link,
+            project::project_list,
+            project::project_create,
+            project::project_sync,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
