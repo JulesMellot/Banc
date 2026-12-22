@@ -202,6 +202,8 @@ export interface Card {
 /** `refused`: nothing was copied. The rest is in the report of the card. */
 export interface IngestAnswer {
   refused: { path: string; kind: 'bad_name' | 'twins' | 'taken' }[];
+  /** For another card of the same camera. */
+  next_camera?: string | null;
   publish_error?: string | null;
 }
 

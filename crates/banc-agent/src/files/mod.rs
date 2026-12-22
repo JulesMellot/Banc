@@ -17,6 +17,7 @@ use banc_proto::diagnostics::item_tag;
 use banc_proto::machine::MachineRole;
 use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
+use iroh::endpoint::{RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
@@ -32,6 +33,8 @@ pub(crate) use local::{receive, send};
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);
 const PARALLEL: usize = 4;
+/// Files asked at once over one connection.
+const STREAMS: usize = 16;
 
 pub(crate) struct Files {
     store: Store,
@@ -116,12 +119,49 @@ impl Files {
         }
     }
 
-    async fn serve(&self, connection: &iroh::endpoint::Connection) -> anyhow::Result<()> {
+    /// One request per stream, until the peer has no other.
+    async fn serve(
+        self: &Arc<Self>,
+        connection: &iroh::endpoint::Connection,
+    ) -> anyhow::Result<()> {
         ensure!(
             connection.alpn() == transfer::ALPN,
             "unexpected file protocol"
         );
-        let (mut send, mut recv) = timeout(HANDSHAKE, connection.accept_bi()).await??;
+        let mut requests = JoinSet::new();
+        let mut open = true;
+        while open || !requests.is_empty() {
+            tokio::select! {
+                Some(served) = requests.join_next(), if !requests.is_empty() => {
+                    if let Err(error) = served? {
+                        tracing::warn!(name: "peer_failed", "serving a peer: {error:#}");
+                    }
+                }
+                stream = connection.accept_bi(), if open && requests.len() < STREAMS => {
+                    match stream {
+                        Ok((send, recv)) => {
+                            let (files, connection) = (self.clone(), connection.clone());
+                            requests.spawn(async move {
+                                files.serve_file(&connection, send, recv).await
+                            });
+                        }
+                        // The peer is done. What it asked still ends here: a
+                        // file found missing has to be withdrawn.
+                        Err(_) => open = false,
+                    }
+                }
+                () = tokio::time::sleep(HANDSHAKE), if requests.is_empty() => open = false,
+            }
+        }
+        Ok(())
+    }
+
+    async fn serve_file(
+        &self,
+        connection: &iroh::endpoint::Connection,
+        mut send: SendStream,
+        mut recv: RecvStream,
+    ) -> anyhow::Result<()> {
         let request = timeout(HANDSHAKE, read_frame::<_, transfer::Request>(&mut recv))
             .await??
             .context("no request")?;
@@ -138,9 +178,14 @@ impl Files {
         }
         let size = request.size;
         let started = Instant::now();
-        tracing::debug!(name: "upload_started", item, size, "serving a file");
+        // Thousands of them for a card: no line in the log for each.
+        let proof = request.is_proof();
+        if !proof {
+            tracing::debug!(name: "upload_started", item, size, "serving a file");
+        }
         let result = transfer::serve_request(&self.store, request, &mut send).await;
         match &result {
+            Ok(Served::Sent { .. }) if proof => {}
             Ok(Served::Sent { .. }) => {
                 tracing::info!(name: "upload_finished", item, size, elapsed_ms = started.elapsed().as_millis() as u64,
                     relayed = relayed(connection), "served a file");

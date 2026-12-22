@@ -1,7 +1,8 @@
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{
@@ -77,8 +78,55 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
+/// For the calls that `std` does not make: without `\\?\`, Windows stops at
+/// 260 characters. `std` adds it by itself.
+fn wide_long(path: &Path) -> std::io::Result<Vec<u16>> {
+    // Such a path is taken as it is: no `/`, no `..`.
+    let path = std::path::absolute(path)?;
+    let start = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => r"\\?\",
+            Prefix::UNC(..) => r"\\?\UNC",
+            _ => "",
+        },
+        _ => "",
+    };
+    let mut long = OsString::from(start);
+    if start.ends_with("UNC") {
+        // `\\server\share`, less one of its two bars.
+        let rest: Vec<u16> = path.as_os_str().encode_wide().skip(1).collect();
+        long.push(OsString::from_wide(&rest));
+    } else {
+        long.push(&path);
+    }
+    Ok(wide(Path::new(&long)))
+}
+
+pub(super) fn plain_path(path: PathBuf) -> PathBuf {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return path;
+    };
+    let start = match prefix.kind() {
+        Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
+        Prefix::VerbatimUNC(server, share) => {
+            let (Some(server), Some(share)) = (server.to_str(), share.to_str()) else {
+                return path;
+            };
+            format!(r"\\{server}\{share}")
+        }
+        _ => return path,
+    };
+    let mut plain = PathBuf::from(start + r"\");
+    plain.extend(path.components().skip(2));
+    // Some names exist only in the long form, one that ends with a dot.
+    match plain.canonicalize() {
+        Ok(same) if same == path => plain,
+        _ => path,
+    }
+}
+
 pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
-    let name = wide(path);
+    let name = wide_long(path)?;
     let mut available = 0;
     // SAFETY: `name` ends with a zero, and the totals may be left out.
     let known = unsafe {
@@ -97,7 +145,7 @@ pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
 
 /// Without `MOVEFILE_REPLACE_EXISTING`, a file already there is an error.
 pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    let (from, to) = (wide(from), wide(to));
+    let (from, to) = (wide_long(from)?, wide_long(to)?);
     // SAFETY: both names end with a zero.
     let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
     if moved == 0 {
@@ -115,3 +163,29 @@ pub(super) fn open_uncached(path: &Path) -> std::io::Result<File> {
 
 /// Only at opening on Windows: see [`open_uncached`].
 pub(super) fn avoid_cache(_file: &File) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_names_keep_their_place() {
+        for (path, expected) in [
+            (r"B:\Film/Rushes\..\a.mov", r"\\?\B:\Film\a.mov"),
+            (r"\\nas\rushes\a.mov", r"\\?\UNC\nas\rushes\a.mov"),
+            (r"\\?\B:\a.mov", r"\\?\B:\a.mov"),
+        ] {
+            let mut long = wide_long(Path::new(path)).unwrap();
+            assert_eq!(long.pop(), Some(0));
+            assert_eq!(String::from_utf16(&long).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_disk_is_shown_by_its_letter() {
+        let plain = plain_path(Path::new(r"C:\").canonicalize().unwrap());
+        assert_eq!(plain, Path::new(r"C:\"));
+        let missing = PathBuf::from(r"\\?\C:\nowhere.\a");
+        assert_eq!(plain_path(missing.clone()), missing);
+    }
+}

@@ -39,6 +39,21 @@ pub struct Request {
     pub ranges: Vec<u64>,
 }
 
+impl Request {
+    /// Whether it only asks for the end of a file, as [`prove`] does. A file
+    /// of a single group is asked whole either way.
+    pub fn is_proof(&self) -> bool {
+        last_group(self.size).is_some_and(|(start, end)| start > 0 && self.ranges == [start, end])
+    }
+}
+
+/// The chunks of the last group of a file. An empty file has none.
+fn last_group(size: u64) -> Option<(u64, u64)> {
+    let chunks = size.div_ceil(1024);
+    let group = BLOCK_SIZE.bytes() as u64 / 1024;
+    Some((chunks.checked_sub(1)? / group * group, chunks))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Answer {
@@ -236,9 +251,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let chunks = size.div_ceil(1024);
-    let group = BLOCK_SIZE.bytes() as u64 / 1024;
-    let last = chunks.checked_sub(1).ok_or(TransferError::BadRequest)? / group * group;
+    let (last, chunks) = last_group(size).ok_or(TransferError::BadRequest)?;
     let request = Request {
         hash,
         size,

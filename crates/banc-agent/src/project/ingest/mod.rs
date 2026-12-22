@@ -11,9 +11,11 @@
 //! again each time from the disk, the index and the proofs of the depot, and
 //! never stored.
 
+mod depot;
 mod journal;
 mod plan;
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -22,11 +24,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use banc_blobs::Hash;
-use banc_proto::local::{Content, Request, Response, DEPOT_PAGE};
+use banc_proto::local::{Content, Request, Response};
 use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
 use serde::Serialize;
 
 use super::{ask, folder_of, place, scan, Index, ProjectError, Result, Stamp};
+use depot::Questions;
 use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
 use plan::{Card, Taken};
 
@@ -39,9 +42,9 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 const MAX_NAMED: usize = 20;
 /// Reports shown for a project.
 const MAX_SHOWN: usize = 5;
-/// Files that the depot does not have, one after the other, before asking
-/// again later: it receives them in about the same order.
-const MISSES: usize = 4;
+/// Time to ask the depot, for all the cards of a look. Someone waits for the
+/// answer: what is not known by then is asked at the next look.
+const BUDGET: Duration = Duration::from_secs(5);
 
 /// What a person asks.
 #[derive(Debug, Clone)]
@@ -65,7 +68,12 @@ pub struct Progress {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Nothing was copied.
-    Refused(Vec<Problem>),
+    Refused {
+        problems: Vec<Problem>,
+        /// If this looks like another card of the same camera: the next name
+        /// that is free for this day.
+        next_camera: Option<String>,
+    },
     /// Every file is here, not yet on the depot.
     Copied,
     /// The files already copied stay. The report says why it stopped.
@@ -150,6 +158,8 @@ pub fn copy(
             "the source and the Banc volume are in one another",
         ));
     }
+    // As the person knows it: the window shows it.
+    let source = banc_platform::fs::plain_path(source);
     let index = Index::of(project, &root)?;
     let card = Card::read(&source, &folder).map_err(unreadable)?;
     if card.files.is_empty() && card.problems.is_empty() {
@@ -171,7 +181,15 @@ pub fn copy(
     let mut problems = card.problems.clone();
     problems.extend(taken.problems(&card, &folder));
     if !problems.is_empty() {
-        return Ok(Outcome::Refused(problems));
+        let is_taken = |problem: &Problem| problem.kind == ProblemKind::Taken;
+        return Ok(Outcome::Refused {
+            next_camera: problems
+                .iter()
+                .all(is_taken)
+                .then(|| taken.next_camera(order.day, &order.camera))
+                .flatten(),
+            problems,
+        });
     }
     let needed = card
         .files
@@ -572,8 +590,18 @@ fn judge(
 }
 
 /// The last cards copied into a project, the newest first. Asks the depot
-/// about the files it did not confirm yet.
+/// about the files it did not confirm yet, for a few seconds.
 pub async fn check(socket: &Path, volume: &Path, name: &str) -> Result<Vec<Summary>> {
+    check_within(socket, volume, name, BUDGET).await
+}
+
+/// [`check`], with the time to ask the depot.
+pub async fn check_within(
+    socket: &Path,
+    volume: &Path,
+    name: &str,
+    budget: Duration,
+) -> Result<Vec<Summary>> {
     let root = folder_of(volume, name)?;
     let reports = folder_of_reports(&root);
     if !reports.is_dir() {
@@ -599,11 +627,9 @@ pub async fn check(socket: &Path, volume: &Path, name: &str) -> Result<Vec<Summa
             shown.push(ingest);
         }
     }
+    confirm(socket, &mut shown, published, budget).await?;
     let mut summaries = Vec::new();
-    for ingest in &mut shown {
-        if ingest.complete.is_some() {
-            confirm(socket, ingest, published).await?;
-        }
+    for ingest in &shown {
         // After the depot answered, which may have taken a while.
         let unchanged = |file: &Copied| {
             place(&root, &file.path)
@@ -616,28 +642,38 @@ pub async fn check(socket: &Path, volume: &Path, name: &str) -> Result<Vec<Summa
 }
 
 /// Asks the depot about the files that it did not confirm yet, and writes
-/// down those that it proves to hold.
+/// down those that it proves to hold: the next look goes on from there.
 async fn confirm(
     socket: &Path,
-    ingest: &mut Ingest,
+    ingests: &mut [Ingest],
     published: impl Fn(&Copied) -> bool,
+    budget: Duration,
 ) -> Result<()> {
-    let mut asked = BTreeSet::new();
-    let waiting: Vec<Content> = ingest
-        .files
-        .iter()
-        // Before it is published, the depot has no reason to have it.
-        .filter(|file| !ingest.at_depot.contains(&file.hash) && published(file))
-        .filter(|file| asked.insert(file.hash))
-        .map(|file| Content {
-            hash: file.hash,
-            size: file.stamp.size,
-        })
-        .collect();
-    let mut misses = 0;
-    for page in waiting.chunks(DEPOT_PAGE) {
+    let deadline = Instant::now() + budget;
+    let waiting = ingests.iter().map(|ingest| {
+        let mut asked = BTreeSet::new();
+        let files = ingest.files.iter().filter(|_| ingest.complete.is_some());
+        files
+            // Before it is published, the depot has no reason to have it.
+            .filter(|file| !ingest.at_depot.contains(&file.hash) && published(file))
+            .filter(|file| asked.insert(file.hash))
+            .map(|file| Content {
+                hash: file.hash,
+                size: file.stamp.size,
+            })
+            .collect()
+    });
+    let mut questions = Questions::new(waiting);
+    let mut journals: BTreeMap<usize, Journal> = BTreeMap::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let page = questions.next_page();
+        if left.is_zero() || page.is_empty() {
+            return Ok(());
+        }
         let request = Request::AtDepot {
-            files: page.to_vec(),
+            files: page.iter().map(|(_, file)| *file).collect(),
+            wait_ms: left.as_millis() as u64,
         };
         // Offline is not an error here: the card waits.
         let Ok(Response::AtDepot { held }) = ask(socket, &request).await else {
@@ -646,32 +682,30 @@ async fn confirm(
         if held.len() != page.len() {
             return Err(ProjectError::unexpected());
         }
-        let mut journal = None;
-        for (file, held) in page.iter().zip(held) {
-            if !held {
-                misses += 1;
-                continue;
-            }
-            misses = 0;
-            let at = now();
-            let line = Line::AtDepot {
-                hash: file.hash,
-                at,
+        let at = now();
+        for ((number, file), _) in page
+            .iter()
+            .zip(&held)
+            .filter(|(_, held)| **held == Some(true))
+        {
+            let ingest = &mut ingests[*number];
+            let journal = match journals.entry(*number) {
+                Entry::Occupied(open) => open.into_mut(),
+                Entry::Vacant(place) => {
+                    place.insert(Journal::open(&ingest.file).context("writing the report")?)
+                }
             };
-            if journal.is_none() {
-                journal = Some(Journal::open(&ingest.file).context("writing the report")?);
-            }
-            if let Some(journal) = &mut journal {
-                journal.add(&line).context("writing the report")?;
-            }
-            ingest.at_depot.insert(file.hash);
+            let hash = file.hash;
+            journal
+                .add(&Line::AtDepot { hash, at })
+                .context("writing the report")?;
+            ingest.at_depot.insert(hash);
             ingest.confirmed = Some(at);
         }
-        if misses >= MISSES {
+        if !questions.answered(&page, &held) {
             return Ok(());
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

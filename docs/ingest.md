@@ -13,7 +13,7 @@ banc-agent ingest --day 3 --camera A "Film" /Volumes/A001
 banc-agent ingest --check "Film"
 ```
 
-The camera is 1 to 8 letters or digits, written in capitals. **Many cameras give the same names to each card** (`C0001.MP4`, `MEDIAPRO.XML`). A second card for the same day and camera is then refused, and nothing is replaced: give it another camera name, such as `A2`.
+The camera is 1 to 8 letters or digits, written in capitals. **Many cameras give the same names to each card** (`C0001.MP4`, `MEDIAPRO.XML`). A second card for the same day and camera is then refused, and nothing is replaced. The window offers the next free camera name in one click: A, then `A2`, `A3`. This needs a file of the same name and another size: if every size is the same, the copy stops at the first file that differs instead, and the name is to be typed.
 
 ## Before anything is copied
 
@@ -68,7 +68,11 @@ The state of a card is worked out again at each look, and never stored. The mess
 3. each file is published in the project at its place, with the content that was read from the card;
 4. **the depot proved that it holds that content.** What the server believes is not enough: a depot may have lost a file since. The workstation asks the depot itself, over the transfer protocol, for the last 16 KiB of the file. They arrive with the hashes that tie them to the hash and size of the whole file.
 
-A depot that is off proves nothing, and the card waits. The window asks again every 10 seconds while a card waits; nothing runs when it is closed. A depot that has lost a file notices when it is asked, and fetches it again from the workstation.
+A depot that is off proves nothing, and the card waits. The window asks again every 10 seconds while a card waits; nothing runs when it is closed.
+
+**A look asks the depot for 5 seconds at most**, for all the cards shown, then answers with what is known. The proofs are written down, so the next look goes on from there. The files are asked by pages, one of each card in turn: a card that the depot does not have yet is left after 16 misses in a row and does not hold up the others. All the files of a page go through one connection, 16 at a time ([measurements](measurements.md#asking-the-depot)).
+
+A depot that has lost a file notices when it is asked, and fetches it again from the workstation.
 
 What it does not prove:
 
@@ -79,7 +83,7 @@ What it does not prove:
 
 ## The report
 
-One file per copy in `.banc/ingest/`, never published and never deleted. One JSON object per line: what was asked, each file with its hash, size and date, the end or the reason of the stop, then the proofs of the depot. A line that is cut or damaged makes the card incomplete, never safe. The window shows the last five cards of a project. A copy that was cut is no longer shown once a later one has all its files.
+One file per copy in `.banc/ingest/`, never published and never deleted. One JSON object per line: what was asked, each file with its hash, size and date, the end or the reason of the stop, then the proofs of the depot. A line that is cut or damaged makes the card incomplete, never safe. The window shows the last five cards of a project. A copy that was cut is no longer shown once a later one, from the same source to the same folder, is complete and has all its files.
 
 The synchronization takes the hashes of these reports for the files whose size and date did not change. It saves one read, and a copy damaged since is not published in the place of the good one.
 

@@ -157,9 +157,16 @@ impl Ingest {
         Some(ingest)
     }
 
-    /// Whether `later` copied all that this one did.
+    /// Whether `later` is the same card, copied whole. Cards are often
+    /// plugged in at the same place and have small files in common: one that
+    /// was not copied whole must stay in sight.
     pub fn is_covered_by(&self, later: &Self) -> bool {
-        if later.complete.is_none() {
+        let (this, then) = (&self.started, &later.started);
+        if later.complete.is_none()
+            || (&this.source, &this.folder) != (&then.source, &then.folder)
+            || this.files > then.files
+            || this.bytes > then.bytes
+        {
             return false;
         }
         let there: BTreeSet<_> = later.files.iter().map(|f| (&f.path, f.hash)).collect();

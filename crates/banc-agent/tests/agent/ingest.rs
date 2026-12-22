@@ -261,7 +261,51 @@ async fn the_command_goes_on_without_its_window() {
     std::fs::write(studio.card().join(CLIPS[2].0), b"longer than before").unwrap();
     let answer = run(command(&["--day", "3", "--camera", "a", "Film", card])).await;
     assert_eq!(answer["ingest"]["refused"][0]["kind"], "taken");
+    assert_eq!(answer["ingest"]["next_camera"], "A2");
     let answer = run(command(&["--day", "0", "--camera", "a", "Film", card])).await;
     assert_eq!(answer["code"], "ingest_place");
+    studio.close().await;
+}
+
+/// A look answers in time, whatever is left to ask, and the next one goes on
+/// from there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_card_of_many_files_is_confirmed_over_several_looks() {
+    const FILES: usize = 400;
+    let studio = Studio::open().await;
+    std::fs::create_dir_all(studio.card()).unwrap();
+    for number in 0..FILES {
+        let name = format!("{number:05}.dng");
+        std::fs::write(studio.card().join(&name), name).unwrap();
+    }
+    studio.copy_card();
+    studio.sync(0, false).await;
+    studio.wait_depot(FILES as i64).await;
+    let look = async |budget| {
+        let socket = &studio.agents[0].socket;
+        let volume = studio.volume(0);
+        let cards = ingest::check_within(socket, &volume, "Film", budget).await;
+        cards.unwrap().remove(0)
+    };
+    let found = look(Duration::ZERO).await;
+    assert_eq!((found.state, found.at_depot), (State::Waiting, 0));
+    // Short looks, as long as this machine needs to connect and ask a few.
+    let mut budget = Duration::from_millis(20);
+    let mut known = 0;
+    loop {
+        let found = look(budget).await;
+        assert!(found.at_depot >= known, "{} < {known}", found.at_depot);
+        assert_eq!(found.state == State::Safe, found.at_depot == FILES);
+        if found.state == State::Safe {
+            break;
+        }
+        if found.at_depot == known {
+            budget *= 2;
+            assert!(budget < Duration::from_secs(60), "stuck at {known}");
+        }
+        known = found.at_depot;
+    }
+    // The proofs are written down: nothing is asked again.
+    assert_eq!(look(Duration::ZERO).await.state, State::Safe);
     studio.close().await;
 }

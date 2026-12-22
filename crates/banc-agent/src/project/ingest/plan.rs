@@ -152,6 +152,26 @@ impl Taken {
         places.push((path.to_owned(), size));
     }
 
+    /// The next name for another card of this camera: A, then A2, A3, where
+    /// the project has nothing yet. `None` if it would be too long.
+    pub fn next_camera(&self, day: u16, camera: &str) -> Option<String> {
+        let camera = camera.to_ascii_uppercase();
+        let name = camera.trim_end_matches(|c: char| c.is_ascii_digit());
+        let number: u32 = camera[name.len()..].parse().unwrap_or(1);
+        (number.checked_add(1)?..)
+            .map(|number| format!("{name}{number}"))
+            .map_while(|next| Some((folder(day, &next)?, next)))
+            .find(|(folder, _)| !self.has_files_in(folder))
+            .map(|(_, next)| next)
+    }
+
+    fn has_files_in(&self, folder: &str) -> bool {
+        let start = format!("{}/", folder.to_lowercase());
+        let mut from = self.0.range(start.clone()..);
+        from.next()
+            .is_some_and(|(path, _)| path.starts_with(&start))
+    }
+
     /// The files of the card whose place holds something else for sure. The
     /// same size is only settled by reading both.
     pub fn problems(&self, card: &Card, folder: &str) -> Vec<Problem> {
@@ -259,6 +279,29 @@ mod tests {
         let problems = taken.problems(&card, FOLDER);
         let expected = ["b.mov", "c.mov"].map(|path| Problem::new(path, ProblemKind::Taken));
         assert_eq!(problems, expected);
+    }
+
+    #[test]
+    fn another_card_of_the_same_camera_gets_the_next_free_name() {
+        let mut taken = Taken::default();
+        for camera in ["A", "A2", "a3", "A5", "B9", "B1", "DRONE"] {
+            taken.add(&format!("Rushes/D03/Cam{camera}/CLIP/a.mov"), 1);
+        }
+        for (camera, next) in [
+            ("A", Some("A4")),
+            ("a2", Some("A4")),
+            ("A5", Some("A6")),
+            ("B", Some("B2")),
+            ("B9", Some("B10")),
+            ("Drone", Some("DRONE2")),
+            // A camera that is a number.
+            ("7", Some("8")),
+            ("ABCDEFGH", None),
+            ("99999999", None),
+        ] {
+            assert_eq!(taken.next_camera(3, camera).as_deref(), next, "{camera}");
+        }
+        assert_eq!(taken.next_camera(4, "A").as_deref(), Some("A2"));
     }
 
     #[test]

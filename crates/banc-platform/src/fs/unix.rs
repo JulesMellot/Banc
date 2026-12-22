@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Mode 0600, set at creation: the file is never readable by others, even
 /// for an instant.
@@ -28,6 +28,10 @@ pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
 
 pub(super) fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
+}
+
+pub(super) fn plain_path(path: PathBuf) -> PathBuf {
+    path
 }
 
 pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {

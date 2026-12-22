@@ -170,9 +170,14 @@ fn a_cut_copy_goes_on_and_never_trusts_a_partial_file() {
 fn a_short_file_at_its_place_is_not_taken_for_the_whole() {
     let bench = Bench::new();
     bench.put("CLIP/A002.mov", b"sec");
-    let Outcome::Refused(problems) = bench.copy().unwrap() else {
+    let Outcome::Refused {
+        problems,
+        next_camera,
+    } = bench.copy().unwrap()
+    else {
         panic!("copied over a partial file");
     };
+    assert_eq!(next_camera.as_deref(), Some("A2"));
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].path, "CLIP/A002.mov");
     assert_eq!(problems[0].kind, ProblemKind::Taken);
@@ -345,4 +350,75 @@ fn a_damaged_report_is_not_complete() {
             "{lost}"
         );
     }
+}
+
+/// Two cards have the same small files, and are plugged in at the same place.
+#[test]
+fn a_card_that_was_not_copied_whole_stays_in_sight() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    let whole = bench.reports().pop().unwrap();
+    let mut cut = Ingest {
+        files: Vec::new(),
+        complete: None,
+        ..whole.clone()
+    };
+    assert!(cut.is_covered_by(&whole), "copied again, whole");
+    cut.started.source = PathBuf::from("/another/card");
+    assert!(!cut.is_covered_by(&whole));
+    cut.started = whole.started.clone();
+    cut.started.folder = "Rushes/D03/CamB".to_owned();
+    assert!(!cut.is_covered_by(&whole));
+    // The same reader, a larger card, the first file in common.
+    cut.started = Started {
+        files: whole.started.files + 1,
+        ..whole.started.clone()
+    };
+    cut.files = whole.files[..1].to_vec();
+    assert!(!cut.is_covered_by(&whole));
+}
+
+#[test]
+fn a_second_card_is_offered_another_camera() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    bench.on_card("CLIP/A002.mov", b"longer than the first");
+    let refused = |outcome| match outcome {
+        Outcome::Refused { next_camera, .. } => next_camera,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(bench.copy().unwrap()).as_deref(), Some("A2"));
+    let second = Order {
+        camera: "A2".to_owned(),
+        ..bench.order()
+    };
+    let copied = copy(&bench.volume(), &bench.project, &second, |_| {});
+    assert_eq!(copied.unwrap(), Outcome::Copied);
+    assert_eq!(refused(bench.copy().unwrap()).as_deref(), Some("A3"));
+    // Another camera would not make a path that is too long shorter.
+    let too_deep = format!("{}/a.mov", vec!["d".repeat(60); 9].join("/"));
+    bench.on_card(&too_deep, b"x");
+    assert_eq!(refused(bench.copy().unwrap()), None);
+}
+
+/// Deeper than the 260 characters of Windows.
+#[test]
+fn a_deep_card_is_copied_and_its_source_can_be_asked_again() {
+    let bench = Bench::new();
+    let deep = format!("{}/a.mov", vec!["d".repeat(60); 6].join("/"));
+    bench.on_card(&deep, b"deep");
+    assert_eq!(bench.copy().unwrap(), Outcome::Copied);
+    assert_eq!(fs::read(bench.here(&deep)).unwrap(), b"deep");
+    // What the window shows, and sends back to resume.
+    let source = bench.reports().pop().unwrap().started.source;
+    assert!(!source.to_string_lossy().contains('?'), "{source:?}");
+    let again = Order {
+        source: source.clone(),
+        ..bench.order()
+    };
+    let copied = copy(&bench.volume(), &bench.project, &again, |_| {});
+    assert_eq!(copied.unwrap(), Outcome::Copied);
+    let reports = bench.reports();
+    assert_eq!(reports[1].started.source, source);
+    assert!(reports[0].is_covered_by(&reports[1]));
 }

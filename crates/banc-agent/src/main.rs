@@ -405,8 +405,13 @@ async fn ingest_card(
     let outcome = ingest::copy(&volume, &found, order, |progress| {
         say("copy", serde_json::json!(progress));
     })?;
-    if let ingest::Outcome::Refused(problems) = outcome {
-        return Ok(serde_json::json!({ "type": "done", "ingest": { "refused": problems } }));
+    if let ingest::Outcome::Refused {
+        problems,
+        next_camera,
+    } = outcome
+    {
+        let ingest = serde_json::json!({ "refused": problems, "next_camera": next_camera });
+        return Ok(serde_json::json!({ "type": "done", "ingest": ingest }));
     }
     // What was copied before a stop goes to the team too.
     let options = project::Options::default();

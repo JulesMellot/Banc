@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
@@ -110,6 +110,13 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     os::rename_new(from, to)
 }
 
+/// A path from [`std::fs::canonicalize`], as a person writes it: Windows
+/// answers `\\?\E:\DCIM` for `E:\DCIM`. Left alone if the short form is not
+/// the same place.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    os::plain_path(path)
+}
+
 /// Read at once by [`read_back`].
 const PIECE: usize = 1024 * 1024;
 /// No disk has larger sectors.
@@ -163,6 +170,35 @@ mod tests {
         rename_new(&from, &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"new");
         assert!(!from.exists());
+    }
+
+    /// Above the 260 characters of Windows, with names that every system
+    /// takes.
+    #[test]
+    fn a_long_path_is_like_any_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join(vec!["d".repeat(60); 6].join("/"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (from, to) = (tmp.path().join("from"), folder.join("a.mov"));
+        std::fs::write(&from, b"new").unwrap();
+        rename_new(&from, &to).unwrap();
+        let mut read = Vec::new();
+        read_back(&to, |piece| read.extend_from_slice(piece)).unwrap();
+        assert_eq!(read, b"new");
+        assert!(available_space(&folder).unwrap() > 0);
+        std::fs::write(&from, b"other").unwrap();
+        let error = rename_new(&from, &to).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_plain_path_is_the_same_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        let plain = plain_path(real.clone());
+        assert!(!plain.to_string_lossy().contains('?'), "{plain:?}");
+        assert_eq!(plain.canonicalize().unwrap(), real);
     }
 
     #[test]

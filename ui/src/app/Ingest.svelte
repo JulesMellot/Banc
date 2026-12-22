@@ -32,6 +32,8 @@
 
   const busy = $derived(copying || cards.some((card) => card.state === 'copying'));
 
+  const nextCamera = $derived(answer?.next_camera ?? '');
+
   async function look() {
     if (looking) {
       return;
@@ -65,6 +67,7 @@
       answer = await banc.copyCard(project, card);
       if (answer.refused.length > 0) {
         asking = true;
+        ({ source, day, camera } = card);
       } else {
         source = '';
       }
@@ -127,6 +130,12 @@
     </ul>
     {#if answer.refused.length > MAX_PROBLEMS}
       <p>{t('ingest.more', { n: answer.refused.length - MAX_PROBLEMS })}</p>
+    {/if}
+    {#if nextCamera}
+      <p>{t('ingest.next_camera', { camera: nextCamera })}</p>
+      <button onclick={() => copy({ source, day, camera: nextCamera })} disabled={busy}>
+        {t('ingest.copy_as', { camera: nextCamera })}
+      </button>
     {/if}
   </div>
 {/if}

@@ -126,3 +126,13 @@ Linux x86_64, Debian 13, development build, from and to a disk in memory: only t
 | 4 GB | 12.3 MB |
 
 The list of the files and the report add to this for a card of very many files. The speed is that of the slower disk: the copy is written, flushed and read back. The service at rest does not change.
+
+### Asking the depot
+
+Same machine, development build, with the server, the depot and the workstation on it: no network in between. A card of 3,000 files of 9 bytes, all on the depot, none confirmed yet.
+
+| | Time |
+|---|---|
+| One look, all the files confirmed | 2.8 s |
+
+About 1,100 files a second. Over a network, each file costs about three round trips (the server, the depot, and the depot to the server) and 16 are asked at once: some 180 files a second are expected with 30 ms per round trip. This was worked out, not measured. A look stops after 5 seconds and the next one goes on.
