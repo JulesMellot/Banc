@@ -11,7 +11,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Area | On `main` | Missing |
 |---|---|---|
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
-| Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
+| Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1) | Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, and uploads held to half of the line outside the local network (3.5) | Pause of the uploads during a render (6.1), admin setting for the limit, VPS cache (3.9) |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6) | Freeing never run on a real Mac or PC |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
@@ -414,7 +414,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 
 - [x] 0.1 Merge the two branches in progress, publish a release
 - [x] 0.2 Unreliable Windows test, dependency updates
-- [ ] 2.1 Package detection rules
+- [x] 2.1 Package detection rules
 - [ ] 2.2 Resolve installer
 - [x] 3.1 One copy of each file instead of two
 - [x] 3.2 Automatic synchronization while Resolve is open

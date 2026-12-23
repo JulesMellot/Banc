@@ -532,6 +532,7 @@ fn what_the_workstation_lacks_is_said_first() {
             error: None,
             instructions: None,
             required: true,
+            found: None,
         });
     });
     assert_eq!(here.open(), blocked_by("packages", "team-lut"));

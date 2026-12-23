@@ -18,6 +18,7 @@ use banc_agent::{Config, InventorySource, ResolveOpen};
 use banc_platform::paths::ResolveDirs;
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
+use banc_proto::detect::{DetectEntry, DetectRule};
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{
@@ -29,7 +30,7 @@ use banc_proto::manifest::{
     Manifest, Package, PackageBuild, PackageFile, PackageKind, Place, RequiredResolve,
     SignedManifest,
 };
-use banc_proto::packages::{PackageState, WorkstationReport};
+use banc_proto::packages::{Found, PackageState, WorkstationReport};
 use banc_proto::project::{Project, Reply, ResolveLink, ResolveProject};
 use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat, Template};
 use banc_server::config::Config as ServerConfig;
@@ -534,10 +535,33 @@ impl Server {
             }),
             packages,
         };
-        let signed = SignedManifest::sign(&self.admin_key, &manifest).unwrap();
-        store::publish_manifest(&mut self.running.state.db(), version, &signed, Some(1), NOW)
+        self.send(
+            version,
+            &SignedManifest::sign(&self.admin_key, &manifest).unwrap(),
+        );
+    }
+
+    fn send(&self, version: u64, signed: &SignedManifest) {
+        store::publish_manifest(&mut self.running.state.db(), version, signed, Some(1), NOW)
             .unwrap();
         self.running.state.manifest_version.send_replace(version);
+    }
+
+    /// As a later version of Banc would: the first package has a rule that
+    /// this one does not know, and could not sign.
+    fn publish_with_unknown_rule(&self, version: u64, packages: Vec<Package>) {
+        let mut manifest = serde_json::to_value(Manifest {
+            version,
+            resolve: None,
+            packages,
+        })
+        .unwrap();
+        manifest["packages"][0]["builds"][0]["detect"] =
+            serde_json::json!([{ "type": "later", "path": "/x" }]);
+        let payload = manifest.to_string();
+        let signature =
+            banc_proto::keys::sign(&self.admin_key, "banc/manifest/1", payload.as_bytes());
+        self.send(version, &SignedManifest { payload, signature });
     }
 
     fn report(&self) -> Option<WorkstationReport> {
@@ -572,6 +596,7 @@ fn package(id: &str, kind: PackageKind, place: Option<Place>, file: PackageFile)
             place,
             args: Vec::new(),
             instructions: None,
+            detect: Vec::new(),
         }],
     }
 }
@@ -854,6 +879,7 @@ async fn a_manual_package_waits_for_a_person() {
             place: None,
             args: Vec::new(),
             instructions: Some("Ask the admin for the dongle.".to_owned()),
+            detect: Vec::new(),
         }],
     };
     server.publish(1, None, vec![manual]);
@@ -872,6 +898,142 @@ async fn a_manual_package_waits_for_a_person() {
             state_of(report, "licence") == Some(PackageState::Installed)
         })
         .await;
+    agent.stop().await;
+}
+
+/// A plugin as a person would have installed it.
+fn plugin_by_hand(machine: &Path, version: &str) -> PathBuf {
+    let bundle = machine.join("ofx/Glow.ofx.bundle");
+    std::fs::create_dir_all(bundle.join("Contents")).unwrap();
+    std::fs::write(
+        bundle.join("Contents/Info.plist"),
+        format!("<key>CFBundleShortVersionString</key><string>{version}</string>"),
+    )
+    .unwrap();
+    bundle
+}
+
+fn glow_rule() -> Vec<DetectEntry> {
+    vec![DetectEntry::Rule(DetectRule::OfxBundle {
+        name: "Glow.ofx.bundle".to_owned(),
+        version: Some("1.0".to_owned()),
+    })]
+}
+
+fn found_of(report: &WorkstationReport, id: &str) -> Option<Found> {
+    report.packages.iter().find(|p| p.id == id)?.found
+}
+
+/// Wakes the package work up, as a heartbeat does when something moved.
+async fn wake(agent: &Agent) {
+    let id = "nothing".to_owned();
+    let answer = agent.ask(&Request::ConfirmManual { id }).await;
+    assert!(matches!(answer, Response::Status(_)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_installed_by_hand_is_present_instead_of_a_conflict() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = joined(&server, dir.path(), Arc::new(|| false)).await;
+    let bundle = plugin_by_hand(&dir.path().join("machine"), "1.0.2");
+
+    let ours = archive(&[("Glow.ofx.bundle/Contents/ours", b"ours")]);
+    let file = server.store_file("glow.zip", &ours);
+    let mut glow = package("glow", PackageKind::Copy, Some(Place::Ofx), file);
+    server.publish(1, None, vec![glow.clone()]);
+    server
+        .wait_report("the conflict without rules", |report| {
+            state_of(report, "glow") == Some(PackageState::Failed)
+        })
+        .await;
+    assert!(!server.report().unwrap().can_open_projects());
+
+    // A rule of a later version changes nothing, nor for the other packages.
+    let lut = server.store_file("Team.cube", b"lut");
+    let lut = package("team-lut", PackageKind::Copy, Some(Place::Lut), lut);
+    server.publish_with_unknown_rule(2, vec![glow.clone(), lut]);
+    server
+        .wait_report("the rest of the manifest", |report| {
+            state_of(report, "team-lut") == Some(PackageState::Installed)
+                && state_of(report, "glow") == Some(PackageState::Failed)
+        })
+        .await;
+
+    glow.builds[0].detect = glow_rule();
+    server.publish(3, None, vec![glow.clone()]);
+    server
+        .wait_report("the plugin recognized", |report| {
+            all_installed(report, 3) && found_of(report, "glow") == Some(Found::Right)
+        })
+        .await;
+    assert!(server.report().unwrap().can_open_projects());
+    assert!(!bundle.join("Contents/ours").exists(), "left alone");
+
+    // Dropped from the manifest, it is still theirs.
+    server.publish(4, None, Vec::new());
+    server
+        .wait_report("the empty manifest", |report| all_installed(report, 4))
+        .await;
+    assert!(bundle.join("Contents/Info.plist").exists());
+
+    // Another version is said as such, and not replaced either.
+    plugin_by_hand(&dir.path().join("machine"), "3.0");
+    server.publish(5, None, vec![glow]);
+    server
+        .wait_report("the other version", |report| {
+            state_of(report, "glow") == Some(PackageState::Failed)
+                && found_of(report, "glow") == Some(Found::OtherVersion)
+        })
+        .await;
+    assert!(!server.report().unwrap().can_open_projects());
+    assert!(!bundle.join("Contents/ours").exists());
+
+    // The person removes it: Banc installs its own, whose record then counts.
+    std::fs::remove_dir_all(&bundle).unwrap();
+    server
+        .wait_report("the package installed by Banc", |report| {
+            all_installed(report, 5) && found_of(report, "glow").is_none()
+        })
+        .await;
+    assert!(bundle.join("Contents/ours").exists());
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_manual_package_with_rules_is_seen_without_a_word() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = joined(&server, dir.path(), Arc::new(|| false)).await;
+
+    let file = server.store_file("unused", b"x");
+    let mut glow = package("glow", PackageKind::Manual, None, file);
+    glow.builds[0].file = None;
+    glow.builds[0].instructions = Some("Install Glow 1.0.".to_owned());
+    glow.builds[0].detect = glow_rule();
+    server.publish(1, None, vec![glow]);
+    let waiting = |report: &WorkstationReport| {
+        state_of(report, "glow") == Some(PackageState::Manual)
+            && found_of(report, "glow") == Some(Found::Missing)
+    };
+    server.wait_report("the instructions", waiting).await;
+
+    // Said to be done, but it is not there.
+    let id = "glow".to_owned();
+    agent.ask(&Request::ConfirmManual { id }).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(waiting(&server.report().unwrap()));
+
+    let bundle = plugin_by_hand(&dir.path().join("machine"), "1.0");
+    wake(&agent).await;
+    server
+        .wait_report("the plugin recognized", |report| all_installed(report, 1))
+        .await;
+    assert!(server.report().unwrap().can_open_projects());
+
+    std::fs::remove_dir_all(bundle).unwrap();
+    wake(&agent).await;
+    server.wait_report("the removal", waiting).await;
     agent.stop().await;
 }
 

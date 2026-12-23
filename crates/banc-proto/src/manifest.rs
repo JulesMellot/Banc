@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::detect::{self, DetectEntry};
 use crate::keys::{self, PublicKey, SecretKey, Sig};
 use crate::machine::Os;
 use crate::text;
@@ -124,6 +125,10 @@ pub struct PackageBuild {
     /// What a person has to do, for a `manual` package.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// How to recognize this package when someone else installed it. Left
+    /// out when empty, as in the manifests from before these rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detect: Vec<DetectEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,10 +246,7 @@ impl RequiredResolve {
     /// Whether the installed version is the required one. A number missing
     /// from the installed version counts as 0.
     pub fn accepts(&self, installed: &str) -> bool {
-        let mut installed = installed.split('.');
-        self.version
-            .split('.')
-            .all(|part| same_number(part, installed.next().unwrap_or("0")))
+        same_numbers(&self.version, installed)
     }
 
     fn check(&self) -> Result<(), ManifestError> {
@@ -259,6 +261,14 @@ impl RequiredResolve {
             malformed(format!("Resolve version `{}`", self.version))
         }
     }
+}
+
+/// Whether `found` starts with every number of `wanted`, 0 when it has less.
+pub(crate) fn same_numbers(wanted: &str, found: &str) -> bool {
+    let mut found = found.split('.');
+    wanted
+        .split('.')
+        .all(|part| same_number(part, found.next().unwrap_or("0")))
 }
 
 fn same_number(a: &str, b: &str) -> bool {
@@ -276,8 +286,23 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Whether the manifest can be signed and applied.
+    /// Whether the manifest can be signed.
     pub fn check(&self) -> Result<(), ManifestError> {
+        self.check_to_apply()?;
+        for package in &self.packages {
+            for build in &package.builds {
+                if !detect::check_rules(build.os, &build.detect) {
+                    return malformed(format!("package `{}`: detection rules", package.id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a signed manifest can be applied. A detection rule that this
+    /// version does not understand, or finds wrong, is no reason to refuse
+    /// the rest: its package is handled as if it had none.
+    fn check_to_apply(&self) -> Result<(), ManifestError> {
         if self.version == 0 {
             return malformed("version 0");
         }
@@ -362,7 +387,7 @@ impl SignedManifest {
         }
         let manifest: Manifest = serde_json::from_str(&self.payload)
             .map_err(|error| ManifestError::Malformed(error.to_string()))?;
-        manifest.check()?;
+        manifest.check_to_apply()?;
         match current {
             Some(current) if manifest.version < current => Err(ManifestError::Older {
                 found: manifest.version,
@@ -399,6 +424,7 @@ mod tests {
             place: (kind == PackageKind::Copy).then_some(Place::Ofx),
             args: Vec::new(),
             instructions: manual.then(|| "Ask the admin for the licence.".to_owned()),
+            detect: Vec::new(),
         }
     }
 
@@ -504,6 +530,102 @@ mod tests {
             signed.open(&key(1).public(), None),
             Err(ManifestError::Malformed(_))
         ));
+    }
+
+    fn sign_text(payload: &str) -> SignedManifest {
+        SignedManifest {
+            signature: keys::sign(&key(1), MANIFEST_DOMAIN, payload.as_bytes()),
+            payload: payload.to_owned(),
+        }
+    }
+
+    /// The payload of 0.11, before the detection rules.
+    const WITHOUT_RULES: &str = r#"{"version":7,"resolve":{"version":"21.1"},"packages":[{"id":"glow","version":"2.0","required":true,"builds":[{"os":"linux","arch":null,"kind":"manual","file":null,"place":null,"args":[],"instructions":"Ask."}]}]}"#;
+
+    fn with_rules(rules: &str) -> String {
+        let end = r#""instructions":"Ask."}"#;
+        WITHOUT_RULES.replace(end, &format!(r#""instructions":"Ask.","detect":{rules}}}"#))
+    }
+
+    #[test]
+    fn a_manifest_from_before_the_rules_reads_and_writes_the_same() {
+        let manifest = sign_text(WITHOUT_RULES)
+            .open(&key(1).public(), None)
+            .unwrap();
+        assert_eq!(manifest.packages[0].builds[0].detect, []);
+        assert_eq!(serde_json::to_string(&manifest).unwrap(), WITHOUT_RULES);
+    }
+
+    /// The structures of 0.11, as its agents read a manifest.
+    mod v0_11 {
+        #[derive(serde::Deserialize)]
+        pub struct Manifest {
+            pub version: u64,
+            pub packages: Vec<Package>,
+        }
+        #[derive(serde::Deserialize)]
+        pub struct Package {
+            pub id: String,
+            pub builds: Vec<Build>,
+        }
+        #[derive(serde::Deserialize)]
+        pub struct Build {
+            pub kind: super::PackageKind,
+            #[serde(default)]
+            pub instructions: Option<String>,
+        }
+    }
+
+    #[test]
+    fn an_agent_from_before_the_rules_reads_a_manifest_that_has_some() {
+        let payload = with_rules(r#"[{"type":"file_exists","path":"/opt/glow"}]"#);
+        let manifest: Manifest = serde_json::from_str(&payload).unwrap();
+        let signed = SignedManifest::sign(&key(1), &manifest).unwrap();
+        // It checks the bytes it received, then skips what it does not know.
+        assert!(keys::verify(
+            &key(1).public(),
+            MANIFEST_DOMAIN,
+            signed.payload.as_bytes(),
+            &signed.signature
+        ));
+        let old: v0_11::Manifest = serde_json::from_str(&signed.payload).unwrap();
+        assert_eq!((old.version, old.packages[0].id.as_str()), (7, "glow"));
+        let build = &old.packages[0].builds[0];
+        assert_eq!(build.kind, PackageKind::Manual);
+        assert_eq!(build.instructions.as_deref(), Some("Ask."));
+    }
+
+    #[test]
+    fn a_rule_that_is_not_understood_is_applied_around_but_never_signed() {
+        for rules in [
+            r#"[{"type":"command","run":["x"]}]"#,
+            r#"[{"type":"file_exists","path":"/opt/glow","sha":"x"}]"#,
+            r#"[{"type":"file_exists","path":"../glow"}]"#,
+            r#"[{"type":"registry","key":"SOFTWARE\\X","value":"V","version":"1"}]"#,
+        ] {
+            let signed = sign_text(&with_rules(rules));
+            let manifest = signed.open(&key(1).public(), None).unwrap();
+            assert_eq!(manifest.packages[0].id, "glow");
+            assert!(is_malformed(&manifest), "{rules}");
+        }
+    }
+
+    #[test]
+    fn the_signature_covers_what_this_version_does_not_read() {
+        let payload = WITHOUT_RULES.replace(r#""version":7"#, r#""version":7, "later":"a""#);
+        let mut signed = sign_text(&payload);
+        assert!(signed.open(&key(1).public(), None).is_ok());
+        signed.payload = payload.replace(r#""later":"a""#, r#""later":"b""#);
+        assert_eq!(
+            signed.open(&key(1).public(), None),
+            Err(ManifestError::BadSignature)
+        );
+        let mut rule = sign_text(&with_rules(r#"[{"type":"later","of":1}]"#));
+        rule.payload = rule.payload.replace(r#""of":1"#, r#""of":2"#);
+        assert_eq!(
+            rule.open(&key(1).public(), None),
+            Err(ManifestError::BadSignature)
+        );
     }
 
     #[test]

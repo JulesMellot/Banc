@@ -30,6 +30,8 @@ use super::{refused, Seen};
 #[derive(Clone, Copy)]
 enum Use {
     Folder,
+    /// A file or a folder, only looked at.
+    Look,
     Read,
     /// Refused while another program could write to it.
     Delete,
@@ -39,6 +41,10 @@ enum Use {
 /// no `\` and no `:`.
 pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
     open_for(volume, path, Use::Read)
+}
+
+pub(super) fn find(root: &Path, path: &str) -> Result<()> {
+    open_for(root, path, Use::Look).map(|_| ())
 }
 
 pub(super) fn remove(volume: &Path, path: &str, file: &File, seen: Seen) -> Result<()> {
@@ -118,6 +124,9 @@ fn open_for(volume: &Path, path: &str, wanted: Use) -> Result<File> {
         if is_folder {
             continue;
         }
+        if matches!(wanted, Use::Look) {
+            return Ok(at);
+        }
         // SAFETY: the handle is open.
         if unsafe { GetFileType(at.as_raw_handle()) } != FILE_TYPE_DISK {
             return Err(refused("not a regular file"));
@@ -153,6 +162,7 @@ fn open_in(folder: &File, name: &str, wanted: Use) -> Result<File> {
             FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             FILE_DIRECTORY_FILE,
         ),
+        Use::Look => (FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0),
         Use::Read => (FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE),
         Use::Delete => (
             DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,

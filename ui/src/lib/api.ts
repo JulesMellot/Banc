@@ -88,6 +88,17 @@ export type PackageKind =
 export type Place = 'ofx' | 'lut' | 'fusion_templates' | 'scripts';
 export type PackageState = 'installed' | 'pending' | 'failed' | 'manual' | 'unavailable';
 
+/** What the detection rules say of a package that Banc did not install. */
+export type Found = 'right' | 'other_version' | 'unreadable' | 'partial' | 'missing' | 'unknown';
+
+/** How to recognise a package that someone else installed. */
+export type DetectRule =
+  | { type: 'file_exists'; path: string }
+  | { type: 'bundle_version'; path: string; version: string }
+  | { type: 'registry'; key: string; value: string; version: string }
+  | { type: 'ofx_bundle'; name: string; version: string | null }
+  | { type: 'font'; name: string };
+
 export interface PackageFile {
   blake3: string;
   size: number;
@@ -102,6 +113,8 @@ export interface PackageBuild {
   place: Place | null;
   args: string[];
   instructions: string | null;
+  /** Absent when there is none. */
+  detect?: DetectRule[];
 }
 
 export interface Package {
@@ -142,6 +155,8 @@ export interface PackageReport {
   instructions: string | null;
   /** Absent from an older agent. */
   required?: boolean;
+  /** Absent without rules, for what Banc installed, and from an older agent. */
+  found?: Found;
 }
 
 export interface WorkstationReport {

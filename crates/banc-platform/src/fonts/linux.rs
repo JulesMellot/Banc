@@ -5,6 +5,13 @@ pub(super) fn folder() -> std::io::Result<PathBuf> {
     Ok(PathBuf::from("/usr/local/share/fonts/banc"))
 }
 
+/// The folders of the distribution and of the administrator.
+pub(super) fn folders() -> std::io::Result<Vec<PathBuf>> {
+    Ok(["/usr/local/share/fonts", "/usr/share/fonts"]
+        .map(PathBuf::from)
+        .to_vec())
+}
+
 /// Refreshes the font cache. Without `fontconfig` nothing reads the cache.
 fn refresh() {
     let refreshed = Command::new("fc-cache")

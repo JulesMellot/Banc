@@ -19,7 +19,7 @@ use banc_proto::local::Disk;
 #[cfg(any(target_os = "macos", test))]
 mod apfs;
 mod disks;
-mod open;
+pub(crate) mod open;
 pub use disks::preferred;
 pub use open::{open_file, remove_file, Seen};
 
@@ -37,6 +37,8 @@ use macos as os;
 mod windows;
 #[cfg(target_os = "windows")]
 use windows as os;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::is_local_drive;
 
 /// The volume on macOS and Linux.
 pub const UNIX_PATH: &str = "/Volumes/Banc";

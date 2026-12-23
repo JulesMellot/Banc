@@ -130,7 +130,7 @@ SQLite on the VPS. Phase 1 created `admins`, `admin_sessions`, `team` (the admin
 
 ### Package detection rules
 
-`file_exists`, `bundle_version` (Mac), `registry` (Windows), `ofx_bundle`, `font`, `command` (last resort).
+`file_exists`, `bundle_version` (Mac), `registry` (Windows), `ofx_bundle`, `font`. No `command`: nothing in the manifest runs something to look for a package. See [the workstation](workstation.md#packages-installed-without-banc).
 
 ## 4. The Banc volume and the folder tree
 

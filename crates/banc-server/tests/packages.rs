@@ -156,6 +156,7 @@ fn lut(file: PackageFile) -> Package {
             place: Some(Place::Lut),
             args: Vec::new(),
             instructions: None,
+            detect: Vec::new(),
         }],
     }
 }
@@ -238,7 +239,23 @@ async fn a_draft_is_checked_while_editing() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "bad_manifest");
 
-    let good = lut(harness.stored_file().await);
+    let mut good = json!(lut(harness.stored_file().await));
+    for rule in [
+        json!({ "type": "command", "run": ["x"] }),
+        json!({ "type": "file_exists", "path": "../x" }),
+        json!({ "type": "registry", "key": "SOFTWARE\\X", "value": "V", "version": "1" }),
+    ] {
+        let mut bad = good.clone();
+        bad["builds"][0]["detect"] = json!([rule]);
+        let (status, body) = harness
+            .json(Method::PUT, path, Some(json!({ "packages": [bad] })))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rule}");
+        assert_eq!(body["error"], "bad_manifest");
+    }
+
+    let rules = json!([{ "type": "file_exists", "path": "/Library/Team.cube" }]);
+    good["builds"][0]["detect"] = rules.clone();
     let (status, _) = harness
         .json(Method::PUT, path, Some(json!({ "packages": [good] })))
         .await;
@@ -250,6 +267,8 @@ async fn a_draft_is_checked_while_editing() {
     assert_eq!(view["changed"], true);
     assert_eq!(view["next_version"], 1);
     assert_eq!(view["draft"]["packages"][0]["id"], "team-lut");
+    let build = &view["draft"]["packages"][0]["builds"][0];
+    assert_eq!(build["detect"], rules, "what the admin will read and sign");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

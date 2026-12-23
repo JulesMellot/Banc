@@ -19,6 +19,7 @@ pub mod script;
 pub mod settings;
 
 use banc_platform::machine::{self, ResolveFact};
+use banc_platform::plist::xml_string;
 use banc_proto::machine::{ResolveEdition, ResolveInstall};
 
 /// Digits of the build number at the end of Blackmagic's long version.
@@ -63,22 +64,14 @@ fn is_resolve_itself(name: &str) -> bool {
 
 /// Version and edition from an `Info.plist`.
 fn from_info_plist(xml: &str) -> (Option<String>, bool) {
-    let version = plist_string(xml, "CFBundleShortVersionString")
-        .or_else(|| plist_string(xml, "CFBundleVersion"))
+    let version = xml_string(xml, "CFBundleShortVersionString")
+        .or_else(|| xml_string(xml, "CFBundleVersion"))
         .and_then(clean_version);
     let studio = ["CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"]
         .iter()
-        .filter_map(|key| plist_string(xml, key))
+        .filter_map(|key| xml_string(xml, key))
         .any(|name| name.contains("Studio"));
     (version, studio)
-}
-
-/// The `<string>` that follows `<key>name</key>`.
-fn plist_string<'a>(xml: &'a str, key: &str) -> Option<&'a str> {
-    let marker = format!("<key>{key}</key>");
-    let after = &xml[xml.find(&marker)? + marker.len()..];
-    let after = after.trim_start().strip_prefix("<string>")?;
-    Some(after[..after.find("</string>")?].trim())
 }
 
 /// Version and edition from a text of the Linux installation: the first
@@ -242,13 +235,5 @@ mod tests {
         );
         assert_eq!(version.as_deref(), Some("19.1"));
         assert!(studio);
-    }
-
-    #[test]
-    fn plist_reading() {
-        let xml = "<key>A</key>\n  <string> one </string><key>B</key><integer>2</integer>";
-        assert_eq!(plist_string(xml, "A"), Some("one"));
-        assert_eq!(plist_string(xml, "B"), None);
-        assert_eq!(plist_string(xml, "C"), None);
     }
 }

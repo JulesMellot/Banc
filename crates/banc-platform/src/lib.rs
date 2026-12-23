@@ -4,6 +4,7 @@
 //! (`cargo xtask check architecture` checks it). Each module groups its
 //! per-OS variants in `linux`, `macos` and `windows` submodules.
 
+pub mod detect;
 pub mod elevate;
 pub mod fonts;
 pub mod fs;
@@ -13,6 +14,7 @@ pub mod logging;
 pub mod loopback;
 pub mod machine;
 pub mod paths;
+pub mod plist;
 pub mod process;
 pub mod secrets;
 pub mod service;

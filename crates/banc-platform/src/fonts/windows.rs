@@ -23,6 +23,10 @@ pub(super) fn folder() -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(windows).join("Fonts"))
 }
 
+pub(super) fn folders() -> std::io::Result<Vec<PathBuf>> {
+    Ok(vec![folder()?])
+}
+
 /// Name of the font's entry in the registry.
 fn entry(font: &Path) -> Vec<u16> {
     let stem = font.file_stem().unwrap_or_default().to_string_lossy();

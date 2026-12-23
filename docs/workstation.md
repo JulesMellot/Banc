@@ -25,7 +25,7 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
 - `next_change`: waits for another machine to change a project, 5 minutes at most, and answers with the numbers of the projects, which `project` lists anyway. The caller gives the position of its last answer, so nothing is lost in between. Eight callers wait at the same time at most; the next ones get `busy`;
 - `library_password`: asks the server for the password of the shared library, for the window. The agent keeps nothing;
-- `confirm_manual`: a person followed the instructions of a manual package;
+- `confirm_manual`: a person followed the instructions of a manual package ([with detection rules](#packages-installed-without-banc), Banc looks for it);
 - `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
 Nothing on this endpoint runs a command chosen by the caller.
@@ -135,6 +135,46 @@ Computer name and OS version are read once at start; the installed Resolve at ev
 - Linux: the desktop entry and read-me of `/opt/resolve`.
 
 These sources come from section 11 of the plan and must be confirmed on real machines (step 5 of `docs/phase1-checklist.md`).
+
+## Packages installed without Banc
+
+A build of the manifest can carry up to 8 detection rules (`detect`). They say how to recognize the package when a person installed it before Banc, or without it.
+
+| Rule | On | Holds when |
+|---|---|---|
+| `file_exists` | all | this file or folder is there. Nothing is said of the version |
+| `bundle_version` | macOS | the `Info.plist` of this application or plugin has the version (`CFBundleShortVersionString`, otherwise `CFBundleVersion`) |
+| `registry` | Windows | this text value, under `HKEY_LOCAL_MACHINE\SOFTWARE`, has the version. The programs of 32 bits are in `SOFTWARE\WOW6432Node` |
+| `ofx_bundle` | all | this plugin is in the OFX folder of the system or a folder inside it, with the version if the rule asks for one |
+| `font` | all | this font file is in the folders shared by all users. A font installed for one user only does not count |
+
+`2025.0` accepts every `2025.0.x`, like the version of Resolve. A version that is not made of numbers and dots must be the same text.
+
+**All the rules of a build must hold.** Otherwise the package is not reported as installed:
+
+| Found | Meaning | Required package | Optional package |
+|---|---|---|---|
+| `right` | Every rule holds | `installed`, left alone | `installed`, left alone |
+| `other_version` | All there, at least one with another version | As without rules, see below | Said, not touched |
+| `unreadable` | There, but the version or the way to it cannot be read | As without rules | Said, not touched |
+| `partial` | Some rules find something, others nothing | As without rules | Said, not touched |
+| `missing` | Nothing | As without rules | Not reported |
+
+**Who is believed**, in this order:
+
+1. **The record of what Banc installed.** The rules are not even read for these packages.
+2. **The rules**, when the agent understands all of them.
+3. **The person who confirmed a manual package.** With rules, "C'est fait" only makes Banc look again: a package that is not found stays to be done. A manual package that is found needs no confirmation.
+
+**Rules only hold work back.** A required package that is not found as asked for is handled as if it had no rule. `copy` and `font` then refuse to replace what Banc did not install, and the report shows the conflict next to what was found. An installer (`pkg`, `msi`, `exe`...) runs, as it always did, and updates the software. Once a person removed what was in the way, the next look forgets the failure and Banc installs the package.
+
+**When.** When the package work runs, and at each heartbeat (5 minutes), when the inventory is read. A package that a person installs, updates or removes is therefore noticed within 5 minutes while the server is reachable. There is no other timer.
+
+**What a rule can do.** The service runs as the system, so rules only read. A path must be the full path of a local file, and nothing in it is expanded (`~`, `%APPDATA%`): the service has no user session. No link is followed below the root of the disk or the folder of the system: give the real path. An `Info.plist` over 1 MB is not read. The report says what was found with one of the words above, never what was read.
+
+**Versions of Banc.** An agent older than these rules ignores them and works as before. An agent that meets a rule it does not know, now or later, handles that package as if it had no rule, and applies the rest of the manifest. Signing is stricter: the window refuses a rule it does not know or finds wrong. A window older than the rules drops them, and shows and signs the manifest without them: update the admin's workstation before using them.
+
+The code is in `banc_proto::detect` (rules and their checks), `banc_platform::detect` (reading), `banc_agent::packages` (decision) and `banc_agent::detect` (when).
 
 ## The admin key
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Machine, MachinePackages, Manifest, PackageState } from '../lib/api';
   import { t } from '../lib/i18n';
-  import { gridCell, gridColumns } from '../lib/manifest';
+  import { foundKey, gridCell, gridColumns, stateKey } from '../lib/manifest';
 
   let {
     machines,
@@ -62,9 +62,15 @@
               <td class="num">{line?.report.manifest_version ?? '–'}</td>
               {#each columns as column (column)}
                 {@const cell = gridCell(line, column)}
+                {@const found = foundKey(cell?.found)}
                 <td title={cell?.error ?? ''}>
                   {#if cell && cell.state !== 'unavailable'}
-                    <span class="pill {tone(cell.state)}">{t(`package_state.${cell.state}`)}</span>
+                    <span class="pill {tone(cell.state)}">
+                      {t(stateKey(cell.state, cell.found))}
+                    </span>
+                    {#if found}<br /><small>{t(found)}</small>{/if}
+                  {:else if found}
+                    <small>{t(found)}</small>
                   {:else}
                     <span class="none" title={t(`package_state.${cell?.state ?? 'unknown'}`)}>
                       <span aria-hidden="true">—</span>

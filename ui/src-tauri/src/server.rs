@@ -221,4 +221,25 @@ mod tests {
         let error = manifest_to_sign(view(packages)).unwrap_err();
         assert_eq!(error.code, "bad_manifest");
     }
+
+    #[test]
+    fn detection_rules_are_signed_as_read_or_not_at_all() {
+        let packages = |rule: serde_json::Value| {
+            serde_json::json!([{
+                "id": "glow", "version": "1", "required": true,
+                "builds": [{
+                    "os": "linux", "kind": "manual", "instructions": "Install it.",
+                    "detect": [rule],
+                }],
+            }])
+        };
+        let rule = serde_json::json!({ "type": "file_exists", "path": "/opt/glow" });
+        let manifest = manifest_to_sign(view(packages(rule.clone()))).unwrap();
+        let shown = serde_json::to_value(&manifest).unwrap();
+        assert_eq!(shown["packages"][0]["builds"][0]["detect"][0], rule);
+
+        let later = serde_json::json!({ "type": "later", "path": "/opt/glow" });
+        let error = manifest_to_sign(view(packages(later))).unwrap_err();
+        assert_eq!(error.code, "bad_manifest");
+    }
 }
