@@ -260,6 +260,9 @@ impl Shared {
             packages: self.report.borrow().clone().map(Box::new),
             update: self.update.as_ref().map(|monitor| monitor.status()),
             tunnel: *lock(&self.tunnel),
+            latency_ms: lock(&self.files)
+                .as_ref()
+                .and_then(|files| files.latency_ms()),
         }
     }
 

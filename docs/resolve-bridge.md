@@ -87,7 +87,7 @@ The empty, never saved project that Resolve starts with does not count as open, 
 
 - `first` (resolution, frame rate, color) only goes to a project that still has its provisional name and is empty. A project that holds a timeline or a clip is never changed this way.
 - `always` (capture, cache, stills and render folders) goes in at each opening.
-- Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder) or `Refused`. A setting that already has its value is not written: a new stills path could empty the gallery.
+- Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder), `Kept` or `Refused`. `Kept` is for the folders in `Setup::keep`: one that belongs to another system, by the way it is written, [stays](projects.md#a-mac-and-a-pc-in-one-project). A setting that already has its value is not written: a new stills path could empty the gallery.
 - The name comes last. A project that still has its provisional name is one whose settings are not finished. If another project has the wanted name, the provisional one stays.
 
 The settings are a closed list (`banc_resolve::settings::Key`). A template of the server never names a Resolve setting.
@@ -111,6 +111,10 @@ Resolve gives the same silence when scripting is off, while it starts, and in th
 - Calls block: use `spawn_blocking` from async code.
 - One at a time: `&mut self` in a program, a lock file (`resolve-bridge.lock` in the user's Banc folder) between programs.
 - In the background, ask `Pace::due` first: one observation a minute. One `Pace` for the whole session helper. What the user asks for does not wait.
+
+### The background observation
+
+`banc_session::presence` holds the only one. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
 
 ## One call
 

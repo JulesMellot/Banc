@@ -40,7 +40,7 @@ NOT_TRIED_HERE = (
     ("start_resolve", "Resolve is already open"),
     ("start_resolve_for_render", "Resolve is already open"),
     ("create_at_the_same_time", "needs a second workstation in a shared library"),
-    ("collaboration_latency", "needs a shared library (lot 5.4)"),
+    ("collaboration_latency", "needs a shared library: the window shows the latency"),
     ("silent_package_installation", "does not involve Resolve"),
 )
 
@@ -157,6 +157,30 @@ def check_project_settings(bench):
         name = key if value == cache else f"{key}={value}"
         facts[name] = bridge.apply_setting(bench.project, key, value) != "refused"
     return verdict(facts, *facts)
+
+
+def check_foreign_folder(bench):
+    """A folder of another system stays as written: a Mac and a PC share one setting."""
+    key = "colorGalleryStillsLocation"
+    ours = os.path.dirname(bench.path("cache", "file"))
+    windows = bridge.system_of(ours) == "windows"
+    theirs = "/Users/Shared/Banc/check" if windows else "C:\\Users\\Public\\Banc\\check"
+    project = bench.project
+    facts = {
+        "accepted": bool(bridge.call(project, "SetSetting", key, theirs)),
+        "read_back": bridge.same_setting(bridge.call(project, "GetSetting", key), theirs),
+        "kept": bridge.apply_setting(project, key, ours, True) == "kept",
+        "replaced": bridge.apply_setting(project, key, ours) == "applied",
+    }
+    return verdict(facts, *facts)
+
+
+def check_collaboration_setting(bench):
+    """Recorded only: the documentation has no way to turn collaboration on."""
+    settings = bridge.call(bench.project, "GetSetting", "")
+    names = settings if isinstance(settings, dict) else {}
+    found = sorted(name for name in names if "collab" in name.lower())
+    return WORKS, {"settings_listed": len(names), "names": found}
 
 
 def check_new_clips(bench):
@@ -425,6 +449,8 @@ def check_select_library(bench):
 CHECKS = (
     ("project_id", check_project_id),
     ("project_settings", check_project_settings),
+    ("foreign_folder", check_foreign_folder),
+    ("collaboration_setting", check_collaboration_setting),
     ("new_clips", check_new_clips),
     ("timeline_items", check_timeline_items),
     ("replace_clip", check_replace_clip),

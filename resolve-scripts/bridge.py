@@ -449,7 +449,27 @@ def same_setting(found, wanted):
         return False
 
 
-def apply_setting(project, key, value):
+def system_of(folder):
+    """The system a folder belongs to, by the way it is written.
+
+    `banc_resolve::settings::system_of` says the same in Rust.
+    """
+    folder = folder.replace("\\", "/")
+    drive = folder[:1].isascii() and folder[:1].isalpha() and folder[1:3] == ":/"
+    if drive or folder.startswith("//"):
+        return "windows"
+    if folder.startswith(("/Users/", "/Volumes/")):
+        return "macos"
+    return "linux" if folder.startswith("/") else None
+
+
+def is_foreign(found, wanted):
+    """True if `found` is a folder of another system than `wanted`."""
+    systems = system_of("" if found is None else str(found)), system_of(wanted)
+    return None not in systems and systems[0] != systems[1]
+
+
+def apply_setting(project, key, value, keep=False):
     """Gives a setting its value, and tells what Resolve made of it."""
     if key == RENDER_FOLDER:
         accepted = call(project, "SetRenderSettings", {RENDER_FOLDER: value})
@@ -457,6 +477,8 @@ def apply_setting(project, key, value):
     before = call(project, "GetSetting", key)
     if same_setting(before, value):
         return "applied"
+    if keep and is_foreign(before, value):
+        return "kept"
     call(project, "SetSetting", key, value)
     after = call(project, "GetSetting", key)
     if same_setting(after, value):
@@ -484,7 +506,8 @@ def set_up(resolve, request):
         if not is_open():
             return {"state": "other_project"}
         try:
-            outcome = apply_setting(project, setting["key"], setting["value"])
+            keep = setting["key"] in request["keep"]
+            outcome = apply_setting(project, setting["key"], setting["value"], keep)
         except BridgeError:
             outcome = "refused"
         results.append({"key": setting["key"], "outcome": outcome})

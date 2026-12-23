@@ -95,6 +95,12 @@ Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per conne
 
 A cut network is only noticed when a connection fails, after iroh's 30 seconds of silence at most.
 
+### Latency and cuts
+
+The agent's status carries `latency_ms`, the round trip to the server on the path in use. The connection measures it for its own needs: Banc sends nothing for this. Above 40 ms, the window warns above the projects, before anyone opens one. The limit is fixed (`MAX_LATENCY_MS` in `ui/src/lib/agent.ts`).
+
+When Resolve cannot reach the library any more, the window says so within 5 seconds of the agent knowing it, and the tray icon within a minute (macOS and Windows). The agent knows it when a new connection of Resolve fails, or when its own connection to the server is lost, after 30 seconds of silence. A cut shorter than that goes unnoticed.
+
 ### Joining the library
 
 The window runs `banc-session library` until it says `joined`. The program prints one JSON line per run:
@@ -149,7 +155,7 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 ## Resolve bridge
 
-`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). It does so while the window [joins the shared library](#joining-the-library), when a person [opens a project](projects.md#opening-in-resolve), and when a person runs `banc-session bridge-check`, which works next to the running helper.
+`banc-session` is the only program that talks to Resolve. See [the Resolve bridge](resolve-bridge.md). It does so once a minute while Resolve and the tunnel are open, to say [who has a project open](projects.md#several-people-in-one-project), while the window [joins the shared library](#joining-the-library), when a person [opens a project](projects.md#opening-in-resolve), and when a person runs `banc-session bridge-check`, which works next to the running helper.
 
 It also sets the Banc volume and local scripting in Resolve's preferences, with Resolve closed. See [Resolve's preferences](resolve-preferences.md).
 

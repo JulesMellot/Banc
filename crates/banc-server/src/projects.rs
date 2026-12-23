@@ -11,6 +11,7 @@ use banc_proto::project::{
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
+use crate::presence::Present;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
 use crate::{resolve_link, templates, versions};
 
@@ -42,6 +43,7 @@ pub fn all(db: &Connection) -> Result<Vec<Project>> {
 
 pub fn answer(
     db: &mut Connection,
+    present: &Present,
     machine: &MachineRow,
     request: Request,
     uid: &str,
@@ -62,6 +64,8 @@ pub fn answer(
         Request::Templates => Ok(Reply::Templates {
             templates: templates::all(db)?,
         }),
+        Request::Present { resolve } => present.report(db, machine, resolve.as_deref(), now),
+        Request::Presence => present.list(db, machine, None, now),
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),
         Request::Create { name, template } => create(db, machine, name.trim(), template, uid, now),
@@ -364,6 +368,7 @@ pub(crate) mod tests {
     pub(crate) struct Team {
         pub(crate) db: Connection,
         pub(crate) project: i64,
+        present: Present,
     }
 
     impl Team {
@@ -388,13 +393,16 @@ pub(crate) mod tests {
                 name: "Film".to_owned(),
                 template: None,
             };
-            let Reply::Created { project } = answer(&mut db, &paul, request, "uid-1", NOW).unwrap()
+            let present = Present::default();
+            let Reply::Created { project } =
+                answer(&mut db, &present, &paul, request, "uid-1", NOW).unwrap()
             else {
                 panic!("project expected");
             };
             Self {
                 db,
                 project: project.id,
+                present,
             }
         }
 
@@ -404,7 +412,7 @@ pub(crate) mod tests {
 
         pub(crate) fn ask_at(&mut self, machine: u8, request: Request, now: i64) -> Reply {
             let machine = active_machine(&self.db, &key(machine)).unwrap().unwrap();
-            answer(&mut self.db, &machine, request, "uid-2", now).unwrap()
+            answer(&mut self.db, &self.present, &machine, request, "uid-2", now).unwrap()
         }
 
         pub(crate) fn announce(&self, machine: u8, content: &[u8]) -> Hash {

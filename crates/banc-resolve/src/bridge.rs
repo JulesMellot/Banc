@@ -104,6 +104,9 @@ pub struct Setup {
     pub first: Vec<Setting>,
     /// For any project.
     pub always: Vec<Setting>,
+    /// Among `always`, the folders to leave alone when the project holds one
+    /// of another system: a colleague's Mac may need what a PC cannot reach.
+    pub keep: Vec<Key>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -132,6 +135,8 @@ pub enum SettingOutcome {
     Applied,
     /// Resolve accepted it, and has no function to read it.
     Accepted,
+    /// The folder of another system was left in place ([`Setup::keep`]).
+    Kept,
     Refused,
 }
 

@@ -2,7 +2,14 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
 
-  import { commands, CommandError, silence, type AgentStatus, type Silence } from '../lib/agent';
+  import {
+    commands,
+    CommandError,
+    linkWarnings,
+    silence,
+    type AgentStatus,
+    type Silence,
+  } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import AdminKey from './AdminKey.svelte';
@@ -105,8 +112,18 @@
     {#if holdsAdminKey && status.enrollment.connection !== 'revoked'}
       <Publish {banc} server={status.enrollment.server} wake={publishWake} />
     {/if}
+    {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
+      {#each linkWarnings(status) as warning (warning.key)}
+        <p role="alert">{t(warning.key, warning.values)}</p>
+      {/each}
+    {/if}
     {#if status.enrollment.connection === 'connected' && status.enrollment.machine_role !== 'depot'}
-      <Projects {banc} onSynced={() => (synced += 1)} />
+      <Projects
+        {banc}
+        me={status.enrollment.machine_id}
+        resolveOpen={(status.tunnel ?? 'off') === 'open'}
+        onSynced={() => (synced += 1)}
+      />
     {/if}
     {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
       <ResolveSettings {banc} wake={synced} />

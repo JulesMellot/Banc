@@ -19,6 +19,7 @@ use banc_proto::control;
 use banc_proto::local::{Position, Request, Response, WAIT_LIMIT};
 use banc_proto::project::{self, valid_name, INDEX, LOCAL_DIR};
 use serde::Deserialize;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
@@ -49,6 +50,8 @@ pub struct Settings {
     /// See [`CHECK`]. Shorter in tests.
     pub check: Duration,
     pub conflicts: Conflicts,
+    /// Told whether Resolve is open, for [`crate::presence`].
+    pub open: watch::Sender<bool>,
 }
 
 impl Settings {
@@ -66,6 +69,7 @@ impl Settings {
             resolve: Arc::new(banc_platform::machine::resolve_state),
             check: CHECK,
             conflicts,
+            open: watch::Sender::new(false),
         }
     }
 }
@@ -130,6 +134,9 @@ pub async fn run(settings: Settings) {
                 if let Some(open) = resolve(&settings) {
                     plan.resolve(open, now());
                 }
+                settings.open.send_if_modified(|open| {
+                    std::mem::replace(open, plan.is_open()) != plan.is_open()
+                });
                 if !plan.is_open() {
                     waits.abort_all();
                     position = None;
@@ -210,7 +217,7 @@ async fn look(
     plan.found(names.keys().copied().filter(|id| wanted.includes(*id)));
 }
 
-async fn ask(socket: &Path, request: &Request) -> anyhow::Result<Response> {
+pub(crate) async fn ask(socket: &Path, request: &Request) -> anyhow::Result<Response> {
     let mut stream = banc_platform::local::connect(socket).await?;
     control::write_frame(&mut stream, request).await?;
     control::read_frame(&mut stream)

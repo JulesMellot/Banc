@@ -265,11 +265,14 @@ impl Project {
         }
     }
 
-    fn apply(&mut self, setting: &Setting, fixed: &[String]) -> SettingResult {
+    fn apply(&mut self, setting: &Setting, fixed: &[String], keep: &[Key]) -> SettingResult {
         let key = setting.key;
         let name = key.name();
         let found = self.settings.get(name);
-        let outcome = if fixed.iter().any(|one| one == name) {
+        let foreign = found.is_some_and(|found| settings::is_foreign(found, &setting.value));
+        let outcome = if keep.contains(&key) && foreign {
+            SettingOutcome::Kept
+        } else if fixed.iter().any(|one| one == name) {
             // A setting that cannot change may have the right value.
             match found {
                 Some(found) if settings::same(found, &setting.value) => SettingOutcome::Applied,
@@ -475,7 +478,7 @@ impl Bridge for FakeBridge {
         let settings = first
             .iter()
             .chain(&setup.always)
-            .map(|setting| project.apply(setting, &fixed))
+            .map(|setting| project.apply(setting, &fixed, &setup.keep))
             .collect();
         if new && !taken {
             project.name.clone_from(&setup.name);

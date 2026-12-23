@@ -113,6 +113,7 @@ mod tests {
             packages: None,
             update: None,
             tunnel: banc_proto::local::TunnelState::default(),
+            latency_ms: None,
         };
         assert!(!wanted(&status));
         for (machine_role, connection, expected) in [

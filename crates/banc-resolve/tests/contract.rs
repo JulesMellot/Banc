@@ -171,6 +171,7 @@ contract!(
     a_project_that_holds_something_keeps_its_own_settings,
     a_refused_setting_does_not_stop_the_others,
     a_folder_already_right_is_not_written,
+    a_folder_of_another_system_is_kept_on_request,
     a_project_in_use_stops_the_search,
     settings_are_for_the_open_project_only,
     errors_are_told_apart,
@@ -846,6 +847,7 @@ fn setup(project: &str) -> Setup {
             setting(Key::CacheFolder, "/Users/léa/Cache"),
             setting(Key::RenderFolder, r"B:\Film\Exports"),
         ],
+        keep: Vec::new(),
     }
 }
 
@@ -981,6 +983,49 @@ fn a_folder_already_right_is_not_written(case: &mut dyn Case) {
     let applied = folders.map(|(key, _)| (key, SettingOutcome::Applied));
     assert_eq!(settings, applied);
     assert_eq!(case.world().projects, before);
+}
+
+/// A Mac opens a project where a PC put its folders.
+fn a_folder_of_another_system_is_kept_on_request(case: &mut dyn Case) {
+    let (cache, stills) = (Key::CacheFolder, Key::StillsFolder);
+    let theirs = r"C:\Users\Public\Banc\";
+    let ours = "/Users/Shared/Banc/";
+    case.change(&|world| {
+        let project = world.open_new("p1", "Film");
+        for key in [cache, stills] {
+            let name = key.name().to_owned();
+            project
+                .settings
+                .insert(name, format!("{theirs}{}", key.code()));
+        }
+    });
+    let mut setup = Setup {
+        always: [cache, stills]
+            .map(|key| setting(key, &format!("{ours}{}", key.code())))
+            .to_vec(),
+        keep: vec![cache, stills],
+        ..setup("p1")
+    };
+    let before = case.world().projects;
+    let (_, settings) = settle(case, &setup);
+    let kept = SettingOutcome::Kept;
+    assert_eq!(settings, [(cache, kept), (stills, kept)]);
+    assert_eq!(case.world().projects, before);
+
+    setup.keep = vec![stills];
+    let (_, settings) = settle(case, &setup);
+    assert_eq!(settings, [(cache, SettingOutcome::Applied), (stills, kept)]);
+    let project = case.world().projects.remove(0);
+    assert_eq!(project.settings[cache.name()], format!("{ours}cache"));
+    assert_eq!(project.settings[stills.name()], format!("{theirs}stills"));
+
+    // Another folder of this system is not protected.
+    case.change(&|world| {
+        let settings = &mut world.projects[0].settings;
+        settings.insert(stills.name().to_owned(), "/Users/lea/Stills".to_owned());
+    });
+    let (_, settings) = settle(case, &setup);
+    assert_eq!(settings[1], (stills, SettingOutcome::Applied));
 }
 
 fn settings_are_for_the_open_project_only(case: &mut dyn Case) {

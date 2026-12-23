@@ -103,6 +103,14 @@ pub fn relayed(connection: &Connection) -> bool {
         .any(|path| path.is_selected() && path.is_relay())
 }
 
+/// Round trip to the server on the path in use. The connection measures it
+/// for its own needs: nothing is sent for this.
+pub fn latency_ms(connection: &Connection) -> Option<u32> {
+    let paths = connection.paths();
+    let path = paths.iter().find(|path| path.is_selected())?;
+    u32::try_from(path.rtt().as_millis()).ok()
+}
+
 fn next_wait(wait: Duration) -> Duration {
     (wait * 2).min(LAST_RETRY)
 }

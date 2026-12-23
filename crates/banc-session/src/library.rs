@@ -14,7 +14,7 @@ use banc_platform::paths::{self, Scope};
 use banc_platform::{fs, volume};
 use banc_proto::library;
 use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
-use banc_resolve::bridge::{Bridge, BridgeError, Database, DatabaseKind, Join, Joining};
+use banc_resolve::bridge::{Bridge, BridgeError, Join, Joining};
 use banc_resolve::preferences::{Outcome, Preferences};
 use banc_resolve::script::ScriptBridge;
 use serde::Serialize;
@@ -70,14 +70,7 @@ struct Answer {
     prepared: bool,
 }
 
-/// The team's library, as Resolve would describe it.
-pub fn wanted() -> Database {
-    Database {
-        kind: DatabaseKind::PostgreSql,
-        name: library::NAME.to_owned(),
-        address: Some(library::ADDRESS.to_owned()),
-    }
-}
+pub use banc_session::presence::team_library as wanted;
 
 /// What the decision needs from the workstation, replaced in tests.
 trait Workstation {
@@ -279,6 +272,7 @@ mod tests {
     use banc_proto::keys::{Fingerprint, SecretKey};
     use banc_proto::local::{Connection, Enrollment};
     use banc_proto::machine::{Inventory, MachineRole, PersonRole, ResolveInstall};
+    use banc_resolve::bridge::{Database, DatabaseKind};
     use banc_resolve::fake::{FakeBridge, Fault};
 
     use super::*;
@@ -352,6 +346,7 @@ mod tests {
                 packages: None,
                 update: None,
                 tunnel: TunnelState::Open,
+                latency_ms: None,
             },
             after_probe: None,
             volume: true,

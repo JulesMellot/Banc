@@ -105,7 +105,40 @@ An admin makes the templates in the web admin. A project keeps the settings of i
 
 A setting that Resolve refuses is listed in the window. The project is open all the same.
 
-Resolve keeps the cache and stills folders in the project, which is shared. Their path is therefore the same on every machine of an OS, and Banc does not write it again when it is already right. Two Macs, or two PCs, do not disturb each other. **A Mac and a PC still do**: the last one to open the project gives the other a folder that does not exist there, and stills already made can disappear from the gallery. To settle in lot 5.4.
+Resolve keeps the cache and stills folders in the project, which is shared. Their path is therefore the same on every machine of an OS, and Banc does not write it again when it is already right. Two Macs, or two PCs, do not disturb each other. For a Mac and a PC, see [below](#a-mac-and-a-pc-in-one-project).
+
+### Several people in one project
+
+Resolve does the sharing and the locking. Banc adds four things around it.
+
+**Turning collaboration on.** Resolve's documented scripting interface has no function for it, nor any to read whether it is on. The window gives the instruction once, to the person who created the project: File > Multiple User Collaboration. If Resolve refuses a project that someone else has open, the window names that person and gives the same instruction (`in_use`).
+
+**Who has it open.** The window shows it under each project, before anyone clicks.
+
+- While Resolve is open and the tunnel too, the session helper [observes Resolve](resolve-bridge.md#the-interface) once a minute and tells the server the identifier of the open project (`Request::Present`). An opening from Banc tells it at once. When Resolve closes, it says so once.
+- A project of another library is never told. One of the team's library that Banc does not know counts as none.
+- The server keeps one line per enrolled workstation, in memory only. It forgets a workstation after 3 minutes of silence: a computer that sleeps, crashes or loses its network disappears by itself. A project closed while Resolve stays open disappears within a minute.
+- It is information, never a lock: it prevents nothing, and the server can do nothing with it on a workstation. 64 workstations at most are listed.
+- The window asks when it opens, when a person comes back to it, and every 30 seconds while Resolve is open.
+
+**A slow or cut link.** See [the workstation](workstation.md#latency-and-cuts).
+
+**Files first.** An opening stops if an automatic file is missing, as in step 2 above.
+
+Moving into the project the files that someone imports from elsewhere is consolidation, which does not exist yet (lot 4.6): a file imported from Downloads stays offline for the others.
+
+### A Mac and a PC in one project
+
+Resolve keeps one path for the cache and one for the stills. Whatever it is, it exists on one system only. When Banc opens a project that holds a folder of another system:
+
+| Folder | Someone else has the project open, or nobody can tell | Nobody else has it open |
+|---|---|---|
+| Stills | left alone | left alone |
+| Cache | left alone | moved to this workstation |
+
+Replacing the stills folder could empty the gallery. The cache is only computed again, and the files of the other system stay on its disk. The window says what was left alone.
+
+**What this does not solve.** The first system to open a project keeps its stills. On the other one, the gallery may show no image, and new stills may be refused. While a Mac and a PC work at the same time, the second one may have no render cache. A folder of the same system that someone chose by hand is replaced by Banc's, as before. Two people who open the project outside Banc change nothing. How Resolve behaves with a folder that does not exist is not confirmed: the `foreign_folder` check only tells whether it keeps the path as written.
 
 ## Versions
 

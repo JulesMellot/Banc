@@ -226,7 +226,8 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 None => Ok(None),
             };
             let before = position(&db)?;
-            let reply = crate::projects::answer(&mut db, &machine, request, &uid, now)?;
+            let reply =
+                crate::projects::answer(&mut db, &state.present, &machine, request, &uid, now)?;
             // A commit sent twice changes nothing the second time.
             if let Some(project) = committed.filter(|_| position(&db).is_ok_and(|p| p != before)) {
                 state

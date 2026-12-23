@@ -6,9 +6,11 @@
     openBlock,
     openNotes,
     openProgress,
+    whoIsIn,
     type Commands,
     type OpenProgress,
     type OpenResult,
+    type Presence,
     type SyncProgress,
     type SyncState,
   } from '../lib/agent';
@@ -21,7 +23,15 @@
   /** Synchronizations also run without the window: it looks at their result. */
   const LOOK_EVERY_MS = 5000;
 
-  let { banc, onSynced }: { banc: Commands; onSynced: () => void } = $props();
+  /** Workstations say what they have open every minute. */
+  const PRESENCE_EVERY_MS = 30_000;
+
+  let {
+    banc,
+    me,
+    resolveOpen,
+    onSynced,
+  }: { banc: Commands; me: number; resolveOpen: boolean; onSynced: () => void } = $props();
 
   let projects = $state<Project[] | null>(null);
   let name = $state('');
@@ -37,6 +47,7 @@
   let opened = $state<{ project: number; result: OpenResult } | null>(null);
   const busy = $derived(syncing !== null || opening !== null);
   let states = $state<Record<string, SyncState>>({});
+  let present = $state<Presence[]>([]);
   let now = $state(nowSeconds());
 
   async function load() {
@@ -51,7 +62,12 @@
     if (!templates.some((one) => one.id === template)) {
       template = templates[0]?.id ?? null;
     }
-    await look();
+    await Promise.all([look(), lookForPeople()]);
+  }
+
+  async function lookForPeople() {
+    // An older server does not know.
+    present = await banc.projectPresence().catch(() => []);
   }
 
   async function look() {
@@ -107,7 +123,7 @@
       error = errorMessage(e);
     }
     opening = null;
-    await look();
+    await Promise.all([look(), lookForPeople()]);
     onSynced();
   }
 
@@ -122,8 +138,17 @@
     );
     void load();
     const timer = setInterval(look, LOOK_EVERY_MS);
+    // While Resolve is closed, only when the person comes back to the window.
+    const people = setInterval(() => {
+      if (resolveOpen) {
+        void lookForPeople();
+      }
+    }, PRESENCE_EVERY_MS);
+    window.addEventListener('focus', lookForPeople);
     return () => {
       clearInterval(timer);
+      clearInterval(people);
+      window.removeEventListener('focus', lookForPeople);
       stop?.();
       stopOpening?.();
     };
@@ -148,6 +173,9 @@
         <small>
           {t('projects.content', { files: project.files, size: fileSize(project.bytes) })}
         </small>
+        {#each whoIsIn(present, project.id, me) as who (who.key)}
+          <p>{t(who.key, who.values)}</p>
+        {/each}
         <button onclick={() => open(project, false)} disabled={busy}>
           {t('open.action')}
         </button>

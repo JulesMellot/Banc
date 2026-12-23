@@ -4,6 +4,8 @@
 //! These are data, never commands. A path received from the server is checked
 //! with [`valid_path`] before it touches the disk.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::hash::Hash;
@@ -35,6 +37,14 @@ pub const MAX_COMMENT: usize = 500;
 /// Versions per page: with the longest comments, a page still fits in a
 /// control frame.
 pub const VERSIONS_PAGE: usize = 16;
+
+/// How often a workstation says again which project it has open.
+pub const PRESENCE_EVERY: Duration = Duration::from_secs(60);
+/// After this long without a word, a workstation no longer counts. Two
+/// words may be lost.
+pub const PRESENCE_KEPT: Duration = Duration::from_secs(180);
+/// Most workstations in a [`Reply::Presence`].
+pub const MAX_PRESENT: usize = 64;
 
 /// How a file is distributed and whether it may change (section 5 of the
 /// plan). It follows from the path, so that nobody has to choose it.
@@ -127,13 +137,17 @@ pub struct ResolveProject {
     pub name: String,
 }
 
+/// Whether this can be an identifier given by Resolve.
+pub fn valid_resolve_id(id: &str) -> bool {
+    (1..=MAX_RESOLVE_ID).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 impl ResolveProject {
     pub fn is_valid(&self) -> bool {
-        (1..=MAX_RESOLVE_ID).contains(&self.id.len())
-            && self
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        valid_resolve_id(&self.id)
             && (1..=MAX_RESOLVE_NAME).contains(&self.name.len())
             && !self.name.chars().any(char::is_control)
     }
@@ -149,6 +163,16 @@ pub enum ResolveLink {
     Create,
     /// Someone else is creating it.
     Creating { by: String },
+}
+
+/// A workstation that has a project open in Resolve, for the others to know.
+/// It locks nothing: Resolve does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    pub project: i64,
+    pub machine_id: i64,
+    pub user: String,
+    pub machine: String,
 }
 
 /// The name a project of Resolve has until it is set up. Two machines that
@@ -254,6 +278,14 @@ pub enum Request {
         project: i64,
         resolve: ResolveProject,
     },
+    /// The project this machine has open in Resolve, by Resolve's
+    /// identifier. Said again every [`PRESENCE_EVERY`], and forgotten after
+    /// [`PRESENCE_KEPT`]. Answered like [`Request::Presence`].
+    Present {
+        resolve: Option<String>,
+    },
+    /// Who has a project open, this machine included.
+    Presence,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +340,10 @@ pub enum Reply {
         link: ResolveLink,
         /// The settings the project was created with.
         template: Option<Template>,
+    },
+    /// Those of the project just reported come first.
+    Presence {
+        present: Vec<Presence>,
     },
 }
 
@@ -395,6 +431,17 @@ mod tests {
             projects: vec![project; crate::services::PAGE],
         };
         let name = "🎬".repeat(crate::enroll::MAX_NAME_LEN);
+        let presence = Reply::Presence {
+            present: vec![
+                Presence {
+                    project: i64::MAX,
+                    machine_id: i64::MAX,
+                    user: name.clone(),
+                    machine: name.clone(),
+                };
+                MAX_PRESENT
+            ],
+        };
         let version = Version {
             number: u32::MAX,
             hash: Hash::of(b"x"),
@@ -420,7 +467,7 @@ mod tests {
         let templates = Reply::Templates {
             templates: vec![template; crate::template::MAX_TEMPLATES],
         };
-        for reply in [reply, projects, versions, templates] {
+        for reply in [reply, projects, presence, versions, templates] {
             let json = serde_json::to_vec(&crate::services::Reply::Project { reply }).unwrap();
             assert!(json.len() < 60 * 1024, "{}", json.len());
         }
@@ -453,6 +500,8 @@ mod tests {
             },
             Request::Templates,
             Request::OpenInResolve { project: 1 },
+            Request::Present { resolve: None },
+            Request::Presence,
         ] {
             let json = serde_json::to_string(&request).unwrap();
             assert!(serde_json::from_str::<OldRequest>(&json).is_err());

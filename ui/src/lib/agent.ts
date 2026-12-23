@@ -65,6 +65,8 @@ export interface AgentStatus {
   packages?: WorkstationReport | null;
   update?: UpdateStatus | null;
   tunnel?: TunnelState;
+  /** Round trip to the server. Absent from an older agent. */
+  latency_ms?: number | null;
 }
 
 export interface SyncProgress {
@@ -134,6 +136,8 @@ export type OpenResult =
       )[];
       unchecked: boolean;
       duplicate: string | null;
+      /** Folders left on another system's disk. */
+      kept?: ('cache' | 'stills')[];
     }
   | { state: 'blocked'; reason: string; detail: string[] };
 
@@ -189,8 +193,53 @@ export function openNotes(
   }
   if (result.created) {
     notes.push({ key: 'open.by_hand' });
+    notes.push({ key: 'open.collaboration' });
+  }
+  if (result.kept?.includes('cache')) {
+    notes.push({ key: 'open.kept_cache' });
+  } else if (result.kept?.includes('stills')) {
+    notes.push({ key: 'open.kept_stills' });
   }
   return notes;
+}
+
+/** A workstation that has a project open in Resolve. */
+export interface Presence {
+  project: number;
+  machine_id: number;
+  user: string;
+  machine: string;
+}
+
+/** Who has this project open. `me` is this workstation. */
+export function whoIsIn(present: Presence[], project: number, me: number): Message[] {
+  const here = present.filter((one) => one.project === project);
+  const others = here.filter((one) => one.machine_id !== me);
+  const messages: Message[] = [];
+  if (others.length > 0) {
+    const people = others.map((one) => `${one.user} (${one.machine})`).join(', ');
+    messages.push({ key: 'team.present', values: { people } });
+  }
+  if (others.length < here.length) {
+    messages.push({ key: 'team.present_here' });
+  }
+  return messages;
+}
+
+/** Above this, sharing a project in Resolve gets slow (section 12 of the plan). */
+export const MAX_LATENCY_MS = 40;
+
+/** What may disturb the shared projects at this moment. */
+export function linkWarnings(status: AgentStatus): Message[] {
+  const tunnel = status.tunnel ?? 'off';
+  const cut = tunnel === 'open' && status.enrollment?.connection === 'connecting';
+  if (cut || tunnel === 'server_unreachable' || tunnel === 'database_unreachable') {
+    return [{ key: 'team.library_lost' }];
+  }
+  const ms = status.latency_ms ?? 0;
+  return libraryOffered(tunnel) && ms > MAX_LATENCY_MS
+    ? [{ key: 'team.latency', values: { ms } }]
+    : [];
 }
 
 /** Where this user stands with the shared library (`banc-session library`). */
@@ -370,6 +419,7 @@ export function commands(call: Invoke = invoke) {
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),
     projects: () => run<Project[]>('project_list'),
+    projectPresence: () => run<Presence[]>('project_presence'),
     projectTemplates: () => run<ProjectTemplate[]>('project_templates'),
     createProject: (name: string, template: number | null) =>
       run<Project>('project_create', { name, template }),

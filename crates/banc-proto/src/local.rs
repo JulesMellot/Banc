@@ -221,6 +221,10 @@ pub struct AgentStatus {
     /// Where the way to the shared library stands.
     #[serde(default)]
     pub tunnel: TunnelState,
+    /// Round trip to the server, in milliseconds, as the open connection
+    /// measures it. `None`: not connected, or an older agent.
+    #[serde(default)]
+    pub latency_ms: Option<u32>,
 }
 
 /// The tunnel to the team's PostgreSQL.

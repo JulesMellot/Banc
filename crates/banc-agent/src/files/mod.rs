@@ -208,6 +208,11 @@ impl Files {
         }
     }
 
+    /// See [`crate::control::latency_ms`].
+    pub fn latency_ms(&self) -> Option<u32> {
+        crate::control::latency_ms(self.link.server.borrow().as_ref()?)
+    }
+
     /// A request to the server that is not about files.
     pub async fn ask_server(&self, request: Request) -> anyhow::Result<Reply> {
         self.link.request(request).await
