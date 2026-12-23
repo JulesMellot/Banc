@@ -37,6 +37,11 @@ pub const RESOLVE_PROJECT: &str = "resolve.json";
 pub const CONSOLIDATION: &str = "consolidation";
 /// In [`LOCAL_DIR`], the proxies being rendered, before they are verified.
 pub const PROXIES: &str = "proxies";
+/// In [`LOCAL_DIR`], the renders of Resolve that the session helper follows,
+/// and in it the files that are not finished: the synchronization leaves
+/// them alone.
+pub const RENDERS: &str = "renders";
+pub const UNFINISHED: &str = "unfinished.json";
 /// In [`LOCAL_DIR`], the exported versions that wait to be published.
 pub const VERSIONS: &str = "versions";
 /// Longest identifier and name of a project of Resolve, in bytes.
@@ -138,6 +143,11 @@ pub fn valid_comment(comment: &str) -> bool {
         && !comment
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+/// Whether this can be the timeline that an export comes from.
+pub fn valid_timeline(name: &str) -> bool {
+    (1..=MAX_RESOLVE_NAME).contains(&name.len()) && !name.chars().any(char::is_control)
 }
 
 /// The project of Resolve that goes with a project of Banc.
@@ -271,6 +281,10 @@ pub struct FileSummary {
     pub machine: String,
     pub published_at: i64,
     pub retired_at: Option<i64>,
+    /// The timeline it was rendered from, for an export that Banc saw being
+    /// rendered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     /// The cursor of the next page.
     pub change: i64,
 }
@@ -316,6 +330,10 @@ pub enum Request {
         path: String,
         hash: Hash,
         base: u32,
+        /// Of an export, see [`FileSummary::timeline`]. An older server does
+        /// not read it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
     },
     /// Keeps a `.drp` this machine has announced, under the next number.
     /// `base` is the version it started from, when there is one. The exact
@@ -577,6 +595,7 @@ mod tests {
             machine: name.clone(),
             published_at: i64::MAX,
             retired_at: Some(i64::MAX),
+            timeline: Some("é".repeat(MAX_RESOLVE_NAME / 2)),
             change: i64::MAX,
         };
         let browsed = Reply::Browsed {

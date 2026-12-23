@@ -18,6 +18,7 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `timeline_sources` | The files of a timeline are found, those of a timeline nested in it too. `compound_opened`: whether those of a compound clip are. Banc expects not, and names the clip | to do | to do | to do |
 | `proxy_format` | DNxHR LB in `.mov` can be selected | to do | to do | to do |
 | `render` | A job in individual clips reaches 100%, and the file stops growing | to do | to do | to do |
+| `render_queue` | The queue answers during a render, and says afterwards: 100%, the timeline and the file of a render in one file. Recorded: how long the answers take (`seconds_during`), the fields of a job, whether the duration is given | to do | to do | to do |
 | `proxy_link` | A proxy in `Proxy/` is linked by the import, `LinkProxyMedia` links any other. `kept_by_replace_clip`, only recorded: whether the clip keeps its proxy when its file is replaced | to do | to do | to do |
 | `media_storage` | Resolve lists a folder of the disk, groups an image sequence in one entry, and adds entries to a bin | to do | to do | to do |
 | `proxy_command` | A proxy made by Banc's own commands: only our job runs, the jobs, settings and target folder of before are back, the file has the duration, frame rate and timecode of the original, and the link is read back | to do | to do | to do |

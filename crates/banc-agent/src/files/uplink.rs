@@ -11,9 +11,12 @@
 //! than the line gives too low a figure, hence [`FLOOR`]. Nothing runs when
 //! nothing is sent.
 //!
-//! No pause during a render yet: lot 6.1 will know when Resolve renders.
-//! It has to refuse the requests, before `transfer::serve_request`, rather
-//! than hold them here: a receiver finds another source only when it is told.
+//! While Resolve renders, nothing leaves a workstation at all, its local
+//! network included: the disk and the processor are for the render. The
+//! requests are refused rather than held, and the uploads under way are cut:
+//! a receiver finds another source only when it is told. The proofs that a
+//! file is there are still answered. The session helper says it through the
+//! local endpoint, again every minute, and it ends by itself.
 
 use std::future::Future;
 use std::io;
@@ -24,6 +27,7 @@ use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
 use banc_blobs::shares::Reach;
+use banc_proto::local::BUSY_LIMIT;
 use iroh::endpoint::{Connection, SendStream};
 use tokio::io::AsyncWrite;
 use tokio::time::{Instant, Sleep};
@@ -135,6 +139,7 @@ pub(super) struct Uplink {
     /// Not on a depot: nobody works on it, and it serves the whole team.
     limited: bool,
     pace: Mutex<Pace>,
+    busy: Mutex<Option<Instant>>,
 }
 
 impl Uplink {
@@ -147,17 +152,43 @@ impl Uplink {
                 active: 0,
                 idle: None,
             }),
+            busy: Mutex::new(None),
         }
+    }
+
+    /// Sends nothing for this long.
+    pub fn set_busy(&self, time: Duration) {
+        if !self.limited {
+            return;
+        }
+        let before = self.is_busy();
+        let until = (!time.is_zero()).then(|| Instant::now() + time.min(BUSY_LIMIT));
+        *lock(&self.busy) = until;
+        match (before, until.is_some()) {
+            (false, true) => {
+                tracing::info!(name: "uploads_paused", "nothing is sent to the others while Resolve renders");
+            }
+            (true, false) => {
+                tracing::info!(name: "uploads_resumed", "files are sent to the others again");
+            }
+            _ => {}
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        lock(&self.busy).is_some_and(|until| Instant::now() < until)
     }
 
     pub fn paced<'a>(
         &'a self,
         connection: &'a Connection,
         counter: Arc<Counter>,
+        light: bool,
         send: &'a mut SendStream,
     ) -> Paced<'a> {
         Paced {
             uplink: self,
+            light,
             connection,
             counter,
             send,
@@ -184,6 +215,8 @@ impl Counter {
 /// network. The path is looked at every second: iroh may change it.
 pub(super) struct Paced<'a> {
     uplink: &'a Uplink,
+    /// Goes on during a render.
+    light: bool,
     connection: &'a Connection,
     counter: Arc<Counter>,
     send: &'a mut SendStream,
@@ -242,6 +275,9 @@ impl AsyncWrite for Paced<'_> {
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        if !this.light && this.uplink.is_busy() {
+            return Poll::Ready(Err(io::Error::other("Resolve renders")));
+        }
         if let Some(wait) = &mut this.wait {
             ready!(wait.as_mut().poll(cx));
             this.wait = None;
@@ -353,6 +389,25 @@ mod tests {
         line.pace.start(line.now);
         line.send(Duration::from_secs(2));
         assert!(matches!(line.pace.phase, Phase::Measuring { .. }));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_ends_by_itself_and_never_concerns_a_depot() {
+        let uplink = Uplink::new(true);
+        assert!(!uplink.is_busy());
+        uplink.set_busy(Duration::from_secs(3600));
+        assert!(uplink.is_busy());
+        tokio::time::advance(BUSY_LIMIT - Duration::from_secs(1)).await;
+        assert!(uplink.is_busy(), "said again every minute");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(!uplink.is_busy(), "whatever was asked");
+        uplink.set_busy(BUSY_LIMIT);
+        uplink.set_busy(Duration::ZERO);
+        assert!(!uplink.is_busy());
+
+        let depot = Uplink::new(false);
+        depot.set_busy(BUSY_LIMIT);
+        assert!(!depot.is_busy());
     }
 
     #[test]

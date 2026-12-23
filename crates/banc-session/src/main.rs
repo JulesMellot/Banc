@@ -31,6 +31,7 @@ use banc_resolve::script::ScriptBridge;
 use banc_session::consolidation;
 use banc_session::originals;
 use banc_session::presence;
+use banc_session::renders;
 use banc_session::rushes;
 use banc_session::sync::{self, Conflicts};
 use banc_session::versions::{self, Workstation};
@@ -66,6 +67,9 @@ enum Task {
     },
     Preferences {
         confirm: bool,
+    },
+    Renders {
+        name: String,
     },
     Rushes {
         name: String,
@@ -120,6 +124,7 @@ fn run() -> anyhow::Result<ExitCode> {
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
         }
+        args::Command::Renders { options, name } => (options, Some(Task::Renders { name })),
         args::Command::Rushes {
             options,
             name,
@@ -172,6 +177,12 @@ fn run() -> anyhow::Result<ExitCode> {
         Some(Task::Preferences { confirm }) => {
             preferences::run(confirm, rx, socket)?;
             return Ok(ExitCode::SUCCESS);
+        }
+        Some(Task::Renders { name }) => {
+            let volume = options.volume;
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            let renders = renders::list(&volume, &name);
+            return print(&format!("{}\n", serde_json::to_string(&renders)?));
         }
         Some(Task::Rushes { name, step }) => {
             rushes(name, step, rx, socket, options.volume)?;

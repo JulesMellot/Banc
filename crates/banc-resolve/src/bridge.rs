@@ -17,6 +17,10 @@ use crate::settings::{Key, Setting};
 /// Clips returned by one [`Bridge::observe`]. The next call gives the rest.
 pub const CLIPS_PER_CALL: usize = 1000;
 
+/// Jobs of the render queue whose state is asked in one [`Bridge::observe`],
+/// the last ones added first.
+pub const RENDERS_PER_CALL: usize = 200;
+
 /// A conversation with the Resolve of the user session.
 ///
 /// Every call blocks, for a limited time: from async code, use
@@ -368,6 +372,9 @@ pub struct Watch<'a> {
     pub clips: Option<&'a ClipIndex>,
     /// The items of the current timeline.
     pub timeline: bool,
+    /// The render queue. The jobs given here are known to be finished, and
+    /// are not described again.
+    pub renders: Option<&'a BTreeSet<String>>,
     /// Also describe a project of a local database. Banc only looks at the
     /// projects of the shared one: leave this off outside a self-test.
     pub local_projects: bool,
@@ -387,6 +394,42 @@ pub struct Observation {
     pub more_clips: bool,
     /// `None` if it was not asked for, or if no timeline is open.
     pub timeline: Option<Timeline>,
+    /// `None` if it was not asked for, or if this Resolve does not tell:
+    /// never to be taken for an empty queue.
+    pub renders: Option<Renders>,
+}
+
+/// The render queue of the open project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Renders {
+    /// Resolve renders at this moment, a job of this queue or another.
+    pub rendering: bool,
+    /// Identifiers of all the jobs, in the order of the queue.
+    pub queue: Vec<String>,
+    /// Those that [`Watch::renders`] does not hold, in the same order.
+    pub jobs: Vec<RenderJob>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RenderJob {
+    pub id: String,
+    pub timeline: String,
+    /// The file it writes, or the first one, as Resolve names it.
+    pub path: Option<String>,
+    /// `None` if Resolve does not say.
+    pub percent: Option<u8>,
+    /// Resolve gave an error with its state.
+    pub failed: bool,
+    /// How long the render lasted, in milliseconds, once it is over.
+    pub took_ms: Option<u64>,
+}
+
+impl RenderJob {
+    /// Resolve says that all of it is written. Its status has a text too,
+    /// which is translated: nothing depends on it.
+    pub fn is_finished(&self) -> bool {
+        self.percent == Some(100) && !self.failed
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -42,6 +42,9 @@ Usage:
                                            copy files from elsewhere into the
                                            project and publish them, from a JSON
                                            list on standard input
+  banc-agent project export [--volume <dir>] <name>
+                                           the same for finished renders, which
+                                           go to the exports of the project
   banc-agent project rushes [--volume <dir>] <name>
                                            list the copied cards that Resolve can
                                            import
@@ -115,6 +118,8 @@ pub enum ProjectAction {
     Consolidate {
         name: String,
         volume: Option<PathBuf>,
+        /// The files are finished renders: they go to `Exports/`.
+        exports: bool,
     },
     Rushes {
         name: String,
@@ -251,9 +256,16 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if look && !project("free") {
         return Err("--look goes with `project free`".into());
     }
-    let in_folder = ["sync", "originals", "free", "consolidate", "rushes"]
-        .into_iter()
-        .any(project);
+    let in_folder = [
+        "sync",
+        "originals",
+        "free",
+        "consolidate",
+        "export",
+        "rushes",
+    ]
+    .into_iter()
+    .any(project);
     if volume.is_some() && !in_folder && !ingests {
         return Err("--volume goes with the folder of a project and `ingest`".into());
     }
@@ -340,13 +352,16 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             },
             socket,
         }),
-        (Some("project"), [action, name]) if action == "consolidate" => Ok(Command::Project {
-            action: ProjectAction::Consolidate {
-                name: name.clone(),
-                volume,
-            },
-            socket,
-        }),
+        (Some("project"), [action, name]) if action == "consolidate" || action == "export" => {
+            Ok(Command::Project {
+                action: ProjectAction::Consolidate {
+                    name: name.clone(),
+                    volume,
+                    exports: action == "export",
+                },
+                socket,
+            })
+        }
         (Some("project"), [action, name]) if action == "rushes" => Ok(Command::Project {
             action: ProjectAction::Rushes {
                 name: name.clone(),
@@ -433,15 +448,18 @@ mod tests {
 
     #[test]
     fn consolidating_takes_a_project_and_a_folder() {
-        let args = ["project", "consolidate", "--volume", "/v", "--", "Film"];
-        let expected = Command::Project {
-            action: ProjectAction::Consolidate {
-                name: "Film".to_owned(),
-                volume: Some("/v".into()),
-            },
-            socket: None,
-        };
-        assert_eq!(parse_args(&args).unwrap(), expected);
+        for (action, exports) in [("consolidate", false), ("export", true)] {
+            let args = ["project", action, "--volume", "/v", "--", "Film"];
+            let expected = Command::Project {
+                action: ProjectAction::Consolidate {
+                    name: "Film".to_owned(),
+                    volume: Some("/v".into()),
+                    exports,
+                },
+                socket: None,
+            };
+            assert_eq!(parse_args(&args).unwrap(), expected);
+        }
         assert!(parse_args(&["project", "consolidate"]).is_err());
         assert!(parse_args(&["project", "consolidate", "--originals", "Film"]).is_err());
     }

@@ -3,6 +3,7 @@
 pub mod consolidation;
 pub mod originals;
 pub mod presence;
+pub mod renders;
 pub mod rushes;
 pub mod sync;
 pub mod versions;

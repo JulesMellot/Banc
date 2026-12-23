@@ -62,7 +62,18 @@ There is no speed test. The files being sent are the measure (`banc_agent::files
 - A receiver slower than the line gives too low a figure, until the next measure. The limit is never under 256 KiB/s, so a transfer always ends.
 - Nothing runs when nothing is sent.
 
-Not there yet: the pause during a render, which comes with lot 6.1, and the setting for the admin.
+Not there yet: the setting for the admin.
+
+## Pause during a render
+
+While Resolve renders, a workstation sends no file, not even on the local network: the disk and the processor are for the render.
+
+- **Refused, not held.** A request gets the answer `busy`, and an upload under way is cut. The receiver keeps what it verified and turns to another source. An older receiver takes the answer for a network failure, and tries elsewhere too.
+- **Still answered**: the proofs that a file is there, and files of a single group (16 KiB). Freeing space and "two copies" stay right.
+- **No other source**: the file waits. The window says that the workstation renders, the source is not suspected, and the next automatic synchronization tries again, within 5 minutes while Resolve is open. A rush or an export fetched by hand has to be asked for again.
+- **It ends by itself.** The session helper says `busy` through the local endpoint after each observation, for 3 minutes. The service accepts no longer time, so a helper that dies cannot silence a workstation. Resolve may not answer during a render: the pause then goes on, for an hour at most. Any local user can say `busy`, and nothing else.
+- **Never on a depot.**
+- A render in a project of a local library does not pause anything: Banc reads nothing there.
 
 ## Files held in place
 

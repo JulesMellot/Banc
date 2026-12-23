@@ -178,7 +178,7 @@ impl Entry {
 }
 
 /// 1, 2, 4... minutes, an hour at most. In seconds.
-fn spacing(tries: u32) -> i64 {
+pub(crate) fn spacing(tries: u32) -> i64 {
     60 * (1_i64 << tries.min(6)).min(LONGEST_WAIT)
 }
 
@@ -701,7 +701,7 @@ fn forget_old(state: &mut State) {
 
 /// The folder of the project that is open, known by its identifier. A version
 /// brought back that would have kept it is not that project.
-fn folder_of(volume: &Path, open: &Project) -> Option<PathBuf> {
+pub(crate) fn folder_of(volume: &Path, open: &Project) -> Option<PathBuf> {
     folders(volume).into_iter().find(|folder| {
         let name = folder.file_name().and_then(|name| name.to_str());
         linked(folder).is_some_and(|linked| linked.id == open.id)
@@ -713,6 +713,16 @@ fn folder_of(volume: &Path, open: &Project) -> Option<PathBuf> {
 /// system. `None` for one that is not plainly there: `banc-agent` looks closer
 /// at those.
 pub(crate) fn inside(path: &str, volume: &Path, project: &str) -> Option<String> {
+    below(path, volume, &format!("/{project}"))
+}
+
+/// Whether it is plainly a file of the volume, of any project.
+pub(crate) fn is_in_volume(path: &str, volume: &Path) -> bool {
+    below(path, volume, "").is_some()
+}
+
+/// `folder` is empty, or starts with `/`.
+fn below(path: &str, volume: &Path, folder: &str) -> Option<String> {
     let plain = |path: &str| {
         let windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with(r"\\");
         if windows {
@@ -730,7 +740,7 @@ pub(crate) fn inside(path: &str, volume: &Path, project: &str) -> Option<String>
     [&*volume, UNIX_PATH, WINDOWS_PATH]
         .iter()
         .find_map(|volume| {
-            let root = format!("{}/{project}", plain(volume).trim_end_matches('/'));
+            let root = format!("{}{folder}", plain(volume).trim_end_matches('/'));
             let root: Vec<_> = root.split('/').collect();
             let (start, rest) = names.split_at_checked(root.len())?;
             let same = |(a, b): (&&str, &&str)| a.to_lowercase() == b.to_lowercase();

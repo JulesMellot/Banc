@@ -5,6 +5,7 @@
 //! of `resolve-scripts/simulated`. These tests say nothing about the real
 //! Resolve: `banc-session bridge-check` does.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -12,11 +13,11 @@ use std::time::{Duration, Instant};
 
 use banc_resolve::bridge::{
     Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Export, Exported, Import, Imported,
-    Join, Joining, Leave, Observation, Opening, Order, Replace, Replacement, Replacing,
+    Join, Joining, Leave, Observation, Opening, Order, Renders, Replace, Replacement, Replacing,
     SettingOutcome, Settled, Setup, Sourced, Sources, Swap, Target, TimelineSources, TrackKind,
-    Watch, CLIPS_PER_CALL,
+    Watch, CLIPS_PER_CALL, RENDERS_PER_CALL,
 };
-use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, ReplaceFault, Timeline, World};
+use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Job, ReplaceFault, Timeline, World};
 use banc_resolve::script::{ScriptBridge, Settings};
 use banc_resolve::settings::{Key, Setting};
 use serde_json::Value;
@@ -193,6 +194,9 @@ contract!(
     a_clip_that_is_not_the_expected_one_is_left_alone,
     clips_are_replaced_in_the_right_project_only,
     a_clip_is_replaced_and_every_timeline_stays,
+    the_render_queue_is_read,
+    an_unknown_render_queue_is_not_an_empty_one,
+    a_long_render_queue_stays_cheap,
     errors_are_told_apart,
 );
 
@@ -235,7 +239,7 @@ fn resolve_without_a_project(case: &mut dyn Case) {
     let seen = case.observe(Watch {
         clips: Some(&index),
         timeline: true,
-        local_projects: false,
+        ..Watch::default()
     });
     assert_eq!(seen.resolve.product, "DaVinci Resolve Studio");
     assert_eq!(seen.resolve.version, "21.1.0.14");
@@ -703,6 +707,7 @@ fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
         clips: Some(&index),
         timeline: true,
         local_projects: false,
+        renders: None,
     };
     let local_databases = [
         (DatabaseKind::Disk, None),
@@ -1435,6 +1440,121 @@ fn settings_are_for_the_open_project_only(case: &mut dyn Case) {
     assert_eq!(case.world(), before);
 }
 
+fn renders<'a>(finished: &'a BTreeSet<String>) -> Watch<'a> {
+    Watch {
+        renders: Some(finished),
+        ..Watch::default()
+    }
+}
+
+fn job(id: &str, percent: u8) -> Job {
+    let settings = [
+        ("TargetDir", "/Users/lea/Movies".to_owned()),
+        ("OutputFilename", format!("{id}.mov")),
+    ];
+    Job {
+        id: id.to_owned(),
+        timeline: "Montage été".to_owned(),
+        settings: settings
+            .map(|(name, value)| (name.to_owned(), value.into()))
+            .into(),
+        percent,
+        ..Job::default()
+    }
+}
+
+fn the_render_queue_is_read(case: &mut dyn Case) {
+    case.change(&|world| {
+        world.rendering = Some("another".to_owned());
+        world.open_new("p1", "Film").render.jobs = vec![
+            Job {
+                took_ms: Some(2204),
+                ..job("done", 100)
+            },
+            job("cancelled", 40),
+            Job {
+                failed: true,
+                ..job("failed", 100)
+            },
+            Job {
+                silent: true,
+                ..job("silent", 0)
+            },
+            Job {
+                settings: BTreeMap::new(),
+                ..job("nowhere", 0)
+            },
+        ];
+    });
+    let none = BTreeSet::new();
+    assert_eq!(case.observe(Watch::default()).renders, None, "not asked");
+    let seen = case.observe(renders(&none)).renders.unwrap();
+    assert!(seen.rendering);
+    let all = ["done", "cancelled", "failed", "silent", "nowhere"];
+    assert_eq!(seen.queue, all);
+    assert_eq!(seen.jobs.iter().map(|j| &*j.id).collect::<Vec<_>>(), all);
+    let states: Vec<_> = seen.jobs.iter().map(|j| (j.percent, j.failed)).collect();
+    let expected = [
+        (Some(100), false),
+        (Some(40), false),
+        (Some(100), true),
+        (None, false),
+        (Some(0), false),
+    ];
+    assert_eq!(states, expected);
+    let finished: Vec<_> = seen.jobs.iter().map(|j| j.is_finished()).collect();
+    assert_eq!(finished, [true, false, false, false, false]);
+    let path = Path::new("/Users/lea/Movies").join("done.mov");
+    assert_eq!(seen.jobs[0].path.as_deref(), path.to_str());
+    assert_eq!(seen.jobs[0].timeline, "Montage été");
+    assert_eq!(seen.jobs[0].took_ms, Some(2204));
+    assert_eq!(seen.jobs[4].path, None);
+
+    // Known to be finished: still in the queue, not described again.
+    let finished = BTreeSet::from(["done".to_owned()]);
+    let seen = case.observe(renders(&finished)).renders.unwrap();
+    assert_eq!(seen.queue, all);
+    assert_eq!(seen.jobs[0].id, "cancelled");
+}
+
+fn an_unknown_render_queue_is_not_an_empty_one(case: &mut dyn Case) {
+    let none = BTreeSet::new();
+    assert_eq!(case.observe(renders(&none)).renders, None, "no project");
+    case.change(&|world| {
+        world.open_new("p1", "Film");
+    });
+    let empty = Renders::default();
+    assert_eq!(case.observe(renders(&none)).renders, Some(empty));
+    case.change(&|world| world.no_render_list = true);
+    assert_eq!(case.observe(renders(&none)).renders, None);
+    case.change(&|world| {
+        world.no_render_list = false;
+        world.database.address = None;
+    });
+    let seen = case.observe(renders(&none));
+    assert!(seen.project_withheld);
+    assert_eq!(seen.renders, None, "of a local database");
+}
+
+fn a_long_render_queue_stays_cheap(case: &mut dyn Case) {
+    case.change(&|world| {
+        let jobs = (0..RENDERS_PER_CALL + 5).map(|n| job(&format!("{n:04}"), 0));
+        world.open_new("p1", "Film").render.jobs = jobs.collect();
+    });
+    let none = BTreeSet::new();
+    let seen = case.observe(renders(&none)).renders.unwrap();
+    assert_eq!(seen.queue.len(), RENDERS_PER_CALL + 5);
+    assert_eq!(seen.jobs.len(), RENDERS_PER_CALL);
+    assert_eq!(seen.jobs[0].id, "0005", "the last ones");
+}
+
+#[test]
+fn reading_the_render_queue_changes_nothing() {
+    let mut case = Simulated::new();
+    the_render_queue_is_read(&mut case);
+    assert!(case.calls().is_empty(), "{:?}", case.calls());
+}
+
 fn errors_are_told_apart(case: &mut dyn Case) {
     with_clips(case);
     for (fault, code) in [
@@ -1677,6 +1797,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             checked(&report, "render")["facts"]["status_text"],
             "Terminer"
         );
+        assert_eq!(checked(&report, "render_queue")["status"], "works");
         assert_eq!(report["cleanup"]["temporary_project_deleted"], true);
         assert_eq!(report["cleanup"]["previous_project_reopened"], true);
         assert_eq!(report["cleanup"]["temporary_files_deleted"], true);

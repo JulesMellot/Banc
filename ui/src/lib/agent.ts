@@ -122,6 +122,9 @@ export interface SyncProgress {
   path: string;
 }
 
+export type IssueKind =
+  'bad_name' | 'damaged' | 'busy' | 'unfinished' | 'source_renders' | 'failed';
+
 export interface SyncReport {
   folder: string;
   published: number;
@@ -129,7 +132,7 @@ export interface SyncReport {
   on_demand: number;
   on_demand_bytes: number;
   conflicts: { path: string; kept_as: string }[];
-  issues: { path: string; kind: 'bad_name' | 'damaged' | 'busy' | 'failed'; detail: string }[];
+  issues: { path: string; kind: IssueKind; detail: string }[];
 }
 
 /** What Banc needs in Resolve's preferences (`banc_resolve::preferences`). */
@@ -753,6 +756,37 @@ export function proxySkips(plan: ProxyPlan): ConsolidationGroup[] {
   });
 }
 
+/** A render of this workstation that the team does not have. */
+export type Render = { name: string; folder: string; timeline: string } & (
+  | { stage: 'unfinished' | 'unseen' | 'old' }
+  /** `reason` says what stopped the last try. */
+  | { stage: 'waiting'; reason: string | null }
+  | { stage: 'skipped'; reason: string }
+);
+
+/** `banc-session renders`. */
+export interface RenderList {
+  renders: Render[];
+  error: string | null;
+}
+
+export interface RenderGroup {
+  key: MessageKey;
+  renders: Render[];
+}
+
+/** One group per state and reason. */
+export function renderGroups(renders: Render[]): RenderGroup[] {
+  const groups = new Map<MessageKey, Render[]>();
+  for (const render of renders) {
+    const state: MessageKey = `renders.${render.stage}`;
+    const wanted = 'reason' in render ? `${state}.${render.reason}` : state;
+    const key = hasMessage(wanted) ? wanted : state;
+    groups.set(key, [...(groups.get(key) ?? []), render]);
+  }
+  return [...groups].map(([key, renders]) => ({ key, renders }));
+}
+
 /** The files asked for that did not arrive. */
 export function notReceived(files: string[], report: SyncReport): string[] {
   const asked = new Set(files);
@@ -857,6 +891,7 @@ export function commands(call: Invoke = invoke) {
       run<ConsolidationAnswer>('consolidation_replace', { name, replace }),
     resumeConsolidation: (name: string) =>
       run<ConsolidationAnswer>('consolidation_resume', { name }),
+    renders: (name: string) => run<RenderList>('project_renders', { name }),
     rushes: (name: string, step?: RushesStep) =>
       run<RushesAnswer>('project_rushes', { name, step }),
     fetchFiles: (name: string, files: string[]) =>

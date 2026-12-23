@@ -18,6 +18,7 @@ mod links;
 mod open;
 mod preferences;
 mod project;
+mod renders;
 mod rushes;
 mod server;
 mod versions;
@@ -91,6 +92,7 @@ fn main() {
             history::project_history,
             history::project_retire,
             history::project_restore,
+            renders::project_renders,
             project::project_list,
             project::project_presence,
             project::project_templates,

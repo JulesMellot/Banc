@@ -6,7 +6,7 @@
 use banc_proto::hash::Hash;
 use banc_proto::machine::MachineRole;
 use banc_proto::project::{
-    valid_name, valid_path, Class, Project, ProjectFile, Refusal, Reply, Request,
+    valid_name, valid_path, valid_timeline, Class, Project, ProjectFile, Refusal, Reply, Request,
 };
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
@@ -81,6 +81,7 @@ pub fn answer(
             path,
             hash,
             base,
+            timeline,
         } => {
             if !valid_path(&path) {
                 return Ok(refused(Refusal::BadName));
@@ -94,6 +95,11 @@ pub fn answer(
                 blob,
                 base,
                 restored_from: None,
+                // Only information: a strange name is no reason to refuse
+                // the file.
+                timeline: timeline
+                    .as_deref()
+                    .filter(|name| Class::of(&path) == Class::Export && valid_timeline(name)),
             };
             commit(db, machine, &asked, now)
         }
@@ -292,6 +298,8 @@ pub(crate) struct Commit<'a> {
     pub base: u32,
     /// The revision whose content comes back.
     pub restored_from: Option<u32>,
+    /// The timeline an export was rendered from.
+    pub timeline: Option<&'a str>,
 }
 
 /// The first publication keeps the path. The second one, made without having
@@ -311,6 +319,7 @@ pub(crate) fn commit(
         blob,
         base,
         restored_from,
+        timeline,
     } = *asked;
     let tx = db.transaction()?;
     let Some(next) = next_change(&tx, project)? else {
@@ -378,9 +387,17 @@ pub(crate) fn commit(
     };
     tx.execute(
         "INSERT INTO project_file_revisions
-         (file_id, revision, blob_id, machine_id, published_at, restored_from)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![file, revision, blob, machine.id, now, restored_from],
+         (file_id, revision, blob_id, machine_id, published_at, restored_from, timeline)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            file,
+            revision,
+            blob,
+            machine.id,
+            now,
+            restored_from,
+            timeline
+        ],
     )?;
     let log = |kind: &str, detail: serde_json::Value| {
         let actor = Actor::Machine(machine.id);
@@ -552,6 +569,7 @@ pub(crate) mod tests {
                     path,
                     hash,
                     base,
+                    timeline: None,
                 },
             )
         }
@@ -648,6 +666,7 @@ pub(crate) mod tests {
             path: "Audio/a".to_owned(),
             hash,
             base: 0,
+            timeline: None,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::NotAnnounced));
         let hash = team.announce(1, b"mine");
@@ -656,6 +675,7 @@ pub(crate) mod tests {
             path: "Audio/a".to_owned(),
             hash,
             base: 0,
+            timeline: None,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::UnknownProject));
         for (name, reason) in [

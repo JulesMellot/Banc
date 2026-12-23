@@ -5,7 +5,7 @@
 //! Only a project of the team's library is told, by Resolve's identifier.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use banc_proto::library;
 use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
@@ -15,6 +15,7 @@ use banc_resolve::script::ScriptBridge;
 use tokio::sync::watch;
 
 use crate::consolidation::Consolidator;
+use crate::renders::{Follower, Pause};
 use crate::sync::ask;
 use crate::versions::{Keeper, Workstation};
 
@@ -40,6 +41,11 @@ trait Station {
     async fn keep_versions(&mut self, open: Option<Project>);
     /// The same, with the clips that this observation brought.
     async fn consolidate(&mut self, seen: Observation);
+    /// The same, with the render queue.
+    async fn follow_renders(&mut self, seen: Observation);
+    /// What the look says of a render under way, or `None` when Resolve
+    /// closed: the service is told if it has to be.
+    async fn pause(&mut self, observed: Option<&Result<Observation, BridgeError>>);
     /// Resolve closed: what is exported goes now.
     async fn send_versions(&mut self);
 }
@@ -60,6 +66,7 @@ pub async fn run(
         volume,
         agent,
         settings,
+        pause: Pause::default(),
         kept: None,
     };
     follow(&mut here, open, PRESENCE_EVERY).await;
@@ -77,6 +84,7 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
             // Resolve is not disturbed for a server that does not listen.
             if here.library_open().await && (listens || here.server_listens().await) {
                 let observed = here.observe().await;
+                here.pause(Some(&observed)).await;
                 let ours = observed.as_ref().ok().filter(|o| is_ours(o)).cloned();
                 let now = seen(told.clone(), observed);
                 if now.is_some() || told.is_some() {
@@ -86,6 +94,7 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
                 if let Some(seen) = ours {
                     on_library = true;
                     here.keep_versions(seen.project.clone()).await;
+                    here.follow_renders(seen.clone()).await;
                     here.consolidate(seen).await;
                 }
             }
@@ -94,6 +103,7 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
                 _ = open.wait_for(|open| !*open) => break,
             }
         }
+        here.pause(None).await;
         if told.is_some() {
             here.tell(None).await;
         }
@@ -117,6 +127,12 @@ fn seen(before: Option<String>, observed: Result<Observation, BridgeError>) -> O
     }
 }
 
+/// Unix time.
+fn now() -> i64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs() as i64)
+}
+
 /// This workstation.
 struct Here {
     socket: PathBuf,
@@ -124,6 +140,7 @@ struct Here {
     /// `banc-agent`.
     agent: PathBuf,
     settings: PathBuf,
+    pause: Pause,
     /// Kept from one call to the next: the bridge knows which Python works.
     kept: Option<Kept>,
 }
@@ -132,6 +149,7 @@ struct Kept {
     station: Workstation,
     keeper: Keeper,
     consolidator: Consolidator,
+    follower: Follower,
 }
 
 impl Here {
@@ -151,6 +169,7 @@ impl Here {
                     station,
                     keeper: Keeper::default(),
                     consolidator: Consolidator::new(self.settings.clone()),
+                    follower: Follower::default(),
                 }
             }
         };
@@ -195,6 +214,7 @@ impl Station for Here {
         self.work(|kept, _| {
             let watch = Watch {
                 clips: kept.consolidator.watched(),
+                renders: Some(kept.follower.settled()),
                 ..Watch::default()
             };
             kept.station.bridge.observe(&watch)
@@ -218,9 +238,30 @@ impl Station for Here {
             .await;
     }
 
+    async fn follow_renders(&mut self, seen: Observation) {
+        let _ = self
+            .work(move |kept, volume| {
+                kept.follower.look(&mut kept.station, volume, &seen);
+            })
+            .await;
+    }
+
+    async fn pause(&mut self, observed: Option<&Result<Observation, BridgeError>>) {
+        let said = match observed {
+            Some(observed) => self.pause.after(observed, now()),
+            None => self.pause.end(),
+        };
+        if let Some(time) = said {
+            let seconds = u32::try_from(time.as_secs()).unwrap_or_default();
+            // An older service does not know this, and goes on sending.
+            let _ = ask(&self.socket, &Request::Busy { seconds }).await;
+        }
+    }
+
     async fn send_versions(&mut self) {
         let _ = self
             .work(|kept, volume| {
+                kept.follower.resolve_closed(&mut kept.station);
                 kept.consolidator.resolve_closed();
                 kept.keeper.resolve_closed(&mut kept.station, volume);
             })
@@ -234,6 +275,7 @@ impl Station for Here {
 
 #[cfg(test)]
 mod tests {
+    use banc_proto::local::BUSY_LIMIT;
     use banc_resolve::bridge::Bridge;
     use banc_resolve::fake::{FakeBridge, Fault, World};
 
@@ -250,6 +292,10 @@ mod tests {
         /// The open project at each look, and how often Resolve closed.
         looks: Vec<Option<String>>,
         brought: Vec<Option<String>>,
+        /// The same for the renders, and what the service was told.
+        followed: usize,
+        pause: Pause,
+        said: Vec<Duration>,
         closings: usize,
     }
 
@@ -264,7 +310,22 @@ mod tests {
         }
 
         async fn observe(&mut self) -> Result<Observation, BridgeError> {
-            self.bridge.observe(&Watch::default())
+            let finished = std::collections::BTreeSet::new();
+            self.bridge.observe(&Watch {
+                renders: Some(&finished),
+                ..Watch::default()
+            })
+        }
+
+        async fn follow_renders(&mut self, _seen: Observation) {
+            self.followed += 1;
+        }
+
+        async fn pause(&mut self, observed: Option<&Result<Observation, BridgeError>>) {
+            self.said.extend(match observed {
+                Some(observed) => self.pause.after(observed, 0),
+                None => self.pause.end(),
+            });
         }
 
         async fn tell(&mut self, resolve: Option<String>) -> bool {
@@ -296,6 +357,9 @@ mod tests {
             asked: 0,
             looks: Vec::new(),
             brought: Vec::new(),
+            followed: 0,
+            pause: Pause::default(),
+            said: Vec::new(),
             closings: 0,
         }
     }
@@ -326,7 +390,24 @@ mod tests {
         assert_eq!(here.looks.len(), here.bridge.calls);
         assert!(here.looks.iter().all(|open| *open == film));
         assert_eq!(here.brought, here.looks);
+        assert_eq!(here.followed, here.looks.len());
+        assert!(here.said.is_empty(), "nothing renders");
         assert_eq!(here.closings, 1);
+    }
+
+    #[tokio::test]
+    async fn a_render_is_said_at_each_look_and_its_end_once() {
+        let mut here = station();
+        here.bridge.world.rendering = Some("j1".to_owned());
+        let open = watch::Sender::new(true);
+        let closes = async {
+            tokio::time::sleep(EVERY * 10).await;
+            open.send_replace(false);
+        };
+        tokio::join!(for_a_while(&mut here, &open), closes);
+        assert_eq!(here.said.pop(), Some(Duration::ZERO));
+        assert_eq!(here.said.len(), here.bridge.calls, "no look of its own");
+        assert!(here.said.iter().all(|time| *time == BUSY_LIMIT));
     }
 
     #[tokio::test]

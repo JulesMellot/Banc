@@ -354,8 +354,10 @@ fn read(output: impl BufRead) -> Ended {
     for line in output.lines().map_while(Result::ok) {
         match serde_json::from_str(&line) {
             Ok(Line::Done { report }) => {
-                // The other issues wait for a person.
-                let left = |issue: &Issue| matches!(issue.kind.as_str(), "busy" | "failed");
+                // The other issues wait for a person, or for Resolve.
+                let left = |issue: &Issue| {
+                    matches!(issue.kind.as_str(), "busy" | "failed" | "source_renders")
+                };
                 return Ended {
                     outcome: if report.issues.iter().any(left) {
                         Outcome::Partial
@@ -412,7 +414,9 @@ mod tests {
         let issue = |kind| format!(r#"{{"path":"a","kind":"{kind}","detail":""}}"#);
         assert_eq!(done(&issue("busy")).outcome, Outcome::Partial);
         assert_eq!(done(&issue("failed")).outcome, Outcome::Partial);
+        assert_eq!(done(&issue("source_renders")).outcome, Outcome::Partial);
         assert_eq!(done(&issue("damaged")).outcome, Outcome::Complete);
+        assert_eq!(done(&issue("unfinished")).outcome, Outcome::Complete);
 
         let error = r#"{"type":"error","code":"project_syncing","message":"x"}"#;
         assert_eq!(read(error.as_bytes()), Ended::failed("project_syncing"));

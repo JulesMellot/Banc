@@ -1215,6 +1215,8 @@ async fn an_unplugged_disk_is_not_an_empty_volume() {
 mod consolidate;
 #[path = "agent/free.rs"]
 mod free;
+#[path = "agent/renders.rs"]
+mod renders;
 
 /// Two workstations with a volume each, and the depot.
 struct Studio {

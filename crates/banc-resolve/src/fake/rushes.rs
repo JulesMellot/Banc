@@ -45,7 +45,7 @@ pub struct Render {
     pub jobs: Vec<Job>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
     pub name: String,
@@ -54,6 +54,11 @@ pub struct Job {
     pub settings: BTreeMap<String, Value>,
     pub percent: u8,
     pub failed: bool,
+    /// Resolve says nothing of its state.
+    #[serde(default)]
+    pub silent: bool,
+    #[serde(default)]
+    pub took_ms: Option<u64>,
 }
 
 /// A media file of the tests: a JSON object with what Resolve would read.
@@ -325,6 +330,7 @@ impl World {
             ("clip", Value::from(order.path.as_str())),
             ("FormatWidth", order.width.into()),
             ("FormatHeight", order.height.into()),
+            ("OutputFilename", "render_0001.mov".into()),
         ];
         project.root.at(&order.tag);
         project.render.jobs.push(Job {
@@ -334,8 +340,7 @@ impl World {
             settings: settings
                 .map(|(name, value)| (name.to_owned(), value))
                 .into(),
-            percent: 0,
-            failed: false,
+            ..Job::default()
         });
         self.rendering = Some(order.tag.clone());
         self.page = "deliver".to_owned();

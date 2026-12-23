@@ -35,6 +35,9 @@ pub trait Bridge: Send {
 | `project_withheld` | a project of a local database is open | |
 | `clips`, `more_clips` | clips not in the index given: identifier, name, path | `Watch::clips` |
 | `timeline` | items of the current timeline: track, start, end, source range, clip, path | `Watch::timeline` |
+| `renders` | whether Resolve renders, the identifiers of the queue, and for the jobs not known to be over: timeline, file, percentage, whether there is an error, duration | `Watch::renders` |
+
+`renders` is absent if this Resolve does not tell, or in a form that Banc does not know. It is never to be taken for an empty queue. The status text is translated, so the bridge does not pass it on.
 
 One call for everything, rather than one per question, because each call starts a Python process and the budget is one a minute.
 
@@ -199,7 +202,7 @@ Resolve gives the same silence when scripting is off, while it starts, and in th
 
 ### The background observation
 
-`banc_session::presence` holds the only one, and [the versions](projects.md#versions) and [consolidation](projects.md#files-imported-from-elsewhere) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
+`banc_session::presence` holds the only one, and [the versions](projects.md#versions), [consolidation](projects.md#files-imported-from-elsewhere) and [the renders](projects.md#renders-made-in-resolve) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
 
 ## One call
 

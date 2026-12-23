@@ -375,7 +375,7 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 
 A render machine is a bonus. Everything works without one.
 
-- **Intercepted local render.** While Resolve is open, the session helper follows the render queue (`GetRenderJobList`, `GetRenderJobStatus`). When a render finishes, Banc publishes the file as class `export` with the timeline, author and date, and notifies the team. A render made outside `Exports/` is copied there.
+- **Intercepted local render.** While Resolve is open, the session helper follows the render queue (`GetRenderJobList`, `GetRenderJobStatus`). When a render finishes, Banc publishes the file as class `export` with the timeline, author and date, and notifies the team. A render made outside `Exports/` is copied there. Renders in several files are listed, not copied (lot 6.1).
 - **Deferred render.** "Render later" queues the render on the user's workstation. It starts at a chosen time or when the workstation is idle.
 - **Delegated render.** A workstation can declare itself available for other people's renders (at night, or when idle). Banc first fetches the timeline's originals there, then starts the render.
 - **Dedicated machine**, if there is one: same mechanism, always preferred.
@@ -430,7 +430,7 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Importing the rushes | `GetFileList` and `AddItemListToMediaPool` on the folders of the card, so that spanned clips and image sequences come as Resolve reads them | What Resolve does not take is listed, the person imports it |
 | Proxy generation | The API renders timelines, not clips: one temporary timeline, named `Banc proxy ...`, and one job per clip, DNxHR LB in `.mov`, format set in the project template. Only this job is started, by its identifier. | List the clips that failed; accept proxies made with any other tool, or by hand in Deliver, in `Proxy/`: the same button checks and links them |
 | Render settings of the person | There is no `GetRenderSettings`. A job that is never started and a temporary preset hold them; they are loaded again before our render starts, and compared by adding a second job | No other proxy on this version of Resolve until a person says so |
-| Following renders | Percentage, error field and a stable file size, never the translated status | The user drops the file in `Exports/` |
+| Following renders | Percentage, error field and a file that no longer changes, never the translated status. A queue that does not answer proves nothing | The user drops the file in `Exports/` |
 | Starting Resolve for a render | Normal start in an open user session, no `-nogui` | The job returns to the queue |
 | Modified file held open on Windows | Replace it when the project closes | "New version pending" stays shown |
 | Reloading a modified clip | `ReplaceClip` with the same path | Ask to reopen the project |

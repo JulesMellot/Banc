@@ -22,7 +22,7 @@ use iroh::TransportAddr;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
-use super::{stalled, Files, HANDSHAKE};
+use super::{stalled, Files, SourceBusy, HANDSHAKE};
 
 /// A smaller file has one source at a time.
 const SEVERAL: u64 = 16 * 1024 * 1024;
@@ -171,6 +171,8 @@ impl Files {
         let mut working = FuturesUnordered::new();
         let mut asking = FuturesUnordered::new();
         let mut gave = false;
+        // A machine that has the file and sends nothing while it renders.
+        let mut busy = false;
         let mut look = Instant::now() + LOOK_AGAIN;
         tracing::debug!(name: "download_started", item = job.item, size, "receiving a file");
         while !job.download.shares().is_done() {
@@ -194,12 +196,22 @@ impl Files {
             }
             if working.is_empty() && asking.is_empty() {
                 job.download.save().await?;
+                if busy {
+                    return Err(SourceBusy.into());
+                }
                 anyhow::bail!("no available source");
             }
             tokio::select! {
                 Some((key, given, ended)) = working.next() => {
                     gave |= given > 0;
                     let Err(error) = ended else { continue };
+                    if let Some(TransferError::Busy) = error.downcast_ref() {
+                        // Neither a failure nor a reason to distrust it.
+                        tracing::debug!(item = job.item, "a source renders");
+                        busy = true;
+                        called.remove(&key);
+                        continue;
+                    }
                     let fault = match error.downcast_ref::<TransferError>() {
                         Some(TransferError::Corrupt) => "hash_mismatch",
                         Some(TransferError::NotFound) => "missing",
@@ -277,7 +289,12 @@ impl Files {
             let now = job.download.shares().given(id);
             let lost = matches!(&ended, Err(error) if !matches!(
                 error.downcast_ref(),
-                Some(TransferError::Corrupt | TransferError::NotFound | TransferError::Store(_))
+                Some(
+                    TransferError::Busy
+                        | TransferError::Corrupt
+                        | TransferError::NotFound
+                        | TransferError::Store(_)
+                )
             ));
             // A connection lost after it was of use deserves another one.
             if lost && now > given {
