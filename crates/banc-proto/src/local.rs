@@ -157,6 +157,25 @@ pub enum Request {
     /// Checks the installer again and answers with its place, for a person
     /// to open it. Only after the silent installation failed.
     ResolveInstaller,
+    /// How the sending of proxies and media to the cache of the server goes.
+    /// With `start`, begins it unless it runs: files the depot cannot fetch
+    /// from here directly, or everything if this workstation is about to be
+    /// turned off.
+    FillCache {
+        #[serde(default)]
+        start: Option<CacheFill>,
+    },
+    /// What is left to send before this workstation can be turned off.
+    HandOver,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheFill {
+    /// Only if no depot answers directly.
+    IfNeeded,
+    /// A person is about to turn this workstation off.
+    Everything,
 }
 
 /// Longest time for which one [`Request::Busy`] counts.
@@ -368,6 +387,12 @@ pub enum Response {
     },
     ResolveInstaller {
         path: std::path::PathBuf,
+    },
+    FillCache {
+        fill: crate::cache::Fill,
+    },
+    HandOver {
+        standing: crate::cache::HandOver,
     },
 }
 

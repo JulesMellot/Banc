@@ -16,6 +16,7 @@ use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
 
 use crate::auth;
 use crate::backup::{self, Backups};
+use crate::cache::{self, Cache, OffersProtocol, SourceProtocol};
 use crate::config::Config;
 use crate::control::ControlProtocol;
 use crate::library::{self, Library};
@@ -42,6 +43,7 @@ pub struct Running {
     library: tokio::task::JoinHandle<()>,
     renders: tokio::task::JoinHandle<()>,
     backups: tokio::task::JoinHandle<()>,
+    cache: tokio::task::JoinHandle<()>,
 }
 
 /// Starts everything. Listening addresses with port 0 get a free port,
@@ -89,6 +91,8 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     )?;
     state.trusted_proxies = config.http.trusted_proxies.clone();
     state.library = Library::new(&config.collaboration);
+    let cache = Cache::open(config, &state.db()).context("opening the file cache")?;
+    state.cache = cache;
     state
         .uploads
         .clean()
@@ -113,11 +117,11 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
 
     // The server reaches its own relay locally; agents use the public URL.
     // Both lead to the same relay process.
-    let relay_mode = match relay_addr {
-        Some(addr) => {
-            let url = RelayUrl::from_str(&local_relay_url(addr)).context("local relay address")?;
-            RelayMode::Custom(RelayMap::from(url))
-        }
+    let own_relay = relay_addr
+        .map(|addr| RelayUrl::from_str(&local_relay_url(addr)).context("local relay address"))
+        .transpose()?;
+    let relay_mode = match &own_relay {
+        Some(url) => RelayMode::Custom(RelayMap::from(url.clone())),
         None => RelayMode::Disabled,
     };
     let endpoint = Endpoint::builder(presets::Minimal)
@@ -130,6 +134,9 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .bind()
         .await
         .context("starting the iroh endpoint")?;
+    if let Some(cache) = &state.cache {
+        cache.connect(&endpoint, own_relay);
+    }
     let mut protocols = IrohRouter::builder(endpoint)
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
         .accept(delivery::ALPN, PackagesProtocol::new(state.clone()));
@@ -137,10 +144,19 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         let tunnel = TunnelProtocol::new(state.clone(), library.postgres());
         protocols = protocols.accept(banc_tunnel::ALPN, tunnel);
     }
+    if state.cache.is_some() {
+        protocols = protocols
+            .accept(banc_proto::cache::ALPN, OffersProtocol::new(state.clone()))
+            .accept(
+                banc_blobs::transfer::ALPN,
+                SourceProtocol::new(state.clone()),
+            );
+    }
     let iroh = protocols.spawn();
     let library = tokio::spawn(library::wait(state.clone()));
     let renders = tokio::spawn(renders::watch(state.clone()));
     let backups = tokio::spawn(backup::run(state.clone()));
+    let cache = tokio::spawn(cache::watch(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
         .await
@@ -175,6 +191,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         library,
         renders,
         backups,
+        cache,
     })
 }
 
@@ -189,6 +206,7 @@ impl Running {
         self.library.abort();
         self.renders.abort();
         self.backups.abort();
+        self.cache.abort();
         self.state.connections.close_all();
         self.iroh
             .shutdown()

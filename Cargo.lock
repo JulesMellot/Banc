@@ -439,6 +439,7 @@ dependencies = [
  "argon2",
  "axum",
  "banc-backup",
+ "banc-blobs",
  "banc-platform",
  "banc-proto",
  "banc-tunnel",

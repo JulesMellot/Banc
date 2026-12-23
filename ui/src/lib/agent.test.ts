@@ -6,6 +6,7 @@ import {
   CommandError,
   commands,
   inWindow,
+  handOverNotes,
   isOlder,
   libraryMayChange,
   libraryOffered,
@@ -36,6 +37,7 @@ import {
   type ConsolidationStage,
   type Disk,
   type Enrollment,
+  type HandOverReport,
   type TunnelState,
   RESTART_MS,
   silence,
@@ -631,5 +633,54 @@ describe('the version of Resolve', () => {
     const restart = notice('21.1', { phase: 'restart_needed' }, false);
     expect(keys(restart)).toEqual(['resolve_installer.phase.restart_needed']);
     expect(keys(notice(null, undefined, false))).toEqual(['resolve_installer.absent_free']);
+  });
+});
+
+describe('handOverNotes', () => {
+  const none = { files: 0, bytes: 0 };
+  const some = { files: 2, bytes: 2048 };
+  const notes = (
+    state: HandOverReport['state'],
+    left: Partial<HandOverReport['left']> = {},
+    unpublished: string[] = [],
+  ) =>
+    handOverNotes({
+      state,
+      left: { cache: true, depot: false, for_depot: none, waiting: none, cached: none, ...left },
+      sent: none,
+      unpublished,
+    });
+  const keys = (list: ReturnType<typeof notes>) => list.map(({ key }) => key);
+
+  it('says first whether the computer can be turned off', () => {
+    expect(keys(notes('ready'))).toEqual(['leave.ready']);
+    for (const state of ['cache_off', 'cache_full', 'cache_busy', 'rendering'] as const) {
+      expect(keys(notes(state, { waiting: some }))).toEqual([
+        'leave.not_ready',
+        'leave.waiting',
+        `leave.reason.${state}`,
+      ]);
+    }
+    expect(notes('cache_off', { waiting: some })[1]?.values).toEqual({
+      files: 2,
+      size: '2,0 Ko',
+    });
+  });
+
+  it('names the projects that were not published', () => {
+    const list = notes('unpublished', {}, ['Film', 'Clip']);
+    expect(list[1]).toEqual({
+      key: 'leave.reason.unpublished',
+      values: { projects: 'Film, Clip' },
+    });
+  });
+
+  it('always says that the originals wait for the depot', () => {
+    expect(keys(notes('ready', { cached: some, for_depot: some }))).toEqual([
+      'leave.ready',
+      'leave.cached',
+      'leave.for_absent_depot',
+    ]);
+    expect(keys(notes('ready', { depot: true, for_depot: some }))).toContain('leave.for_depot');
   });
 });

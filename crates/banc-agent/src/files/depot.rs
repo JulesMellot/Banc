@@ -63,7 +63,10 @@ impl Files {
 
     async fn ask_depots(&self, depots: &Peers, file: &Content) -> anyhow::Result<Option<bool>> {
         let request = Request::Sources { hash: file.hash };
-        let Reply::Sources { size, mut peers } = self.link.request(request).await? else {
+        let Reply::Sources {
+            size, mut peers, ..
+        } = self.link.request(request).await?
+        else {
             return Ok(Some(false));
         };
         peers.retain(|peer| peer.role == MachineRole::Depot);

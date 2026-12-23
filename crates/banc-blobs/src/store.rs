@@ -508,6 +508,36 @@ impl Store {
         Ok(())
     }
 
+    /// Whether an interrupted download of this file can go on from here.
+    pub fn is_started(&self, hash: Hash) -> bool {
+        ["data", "obao", "json"]
+            .iter()
+            .all(|extension| self.path("partial", hash, extension).exists())
+    }
+
+    /// Deletes every file of the store that is not of one of these contents,
+    /// and what an interrupted write left. Only for a store that holds
+    /// nothing but copies, when nothing uses it yet. Returns how many
+    /// contents went.
+    pub fn keep_only(&self, kept: &HashSet<Hash>) -> Result<usize, StoreError> {
+        let mut gone = HashSet::new();
+        for dir in ["blobs", "data", "partial"] {
+            for entry in fs::read_dir(self.root.join(dir))? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let (stem, extension) = name.split_once('.').unwrap_or((&name, ""));
+                let hash = stem.parse::<Hash>().ok();
+                let whole = matches!(extension, "" | "json" | "obao" | "data");
+                if whole && hash.is_some_and(|hash| kept.contains(&hash)) {
+                    continue;
+                }
+                remove_if_there(&entry.path())?;
+                gone.extend(hash.filter(|hash| !kept.contains(hash)));
+            }
+        }
+        Ok(gone.len())
+    }
+
     /// Forget the index entry after a verification failure, even if the
     /// damaged file still matches its recorded length and modification time.
     /// The original file may belong to a user and must never be removed.
@@ -976,6 +1006,33 @@ mod tests {
         assert!(!copy.exists());
         assert_eq!(fs::read_dir(store.root.join("blobs")).unwrap().count(), 0);
         assert_eq!(fs::read(&file).unwrap(), content);
+    }
+
+    #[tokio::test]
+    async fn only_the_contents_to_keep_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store")).unwrap();
+        held(&store, b"kept").await;
+        held(&store, b"gone").await;
+        let (kept, gone) = (Hash::of(b"kept"), Hash::of(b"gone"));
+        let started = Hash::of(b"started");
+        let mut partial = store.begin(started, 7).unwrap();
+        partial.save().await.unwrap();
+        drop(partial);
+        assert!(store.is_started(started) && !store.is_started(kept));
+        for stray in ["blobs/note.txt", "blobs/.import-1-2"] {
+            fs::write(store.root.join(stray), b"x").unwrap();
+        }
+        fs::write(store.path("blobs", kept, "tmp-4"), b"x").unwrap();
+
+        assert_eq!(store.keep_only(&HashSet::from([kept, started])).unwrap(), 1);
+        assert!(store.entry(kept).unwrap().is_some());
+        assert!(store.entry(gone).unwrap().is_none());
+        assert!(store.is_started(started));
+        let left = |place: &str| fs::read_dir(store.root.join(place)).unwrap().count();
+        assert_eq!((left("blobs"), left("data"), left("partial")), (2, 1, 3));
+        assert_eq!(store.keep_only(&HashSet::new()).unwrap(), 2);
+        assert_eq!((left("blobs"), left("data"), left("partial")), (0, 0, 0));
     }
 
     #[test]

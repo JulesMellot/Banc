@@ -6,6 +6,7 @@
 pub mod api;
 pub mod auth;
 pub mod backup;
+pub mod cache;
 pub mod catalog;
 pub mod client_address;
 pub mod config;
@@ -32,6 +33,7 @@ pub mod store;
 pub mod templates;
 pub mod throttle;
 pub mod totp;
+pub mod traffic;
 pub mod tunnel;
 pub mod uploads;
 pub mod versions;

@@ -8,7 +8,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ use banc_session::sync::Conflicts;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[path = "agent/cache.rs"]
+mod cache;
 #[path = "agent/ingest.rs"]
 mod ingest;
 #[path = "agent/render_queue.rs"]
@@ -51,14 +53,27 @@ mod sources;
 
 const NOW: i64 = 1_800_000_000;
 
+async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
+    let clock = clock.clone();
+    let clock = Arc::new(move || clock.load(Ordering::Relaxed));
+    server::start(config, clock).await.unwrap()
+}
+
 struct Server {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     running: Running,
     admin_key: SecretKey,
+    config: ServerConfig,
+    clock: Arc<AtomicI64>,
 }
 
 impl Server {
     async fn start() -> Self {
+        Self::start_with("").await
+    }
+
+    /// With more lines at the end of its configuration.
+    async fn start_with(more: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         // The agent dials the address the server announces: pick the port
         // before starting.
@@ -71,11 +86,12 @@ impl Server {
             "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
              [http]\nlisten = \"127.0.0.1:0\"\n\
              [iroh]\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
-             [relay]\nenabled = false\n",
+             [relay]\nenabled = false\n{more}",
             dir.path().join("data").display()
         );
         let config = ServerConfig::parse(&text, dir.path()).unwrap();
-        let running = server::start(&config, Arc::new(|| NOW)).await.unwrap();
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let running = run_server(&config, &clock).await;
         let admin_key = SecretKey::generate();
         {
             let mut db = running.state.db();
@@ -83,9 +99,11 @@ impl Server {
             store::set_admin_key(&mut db, &admin_key.public(), 1, NOW).unwrap();
         }
         Self {
-            _dir: dir,
+            dir,
             running,
             admin_key,
+            config,
+            clock,
         }
     }
 
@@ -135,7 +153,8 @@ impl Server {
             dir.path().join("data").display()
         );
         let config = ServerConfig::parse(&text, dir.path()).unwrap();
-        let running = server::start(&config, Arc::new(|| NOW)).await.unwrap();
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let running = run_server(&config, &clock).await;
         let admin_key = SecretKey::generate();
         {
             let mut db = running.state.db();
@@ -143,9 +162,11 @@ impl Server {
             store::set_admin_key(&mut db, &admin_key.public(), 1, NOW).unwrap();
         }
         Self {
-            _dir: dir,
+            dir,
             running,
             admin_key,
+            config,
+            clock,
         }
     }
 }
@@ -1244,7 +1265,10 @@ struct Studio {
 
 impl Studio {
     async fn open() -> Self {
-        let server = Server::start().await;
+        Self::open_on(Server::start().await).await
+    }
+
+    async fn open_on(server: Server) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut agents = Vec::new();
         for (token, name, role) in [
@@ -2323,11 +2347,11 @@ async fn offline_diagnostics_survive_both_processes_restarting() {
     agent.wait_connection(Connection::Connected).await;
     let machine = server.machines().remove(0);
     let addr = server.running.iroh_addrs()[0];
-    let path = server._dir.path().join("data");
+    let path = server.dir.path().join("data");
     let config = ServerConfig::parse(
         &format!("data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n[http]\nlisten = \"127.0.0.1:0\"\n\
                   [iroh]\nlisten = \"{addr}\"\npublic_addrs = [\"{addr}\"]\n[relay]\nenabled = false\n", path.display()),
-        server._dir.path()).unwrap();
+        server.dir.path()).unwrap();
     server.running.shutdown().await.unwrap();
     agent.wait_connection(Connection::Connecting).await;
     let event: Event = serde_json::from_str(

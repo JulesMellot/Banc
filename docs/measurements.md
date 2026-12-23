@@ -222,3 +222,31 @@ Only one session helper runs per user session, so two `idle-bench` at the same t
 | Session helper | 4.3 MB | 1 |
 
 Nothing moved: a workstation does nothing more, and a depot sleeps between two notices and between two files that are due. Not measured: the memory of the server while it seals a backup (64 KB at a time, plus SQLite's cache), and that of a depot during a check.
+
+## Lot 3.9, cache of the VPS, 2026-12-24
+
+`dev/transfer-bench.sh cache`, release build, Linux x86_64, Debian 13, on a disk in memory, no limit on the links: a workstation sends one file to the cache with `project hand-over` and stops, then another one fetches it from there. The memory of the server is the peak since its start (`VmHWM`).
+
+| File | Server at rest | After the reception | After the sending | Peak, reader |
+|---|---|---|---|---|
+| 52 MB | 16.6 MB | 18.2 MB (2 s) | 19.3 MB (1 s) | 13.2 MB |
+| 2.1 GB | 15.5 MB | 19.7 MB (12 s) | 21.4 MB (9 s) | 14.6 MB |
+
+Memory does not follow the size of the file: 4 to 6 MB for a transfer. Four receptions and eight sendings at once, the most the server accepts, were not measured. The times include the hashing and the look at the project. The slow disk of a real VPS was not measured either.
+
+At rest, `cargo xtask idle-bench`, while another build ran beside it:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.4 MB | 0 |
+| Agent, enrolled and connected | **15.1 MB** | 3 |
+| Session helper | 4.5 MB | 0 |
+
+**The connected agent went over the 15 MB target**, by 0.1 MB, and the command failed. The same lot had given 12.4 MB an hour before, without 7.1. So agents of this version and of `main` just before it ran side by side against one server, three rounds of four each, read after 40 seconds:
+
+| Version | Low starts | High starts |
+|---|---|---|
+| `main` with 7.1 | 8, from 12.4 to 12.7 MB | 4, from 14.6 MB |
+| This lot | 7, from 12.6 to 12.8 MB | 5, from 14.7 to 14.8 MB |
+
+An agent settles at one of two levels, 2 MB apart, from one start to the next. `main` does it too, and that explains the variation noted in the lots above. This lot adds about 0.15 MB to both. The cause of the high level is not known: finding it is what would give the target its margin back.

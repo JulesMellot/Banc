@@ -22,7 +22,7 @@ use banc_platform::local;
 use banc_platform::volume::is_present;
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::local::{
-    Creation, Holding, PlacedFile, Registration, Request, Response, HELD_PAGE,
+    CacheFill, Creation, Holding, PlacedFile, Registration, Request, Response, HELD_PAGE,
 };
 use banc_proto::project::{
     self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, INDEX, LAST_SYNC,
@@ -36,6 +36,7 @@ use crate::files::SourceBusy;
 
 pub mod consolidate;
 pub mod free;
+pub mod hand_over;
 pub mod ingest;
 pub mod originals;
 mod renders;
@@ -551,6 +552,8 @@ pub struct Options {
     pub listed: BTreeSet<String>,
     /// Also fetch the automatic files that were freed here.
     pub freed: bool,
+    /// Fetch nothing: this workstation is about to be turned off.
+    pub publish_only: bool,
     /// Time between two looks at a new file, see [`SETTLE`].
     pub settle: Duration,
     /// For the files that never change once published, see [`QUIET`].
@@ -585,6 +588,7 @@ impl Default for Options {
             originals: false,
             listed: BTreeSet::new(),
             freed: false,
+            publish_only: false,
             settle: SETTLE,
             quiet: SETTLE,
         }
@@ -727,6 +731,12 @@ pub async fn sync(
         .after(&run.report, result.as_ref().err(), SystemTime::now())
         .write(&last);
     result?;
+    if !options.publish_only {
+        // For the others to have the new files when no depot can take them
+        // from here. The service decides, and an older one does not know.
+        let start = Some(CacheFill::IfNeeded);
+        let _ = ask(socket, &Request::FillCache { start }).await;
+    }
     Ok(run.report)
 }
 
@@ -961,6 +971,9 @@ impl Run<'_> {
         if !self.options.listed.is_empty() {
             self.check_list(&files)?;
             self.check_space(&wanted)?;
+        }
+        if self.options.publish_only {
+            wanted.clear();
         }
         let unplaced = self.unplaced(settled).await?;
         let total = unplaced.len() + publish.len() + wanted.values().map(Vec::len).sum::<usize>();

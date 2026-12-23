@@ -77,6 +77,16 @@ CREATE TABLE blobs (
     published_at INTEGER NOT NULL
 );
 
+CREATE TABLE cache_files (
+    blob_id INTEGER PRIMARY KEY REFERENCES blobs (id) ON DELETE CASCADE,
+    complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
+    -- When it last received something.
+    changed_at INTEGER NOT NULL,
+    -- The depot does not count.
+    requested_at INTEGER NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE damaged_copies (
     blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
     machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
@@ -302,3 +312,12 @@ CREATE TABLE team (
     admin_public_key BLOB NOT NULL CHECK (length(admin_public_key) = 32),
     updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE traffic (
+    month INTEGER NOT NULL,
+    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    direct INTEGER NOT NULL DEFAULT 0,
+    relayed INTEGER NOT NULL DEFAULT 0,
+    cached INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (month, project_id)
+) WITHOUT ROWID;

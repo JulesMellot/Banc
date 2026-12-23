@@ -27,7 +27,7 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 - For `publish` and `fetch`, the CLI opens paths as the current user. The system service receives only a hash, size and verified bytes. It stores a private copy under its state directory in `identities/<machine-key>/store`. A new enrollment gets a separate store.
 - The files of a [project](projects.md) are held in place instead, see below. The depot keeps its own copy of everything.
 - Allow space for a full copy of each file given to `publish` or `fetch`, plus temporary data and verification metadata. A [retired file](projects.md#retired-files) stays in the depot. There is no automatic eviction, disk quota or unpublish command. A person can [free the space](projects.md#freeing-space) of project files. Each file is limited to 16 TiB. The depot needs room for the whole catalog.
-- The VPS stores content hashes, sizes and reported locations. A source must be online and must check the requesting machine and hash with the VPS before sending. Direct addresses are kept for the session. See [several sources](#several-sources) for the order. The VPS has no media cache in this version.
+- The VPS stores content hashes, sizes and reported locations. A source must be online and must check the requesting machine and hash with the VPS before sending. Direct addresses are kept for the session. See [several sources](#several-sources) for the order. The VPS can also keep proxies and media until the depot has them, see [the cache](#the-cache-of-the-vps).
 - Transfer uses `banc/blobs/1` and verified 16 KiB groups. Checkpoints keep verified ranges on the agent so a retry can continue from other sources. Rerun a failed command with the same hash or unchanged source. User-facing output appears only after verification. A source detecting corruption invalidates its record and attempts to withdraw its announcement.
 - The depot checks missing hashes on connection and on catalog notices, and retries unfinished work after five minutes. It skips workstation package installation. Use [Diagnostics](diagnostics.md) to check transfers and reported copies. A successful publish confirms a catalog entry. It does **not** confirm another copy. Counts include offline machines and can become stale. Keep the originals and a separate backup. For the files of a card, the workstation [asks the depot for a proof](ingest.md#two-verified-copies).
 
@@ -51,7 +51,8 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 
 1. The same local network. The remote address is private (RFC 1918, link-local, IPv6 `fc00::/7`), or it is in the same IPv6 `/64` as the local address of the path. A company VPN with private addresses therefore counts as local.
 2. Another direct path. These machines join only when no local one is there, or when the local ones give less than 1 MiB/s together.
-3. The relay, one machine at a time, and only when no direct one works. While a file comes through it, the agent looks for a direct path every 30 seconds, asks the server again who has the file, and stops the relayed transfer as soon as it finds one.
+3. The [cache of the VPS](#the-cache-of-the-vps), when it has the file, and only while no direct source gives anything. A source that answers `Busy` gives nothing for now.
+4. The relay, one machine at a time, and only when neither a direct one nor the cache works. While a file comes through it, the agent looks for a direct path every 30 seconds, asks the server again who has the file, and stops the relayed transfer as soon as it finds one.
 
 **Ranges.** A file under 16 MiB comes from one source at a time. A larger one comes from up to 4.
 
@@ -105,4 +106,23 @@ Steps 1 to 3 are done again each time the file is served. A file whose size or d
 
 A file the service refuses is still shared, through a private copy, as with `publish`. This covers files with another hard link, and a synchronization with `--volume` on another folder than the Banc volume.
 
-Project permissions and cache management remain future work.
+## The cache of the VPS
+
+Off until the admin gives it a [quota](server.md#file-cache). Without one, the server does not speak its protocols and workstations send nothing.
+
+It covers one case: a workstation has what the others need, the depot cannot take it, and the workstation is about to be turned off. It is a passage, never a copy. The server gives it apart from the machines that hold a file (`Reply::Sources::cached`), so nothing that counts copies or asks for proofs can take it for one: neither [freeing space](projects.md#freeing-space) nor [formatting a card](ingest.md#two-verified-copies).
+
+**What enters.** The workstation asks which of its files the server wants, and offers them one at a time on `banc/cache/1`. The server decides again on each offer, from its catalog alone, before a byte of the file arrives:
+
+- the hash is in the catalog, with this size, and this machine announced it;
+- every path of this content in every project is of class `proxy` or `media`, and one of them is in use. A content that is also a rush or an export is refused;
+- no depot has it;
+- it fits, see below.
+
+**When.** After each synchronization, only if no depot answers this workstation on a direct path. With **Publier et éteindre**, always, since the depot may be slow. Nothing leaves while Resolve renders, and the limit of the uploads applies.
+
+**What does not.** The plan also caches a file on its way through the relay. Banc does not: the relay only sees encrypted traffic, so this would take a second sending of the same file. The case is covered from the other end, because a workstation that the depot cannot reach directly fills the cache after its synchronization, and the cache comes before the relay. A file that came through the relay before that costs the VPS once per receiver.
+
+**Reading from it.** The cache speaks `banc/blobs/1`, like any source. The receiver checks each group of 16 KiB against the hash it asked for, and puts a cache that lies aside like any liar. The server checks each group against its outboard before it sends it: a file damaged on its disk is dropped, and the workstation offers it again. The depot catches up the same way, resumes after a cut, and then confirms.
+
+**Traffic.** Each agent reports how many bytes it received directly and through the relay, per content, in batches of 64 at most twice a minute. The server counts what the cache sends itself. A report is held to the size of the content per entry, a content that no project uses counts for nothing, and the table keeps one line per project and month for 24 months. A content shared by several projects counts for the first one.

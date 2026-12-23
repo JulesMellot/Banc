@@ -12,6 +12,7 @@ services:
       BANC_PUBLIC_IP: ${BANC_PUBLIC_IP:-}
       # Caddy, on a network Docker chooses. Nobody else reaches port 8080.
       BANC_TRUSTED_PROXIES: ${BANC_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      BANC_CACHE_QUOTA_GB: ${BANC_CACHE_QUOTA_GB:-0}
     ports:
       - "443:443/udp"
     networks:

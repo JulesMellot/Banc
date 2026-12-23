@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use banc_platform::logging::capture::Record;
+use banc_proto::cache::TRAFFIC_BATCH;
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::hash::Hash;
@@ -53,12 +54,14 @@ pub async fn serve(state: &AppState, connection: &Connection) {
             let Ok(Some(request)) = read_frame::<_, Request>(&mut recv).await else {
                 return;
             };
-            let reply = if matches!(request, Request::Diagnostics { .. })
-                && tokio::time::Instant::now() < next_batch
-            {
+            let batch = matches!(
+                request,
+                Request::Diagnostics { .. } | Request::Traffic { .. }
+            );
+            let reply = if batch && tokio::time::Instant::now() < next_batch {
                 Reply::Retry
             } else {
-                if matches!(request, Request::Diagnostics { .. }) {
+                if batch {
                     next_batch = tokio::time::Instant::now() + Duration::from_millis(250);
                 }
                 answer(
@@ -148,11 +151,18 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             let allowed: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM blobs b JOIN blob_locations l ON l.blob_id = b.id
                  WHERE b.hash = ?1 AND l.machine_id = ?2) AND
-                 EXISTS(SELECT 1 FROM machines WHERE public_key = ?3 AND revoked_at IS NULL)",
-                params![hash.to_string(), id, peer.as_bytes()],
+                 (?4 OR EXISTS(SELECT 1 FROM machines WHERE public_key = ?3 AND revoked_at IS NULL))",
+                params![
+                    hash.to_string(),
+                    id,
+                    peer.as_bytes(),
+                    crate::cache::asks_itself(state, &peer)
+                ],
                 |r| r.get(0),
             )?;
-            if !allowed || peer == key || !state.connections.is_connected(&peer) {
+            let known =
+                state.connections.is_connected(&peer) || crate::cache::asks_itself(state, &peer);
+            if !allowed || peer == key || !known {
                 return Ok(Reply::Refused);
             }
         }
@@ -194,6 +204,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             return Ok(Reply::Sources {
                 size: size as u64,
                 peers,
+                cached: crate::cache::has(state, &db, &hash)?,
             });
         }
         Request::Missing { after } if machine.role == MachineRole::Depot => {
@@ -288,6 +299,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 state.connections.renders.send_replace(());
             }
             return Ok(Reply::Render { reply });
+        }
+        Request::ToCache { after } => return crate::cache::to_cache(state, &db, &machine, after),
+        Request::HandOver => return crate::cache::hand_over(state, &db, &machine),
+        Request::Traffic { entries } => {
+            if entries.len() > TRAFFIC_BATCH {
+                return Ok(Reply::Refused);
+            }
+            crate::traffic::report(&mut db, &entries, now)?;
         }
         Request::LibraryPassword => {
             // Released first: this reads a file.

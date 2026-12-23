@@ -42,6 +42,8 @@ pub enum Reach {
     Near,
     /// Directly, through the Internet.
     Direct,
+    /// The files the VPS keeps itself.
+    Cache,
     /// Through the team's relay, whose bandwidth is that of the VPS.
     Relayed,
 }
@@ -123,6 +125,15 @@ pub struct Shares {
     free: ChunkRanges,
     sources: BTreeMap<SourceId, Source>,
     next: SourceId,
+    received: Received,
+}
+
+/// Bytes received by each way, whoever sent them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Received {
+    pub direct: u64,
+    pub cache: u64,
+    pub relayed: u64,
 }
 
 impl Shares {
@@ -131,6 +142,7 @@ impl Shares {
             free: missing,
             sources: BTreeMap::new(),
             next: 0,
+            received: Received::default(),
         }
     }
 
@@ -187,26 +199,28 @@ impl Shares {
             .values()
             .filter(|s| match s.reach {
                 None => s.is_new(now),
-                Some(reach) => reach != Reach::Relayed,
+                Some(reach) => reach <= Reach::Direct,
             })
             .count()
     }
 
-    /// Whether the file comes through the relay at the moment.
-    pub fn on_relay(&self) -> bool {
+    /// Whether the file uses the bandwidth of the VPS at the moment, from
+    /// its cache or through its relay.
+    pub fn on_vps(&self) -> bool {
         self.sources
             .values()
-            .any(|s| s.reach == Some(Reach::Relayed) && !s.holds.is_empty())
+            .any(|s| s.reach > Some(Reach::Direct) && !s.holds.is_empty())
     }
 
-    /// Whether this source waits for another relayed one: if it turned out
-    /// to be direct, it would do better.
-    pub fn is_waiting_for_relay(&self, id: SourceId) -> bool {
-        self.on_relay() && self.is_empty_handed(id)
+    /// Whether this source waits for the VPS: if it turned out to be direct,
+    /// it would do better.
+    pub fn is_waiting_for_vps(&self, id: SourceId) -> bool {
+        self.on_vps() && self.is_empty_handed(id)
     }
 
     /// Whether this source has its turn: the local network first, then the
-    /// other direct machines, then one relayed machine at a time.
+    /// other direct machines, then the cache of the VPS, then one relayed
+    /// machine at a time.
     pub fn may_work(&self, id: SourceId, now: Instant) -> bool {
         let Some(me) = self.sources.get(&id) else {
             return false;
@@ -226,11 +240,11 @@ impl Shares {
                 let given: f64 = near.map(|(_, s)| s.speed(now).unwrap_or(ENOUGH)).sum();
                 given < ENOUGH
             }
-            Some(Reach::Relayed) => {
+            Some(mine @ (Reach::Cache | Reach::Relayed)) => {
                 let busy = !me.holds.is_empty();
                 !others().any(|(_, s)| match s.reach {
-                    Some(Reach::Relayed) => !busy && !s.holds.is_empty(),
-                    Some(_) => true,
+                    Some(theirs) if theirs == mine => !busy && !s.holds.is_empty(),
+                    Some(theirs) => theirs < mine,
                     // It may be direct: worth waiting for, not stopping for.
                     None => !busy && s.is_new(now),
                 })
@@ -307,11 +321,22 @@ impl Shares {
         source.holds -= group.clone();
         let count = chunks(group);
         source.given += count;
+        let way = match source.reach {
+            Some(Reach::Relayed) => &mut self.received.relayed,
+            Some(Reach::Cache) => &mut self.received.cache,
+            _ => &mut self.received.direct,
+        };
+        *way += count * 1024;
         source.speed.add(count, now);
         if source.holds.is_empty() {
             source.speed.settle(now);
         }
         true
+    }
+
+    /// To the next KiB.
+    pub fn received(&self) -> Received {
+        self.received
     }
 
     /// Chunks this source gave since it joined.
@@ -532,6 +557,63 @@ mod tests {
         // The direct one goes: back to the relay.
         table.shares.leave(direct, table.now);
         assert_eq!(table.claim(relayed), Some(range(0, 100 * MIB)));
+    }
+
+    #[test]
+    fn the_cache_after_the_direct_sources_and_before_the_relay() {
+        let mut table = Table::new(100 * MIB);
+        let relayed = table.source(Reach::Relayed);
+        assert!(table.claim(relayed).is_some());
+        assert!(table.shares.on_vps());
+        // The cache takes over from the relay.
+        let cache = table.source(Reach::Cache);
+        assert!(!table.shares.may_go_on(relayed, table.now));
+        table.give(relayed, MIB);
+        table.shares.release(relayed, table.now);
+        assert_eq!(table.claim(relayed), None);
+        assert!(table.claim(cache).is_some());
+        assert!(table.shares.on_vps());
+        assert_eq!(table.shares.direct(table.now), 0);
+        assert!(table.shares.is_waiting_for_vps(relayed));
+        // A direct machine takes over from the cache, however slow.
+        for reach in [Reach::Near, Reach::Direct] {
+            let direct = table.source(reach);
+            assert!(!table.shares.may_go_on(cache, table.now), "{reach:?}");
+            table.give(cache, MIB);
+            table.shares.release(cache, table.now);
+            table.claim(direct).unwrap();
+            table.wait(WINDOW);
+            table.give(direct, GROUP);
+            assert_eq!(table.claim(cache), None);
+            assert!(!table.shares.on_vps());
+            // It goes: back to the cache, not to the relay.
+            table.shares.leave(direct, table.now);
+            assert_eq!(table.claim(relayed), None);
+            assert!(table.claim(cache).is_some());
+        }
+        assert_eq!(
+            table.shares.received(),
+            Received {
+                direct: 2 * GROUP * 1024,
+                cache: 2 * MIB * 1024,
+                relayed: MIB * 1024,
+            }
+        );
+        // The cache fails: the relay is still there.
+        table.shares.leave(cache, table.now);
+        assert!(table.claim(relayed).is_some());
+    }
+
+    #[test]
+    fn the_cache_waits_for_a_machine_that_connects() {
+        let mut table = Table::new(MIB);
+        let cache = table.source(Reach::Cache);
+        let unknown = table.shares.join(table.now);
+        assert_eq!(table.claim(cache), None);
+        table.wait(WINDOW);
+        assert!(table.claim(cache).is_some(), "not forever");
+        table.shares.set_reach(unknown, Some(Reach::Direct));
+        assert!(!table.shares.may_go_on(cache, table.now));
     }
 
     #[test]

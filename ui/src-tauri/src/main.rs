@@ -100,6 +100,7 @@ fn main() {
             project::project_templates,
             project::project_create,
             project::project_sync,
+            project::project_hand_over,
             project::project_originals,
             project::project_fetch,
             project::project_states,

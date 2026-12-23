@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { InviteRow, Machine, MachinePackages, ManifestView } from '../lib/api';
+  import type { CacheSummary, InviteRow, Machine, MachinePackages, ManifestView } from '../lib/api';
   import { relativeTime } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { fileSize } from '../lib/manifest';
   import { activeMachines, compliance, type Attention } from '../lib/overview';
   import ComplianceBar from './ComplianceBar.svelte';
 
@@ -11,6 +12,7 @@
     manifest,
     invites,
     items,
+    cache,
     now,
   }: {
     machines: Machine[];
@@ -18,6 +20,7 @@
     manifest: ManifestView | null;
     invites: InviteRow[];
     items: Attention[];
+    cache: CacheSummary | null;
     now: number;
   } = $props();
 
@@ -81,6 +84,19 @@
     <span class="value">{pending}</span>
   </div>
 </div>
+
+{#if cache}
+  <p class="cache">
+    {cache.quota > 0 || cache.files > 0
+      ? t('cache.used', {
+          used: fileSize(cache.used),
+          quota: fileSize(cache.quota),
+          waiting: cache.waiting,
+        })
+      : t('cache.off')}
+    {t('cache.outbound', { size: fileSize(cache.outbound) })}
+  </p>
+{/if}
 
 <div class="columns">
   <section>
@@ -169,6 +185,10 @@
   }
   .value.hot {
     color: var(--bad);
+  }
+  .cache {
+    margin: 0 0 1.25rem;
+    color: var(--text-2);
   }
   .columns {
     display: grid;

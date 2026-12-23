@@ -13,6 +13,7 @@ import type {
   WorkstationReport,
 } from './api';
 import { hasMessage, type MessageKey } from './i18n';
+import { fileSize } from './manifest';
 
 export type ConnectionState = 'connecting' | 'connected' | 'revoked';
 
@@ -837,6 +838,61 @@ export function renderGroups(renders: Render[]): RenderGroup[] {
   return [...groups].map(([key, renders]) => ({ key, renders }));
 }
 
+export interface Amount {
+  files: number;
+  bytes: number;
+}
+
+/** `banc-agent project hand-over`: before this computer is turned off. */
+export interface HandOverReport {
+  state:
+    | 'ready'
+    | 'unpublished'
+    | 'cache_off'
+    | 'cache_full'
+    | 'cache_busy'
+    | 'rendering'
+    | 'interrupted';
+  left: {
+    cache: boolean;
+    depot: boolean;
+    for_depot: Amount;
+    waiting: Amount;
+    cached: Amount;
+  };
+  sent: Amount;
+  unpublished: string[];
+}
+
+export interface HandOverNote {
+  key: MessageKey;
+  values: Record<string, string | number>;
+}
+
+/** Whether the computer can be turned off, then what is left, then why. */
+export function handOverNotes({ state, left, unpublished }: HandOverReport): HandOverNote[] {
+  const amount = ({ files, bytes }: Amount) => ({ files, size: fileSize(bytes) });
+  const notes: HandOverNote[] = [];
+  if (state === 'ready') {
+    notes.push({ key: 'leave.ready', values: {} });
+  } else {
+    notes.push({ key: 'leave.not_ready', values: {} });
+    if (left.waiting.files > 0) {
+      notes.push({ key: 'leave.waiting', values: amount(left.waiting) });
+    }
+    const values = { projects: unpublished.join(', ') };
+    notes.push({ key: `leave.reason.${state}`, values });
+  }
+  if (left.cached.files > 0) {
+    notes.push({ key: 'leave.cached', values: amount(left.cached) });
+  }
+  if (left.for_depot.files > 0) {
+    const key = left.depot ? 'leave.for_depot' : 'leave.for_absent_depot';
+    notes.push({ key, values: amount(left.for_depot) });
+  }
+  return notes;
+}
+
 /** The files asked for that did not arrive. */
 export function notReceived(files: string[], report: SyncReport): string[] {
   const asked = new Set(files);
@@ -935,6 +991,7 @@ export function commands(call: Invoke = invoke) {
     volumeSpace: (names: string[]) => run<VolumeSpace | null>('volume_space', { names }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
+    handOver: () => run<HandOverReport>('project_hand_over'),
     originals: (name: string) => run<OriginalsAnswer>('project_originals', { name }),
     consolidation: (name: string) => run<ConsolidationAnswer>('consolidation', { name }),
     answerConsolidation: (name: string, source: string, agreed: boolean) =>

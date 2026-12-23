@@ -66,6 +66,24 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 
 `.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it (macOS and Windows; Linux has no icon). Only the person whose version was renamed is told.
 
+## Before turning a computer off
+
+**Publier et éteindre**, in the window, publishes every project of the workstation, then sends to [the cache of the VPS](peer-files.md#the-cache-of-the-vps) the proxies and media that no depot has yet. It then says one of two things: this computer can be turned off, or not yet and why. **Banc never turns it off itself.**
+
+| State | Meaning |
+|---|---|
+| `ready` | The others have every proxy and media without this computer |
+| `unpublished` | Some files could not be published. The projects are named |
+| `cache_off` | The server has no cache, and the depot does not have everything |
+| `cache_full` | The cache is full of files that the depot has not taken yet |
+| `cache_busy` | The server receives too many files at once |
+| `rendering` | Resolve renders: nothing leaves meanwhile |
+| `interrupted` | The sending was cut. It resumes where it was |
+
+Rushes, exports and versions never go to the cache. They wait for the depot on this computer, which does not prevent the `ready` state, since the others only miss the proxies: the text always says how many are left. Turning the computer off loses nothing, whatever the state.
+
+`banc-agent project hand-over` does the same without the window. It fetches nothing.
+
 ## Originals of a timeline
 
 **Récupérer les originaux de cette timeline**, under each project of the window, fetches the files that the timeline shown in Resolve uses, and no other rush. The project must be open in Resolve, on the team's library, and have been opened once from Banc on this workstation: that is how Banc knows its identifier.

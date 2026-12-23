@@ -8,6 +8,8 @@
 # BANC_IROH_PORT    optional, public UDP port that leads to UDP 443 here
 # BANC_TRUSTED_PROXIES  optional, addresses or networks of the proxy in front,
 #                   separated by commas, whose X-Forwarded-For is believed
+# BANC_CACHE_QUOTA_GB  optional, disk space of the media cache, in GB; 0 or
+#                   nothing: no cache
 # BANC_LOG_LEVEL    optional, error, warn, info, debug or trace
 set -eu
 
@@ -19,6 +21,7 @@ domain=${domain%%/*}
 public_ip=${BANC_PUBLIC_IP:-}
 iroh_port=${BANC_IROH_PORT:-443}
 trusted_proxies=${BANC_TRUSTED_PROXIES:-}
+cache_quota=${BANC_CACHE_QUOTA_GB:-0}
 log_level=${BANC_LOG_LEVEL:-info}
 
 refuse() {
@@ -37,6 +40,9 @@ case "$iroh_port" in
 esac
 case "$trusted_proxies" in
   *[!0-9A-Fa-f.:/,]*) refuse "BANC_TRUSTED_PROXIES is not a list of networks: $trusted_proxies" ;;
+esac
+case "$cache_quota" in
+  *[!0-9]*) refuse "BANC_CACHE_QUOTA_GB is not a number of GB: $cache_quota" ;;
 esac
 case "$log_level" in
   error | warn | info | debug | trace) ;;
@@ -81,6 +87,9 @@ backups_dir = "/var/lib/banc-backups"
 [relay]
 enabled = true
 listen = "127.0.0.1:3340"
+
+[cache]
+quota_gb = $cache_quota
 
 [logs]
 dir = "/var/lib/banc/logs"

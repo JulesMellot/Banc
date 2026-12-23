@@ -170,6 +170,7 @@ Phase 3 decisions:
 - **Retired files and renaming** (`banc_server::history`, `decide_retired`): a retired file keeps its row, revisions and content, and no workstation deletes it. A project's `name` is its folder and never changes, because Resolve's paths contain it: show `title`, use `name` for everything else. See [projects](docs/projects.md#history-restoring-retired-files).
 - **Freeing space** (`banc_agent::project::free`, `banc_server::release`): the only code that deletes project files, on a person's click, as the user. Live proofs first, then the server withdraws this machine in one transaction, then `banc_platform::volume::remove_file`. Never delete a project file another way. See [projects](docs/projects.md#freeing-space).
 - **Several sources** (`banc_blobs::shares`, `banc_agent::files::sources`): pure rules say who gives what, the path iroh reports gives the order (local network, direct, relay). Uploads outside the local network are held to half of the line, measured on the files being sent, except on a depot. See [peer files](docs/peer-files.md#several-sources).
+- **VPS cache** (`banc_server::cache`, ALPN `banc/cache/1`): off without a quota, and never a copy: keep it out of `peers`, of the locations and of every proof. The server alone decides what enters, from the paths. A file leaves only with a `Proof` from a depot asked at that moment. See [the server](docs/server.md#file-cache).
 
 Phase 4 decisions:
 

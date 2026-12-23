@@ -16,6 +16,7 @@ anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
 banc-backup.workspace = true
+banc-blobs.workspace = true
 banc-proto.workspace = true
 banc-tunnel.workspace = true
 blake3.workspace = true
