@@ -10,15 +10,17 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
-    RtlNtStatusToDosError, HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
-    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_REPARSE_POINT_ENCOUNTERED,
-    UNICODE_STRING,
+    RtlNtStatusToDosError, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
+    HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, STATUS_FILE_IS_A_DIRECTORY,
+    STATUS_NOT_A_DIRECTORY, STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileDispositionInfo, GetFileInformationByHandle, GetFileType, SetFileInformationByHandle,
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, SYNCHRONIZE,
+    FileDispositionInfo, FileDispositionInfoEx, GetFileInformationByHandle, GetFileType,
+    SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+    FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ,
+    FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -53,21 +55,48 @@ pub(super) fn remove(volume: &Path, path: &str, file: &File, seen: Seen) -> Resu
     if identity(&there)? != identity(file)? || !seen.matches(&there.metadata()?) {
         return Err(refused("not the file that was read"));
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    delete(&there)
+}
+
+/// Deletes an open file. Its name goes at once, even if another program
+/// still has it open. A disk that cannot do that keeps the name until the
+/// last one closes it.
+fn delete(file: &File) -> Result<()> {
+    let at_once = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    };
+    match set_information(file, FileDispositionInfoEx, &at_once) {
+        Err(error)
+            if [
+                ERROR_INVALID_FUNCTION,
+                ERROR_INVALID_PARAMETER,
+                ERROR_NOT_SUPPORTED,
+            ]
+            .iter()
+            .any(|code| error.raw_os_error() == Some(code.cast_signed())) =>
+        {
+            let later = FILE_DISPOSITION_INFO { DeleteFile: true };
+            set_information(file, FileDispositionInfo, &later)
+        }
+        done => done,
+    }
+}
+
+/// `value` is the structure that goes with `class`.
+fn set_information<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, value: &T) -> Result<()> {
     // SAFETY: the handle is open, and the structure outlives the call with
     // the size given.
-    let deleted = unsafe {
+    let done = unsafe {
         SetFileInformationByHandle(
-            there.as_raw_handle(),
-            FileDispositionInfo,
-            (&raw const disposition).cast(),
-            size_of::<FILE_DISPOSITION_INFO>() as u32,
+            file.as_raw_handle(),
+            class,
+            std::ptr::from_ref(value).cast(),
+            size_of::<T>() as u32,
         )
     };
-    if deleted == 0 {
+    if done == 0 {
         return Err(Error::last_os_error());
     }
-    // Gone when the last handle closes.
     Ok(())
 }
 
