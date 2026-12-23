@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-22, from `main` at `d7c5567`.
+What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-23, from `main` at `b63e607`.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what to build next, in what order, and what can run in parallel.
@@ -10,9 +10,9 @@ What is left to build, cut into lots that can each be given to one AI session. L
 
 | Area | On `main` | Missing |
 |---|---|---|
-| Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
+| Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
-| File transfer | Verified transfer, resume, depot replication; several sources at once, nearest first, and uploads held to half of the line outside the local network (3.5) | Pause of the uploads during a render (6.1), admin setting for the limit, VPS cache |
+| File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, and uploads held to half of the line outside the local network (3.5) | Pause of the uploads during a render (6.1), admin setting for the limit, VPS cache (3.9) |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6) | Freeing never run on a real Mac or PC |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
@@ -23,7 +23,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4) | Never run on a real Resolve; collaboration mode is turned on by hand |
 | Rendering | Nothing | Phase 6 |
 
-**Released.** 0.9.0 (2026-12-22) has everything in the table above, with installers for macOS and Windows. The section 7 tests on a Mac and a PC are still to be done. No lot is in progress.
+**Released.** 0.11.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 3.5 and 3.6, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files. 21 lots of 34 are done. No lot is in progress.
 
 ## 2. Order
 
