@@ -42,7 +42,8 @@ impl Studio {
     }
 
     fn ready(&self, target: &str) -> Outcome {
-        let file = self.file(0, target);
+        // Written as the system does: with `\` alone on Windows.
+        let file: PathBuf = self.file(0, target).components().collect();
         Outcome::Ready {
             target: target.to_owned(),
             bytes: file.metadata().unwrap().len(),
