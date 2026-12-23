@@ -16,6 +16,12 @@ pub trait Bridge: Send {
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
     fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
+    fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError>;
+    fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError>;
+    fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError>;
+    fn follow_proxy(&mut self, order: &FollowProxy) -> Result<Following, BridgeError>;
+    fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError>;
+    fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
 }
 ```
 
@@ -141,6 +147,36 @@ For each clip it reads every timeline of the project, and keeps the items that u
 
 The outcomes can be fewer than the clips: after 60 seconds, or a difference, the others were not tried. `replace_command` in the self-test tells how a real Resolve behaves.
 
+### Rushes and proxies
+
+Six commands, in `rushes.py` and `banc_resolve::rushes`. [Adding rushes](ingest.md#into-resolve) is the only caller, and says what they are for. All of them check the library and the project, and answer `OtherLibrary` or `OtherProject`. Those that change something check again after each change.
+
+| Command | What it does |
+|---|---|
+| `import_rushes` | Adds the verified entries of a card to its bin. Answers `Later` when Resolve does not make the bin or does not add to it. After 60 seconds it says that there is `more` |
+| `rushes` | Reads the clips of `Rushes/`: path, frames, frame rate, size, proxy, LUT |
+| `start_proxy` | Makes the temporary bin and timeline, adds the job, puts the settings back, starts the job |
+| `follow_proxy` | Percentage and error of one job, by its identifier |
+| `sweep_proxy` | Removes what carries a tag: jobs, timeline, bin, preset. Stops a render only with `stop`, and only if no job but ours can be running |
+| `attach_proxies` | Compares files with their originals, and links them if asked |
+
+**The tag.** `Banc proxy <id>` names the bin, the timeline and the preset. A job belongs to Banc if its timeline has this name. Nothing else is started, changed or deleted.
+
+**The output folder** of our jobs is `.banc/proxies/<id>/Proxy`. A job that renders into a folder named `Proxy` of the Banc volume belongs to this command. Every other job belongs to a person, and to the tracking of renders (lot 6.1).
+
+**The render settings of the person.** Resolve has no function to read them. `start_proxy` therefore:
+
+1. adds a job with the settings as they are. It is never started, and `GetRenderJobList` tells its target folder;
+2. saves the settings as a render preset, which does not hold the target folder;
+3. sets those of the proxy and adds the job to render;
+4. loads the preset, and sets the target folder again;
+5. adds another job, and compares it with the first one. Any difference is `SettingsLost`;
+6. deletes these two jobs and the preset, brings back the page, the timeline and the bin, then starts the render.
+
+A person who has no target folder gets `NoTarget` before any setting changes: an empty folder could not be put back.
+
+**The minute of presence.** No call waits for a render, so the background observation goes between two calls. The calls that change something stop by themselves after 60 seconds where they can, and are cut after 3 minutes at most: the time that a presence lasts.
+
 ### Errors
 
 | `BridgeError` | Meaning | How it is known |
@@ -149,7 +185,7 @@ The outcomes can be fewer than the clips: after 60 seconds, or a difference, the
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
-| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources` and `replace` |
+| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources`, `replace` and the commands of the rushes, except `follow_proxy` |
 | `Failed` | a bug or a damaged installation | anything else |
 
 Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
@@ -188,7 +224,7 @@ When there is none, the admin adds python.org's installer to the manifest, as `p
 
 ## Adding a command
 
-1. A function in `resolve-scripts/bridge.py` and its name in `handle`.
+1. A function in `resolve-scripts/bridge.py`, or in `rushes.py` for the rushes, and its name in `handle` or `COMMANDS`.
 2. A method of `Bridge`, implemented by `ScriptBridge` and `FakeBridge`. If it changes something in Resolve, `TimedOut` does not say whether the change was made: read it back.
 3. The function in `resolve-scripts/simulated/Modules/DaVinciResolveScript.py`, if it is a new one of Resolve's API.
 4. A contract in `crates/banc-resolve/tests/contract.rs`, which runs on both bridges.

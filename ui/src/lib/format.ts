@@ -23,6 +23,17 @@ export function relativeTime(then: number | null, now: number): string {
   return t('time.days', { n: Math.floor(hours / 24) });
 }
 
+/** "1 h 5 min" from seconds. */
+export function duration(seconds: number): string {
+  if (seconds < 60) {
+    return t('time.duration.seconds', { s: seconds });
+  }
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60
+    ? t('time.duration.minutes', { m: minutes })
+    : t('time.duration.hours', { h: Math.floor(minutes / 60), m: minutes % 60 });
+}
+
 /** French text for any error caught in the admin. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError || error instanceof CommandError) {

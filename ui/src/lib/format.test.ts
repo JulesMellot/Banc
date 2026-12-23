@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from './api';
-import { errorMessage, relativeTime } from './format';
+import { duration, errorMessage, relativeTime } from './format';
 
 describe('relativeTime', () => {
   const now = 1_800_000_000;
@@ -21,6 +21,12 @@ describe('relativeTime', () => {
 
   it('treats a date in the future as now', () => {
     expect(relativeTime(now + 30, now)).toBe("à l'instant");
+  });
+});
+
+describe('duration', () => {
+  it('goes from seconds to hours', () => {
+    expect([45, 90, 3599, 3900].map(duration)).toEqual(['45 s', '2 min', '1 h 0 min', '1 h 5 min']);
   });
 });
 

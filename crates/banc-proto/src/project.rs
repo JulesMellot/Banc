@@ -35,6 +35,8 @@ pub const RESOLVE_PROJECT: &str = "resolve.json";
 /// In [`LOCAL_DIR`], the files brought in by consolidation, and what is left
 /// to do.
 pub const CONSOLIDATION: &str = "consolidation";
+/// In [`LOCAL_DIR`], the proxies being rendered, before they are verified.
+pub const PROXIES: &str = "proxies";
 /// In [`LOCAL_DIR`], the exported versions that wait to be published.
 pub const VERSIONS: &str = "versions";
 /// Longest identifier and name of a project of Resolve, in bytes.

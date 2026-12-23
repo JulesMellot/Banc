@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::rushes::{
+    AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
+    StartProxy, Starting, SweepProxy, Sweeping,
+};
 use crate::settings::{Key, Setting};
 
 /// Clips returned by one [`Bridge::observe`]. The next call gives the rest.
@@ -58,6 +62,31 @@ pub trait Bridge: Send {
     /// clip goes back to its file, and the clips after it are not tried.
     /// Does not save the project.
     fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
+
+    /// Adds verified rushes to their bin, as Resolve groups them. What the
+    /// Media Pool holds already, wherever it is, is not added again. The
+    /// person's page, timeline and bin come back. Does not save the project.
+    fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError>;
+
+    /// The clips that use rushes, with what their proxies must be like.
+    /// Changes nothing.
+    fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError>;
+
+    /// Starts the render of one clip in a timeline of its own, and returns.
+    /// The jobs of the queue are not touched, and the render settings are
+    /// back, compared, before the render starts. Does nothing during another
+    /// render.
+    fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError>;
+
+    /// Where the job of [`Bridge::start_proxy`] stands.
+    fn follow_proxy(&mut self, job: &FollowProxy) -> Result<Following, BridgeError>;
+
+    /// Deletes what a tag left in Resolve, even after a call that was cut,
+    /// and puts the render settings back if that call did not.
+    fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError>;
+
+    /// Compares files with the clips they are the proxies of, and links them.
+    fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

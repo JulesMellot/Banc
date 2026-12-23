@@ -290,8 +290,8 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `Rushes/D03/CamA/`, keeping the card's original structure.
 2. Copy verified by hash. The card is never modified. A report is kept in `.banc/`.
 3. Originals sent to the depot.
-4. Proxy generation (see below) and publication.
-5. Clips imported into the project by script, into bins by day and by camera.
+4. Clips imported into the open project by script, into bins by day and by camera, on a click.
+5. Proxy generation (see below) and publication, on a click.
 6. "Two verified copies" message once the depot has confirmed everything.
 
 Someone who copies rushes by hand into the Banc volume, or imports them from an external disk, is caught by consolidation.
@@ -299,8 +299,9 @@ Someone who copies rushes by hand into the Banc volume, or imports them from an 
 ### Proxies
 
 - Where they are generated, chosen by the admin per project: the ingesting workstation (default), or a render machine if there is one.
-- Tool: Resolve's render queue, as individual clips. It reads every format Resolve reads, on the three systems.
-- Folder watching is allowed during generation, and only during generation.
+- Tool: Resolve's render queue, one temporary timeline and one job per clip. It reads every format Resolve reads, on the three systems.
+- **When**: on a person's click, "maintenant" only (decided 2026-12-23). "À la fermeture du projet" would mean opening again a project that the person just closed.
+- A proxy is rendered in `.banc/`, compared with its original, then only gets its place in `Proxy/`. The jobs, the render settings and the target folder of the person are left as they were.
 - Proxy-to-original link: automatic when the proxy is in the `Proxy` subfolder with the same name, confirmed by P2, also on a workstation that has never had the originals. Fallback: `MediaPoolItem.LinkProxyMedia`.
 - Proxy format set in the project template, DNxHR LB in `.mov` by default. It must be readable and generatable on all three OSes.
 
@@ -397,7 +398,7 @@ A render machine is a bonus. Everything works without one.
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |
-| Proxy generation | Watching of the folder concerned, until it finishes. |
+| Proxy generation, on a person's click | Resolve is asked every 5 seconds how the render goes, until the last proxy. One bridge call at a time, and the observation a minute goes on between them. |
 | Time of a deferred render | Starting Resolve and the render. |
 
 Targets at rest: service under 15 MB of RAM, session helper under 10 MB, CPU at 0%.
@@ -425,8 +426,10 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 |---|---|---|
 | Python for the bridge | Any Python 3 that loads `fusionscript`; 3.12 and 3.14 did. Scripts keep to 3.7 syntax. | "Python missing" in the window; the admin adds Python to the manifest |
 | Replacing a clip used in a timeline | `ReplaceClip`, comparing the timeline before and after | Point back at the original path, stop replacing on this Resolve version; the file is published anyway |
-| Bin locked by someone else | Try again later | The file is published anyway |
-| Proxy generation | Resolve's render queue, individual clips, DNxHR LB in `.mov`, format set in the project template | List the clips that failed; accept proxies made with any other tool in `Proxy/` |
+| Bin locked by someone else | Try again later. For the import of the rushes, the person clicks again | The file is published anyway |
+| Importing the rushes | `GetFileList` and `AddItemListToMediaPool` on the folders of the card, so that spanned clips and image sequences come as Resolve reads them | What Resolve does not take is listed, the person imports it |
+| Proxy generation | The API renders timelines, not clips: one temporary timeline, named `Banc proxy ...`, and one job per clip, DNxHR LB in `.mov`, format set in the project template. Only this job is started, by its identifier. | List the clips that failed; accept proxies made with any other tool, or by hand in Deliver, in `Proxy/`: the same button checks and links them |
+| Render settings of the person | There is no `GetRenderSettings`. A job that is never started and a temporary preset hold them; they are loaded again before our render starts, and compared by adding a second job | No other proxy on this version of Resolve until a person says so |
 | Following renders | Percentage, error field and a stable file size, never the translated status | The user drops the file in `Exports/` |
 | Starting Resolve for a render | Normal start in an open user session, no `-nogui` | The job returns to the queue |
 | Modified file held open on Windows | Replace it when the project closes | "New version pending" stays shown |

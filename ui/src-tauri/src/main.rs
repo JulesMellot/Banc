@@ -18,6 +18,7 @@ mod links;
 mod open;
 mod preferences;
 mod project;
+mod rushes;
 mod server;
 mod versions;
 mod volume;
@@ -98,6 +99,7 @@ fn main() {
             project::project_originals,
             project::project_fetch,
             project::project_states,
+            rushes::project_rushes,
             project::project_free_look,
             project::project_free,
             project::volume_space,

@@ -1,0 +1,251 @@
+//! What [`Bridge`](crate::bridge::Bridge) does with rushes: brings them into
+//! bins, and has Resolve render their proxies one at a time.
+//!
+//! Resolve's scripting interface makes no proxy. The documented route is a
+//! render, which needs a timeline: Banc makes one that holds a single clip,
+//! adds one job, starts that job only, and deletes both. Everything it makes
+//! has one name, the `tag`. See `docs/resolve-bridge.md`.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::bridge::Database;
+
+/// How a tag starts. The rest is different each time.
+pub const TAG: &str = "Banc proxy ";
+
+/// The open project, the only one that a call may touch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub library: Database,
+    /// Resolve's identifier.
+    pub project: String,
+}
+
+/// A copy that is complete and verified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportRushes {
+    #[serde(flatten)]
+    pub place: Place,
+    /// On this workstation.
+    pub folder: PathBuf,
+    /// The project's folder, as each system writes it: a colleague may have
+    /// imported the same files.
+    pub roots: Vec<String>,
+    /// From the first level of the Media Pool. Made if they are not there.
+    pub bins: Vec<String>,
+    /// The verified files, by their path in the project. Nothing else is
+    /// imported.
+    pub files: Vec<String>,
+    /// What Resolve refused in the calls before, not to be tried again.
+    pub skip: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Importing {
+    Done(RushesImported),
+    /// Resolve did not make or open the bin: a colleague may hold it.
+    Later,
+    OtherLibrary,
+    OtherProject,
+}
+
+/// Read back from the Media Pool. Counts clips, as Resolve groups files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct RushesImported {
+    pub imported: usize,
+    /// There before the call, in any bin.
+    pub already: usize,
+    /// Given to Resolve, and not in the Media Pool.
+    pub refused: Vec<String>,
+    /// Files that Resolve does not list as media.
+    pub unread: Names,
+    /// The time was over: ask again.
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Names {
+    pub count: usize,
+    /// The first ones.
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Listed {
+    Clips { clips: Vec<Rush> },
+    OtherLibrary,
+    OtherProject,
+}
+
+/// A clip whose file is in a `Rushes` folder, of this project or not.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Rush {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    /// It has one, wherever it is.
+    pub proxy: bool,
+    pub frames: Option<u64>,
+    pub fps: Option<f64>,
+    /// `None` for a sound.
+    pub size: Option<(u32, u32)>,
+    /// A person gave it an input LUT, which a render would write into the
+    /// proxy.
+    pub lut: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StartProxy {
+    #[serde(flatten)]
+    pub place: Place,
+    pub tag: String,
+    pub clip: String,
+    /// The path it has. With another one, nothing is done.
+    pub path: String,
+    /// An empty folder.
+    pub output: PathBuf,
+    /// `DNXHRLB`, in capitals and without spaces.
+    pub codec: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Starting {
+    Started {
+        job: String,
+        /// Where the person was: Resolve goes to its Deliver page.
+        page: Option<String>,
+    },
+    /// Resolve is as it was, unless the reason says otherwise.
+    NotStarted {
+        reason: NotStarted,
+    },
+    OtherLibrary,
+    OtherProject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotStarted {
+    /// Resolve renders something else.
+    Rendering,
+    /// The project has no target folder, or Resolve does not tell it: it
+    /// could not be put back.
+    NoTarget,
+    /// The render settings are not as they were after Banc put them back.
+    SettingsLost,
+    /// This Resolve does not write the format.
+    NoCodec,
+    /// No bin or timeline can be made, as when a colleague holds the bins.
+    Held,
+    /// The clip is gone, has another file or a proxy.
+    Changed,
+    /// The project manages colors, and the timeline would too.
+    Color,
+    /// Resolve did not take a setting or the job.
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FollowProxy {
+    #[serde(flatten)]
+    pub place: Place,
+    pub job: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Following {
+    Job(Progress),
+    /// Someone removed it from the queue.
+    Gone,
+    OtherLibrary,
+    OtherProject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Progress {
+    /// Resolve renders.
+    pub running: bool,
+    pub percent: u8,
+    pub failed: bool,
+}
+
+/// Asks to delete everything that has a tag, and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SweepProxy {
+    #[serde(flatten)]
+    pub place: Place,
+    pub tag: String,
+    pub output: PathBuf,
+    pub page: Option<String>,
+    /// Stop the render, if it can only be this one.
+    pub stop: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Sweeping {
+    Clean,
+    /// The bin holds something else, and stays.
+    Left,
+    /// As [`NotStarted::SettingsLost`].
+    SettingsLost,
+    /// Resolve renders. Nothing was done.
+    Rendering,
+    OtherLibrary,
+    OtherProject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttachProxies {
+    #[serde(flatten)]
+    pub place: Place,
+    pub tag: String,
+    pub output: PathBuf,
+    pub proxies: Vec<Proxy>,
+    /// Link those that are the same. Otherwise only compare.
+    pub link: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Proxy {
+    pub clip: String,
+    pub path: String,
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Attaching {
+    /// In the order of the request. Those at its end that have no outcome
+    /// were not tried: the time was over.
+    Tried {
+        outcomes: Vec<Attached>,
+    },
+    OtherLibrary,
+    OtherProject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attached {
+    /// Same length, frame rate and start. Not linked, as asked.
+    Same,
+    /// Read back.
+    Linked,
+    /// The clip had a proxy.
+    Already,
+    Different,
+    /// Resolve does not read the file.
+    Unreadable,
+    /// The clip is gone, or has another file.
+    Changed,
+    Refused,
+}

@@ -15,6 +15,7 @@
 pub mod bridge;
 pub mod fake;
 pub mod preferences;
+pub mod rushes;
 pub mod script;
 pub mod settings;
 

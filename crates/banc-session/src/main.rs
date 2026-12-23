@@ -31,6 +31,7 @@ use banc_resolve::script::ScriptBridge;
 use banc_session::consolidation;
 use banc_session::originals;
 use banc_session::presence;
+use banc_session::rushes;
 use banc_session::sync::{self, Conflicts};
 use banc_session::versions::{self, Workstation};
 
@@ -65,6 +66,10 @@ enum Task {
     },
     Preferences {
         confirm: bool,
+    },
+    Rushes {
+        name: String,
+        step: rushes::Step,
     },
     Versions {
         name: String,
@@ -115,6 +120,11 @@ fn run() -> anyhow::Result<ExitCode> {
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
         }
+        args::Command::Rushes {
+            options,
+            name,
+            step,
+        } => (options, Some(Task::Rushes { name, step })),
         args::Command::Versions {
             options,
             name,
@@ -161,6 +171,10 @@ fn run() -> anyhow::Result<ExitCode> {
         }
         Some(Task::Preferences { confirm }) => {
             preferences::run(confirm, rx, socket)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some(Task::Rushes { name, step }) => {
+            rushes(name, step, rx, socket, options.volume)?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Versions { name, step }) => {
@@ -336,13 +350,60 @@ fn versions(
     })?;
     let answer = serde_json::to_string(&answer)?;
     writeln!(std::io::stdout(), "{answer}")?;
-    // `forward` only returns when the program ends.
+    report(&runtime, events, socket);
+    Ok(())
+}
+
+/// `banc-session rushes`: prints one line of JSON, before the renders when
+/// there are some. They go on without the window.
+fn rushes(
+    name: String,
+    step: rushes::Step,
+    events: capture::Receiver,
+    socket: PathBuf,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let own = volume.is_none();
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let settings = paths::state_dir(Scope::User)?.join("proxies.json");
+    let bridge = Box::new(ScriptBridge::new()?);
+    let mut say = |answer: rushes::Answer| {
+        if let Ok(answer) = serde_json::to_string(&answer) {
+            let mut output = std::io::stdout();
+            // Nobody may be there to read it.
+            let _ = writeln!(output, "{answer}").and_then(|()| output.flush());
+        }
+    };
+    runtime.block_on(async {
+        if own {
+            let status = agent_status(&socket).await;
+            if let Some(answer) = status.and_then(|s| rushes::unplugged(s.volume.state)) {
+                say(answer);
+                return Ok(());
+            }
+        }
+        let mut station = Workstation::new(socket.clone(), agent_program(), bridge);
+        tokio::task::spawn_blocking(move || {
+            rushes::answer(&mut station, &settings, &volume, &name, step, &mut say);
+        })
+        .await
+    })?;
+    report(&runtime, events, socket);
+    Ok(())
+}
+
+/// Gives the events of a command to the agent. `forward` only returns when
+/// the program ends.
+fn report(runtime: &tokio::runtime::Runtime, events: capture::Receiver, socket: PathBuf) {
     if !events.is_empty() {
         let _ = runtime.block_on(async {
             tokio::time::timeout(REPORT_TIME, capture::forward(events, socket)).await
         });
     }
-    Ok(())
 }
 
 /// One tray icon per session. `None` if another helper holds the lock. The

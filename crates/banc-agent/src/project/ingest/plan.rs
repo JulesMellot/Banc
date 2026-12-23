@@ -22,6 +22,12 @@ pub fn folder(day: u16, camera: &str) -> Option<String> {
     valid.then(|| format!("Rushes/D{day:02}/Cam{}", camera.to_ascii_uppercase()))
 }
 
+/// The bins of a folder made by [`folder`], in the Media Pool of Resolve:
+/// `D03` then `CamA`. The only place that names them.
+pub fn bins(folder: &str) -> Vec<String> {
+    folder.split('/').skip(1).map(str::to_owned).collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemKind {

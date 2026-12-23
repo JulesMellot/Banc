@@ -336,6 +336,14 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|files| serde_json::json!({ "type": "consolidated", "files": files }))
         }
+        args::ProjectAction::Rushes { name, volume } => {
+            // Only looks: does not create the volume.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            ingest::ready(&volume, &name).map(|(cards, away)| {
+                let rushes = serde_json::json!({ "cards": cards, "away": away });
+                serde_json::json!({ "type": "rushes", "rushes": rushes })
+            })
+        }
         args::ProjectAction::Restore {
             name,
             path,

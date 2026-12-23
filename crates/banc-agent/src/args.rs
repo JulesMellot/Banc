@@ -39,6 +39,7 @@ Usage:
                                            timeline takes, from a JSON list of
                                            their paths on standard input
   banc-agent project consolidate [--volume <dir>] <name>
+  banc-agent project rushes [--volume <dir>] <name>
                                            copy files from elsewhere into the
                                            project and publish them, from a JSON
                                            list on standard input
@@ -110,6 +111,10 @@ pub enum ProjectAction {
         volume: Option<PathBuf>,
     },
     Consolidate {
+        name: String,
+        volume: Option<PathBuf>,
+    },
+    Rushes {
         name: String,
         volume: Option<PathBuf>,
     },
@@ -244,7 +249,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if look && !project("free") {
         return Err("--look goes with `project free`".into());
     }
-    let in_folder = ["sync", "originals", "free", "consolidate"]
+    let in_folder = ["sync", "originals", "free", "consolidate", "rushes"]
         .into_iter()
         .any(project);
     if volume.is_some() && !in_folder && !ingests {
@@ -335,6 +340,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }),
         (Some("project"), [action, name]) if action == "consolidate" => Ok(Command::Project {
             action: ProjectAction::Consolidate {
+                name: name.clone(),
+                volume,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "rushes" => Ok(Command::Project {
+            action: ProjectAction::Rushes {
                 name: name.clone(),
                 volume,
             },
@@ -648,6 +660,20 @@ mod tests {
         assert!(parse_args(&["project", "list", "--originals"]).is_err());
         assert!(parse_args(&["project", "list", "--automatic"]).is_err());
         assert!(parse_args(&["--volume", "/v"]).is_err());
+    }
+
+    #[test]
+    fn rushes_of_a_project() {
+        let args = ["project", "rushes", "--volume", "/v", "--", "Film"];
+        let expected = Command::Project {
+            action: ProjectAction::Rushes {
+                name: "Film".to_owned(),
+                volume: Some(PathBuf::from("/v")),
+            },
+            socket: None,
+        };
+        assert_eq!(parse_args(&args).unwrap(), expected);
+        assert!(parse_args(&["project", "rushes"]).is_err());
     }
 
     #[test]

@@ -22,10 +22,12 @@ use banc_proto::project::{is_restored, valid_name, CONSOLIDATION, LOCAL_DIR};
 use banc_resolve::bridge::{
     Bridge, Clip, ClipIndex, Observation, Project, Replace, Replacement, Replacing, Swap,
 };
+use banc_resolve::rushes::TAG;
 use serde::{Deserialize, Serialize};
 
 use crate::originals::run_listed;
 use crate::presence::team_library;
+use crate::rushes::is_busy;
 use crate::versions::{self, folders, is_synchronized, linked};
 
 /// A small file is brought in and replaced in the same look.
@@ -180,14 +182,14 @@ fn spacing(tries: u32) -> i64 {
     60 * (1_i64 << tries.min(6)).min(LONGEST_WAIT)
 }
 
-fn read_json<T: Default + serde::de::DeserializeOwned>(file: &Path) -> T {
+pub(crate) fn read_json<T: Default + serde::de::DeserializeOwned>(file: &Path) -> T {
     fs::read(file)
         .ok()
         .and_then(|json| serde_json::from_slice(&json).ok())
         .unwrap_or_default()
 }
 
-fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -339,6 +341,11 @@ impl Consolidator {
         let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
             return;
         };
+        if is_busy(&folder) {
+            // Its own calls change the Media Pool. The clips of this look
+            // come again a minute later.
+            return;
+        }
         let scene = Scene {
             volume,
             name,
@@ -402,11 +409,13 @@ impl Consolidator {
         let mut unseen = None;
         for clip in &seen.clips {
             match &clip.path {
+                // Made by Banc for the time of a render.
+                None if clip.name.starts_with(TAG) => {}
                 None => {
                     state.clips.remove(&clip.id);
                     state.no_file.add(&clip.name);
                 }
-                Some(path) if is_inside(path, scene.volume, scene.name) => {
+                Some(path) if inside(path, scene.volume, scene.name).is_some() => {
                     let done = state.clips.get(&clip.id);
                     if !done.is_some_and(|entry| matches!(entry.stage, Stage::Done { .. })) {
                         state.clips.remove(&clip.id);
@@ -700,29 +709,32 @@ fn folder_of(volume: &Path, open: &Project) -> Option<PathBuf> {
     })
 }
 
-/// Whether a path of Resolve is plainly in the project's folder, in the form
-/// of any system. Spares `banc-agent` the long list of the clips that are in
-/// their place; it looks closer at the others.
-fn is_inside(path: &str, volume: &Path, project: &str) -> bool {
+/// The path in the project's folder of a path of Resolve, in the form of any
+/// system. `None` for one that is not plainly there: `banc-agent` looks closer
+/// at those.
+pub(crate) fn inside(path: &str, volume: &Path, project: &str) -> Option<String> {
     let plain = |path: &str| {
         let windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with(r"\\");
-        let path = path.to_lowercase();
         if windows {
             path.replace('\\', "/")
         } else {
-            path
+            path.to_owned()
         }
     };
     let path = plain(path);
-    if path.split('/').any(|name| matches!(name, "." | "..")) {
-        return false;
+    let names: Vec<_> = path.split('/').collect();
+    if names.iter().any(|name| matches!(*name, "." | "..")) {
+        return None;
     }
-    [&*volume.to_string_lossy(), UNIX_PATH, WINDOWS_PATH]
+    let volume = volume.to_string_lossy();
+    [&*volume, UNIX_PATH, WINDOWS_PATH]
         .iter()
-        .any(|volume| {
-            let volume = plain(volume);
-            let root = format!("{}/{}/", volume.trim_end_matches('/'), plain(project));
-            path.starts_with(&root)
+        .find_map(|volume| {
+            let root = format!("{}/{project}", plain(volume).trim_end_matches('/'));
+            let root: Vec<_> = root.split('/').collect();
+            let (start, rest) = names.split_at_checked(root.len())?;
+            let same = |(a, b): (&&str, &&str)| a.to_lowercase() == b.to_lowercase();
+            (!rest.is_empty() && start.iter().zip(&root).all(same)).then(|| rest.join("/"))
         })
 }
 

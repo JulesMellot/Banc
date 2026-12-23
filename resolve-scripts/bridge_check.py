@@ -21,6 +21,7 @@ import zipfile
 import zlib
 
 import bridge
+import rushes
 
 PREFIX = "Banc bridge-check "
 
@@ -429,6 +430,99 @@ def check_proxy_link(bench):
     return verdict(facts, *needed)
 
 
+class BenchSession(rushes.Session):
+    """The temporary project, whatever the library."""
+
+    def __init__(self, bench):
+        self.resolve = bench.resolve
+        self.manager = bench.manager
+        self.project = bench.project
+        self.pool = bench.pool
+        self.wanted = bridge.need(bench.project, "GetUniqueId")
+
+    def elsewhere(self):
+        current = bridge.call(self.manager, "GetCurrentProject")
+        is_here = current is not None and bridge.need(current, "GetUniqueId") == self.wanted
+        return None if is_here else "other_project"
+
+
+def check_media_storage(bench):
+    """The import relies on it to group images, and to give nothing but media."""
+    for number in range(1, 4):
+        write_image(bench.path("card", f"shot.{number:04d}.png"), 64, 64)
+    with open(bench.path("card", "notes.xml"), "w", encoding="utf-8") as file:
+        file.write("<x/>")
+    storage = bridge.need(bench.resolve, "GetMediaStorage")
+    folder = os.path.dirname(bench.path("card", "file"))
+    entries = list(rushes.media_entries(storage, folder))
+    facts = {
+        # Recorded: how Resolve writes a sequence. These names are the test's.
+        "listed": [os.path.basename(entry) for entry in entries],
+        "one_entry": len(entries) == 1,
+        "read_as_sequence": any(len(rushes.files_of(entry)) > 1 for entry in entries),
+    }
+    clips = bridge.call(storage, "AddItemListToMediaPool", entries) or []
+    known = rushes.Known(bench.project, [folder])
+    facts["added"] = len(clips) == 1
+    facts["found_again"] = all(known.has(rushes.inside(path, [folder])) for path in entries)
+    return verdict(facts, "one_entry", "read_as_sequence", "added", "found_again")
+
+
+def render_as_banc_does(session, request, facts):
+    """Prepares, starts and follows the job of a proxy."""
+    project = session.project
+    started = rushes.prepare(session, request)
+    facts["prepared"] = isinstance(started, dict)
+    if not facts["prepared"]:
+        facts["refused"] = started
+        return
+    facts["started"] = bool(bridge.call(project, "StartRendering", [started["JobId"]]))
+    status, facts["finished_in_time"] = wait_for_render(project, started["JobId"])
+    facts["percentage_complete"] = status.get("CompletionPercentage") == COMPLETE
+    output = request["output"]
+    files = [os.path.join(output, name) for name in os.listdir(output)]
+    facts["one_file"] = len(files) == 1
+    if files:
+        clip = rushes.find_clip(project, request["clip"])
+        folder = rushes.bin_of(session, [request["tag"]])
+        known = {bridge.need(one, "GetMediaId") for one in bridge.pool_clips(project)}
+        facts["compared"] = rushes.compare(session, folder, clip, files[0], known)
+        facts["same_media"] = facts["compared"] == "same"
+
+
+def check_proxy_command(bench):
+    """Makes a proxy beside a job and settings that must not change."""
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the rendered file"}
+    original = bench.path("originals", "B001" + os.path.splitext(bench.rendered)[1])
+    shutil.copyfile(bench.rendered, original)
+    clip = bench.import_file(original)
+    project = bench.project
+    theirs = bridge.call(project, "AddRenderJob")
+    session = BenchSession(bench)
+    output = os.path.dirname(bench.path("proxies", "Proxy", "file"))
+    tag = "Banc proxy check"
+    request = {
+        "tag": tag,
+        "clip": bridge.need(clip, "GetMediaId"),
+        "path": bridge.clip_path(clip),
+        "output": output,
+        "codec": "DNXHRLB",
+        "width": 960,
+        "height": 540,
+    }
+    before = bridge.call(project, "GetRenderJobList") or []
+    fields = sorted(before[0]) if before else []
+    facts = {"their_job_added": bool(theirs), "job_fields": fields}
+    render_as_banc_does(session, request, facts)
+    facts["cleaned"] = rushes.clean(session, tag, output) == "clean"
+    facts["queue_unchanged"] = bridge.call(project, "GetRenderJobList") == before
+    needed = ("prepared", "started", "finished_in_time", "percentage_complete", "one_file")
+    if not facts["prepared"]:
+        return DIFFERS, facts
+    return verdict(facts, *needed, "same_media", "cleaned", "queue_unchanged")
+
+
 def check_current_database(bench):
     """The type and the address decide whether Banc looks at a project."""
     database = bridge.current_database(bench.manager)
@@ -600,6 +694,8 @@ CHECKS = (
     ("proxy_format", check_proxy_format),
     ("render", check_render),
     ("proxy_link", check_proxy_link),
+    ("media_storage", check_media_storage),
+    ("proxy_command", check_proxy_command),
     ("current_database", check_current_database),
     ("settings_with_a_timeline", check_settings_with_a_timeline),
     ("project_name", check_project_name),

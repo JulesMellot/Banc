@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use banc_resolve::bridge::Join;
 
-use banc_session::{consolidation, versions};
+use banc_session::{consolidation, rushes, versions};
 
 use crate::library::Step;
 use crate::open::Missing;
@@ -24,6 +24,8 @@ Usage: banc-session [options]
                          [options] <name>
        banc-session originals [options] <name>
        banc-session preferences [--confirm] [options]
+       banc-session rushes [--import | --plan | --render | --stop | --resume]
+                         [options] <name>
        banc-session versions [--before <n>] [options] <name>
        banc-session versions --publish [--comment <text>] [options] <name>
        banc-session versions --restore <n> [options] <name>
@@ -57,6 +59,13 @@ fetch. It changes nothing, in Resolve or on the disk.
 preferences sets the Banc volume and local scripting in the preferences of
 DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
 waits for it to close. --confirm says that a person made these settings.
+
+rushes says what became of the rushes of a project in DaVinci Resolve, as a JSON
+state. --import adds the cards copied entirely to bins of the open project.
+--plan says which proxies are missing, and changes nothing that a person made.
+--render makes them, one after the other: it prints its state, then works until
+the end, and Resolve cannot be used meanwhile. --stop ends it. --resume allows
+renders again after render settings were not given back.
 
 versions lists the versions of a project, newest first, and prints a JSON
 state. --publish makes one now, from the project in DaVinci Resolve, which it
@@ -108,6 +117,11 @@ pub enum Command {
         options: Options,
         confirm: bool,
     },
+    Rushes {
+        options: Options,
+        name: String,
+        step: rushes::Step,
+    },
     Versions {
         options: Options,
         name: String,
@@ -132,6 +146,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut comment = None;
     let mut restore = None;
     let mut consolidation = consolidation::Step::Look;
+    let mut rushes = rushes::Step::Look;
     let mut agreed_to = None;
     let mut source = None;
     while let Some(arg) = parser.next()? {
@@ -181,6 +196,17 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("resume") if command == Some("consolidation") => {
                 consolidation = consolidation::Step::Resume;
             }
+            Value(name) if command.is_none() && name == "rushes" => command = Some("rushes"),
+            Long(option) if command == Some("rushes") && rushes == rushes::Step::Look => {
+                rushes = match option {
+                    "import" => rushes::Step::Import,
+                    "plan" => rushes::Step::Plan,
+                    "render" => rushes::Step::Render,
+                    "stop" => rushes::Step::Stop,
+                    "resume" => rushes::Step::Resume,
+                    _ => return Err(arg.unexpected()),
+                };
+            }
             Value(name) if command.is_none() && name == "versions" => command = Some("versions"),
             Value(name) if command.is_none() && name == "originals" => {
                 command = Some("originals");
@@ -188,7 +214,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Value(name)
                 if matches!(
                     command,
-                    Some("consolidation" | "open" | "originals" | "versions")
+                    Some("consolidation" | "open" | "originals" | "rushes" | "versions")
                 ) && project.is_none() =>
             {
                 project = Some(name.into_string()?);
@@ -225,6 +251,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         Some("originals") => Command::Originals {
             options,
             name: project.ok_or("originals needs the name of a project")?,
+        },
+        Some("rushes") => Command::Rushes {
+            options,
+            name: project.ok_or("rushes needs the name of a project")?,
+            step: rushes,
         },
         Some("versions") => Command::Versions {
             options,
@@ -436,6 +467,34 @@ mod tests {
                 "Film",
             ],
             &["versions", "--resume", "Film"],
+        ] {
+            assert!(parse_args(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn rushes() {
+        use rushes::Step;
+        for (args, step) in [
+            (&["rushes", "Film"][..], Step::Look),
+            (&["rushes", "--import", "--", "Film"], Step::Import),
+            (&["rushes", "--plan", "Film"], Step::Plan),
+            (&["rushes", "--render", "Film"], Step::Render),
+            (&["rushes", "--stop", "Film"], Step::Stop),
+            (&["rushes", "--resume", "Film"], Step::Resume),
+        ] {
+            let expected = Command::Rushes {
+                options: Options::default(),
+                name: "Film".to_owned(),
+                step,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        for args in [
+            &["rushes"][..],
+            &["rushes", "--publish", "Film"],
+            &["rushes", "--plan", "--render", "Film"],
+            &["versions", "--render", "Film"],
         ] {
             assert!(parse_args(args).is_err(), "{args:?}");
         }
