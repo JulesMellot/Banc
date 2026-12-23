@@ -183,6 +183,13 @@ async fn a_database_that_does_not_answer_is_reported() {
     let mut tcp = tunnel.connect().await;
     tcp.write_all(b"hello").await.unwrap();
     assert_ended(&mut tcp).await;
+    // The client's connection ends just before the report.
+    let reported = async {
+        while tunnel.reports().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), reported).await;
     assert_eq!(tunnel.reports(), ["database"]);
 }
 
