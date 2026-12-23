@@ -136,3 +136,39 @@ Same machine, development build, with the server, the depot and the workstation 
 | One look, all the files confirmed | 2.8 s |
 
 About 1,100 files a second. Over a network, each file costs about three round trips (the server, the depot, and the depot to the server) and 16 are asked at once: some 180 files a second are expected with 30 ms per round trip. This was worked out, not measured. A look stops after 5 seconds and the next one goes on.
+
+## Phase 3, several sources and upload limit, 2026-12-23
+
+`dev/transfer-bench.sh`, release build, Linux x86_64, Debian 13, 6 cores: a server and two or three agents, each in its own network namespace, joined by a bridge, with `tc` for the speed of the links. The files are random data on a disk in memory. The time is that of the agent for a verified file, the peak is `VmHWM`, start included.
+
+On the local network, no limit on the links:
+
+| File | Sources | Time | Rate | Peak, reader | Peak, sources |
+|---|---|---|---|---|---|
+| 210 MB | 1 | 0.55 s | 380 MB/s | 14.4 MB | 12.6 MB |
+| 1.57 GB | 1 | 4.2 s | 371 MB/s | 12.5 MB | 15.5 MB |
+| 210 MB | 2 | 0.54 s | 385 MB/s | 15.9 MB | 12.7 MB |
+| 1.57 GB | 2 | 4.1 s | 384 MB/s | 14.1 MB | 15.1 MB |
+
+- Two sources share the work, about 200 MB/s each, but do not go faster here: the reader is the limit, one thread that decrypts, checks and writes. They help when the links or the disks of the sources are the limit, as below.
+- Memory does not follow the size of the file. It varies by 2 to 3 MB from one run to the next.
+- Four files at once, more than two sources, and the small processor of a NAS were not measured.
+
+Outside the local network, 80 Mbit/s of upload for each source, so 10 MB/s:
+
+| Case | What the bench shows |
+|---|---|
+| Two direct sources, 210 MB | 10 MB/s each for 4 seconds, then 5 MB/s each until the end: 17.6 s, against about 40 s for one source at half its line |
+| One source, relay only at first, 230 MB | About 9 MB/s, then 5 MB/s after 4 seconds, all through the server. The direct path opens at 12 s, the transfer leaves the relay at 32 s and the server sends nothing more |
+
+The peak was 15.8 MB at most in these runs.
+
+At rest, `cargo xtask idle-bench` with this version:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.3 MB | 0 |
+| Agent, enrolled and connected | 13.7 MB | 2 |
+| Session helper | 4.1 MB | 0 |
+
+13.7 MB is more than the 11.3 MB of the day before, so three agents of this version and three of `main` just before it ran side by side against one server, for 40 seconds: 12.2 to 12.6 MB for this version, 12.3 to 14.5 MB for `main`, 2 to 3 ticks each. This lot did not move the agent at rest. The figure varies by about 2 MB from one start to the next, and the 15 MB target is now close.

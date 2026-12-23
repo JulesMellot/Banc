@@ -166,6 +166,7 @@ Phase 3 decisions:
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 - **Retired files and renaming** (`banc_server::history`, `decide_retired`): a retired file keeps its row, revisions and content, and no workstation deletes it. A project's `name` is its folder and never changes, because Resolve's paths contain it: show `title`, use `name` for everything else. See [projects](docs/projects.md#history-restoring-retired-files).
 - **Freeing space** (`banc_agent::project::free`, `banc_server::release`): the only code that deletes project files, on a person's click, as the user. Live proofs first, then the server withdraws this machine in one transaction, then `banc_platform::volume::remove_file`. Never delete a project file another way. See [projects](docs/projects.md#freeing-space).
+- **Several sources** (`banc_blobs::shares`, `banc_agent::files::sources`): pure rules say who gives what, the path iroh reports gives the order (local network, direct, relay). Uploads outside the local network are held to half of the line, measured on the files being sent, except on a depot. See [peer files](docs/peer-files.md#several-sources).
 
 Phase 4 decisions:
 

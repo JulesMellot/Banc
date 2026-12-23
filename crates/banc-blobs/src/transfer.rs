@@ -10,14 +10,19 @@
 //! The functions work on any tokio stream; the agent and the server give
 //! them the two halves of an iroh stream.
 
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
+
 use banc_proto::control::{read_frame, write_frame, FrameError};
 use bao_tree::io::fsm::{encode_ranges_validated, ResponseDecoder, ResponseDecoderNext};
 use bao_tree::io::{BaoContentItem, DecodeError, EncodeError, Leaf, Parent};
-use bao_tree::{BaoTree, ChunkRanges};
+use bao_tree::{BaoTree, ChunkNum, ChunkRanges};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::io::{StreamReader, StreamWriter};
+use crate::shares::{Shares, SourceId};
 use crate::store::{boundaries, from_boundaries, Partial};
 use crate::{Entry, Hash, Store, StoreError, BLOCK_SIZE};
 
@@ -233,6 +238,128 @@ async fn download_inner<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     Ok(partial.finish().await?)
 }
 
+/// The download of one file from several machines at once.
+///
+/// [`Shares`] says who fetches what. Everything verified goes to the same
+/// partial file, under one lock: it is saved and resumed like that of
+/// [`download`].
+pub struct Download {
+    hash: Hash,
+    size: u64,
+    partial: AsyncMutex<Partial>,
+    shares: Mutex<Shares>,
+}
+
+/// Gives back what a source did not send, however its request ends.
+struct Held<'a>(&'a Download, SourceId);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.shares().release(self.1, Instant::now());
+    }
+}
+
+impl Download {
+    pub fn begin(store: &Store, hash: Hash, size: u64) -> Result<Self, TransferError> {
+        let partial = store.begin(hash, size)?;
+        Ok(Self {
+            hash,
+            size,
+            shares: Mutex::new(Shares::new(partial.missing())),
+            partial: AsyncMutex::new(partial),
+        })
+    }
+
+    pub fn shares(&self) -> MutexGuard<'_, Shares> {
+        self.shares
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Asks one machine for what [`Shares::claim`] just gave it, over a new
+    /// stream. Returns once it holds nothing more: the end of its range may
+    /// have gone to another machine, and the stream then has to be dropped
+    /// before its end. Can be cancelled at any time.
+    pub async fn receive<R, W>(
+        &self,
+        source: SourceId,
+        ranges: &ChunkRanges,
+        send: &mut W,
+        recv: &mut R,
+    ) -> Result<(), TransferError>
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let _held = Held(self, source);
+        let result = self.receive_inner(source, ranges, send, recv).await;
+        if result.is_err() {
+            self.partial.lock().await.save().await?;
+        }
+        result
+    }
+
+    async fn receive_inner<R, W>(
+        &self,
+        source: SourceId,
+        ranges: &ChunkRanges,
+        send: &mut W,
+        recv: &mut R,
+    ) -> Result<(), TransferError>
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let request = Request {
+            hash: self.hash,
+            size: self.size,
+            ranges: boundaries(ranges),
+        };
+        write_frame(send, &request).await?;
+        send.shutdown().await?;
+        match read_frame::<_, Answer>(recv).await? {
+            Some(Answer::Found) => {}
+            Some(Answer::NotFound) => return Err(TransferError::NotFound),
+            None => return Err(TransferError::Incomplete),
+        }
+        let tree = BaoTree::new(self.size, BLOCK_SIZE);
+        let mut decoder =
+            ResponseDecoder::new(self.hash.into(), ranges.clone(), tree, StreamReader(recv));
+        while !self.shares().is_empty_handed(source) {
+            let (next, item) = match decoder.next().await {
+                ResponseDecoderNext::Done(_) => return Err(TransferError::Incomplete),
+                ResponseDecoderNext::More(more) => more,
+            };
+            decoder = next;
+            let item = item.map_err(decode_error)?;
+            let mut partial = self.partial.lock().await;
+            match item {
+                BaoContentItem::Parent(Parent { node, pair }) => {
+                    partial.parent(node, &pair).await.map_err(StoreError::Io)?;
+                }
+                BaoContentItem::Leaf(Leaf { offset, data }) => {
+                    let end = offset + data.len() as u64;
+                    let group = ChunkRanges::from(ChunkNum(offset / 1024)..ChunkNum::chunks(end));
+                    if self.shares().take(source, &group, Instant::now()) {
+                        partial.leaf(offset, data).await?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps what arrived for a later attempt.
+    pub async fn save(&self) -> Result<(), TransferError> {
+        Ok(self.partial.lock().await.save().await?)
+    }
+
+    /// Moves the complete file into the store.
+    pub async fn finish(self) -> Result<Entry, TransferError> {
+        Ok(self.partial.into_inner().finish().await?)
+    }
+}
+
 /// Has the other machine prove that it holds a file, without fetching it.
 ///
 /// Asks for the last group of 16 KiB. It arrives with the hashes that tie it
@@ -335,6 +462,7 @@ mod tests {
     use bao_tree::ChunkNum;
 
     use super::*;
+    use crate::shares::Reach;
 
     /// The chunk that holds byte `offset`.
     fn chunk_of(offset: u64) -> ChunkNum {
@@ -559,6 +687,166 @@ mod tests {
         assert_eq!(f.receiver.entry(entry.hash).unwrap(), None);
         assert_eq!(f.sender.entry(entry.hash).unwrap(), None);
         assert_eq!(fs::read(&f.source).unwrap(), damaged);
+    }
+
+    /// How a source of a [`Download`] behaves.
+    #[derive(Clone, Copy)]
+    enum Peer {
+        Good,
+        /// Stops after this many bytes: `cut` ends the stream, otherwise it
+        /// stays silent.
+        Stops {
+            after: usize,
+            cut: bool,
+        },
+        /// Changes the byte at this place of each answer.
+        Lies {
+            at: usize,
+        },
+    }
+
+    /// What one source does until the file is complete or it fails.
+    async fn work(download: &Download, sender: &Store, peer: Peer) -> Result<(), TransferError> {
+        let id = download.shares().join(Instant::now());
+        download.shares().set_reach(id, Some(Reach::Near));
+        let result = loop {
+            if download.shares().is_done() {
+                break Ok(());
+            }
+            let claimed = download.shares().claim(id, Instant::now());
+            let Some(ranges) = claimed else {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                continue;
+            };
+            let request = Request {
+                hash: download.hash,
+                size: download.size,
+                ranges: boundaries(&ranges),
+            };
+            let mut bytes = answer(sender, &request).await;
+            if let Peer::Lies { at } = peer {
+                bytes[at] ^= 1;
+            }
+            let (mut near, mut far) = tokio::io::duplex(64 * 1024);
+            let feed = async {
+                let (after, cut) = match peer {
+                    Peer::Stops { after, cut } => (after.min(bytes.len()), cut),
+                    _ => (bytes.len(), true),
+                };
+                for piece in bytes[..after].chunks(32 * 1024) {
+                    if far.write_all(piece).await.is_err() {
+                        return;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                if !cut {
+                    std::future::pending::<()>().await;
+                }
+                drop(far);
+                std::future::pending::<()>().await;
+            };
+            let mut sink = tokio::io::sink();
+            let taken_over = async {
+                while download.shares().may_go_on(id, Instant::now()) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            let received = tokio::select! {
+                received = download.receive(id, &ranges, &mut sink, &mut near) => received,
+                () = feed => unreachable!(),
+                () = taken_over => Ok(()),
+            };
+            if received.is_err() {
+                break received;
+            }
+        };
+        download.shares().leave(id, Instant::now());
+        result
+    }
+
+    #[tokio::test]
+    async fn one_file_comes_from_two_sources() {
+        let data = content(20 * 1024 * 1024 + 7);
+        let (f, entry) = fixture(&data).await;
+        let download = Download::begin(&f.receiver, entry.hash, entry.size).unwrap();
+        let (one, two) = tokio::join!(
+            work(&download, &f.sender, Peer::Good),
+            work(&download, &f.sender, Peer::Good),
+        );
+        one.unwrap();
+        two.unwrap();
+        let received = download.finish().await.unwrap();
+        assert_eq!(fs::read(&received.path).unwrap(), data);
+        // The outboard put together from both can serve the file.
+        let third = Store::open(f._dir.path().join("third")).unwrap();
+        let (again, _) = transfer(&f.receiver, &third, entry.hash, entry.size).await;
+        assert_eq!(fs::read(again.unwrap().path).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn a_source_lost_midway_does_not_stop_the_file() {
+        let data = content(20 * 1024 * 1024 + 7);
+        let after = 3 * 1024 * 1024;
+        for lost in [
+            Peer::Stops { after, cut: true },
+            Peer::Stops { after, cut: false },
+            Peer::Lies { at: after },
+        ] {
+            let (f, entry) = fixture(&data).await;
+            let download = Download::begin(&f.receiver, entry.hash, entry.size).unwrap();
+            let (gone, good) = tokio::join!(
+                work(&download, &f.sender, lost),
+                work(&download, &f.sender, Peer::Good),
+            );
+            good.unwrap();
+            match lost {
+                Peer::Stops { cut: false, .. } => gone.unwrap(),
+                Peer::Lies { .. } => assert!(matches!(gone, Err(TransferError::Corrupt))),
+                _ => assert!(matches!(
+                    gone,
+                    Err(TransferError::Incomplete | TransferError::Io(_))
+                )),
+            }
+            let received = download.finish().await.unwrap();
+            assert_eq!(fs::read(received.path).unwrap(), data);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stop_in_the_middle_of_two_sources_resumes_with_what_was_verified() {
+        let data = content(20 * 1024 * 1024 + 7);
+        let (f, entry) = fixture(&data).await;
+        let after = 3 * 1024 * 1024;
+        let download = Download::begin(&f.receiver, entry.hash, entry.size).unwrap();
+        let cut = Peer::Stops { after, cut: true };
+        let (one, two) = tokio::join!(
+            work(&download, &f.sender, cut),
+            work(&download, &f.sender, cut),
+        );
+        assert!(one.is_err() && two.is_err());
+        // The agent stops here.
+        drop(download);
+
+        let missing = f.receiver.missing(entry.hash, entry.size).unwrap();
+        let left: u64 = boundaries(&missing).chunks(2).map(|r| r[1] - r[0]).sum();
+        let total = ChunkNum::chunks(entry.size).0;
+        assert!(left < total * 3 / 4, "{left} of {total} chunks left");
+        assert!(boundaries(&missing).len() > 2, "two places to resume from");
+        // What is recorded is really there.
+        let partial = f
+            ._dir
+            .path()
+            .join("receiver/partial")
+            .join(format!("{}.data", entry.hash));
+        let partial = fs::read(partial).unwrap();
+        for range in boundaries(&(ChunkRanges::from(..ChunkNum(total)) - missing)).chunks(2) {
+            let bytes = range[0] as usize * 1024..(range[1] as usize * 1024).min(data.len());
+            assert_eq!(partial[bytes.clone()], data[bytes]);
+        }
+
+        // One source is enough for the rest.
+        let (received, _) = transfer(&f.sender, &f.receiver, entry.hash, entry.size).await;
+        assert_eq!(fs::read(received.unwrap().path).unwrap(), data);
     }
 
     async fn proof(sender: &Store, hash: Hash, size: u64) -> Result<(), TransferError> {

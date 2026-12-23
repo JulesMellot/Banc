@@ -12,7 +12,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 |---|---|---|
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
-| File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
+| File transfer | Verified transfer, resume, depot replication; several sources at once, nearest first, and uploads held to half of the line outside the local network (3.5) | Pause of the uploads during a render (6.1), admin setting for the limit, VPS cache |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6) | Freeing never run on a real Mac or PC |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
@@ -342,6 +342,7 @@ Plan: section 8.
 Plan: section 9, "Intercepted local render".
 
 - **Build**: follow the render queue while Resolve is open. A finished render outside `Exports/` is copied there. It is published with its timeline, author and date, and appears in the window.
+- **Uploads**: pause them during a render, left out of lot 3.5. Refuse the requests of the other machines in `Files::serve_file` rather than hold them, so that they turn to another source (see `banc_agent::files::uplink`).
 - **Rule**: "finished" means 100%, no error, and a file whose size no longer changes. The status text is translated and must not be used.
 - **Done when** a render started by hand on a French Resolve appears for the others, and a cancelled one does not.
 
@@ -419,7 +420,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 3.2 Automatic synchronization while Resolve is open
 - [x] 3.3 Mapped Mount and scripting preference
 - [x] 3.4 Choice of the disk
-- [ ] 3.5 Several sources, upload limits
+- [x] 3.5 Several sources, upload limits
 - [x] 3.6 Free up space, two-copy rule
 - [x] 3.7 History, restore, retired files
 - [x] 3.8 Depot image for a NAS

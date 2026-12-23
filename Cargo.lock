@@ -337,6 +337,7 @@ dependencies = [
  "banc-session",
  "banc-tunnel",
  "blake3",
+ "futures-util",
  "icu_normalizer",
  "iroh",
  "lexopt",

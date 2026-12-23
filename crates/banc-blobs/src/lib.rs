@@ -5,7 +5,8 @@
 //! group of [`BLOCK_SIZE`] bytes (about 0.4% of the file). With it, any
 //! range of the file can be sent with the proof that it belongs to the hash,
 //! and checked as it arrives. A transfer cut in the middle keeps what was
-//! verified and asks only for the rest.
+//! verified and asks only for the rest. Several machines can give parts of the
+//! same file at once, see [`shares`].
 //!
 //! The protocol is Banc's own (`banc/blobs/1`, see [`transfer`]), on top of
 //! `bao-tree`, rather than `iroh-blobs`: the latter is still at 0.x and its
@@ -14,6 +15,7 @@
 
 pub use banc_proto::hash;
 mod io;
+pub mod shares;
 pub mod store;
 pub mod transfer;
 
