@@ -41,6 +41,10 @@ pub(super) fn open_held(path: &Path) -> std::io::Result<File> {
     File::open(path)
 }
 
+pub(super) fn create_user_dir(path: &Path) -> std::io::Result<()> {
+    create_private_dir(path)
+}
+
 pub(super) fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }

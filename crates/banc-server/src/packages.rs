@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use banc_proto::control;
+use banc_proto::keys::PublicKey;
 use banc_proto::manifest::{Manifest, PackageBuild};
 use banc_proto::packages::{Answer, Request};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -35,6 +36,11 @@ pub fn file_path(dir: &Path, blake3: &str) -> Option<PathBuf> {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     valid.then(|| dir.join(blake3))
+}
+
+/// Whether the store has this file.
+pub(crate) fn is_stored(dir: &Path, blake3: &str) -> bool {
+    file_path(dir, blake3).is_some_and(|path| path.is_file())
 }
 
 /// Whether a manifest lists this file, and if so, as an installer of Resolve
@@ -82,7 +88,12 @@ impl PackagesProtocol {
         Ok(path.zip(listed(&manifest, blake3)))
     }
 
-    async fn answer(&self, send: &mut SendStream, recv: &mut RecvStream) -> anyhow::Result<()> {
+    async fn answer(
+        &self,
+        machine: &PublicKey,
+        send: &mut SendStream,
+        recv: &mut RecvStream,
+    ) -> anyhow::Result<()> {
         let Some(request) = control::read_frame::<_, Request>(recv).await? else {
             return Ok(());
         };
@@ -124,6 +135,10 @@ impl PackagesProtocol {
                     send.write_all(&buffer[..read]).await?;
                 }
             }
+            Request::Backup { hash, from } => {
+                let _turn = self.sending.acquire().await?;
+                crate::backup::deliver(&self.state, machine, hash, from, send).await?;
+            }
         }
         send.finish()?;
         Ok(())
@@ -135,7 +150,10 @@ impl PackagesProtocol {
             let Ok(Ok((mut send, mut recv))) = stream else {
                 return;
             };
-            if let Err(error) = self.answer(&mut send, &mut recv).await {
+            if let Err(error) = self
+                .answer(&connection.remote_id(), &mut send, &mut recv)
+                .await
+            {
                 tracing::info!(name: "package_delivery_failed", "package delivery: {error:#}");
                 return;
             }

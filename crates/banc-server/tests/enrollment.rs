@@ -330,6 +330,7 @@ async fn enrollment_then_control_channel_then_revocation() {
     assert_eq!(
         welcome,
         ServerMessage::Welcome {
+            backups: true,
             machine_id: enrolled.machine_id,
             heartbeat_secs: 300,
             packages: true,

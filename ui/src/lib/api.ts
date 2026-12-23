@@ -332,6 +332,32 @@ export function diagnosticsUrl(filter: DiagnosticFilter, download = false): stri
   return '/api/v1/admin/diagnostics' + (query ? '?' + query : '');
 }
 
+/** The server's backups on the depots, and the check of the files they hold. */
+export interface BackupStatus {
+  alert: 'no_admin_key' | 'no_depot' | 'never' | 'late' | null;
+  last_good: { made_at: number; library: BackupLibrary } | null;
+  busy: boolean;
+  failed_at: number | null;
+  depots: { name: string; connected: boolean; refusal: BackupRefusal | null }[];
+  keys: { fingerprint: string; current: boolean; last_made_at: number }[];
+  checks: { files: number; never: number; oldest: number | null };
+  damaged: DamagedFile[];
+}
+
+export type BackupLibrary =
+  { state: 'off' } | { state: 'missing' } | { state: 'included'; made_at: number };
+
+export type BackupRefusal = 'not_a_backup' | 'too_large' | 'too_many' | 'no_space' | 'unknown';
+
+/** A copy that a depot found damaged. `elsewhere`: another machine has the file. */
+export interface DamagedFile {
+  found_at: number;
+  depot: string;
+  project: string | null;
+  path: string | null;
+  elsewhere: boolean;
+}
+
 /** An error answered by the server: `code` is stable, `message` is English. */
 export class ApiError extends Error {
   readonly status: number;
@@ -475,6 +501,8 @@ export function client(
       const path = `/api/v1/admin/projects/${id}/history?${query}`;
       return (await request<{ revisions: FileRevision[] }>('GET', path)).revisions;
     },
+    backups: () => request<BackupStatus>('GET', '/api/v1/admin/backups'),
+    backUp: () => request<BackupStatus>('POST', '/api/v1/admin/backups'),
     templates: () => request<ProjectTemplate[]>('GET', '/api/v1/admin/templates'),
     saveTemplate: (template: NewTemplate) =>
       request<void>('POST', '/api/v1/admin/templates', template),

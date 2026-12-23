@@ -28,7 +28,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
-use crate::{auth, history, packages, relay_proxy, resolve_link, sign_in, templates, uploads};
+use crate::{
+    auth, backup, history, packages, relay_proxy, resolve_link, sign_in, templates, uploads,
+};
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "banc_session";
@@ -96,6 +98,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(relay_proxy::PROBE_PATH, any(relay))
         .route(relay_proxy::CAPTIVE_PORTAL_PATH, any(relay));
     api.merge(sign_in::routes())
+        .merge(backup::api::routes())
         .fallback(fallback)
         .with_state(state)
 }
@@ -555,6 +558,7 @@ async fn put_admin_key(
         _ => {
             store::set_admin_key(&mut db, &key, admin.id, state.now())?;
             tracing::warn!(name: "admin_key_registered", admin = admin.id, key = %key.fmt_short(), "admin key registered");
+            state.backups.look();
         }
     }
     Ok(Json(AdminKeyResponse {

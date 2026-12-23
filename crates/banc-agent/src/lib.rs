@@ -7,6 +7,7 @@
 //! At rest the agent waits: on its local endpoint, on its connection to the
 //! server, and on a 5-minute timer for the heartbeat. Nothing else runs.
 
+pub mod backup;
 pub mod changes;
 pub mod control;
 pub mod detect;

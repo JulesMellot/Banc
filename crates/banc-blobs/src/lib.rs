@@ -14,6 +14,7 @@
 //! have.
 
 pub use banc_proto::hash;
+pub mod check;
 mod io;
 pub mod shares;
 pub mod store;

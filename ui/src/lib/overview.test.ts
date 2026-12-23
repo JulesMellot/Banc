@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Machine, MachinePackages, ManifestView, PackageState } from './api';
+import type { BackupStatus, Machine, MachinePackages, ManifestView, PackageState } from './api';
 import { activeMachines, attention, compliance } from './overview';
 
 function machine(id: number, name: string, revoked = false): Machine {
@@ -66,6 +66,20 @@ function view(published: number | null, changed = false): ManifestView {
   };
 }
 
+function backups(change: Partial<BackupStatus> = {}): BackupStatus {
+  return {
+    alert: null,
+    last_good: { made_at: 0, library: { state: 'off' } },
+    busy: false,
+    failed_at: null,
+    depots: [{ name: 'nas', connected: true, refusal: null }],
+    keys: [],
+    checks: { files: 0, never: 0, oldest: null },
+    damaged: [],
+    ...change,
+  };
+}
+
 describe('compliance', () => {
   it('is unknown until the machine reports', () => {
     expect(compliance(undefined)).toBeNull();
@@ -118,6 +132,32 @@ describe('attention', () => {
       true,
     );
     expect(items.map((item) => item.kind)).toEqual(['refused', 'resolve_mismatch']);
+  });
+
+  it('warns about the backups, but asks for the admin key alone', () => {
+    const kinds = (change: Partial<BackupStatus>, hasKey = true) =>
+      attention([], [], view(3), hasKey, backups(change)).map((item) => item.kind);
+    expect(kinds({})).toEqual([]);
+    expect(kinds({ alert: 'no_depot' })).toEqual(['backup_none']);
+    expect(kinds({ alert: 'never' })).toEqual(['backup_never']);
+    expect(kinds({ alert: 'late' })).toEqual(['backup_late']);
+    expect(kinds({ alert: 'no_admin_key' }, false)).toEqual(['no_admin_key']);
+    expect(kinds({ last_good: { made_at: 0, library: { state: 'missing' } } })).toEqual([
+      'backup_library',
+    ]);
+  });
+
+  it('counts the damaged files that nobody else has', () => {
+    const file = { found_at: 0, depot: 'nas', project: 'Film', path: 'a.wav' };
+    const damaged = [
+      { ...file, elsewhere: false },
+      { ...file, elsewhere: true },
+    ];
+    expect(attention([], [], view(3), true, backups({ damaged }))).toEqual([
+      { kind: 'damaged', severity: 'bad', count: 1 },
+    ]);
+    const repairing = backups({ damaged: [{ ...file, elsewhere: true }] });
+    expect(attention([], [], view(3), true, repairing)).toEqual([]);
   });
 
   it('says a machine is behind only when nothing worse is known', () => {

@@ -1,6 +1,8 @@
 //! Team file transport. A service can serve only its own announced hashes.
 //! The catalog never supplies a local path, command or relay URL.
 
+mod backups;
+mod check;
 mod depot;
 mod in_place;
 mod local;
@@ -9,7 +11,7 @@ mod sources;
 mod uplink;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -61,6 +63,10 @@ pub(crate) struct Files {
     /// that asks in between must not have it withdrawn.
     catalog: Mutex<()>,
     uplink: Uplink,
+    sending: check::Sending,
+    server: EndpointAddr,
+    /// Folder of the server's backups, on a depot.
+    backups: PathBuf,
     /// Whether this machine renders for the others.
     pub(crate) renders: crate::renders::Permission,
     /// Machines that sent wrong data for a file: not asked again for it
@@ -97,6 +103,9 @@ impl Files {
             hashing: Semaphore::new(1),
             catalog: Mutex::new(()),
             renders: crate::renders::Permission::new(root),
+            sending: check::Sending::default(),
+            server: crate::control::server_addr(team),
+            backups: root.join("backups"),
             uplink: Uplink::new(team.machine_role != MachineRole::Depot),
             liars: crate::Mutex::default(),
         })
@@ -106,6 +115,8 @@ impl Files {
         tokio::select! {
             () = self.accept() => {}
             () = self.replicate(), if self.depot => {}
+            () = self.keep_backups(), if self.depot => {}
+            () = self.check_files(), if self.depot => {}
         }
     }
 
@@ -214,6 +225,7 @@ impl Files {
             return Ok(());
         }
         let result = {
+            let _upload = (!light).then(|| self.sending.start());
             let mut paced = self.uplink.paced(connection, counter, light, &mut send);
             transfer::serve_request(&self.store, request, &mut paced).await
         };
@@ -222,6 +234,10 @@ impl Files {
             Ok(Served::Sent { .. }) => {
                 tracing::info!(name: "upload_finished", item, size, elapsed_ms = started.elapsed().as_millis() as u64,
                     relayed = relayed(connection), "served a file");
+            }
+            Err(TransferError::LocalCorrupt(_)) if self.depot => {
+                tracing::error!(name: "file_damaged", item, size, "a file is damaged on this disk");
+                self.report_damage(hash).await?;
             }
             Err(TransferError::LocalCorrupt(_)) | Ok(Served::NotFound { .. }) => {
                 self.withdraw_if_gone(hash).await?;
@@ -303,6 +319,7 @@ impl Files {
             self.announce(entry.hash, entry.size).await?;
             return Ok(entry);
         }
+        let damaged = self.store.known(hash)?.is_some_and(|known| known.damaged);
         let Reply::Sources { size, peers } = self.link.request(Request::Sources { hash }).await?
         else {
             anyhow::bail!("unknown file");
@@ -314,6 +331,9 @@ impl Files {
             _ = permissions.changed() => anyhow::bail!("access changed"),
         };
         self.announce(entry.hash, entry.size).await?;
+        if damaged {
+            tracing::info!(name: "file_repaired", item = item_tag(hash.as_bytes()), size, "a damaged file is good again");
+        }
         Ok(entry)
     }
 
@@ -392,6 +412,12 @@ impl Files {
             }
         }
     }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0))
 }
 
 /// A large transfer may run for hours. Limit inactivity instead of duration.

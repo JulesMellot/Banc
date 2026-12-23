@@ -91,6 +91,7 @@ jobs:
       # The same file: what the server image compiled is not compiled again.
       - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile --target depot -t banc-server:depot .
       - run: packaging/depot/smoke-test.sh
+      - run: packaging/server/restore-test.sh
 
   full:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci')

@@ -117,6 +117,10 @@ pub struct CollaborationConfig {
     /// exists, even if that is after the server started. When absent, the
     /// library is offered at once, and its password is not handed out.
     pub password_file: Option<PathBuf>,
+    /// Folder where the database's container leaves its backups. The latest
+    /// goes into the backup of the server. Needs `password_file`, which says
+    /// whether the library is turned on.
+    pub backups_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -228,6 +232,14 @@ impl Config {
                 ));
             }
             config.collaboration.password_file = Some(base.join(file));
+        }
+        if let Some(dir) = &config.collaboration.backups_dir {
+            if config.collaboration.password_file.is_none() || dir.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.backups_dir needs a path, and collaboration.password_file",
+                ));
+            }
+            config.collaboration.backups_dir = Some(base.join(dir));
         }
         config.data_dir = base.join(&config.data_dir);
         config.logs.dir = config.logs.dir.map(|dir| base.join(dir));

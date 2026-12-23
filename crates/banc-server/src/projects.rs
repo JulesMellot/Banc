@@ -238,6 +238,7 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
     Ok(Reply::Files {
         files: rows.collect::<rusqlite::Result<_>>()?,
         latest,
+        restored: crate::backup::restored(db)?,
     })
 }
 
@@ -544,7 +545,7 @@ pub(crate) mod tests {
                 .unwrap();
             self.db
                 .execute(
-                    "INSERT INTO blob_locations SELECT id, ?2, 0 FROM blobs WHERE hash = ?1
+                    "INSERT INTO blob_locations (blob_id, machine_id, reported_at) SELECT id, ?2, 0 FROM blobs WHERE hash = ?1
                      ON CONFLICT DO NOTHING",
                     params![hash.to_string(), machine],
                 )
@@ -577,7 +578,7 @@ pub(crate) mod tests {
         pub(crate) fn files(&mut self, after: i64) -> (Vec<(String, u32)>, i64) {
             let project = self.project;
             match self.ask(1, Request::Files { project, after }) {
-                Reply::Files { files, latest } => (
+                Reply::Files { files, latest, .. } => (
                     files.into_iter().map(|f| (f.path, f.revision)).collect(),
                     latest,
                 ),

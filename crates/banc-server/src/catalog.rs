@@ -120,15 +120,17 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 ON CONFLICT(hash) DO NOTHING",
                 params![hash.to_string(), size, now],
             )?;
+            // Whoever announces a content for the first time just verified it.
             let changed = tx.execute(
-                "INSERT INTO blob_locations(blob_id,machine_id,reported_at)
-                 SELECT id,?2,?3 FROM blobs WHERE hash = ?1 AND size = ?4
+                "INSERT INTO blob_locations(blob_id,machine_id,reported_at,checked_at)
+                 SELECT id,?2,?3,?3 FROM blobs WHERE hash = ?1 AND size = ?4
                  ON CONFLICT(blob_id,machine_id) DO UPDATE SET reported_at = excluded.reported_at",
                 params![hash.to_string(), id, now, size],
             )?;
             if changed == 0 {
                 return Ok(Reply::Refused);
             }
+            crate::damage::repaired(&tx, &hash, id)?;
             tx.commit()?;
             if machine.role != MachineRole::Depot {
                 state.connections.catalog.send_replace(());
@@ -260,6 +262,15 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             if !crate::release::release(&mut db, &machine, &asked)? {
                 return Ok(Reply::Refused);
             }
+        }
+        Request::Backup { request } => {
+            return crate::backup::answer(state, &db, &machine, request);
+        }
+        Request::Checked { files } => {
+            return crate::damage::checked(&mut db, &machine, &files, now);
+        }
+        Request::Damaged { hash } => {
+            return crate::damage::damaged(&mut db, &machine, &hash, now);
         }
         Request::Render { request } => {
             let context = crate::renders::Context {

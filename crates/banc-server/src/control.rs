@@ -35,6 +35,8 @@ pub struct Registry {
     pub(crate) projects: watch::Sender<ProjectChanges>,
     /// Told when renders wait for a machine.
     pub(crate) renders: watch::Sender<()>,
+    /// Told when a backup of the server waits for the depots.
+    pub(crate) backups: watch::Sender<()>,
 }
 
 #[derive(Debug)]
@@ -249,6 +251,7 @@ async fn handshake(
         packages: true,
         services: true,
         tunnel: state.library.as_ref().is_some_and(Library::is_offered),
+        backups: true,
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -270,12 +273,14 @@ async fn announce(
     let mut catalog = registry.catalog.subscribe();
     let mut permissions = registry.permissions.subscribe();
     let mut renders = registry.renders.subscribe();
+    let mut backups = registry.backups.subscribe();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
             _ = catalog.changed(), if depot => ServerMessage::CatalogChanged,
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
             _ = renders.changed(), if !depot => ServerMessage::RendersWaiting,
+            _ = backups.changed(), if depot => ServerMessage::BackupReady,
             // The depot follows the catalog instead.
             changes = notices::next(&mut projects, seen, quiet_until), if !depot => {
                 let Some(changes) = changes else { return };

@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::Fault;
+use crate::hash::Hash;
 
 /// iroh protocol identifier of the package delivery.
 pub const ALPN: &[u8] = b"banc/packages/1";
@@ -32,6 +33,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_zero")]
         from: u64,
     },
+    /// The latest backup of the server, sealed, from this byte on. For a
+    /// depot only.
+    Backup { hash: Hash, from: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

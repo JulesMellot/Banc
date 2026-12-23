@@ -42,6 +42,10 @@ An upgraded agent negotiates extra streams on its authenticated `banc/control/1`
 - For transfers, compare the same `item` across upload, download and publication. A short 32-bit tag can collide. Only the full content hash verifies a file. `bytes`, `elapsed_ms` and `relayed` are present when known.
 - `machines` includes roles, OS families, numeric versions, last contact, revocation, manifest and package states. `storage` counts unique published files, bytes and reported copies. See [peer files](peer-files.md) for what those counts mean.
 
+## Backups and damaged files
+
+On the server, `backup_made` then `backup_stored` (with the depot) every night. `backup_failed`, `backup_refused` and `backup_lost` are errors, and `backup_restored` marks the first start of a rebuilt server. On the depot, `files_checked` sums up a round of the [monthly check](peer-files.md#monthly-check-of-the-depot), `file_damaged` is an error and `file_repaired` its end. None of them names a file or a project: the page "Sauvegardes" of the web admin does.
+
 ## Coverage and limits
 
 Banc captures its own structured events from debug through error independently of the rotating text logs. A fixed schema excludes free-form messages, stack traces, hostnames, file paths, file content, addresses, full file hashes, credentials and personal names. OS logs, third-party library output, Resolve's own logs and reverse proxy logs are outside this journal.

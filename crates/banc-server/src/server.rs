@@ -15,6 +15,7 @@ use iroh::protocol::Router as IrohRouter;
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
 
 use crate::auth;
+use crate::backup::{self, Backups};
 use crate::config::Config;
 use crate::control::ControlProtocol;
 use crate::library::{self, Library};
@@ -40,11 +41,13 @@ pub struct Running {
     relay: Option<iroh_relay::server::Server>,
     library: tokio::task::JoinHandle<()>,
     renders: tokio::task::JoinHandle<()>,
+    backups: tokio::task::JoinHandle<()>,
 }
 
 /// Starts everything. Listening addresses with port 0 get a free port,
 /// for tests.
 pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
+    backup::restore::apply(config).context("restoring a backup")?;
     let database = config.database_path();
     let conn = db::open(&database)
         .with_context(|| format!("opening the database {}", database.display()))?;
@@ -90,6 +93,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .uploads
         .clean()
         .context("cleaning the package store")?;
+    state.backups = Backups::new(config);
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
 
@@ -136,6 +140,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let iroh = protocols.spawn();
     let library = tokio::spawn(library::wait(state.clone()));
     let renders = tokio::spawn(renders::watch(state.clone()));
+    let backups = tokio::spawn(backup::run(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
         .await
@@ -169,6 +174,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         relay,
         library,
         renders,
+        backups,
     })
 }
 
@@ -182,6 +188,7 @@ impl Running {
         let _ = self.http_stop.send(());
         self.library.abort();
         self.renders.abort();
+        self.backups.abort();
         self.state.connections.close_all();
         self.iroh
             .shutdown()

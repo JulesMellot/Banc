@@ -41,6 +41,7 @@ crates/
   banc-proto/       shared messages and types (serde)
   banc-platform/    all OS-specific code (paths, services, elevation, fonts)
   banc-blobs/       hashes, local store, transfer, source selection
+  banc-backup/      sealed backup of the server: encryption and content
   banc-resolve/     version detection, Python script calls, fake for tests
   banc-tunnel/      TCP tunnel over iroh (PostgreSQL)
   banc-agent/       binary: system service (installs, transfers, tunnel)
@@ -63,6 +64,7 @@ Details, with the tools to install, are in `docs/development.md`.
 - `cargo xtask dev-server`, `cargo xtask dev-agent`, `cargo xtask dev-ui`, `cargo xtask dev-app` (the server serves `ui/dist`: run `pnpm build` in `ui/` first, or use `dev-ui`, which proxies `/api` to the server; `dev-app` needs `dev-ui` running)
 - `packaging/server/smoke-test.sh`: checks the server's Docker image and Compose setup locally (ports 80 and 443 free)
 - `packaging/depot/smoke-test.sh`: a server and a depot in containers, a published file found in the depot
+- `packaging/server/restore-test.sh`: a server lost, then rebuilt from the depot's backup alone
 - `cargo xtask bundle-app`: the window with the agent and the session helper beside it, as an installer (ad-hoc signed on macOS). `--version` numbers it, `--payload <dir>` also writes the files of an update
 - `cargo xtask next-version`: the version the commits since the last tag call for
 - `cargo xtask update-e2e --build`, then `--run` with administrator rights: a real update on this machine, through the system service
@@ -192,6 +194,11 @@ Phase 6 decisions:
 
 - **Renders made in Resolve** (`banc_session::renders`, `banc-agent project export`): Banc only reads the queue. Finished is 100%, no error and a file that no longer changes; an unknown queue is never an empty one. The pause of the uploads is said again every minute and expires by itself. See [projects](docs/projects.md#renders-made-in-resolve).
 - **Render queue** (`banc_server::renders`, `banc_agent::renders`): a job is data, and a machine asks for it. The permission to render for others is on the workstation and only the agent checks it: never let the server, nor the role of render machine, stand in for it. Timelines and presets are names to compare, never paths. See [the render queue](docs/render-queue.md).
+
+Phase 7 decisions:
+
+- **Backups of the server** (`banc_server::backup`, `banc_backup`, `banc_agent::files::backups`): sealed for the admin key with HPKE before they leave, so neither the server nor the depot can read one. A backup is good once the depot has read it again and confirmed it: use `backup::last_good` and `backup::now`, never the date it was made. It is not a blob: never put it in the catalog or the store. The retention on the depot is a pure function, and the server cannot make it delete. Any new state that a rebuilt server cannot make again goes in the backup and in `restore`. See [the server](docs/server.md#backups-on-the-depot).
+- **Monthly check of the depot** (`banc_blobs::check`, `banc_agent::files::check`): a damaged file is marked first, withdrawn, then fetched again. Its data is never deleted: it may be the only copy. See [peer files](docs/peer-files.md#monthly-check-of-the-depot).
 
 ## Commits and CI
 

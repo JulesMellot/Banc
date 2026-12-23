@@ -161,6 +161,12 @@ secret=/var/lib/banc-postgres
 if $compose exec -T --user 12345:12345 banc-server cat $secret/password 2>/dev/null; then
   fail "any account can read the library's password"
 fi
+dumps=/var/lib/banc-backups
+[ "$($compose exec -T banc-server stat -c '%a %g' $dumps)" = "2750 10001" ] ||
+  fail "the backups of the library have other rights than expected"
+if $compose exec -T banc-server touch $dumps/new 2>/dev/null; then
+  fail "the server can write in the backups of the library"
+fi
 if $compose exec -T banc-server touch $secret/new 2>/dev/null; then
   fail "the server can write next to the library's password"
 fi
@@ -188,6 +194,22 @@ tries=0
 until $compose exec -T banc-postgres-backup banc-postgres-backup --check; do
   tries=$((tries + 1))
   [ "$tries" -lt 30 ] || fail "no backup after the first start"
+  sleep 1
+done
+
+# The server reads them, even in a volume made before it did.
+readable() {
+  $1 exec -T "$2" sh -c 'cat /var/lib/banc-backups/*Z.backup | head -c 5' 2>/dev/null | grep -q PGDMP
+}
+readable "$compose" banc-server || fail "the server cannot read the backups of the library"
+$compose exec -T banc-postgres-backup sh -c \
+  'cd /var/lib/banc-backups && chgrp -R postgres . && chmod 0600 -- *.backup && chmod 0700 .'
+if readable "$compose" banc-server; then fail "the old rights are not set up"; fi
+$compose restart banc-postgres-backup
+tries=0
+until readable "$compose" banc-server; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 30 ] || fail "an old volume stays closed to the server"
   sleep 1
 done
 

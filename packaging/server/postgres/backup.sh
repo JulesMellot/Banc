@@ -10,7 +10,8 @@
 # BANC_BACKUP_KEEP_HOURLY  optional, how many of the latest backups to keep (24)
 # BANC_BACKUP_KEEP_DAILY   optional, then the last one of how many days (14)
 set -euo pipefail
-umask 077
+# The server reads them, to send the latest one to the depot.
+umask 027
 
 dir=/var/lib/banc-backups
 keep_hourly=${BANC_BACKUP_KEEP_HOURLY:-24}
@@ -76,8 +77,16 @@ pause() {
   wait $!
 }
 
+# A volume made before the server read it was closed to everyone else.
+share() {
+  chgrp banc "$dir" && chmod 2750 "$dir"
+  find "$dir" -maxdepth 1 -name '*.backup' ! -group banc \
+    -exec chgrp banc {} + -exec chmod 0640 {} +
+}
+
 loop() {
   trap 'exit 0' TERM INT
+  share || echo "the server cannot read these backups, the depot will not have them" >&2
   rm -f -- "$dir"/*.partial
   while :; do
     newest=$(hourly | sed -n 1p)

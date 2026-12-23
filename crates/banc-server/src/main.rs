@@ -58,6 +58,7 @@ fn run() -> anyhow::Result<()> {
                 login.name, login.password
             ));
         }
+        args::Command::Restore(path) => return restore(&Config::load(&path)?),
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -99,6 +100,30 @@ fn run() -> anyhow::Result<()> {
         result
     })?;
     Ok(())
+}
+
+/// See [`banc_server::backup::restore`]. The server that runs meanwhile is
+/// not touched.
+fn restore(config: &Config) -> anyhow::Result<()> {
+    let input = std::io::BufReader::new(std::io::stdin().lock());
+    let found = banc_server::backup::restore::stage(config, input, state::system_clock()())?;
+    let hours = (state::system_clock()() - found.made_at).max(0) / 3600;
+    let mut text = format!(
+        "This backup is complete. It is {hours} hours old, with {} machines and these admins: {}.\n",
+        found.machines,
+        found.admins.join(", ")
+    );
+    if let Some(url) = &found.public_url {
+        text += &format!("Its server answered at {url}.\n");
+    }
+    if !found.missing_packages.is_empty() {
+        text += "Upload these packages again from the web admin, they are not in the backup:\n";
+        for name in &found.missing_packages {
+            text += &format!("  {name}\n");
+        }
+    }
+    text += "Restart the server now: it starts with this backup.\n";
+    print(&text)
 }
 
 fn print(text: &str) -> anyhow::Result<()> {

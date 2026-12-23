@@ -43,6 +43,11 @@ pub(super) fn set_installed_mode(_path: &Path, _executable: bool) -> std::io::Re
     Ok(())
 }
 
+/// With the rights of the folder it is in: a user's own folders are private.
+pub(super) fn create_user_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
+}
+
 pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     create_dir_with(path, PRIVATE_DIR)
 }
