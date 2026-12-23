@@ -50,10 +50,21 @@ static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 enum Task {
     BridgeCheck,
     Library(library::Step),
-    Open { name: String, agreed: bool },
-    Originals { name: String },
-    Preferences { confirm: bool },
-    Versions { name: String, step: versions::Step },
+    Open {
+        name: String,
+        agreed: bool,
+        freed: open::Missing,
+    },
+    Originals {
+        name: String,
+    },
+    Preferences {
+        confirm: bool,
+    },
+    Versions {
+        name: String,
+        step: versions::Step,
+    },
 }
 
 fn main() -> ExitCode {
@@ -81,7 +92,15 @@ fn run() -> anyhow::Result<ExitCode> {
             options,
             name,
             agreed,
-        } => (options, Some(Task::Open { name, agreed })),
+            freed,
+        } => {
+            let task = Task::Open {
+                name,
+                agreed,
+                freed,
+            };
+            (options, Some(task))
+        }
         args::Command::Originals { options, name } => (options, Some(Task::Originals { name })),
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
@@ -114,8 +133,12 @@ fn run() -> anyhow::Result<ExitCode> {
             library::run(step, rx, socket)?;
             return Ok(ExitCode::SUCCESS);
         }
-        Some(Task::Open { name, agreed }) => {
-            open::run(&name, agreed, rx, socket, options.volume)?;
+        Some(Task::Open {
+            name,
+            agreed,
+            freed,
+        }) => {
+            open::run(&name, agreed, freed, rx, socket, options.volume)?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Originals { name }) => {

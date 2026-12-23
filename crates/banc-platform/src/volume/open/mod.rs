@@ -7,9 +7,10 @@
 //! never through a link, and every check looks at the open file rather than
 //! at its name. Swapping a folder for a link in the middle changes nothing.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Error, ErrorKind, Result};
 use std::path::Path;
+use std::time::SystemTime;
 
 use banc_proto::project::{valid_name, valid_path};
 
@@ -36,13 +37,49 @@ fn refused(reason: &str) -> Error {
 /// link, folders, devices, pipes. The volume itself may be a link, set up by
 /// the administrator.
 pub fn open_file(volume: &Path, path: &str) -> Result<File> {
+    check(path)?;
+    os::open(volume, path)
+}
+
+fn check(path: &str) -> Result<()> {
     let valid = path
         .split_once('/')
         .is_some_and(|(project, inside)| valid_name(project) && valid_path(inside));
-    if !valid {
-        return Err(refused("not the path of a project file"));
+    if valid {
+        Ok(())
+    } else {
+        Err(refused("not the path of a project file"))
     }
-    os::open(volume, path)
+}
+
+/// Size and date of a file when it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+impl Seen {
+    pub fn of(metadata: &Metadata) -> Self {
+        Self {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        }
+    }
+
+    /// Without a date, nothing tells that a file is still the same.
+    fn matches(self, metadata: &Metadata) -> bool {
+        self.modified.is_some() && self == Self::of(metadata)
+    }
+}
+
+/// Deletes `<project>/<path in the project>`, with the care of
+/// [`open_file`], and only if it is still `file`, opened by it and read as
+/// `seen`. A file that took its place or changed since stays. For the
+/// programs of the user, never the service.
+pub fn remove_file(volume: &Path, path: &str, file: &File, seen: Seen) -> Result<()> {
+    check(path)?;
+    os::remove(volume, path, file, seen)
 }
 
 /// Opens the marker of `volume`, with the same care.
@@ -109,6 +146,45 @@ mod tests {
         ] {
             assert_refused(&volume, path);
         }
+    }
+
+    #[test]
+    fn only_the_file_that_was_read_is_deleted() {
+        let (_dir, volume) = volume();
+        let path = "Film/Audio/a.wav";
+        let full = volume.join(path);
+        let read = || {
+            let file = open_file(&volume, path).unwrap();
+            let seen = Seen::of(&file.metadata().unwrap());
+            (file, seen)
+        };
+        let (file, seen) = read();
+        fs::write(&full, b"longer than before").unwrap();
+        remove_file(&volume, path, &file, seen).unwrap_err();
+
+        // Another file with the same size and date.
+        let (file, seen) = read();
+        fs::rename(&full, volume.join("Film/Audio/old.wav")).unwrap();
+        fs::write(&full, b"LONGER THAN BEFORE").unwrap();
+        let other = File::options().write(true).open(&full).unwrap();
+        other.set_modified(seen.modified.unwrap()).unwrap();
+        drop(other);
+        remove_file(&volume, path, &file, seen).unwrap_err();
+        assert_eq!(fs::read(&full).unwrap(), b"LONGER THAN BEFORE");
+
+        let (file, seen) = read();
+        let undated = Seen {
+            modified: None,
+            ..seen
+        };
+        remove_file(&volume, path, &file, undated).unwrap_err();
+        for wrong in ["Film/../Film/Audio/a.wav", "Film/.banc/index.json", "Film"] {
+            let error = remove_file(&volume, wrong, &file, seen).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{wrong}");
+        }
+        assert!(full.exists());
+        remove_file(&volume, path, &file, seen).unwrap();
+        assert!(!full.exists() && volume.join("Film/Audio/old.wav").exists());
     }
 
     #[test]

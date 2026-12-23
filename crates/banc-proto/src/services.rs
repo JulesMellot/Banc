@@ -46,6 +46,38 @@ pub enum Request {
     },
     /// A person declares the shared library in Resolve. Never for a depot.
     LibraryPassword,
+    /// Every other machine that says it holds a content, connected or not:
+    /// to ask them for a proof, or tell a person which one to switch on.
+    Holders {
+        hash: Hash,
+    },
+    /// This machine is about to delete its file, at this path and revision.
+    /// `witnesses` just proved to it that they hold the content. The server
+    /// withdraws this machine's copy in the same transaction as it checks
+    /// that theirs still count, so that two machines never rely on each
+    /// other. Answered with [`Reply::Ok`], or [`Reply::Refused`] if nothing
+    /// changed.
+    Release {
+        project: i64,
+        path: String,
+        revision: u32,
+        hash: Hash,
+        witnesses: Vec<PublicKey>,
+    },
+}
+
+/// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
+pub const MAX_HOLDERS: usize = 32;
+
+/// A machine that says it holds a content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub key: PublicKey,
+    pub role: MachineRole,
+    /// As a person knows it.
+    pub name: String,
+    /// `None`: not connected.
+    pub addresses: Option<Vec<SocketAddr>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,4 +97,5 @@ pub enum Reply {
     Missing { files: Vec<(i64, Hash)> },
     Project { reply: crate::project::Reply },
     LibraryPassword { password: crate::library::Password },
+    Holders { size: u64, holders: Vec<Holder> },
 }

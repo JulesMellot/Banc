@@ -17,6 +17,9 @@ struct Fake {
     status: AgentStatus,
     /// What the synchronizations answer, then all is well.
     syncs: Vec<Result<Synced, String>>,
+    /// Files freed here, until someone asks for them.
+    freed: usize,
+    answer: Missing,
     running: bool,
     starts: usize,
     start_fails: bool,
@@ -80,6 +83,8 @@ fn workstation() -> Fake {
             volume: banc_proto::local::VolumeStatus::default(),
         },
         syncs: Vec::new(),
+        freed: 0,
+        answer: Missing::Ask,
         running: false,
         starts: 0,
         start_fails: false,
@@ -135,7 +140,8 @@ impl Fake {
 
     fn open_with(&mut self, agreed: bool) -> State {
         let mut said = Vec::new();
-        let state = open(self, "Film", agreed, &mut |state| said.push(state));
+        let answer = self.answer;
+        let state = open(self, "Film", agreed, answer, &mut |state| said.push(state));
         self.said = said;
         state
     }
@@ -234,12 +240,21 @@ impl Station for Fake {
         Ok(Reply::Resolve { link, template })
     }
 
-    fn sync(&mut self, name: &str, _say: &mut dyn FnMut(State)) -> Result<Synced, String> {
+    fn sync(
+        &mut self,
+        name: &str,
+        freed: bool,
+        _say: &mut dyn FnMut(State),
+    ) -> Result<Synced, String> {
         assert_eq!(name, "Film");
+        if freed {
+            self.freed = 0;
+        }
         if self.syncs.is_empty() {
             return Ok(Synced {
                 folder: self.folder(),
                 missing: Vec::new(),
+                freed: self.freed,
             });
         }
         self.syncs.remove(0)
@@ -545,6 +560,7 @@ fn files_come_before_resolve() {
     here.syncs = vec![Ok(Synced {
         folder: here.folder(),
         missing: vec!["Audio/a.wav".to_owned()],
+        freed: 0,
     })];
     assert_eq!(here.open(), blocked_by("files_missing", "Audio/a.wav"));
     assert_eq!(here.starts, 0);
@@ -556,6 +572,22 @@ fn files_come_before_resolve() {
     here.opens("Film", true);
     here.syncs = (0..1000).map(|_| syncing()).collect();
     assert_eq!(here.open(), blocked_by("error", "project_syncing"));
+}
+
+#[test]
+fn freed_files_are_announced_before_anything_opens() {
+    let mut here = workstation();
+    here.freed = 3;
+    assert_eq!(here.open(), blocked_by("files_freed", "3"));
+    assert_eq!(here.starts, 0);
+    here.answer = Missing::Leave;
+    here.opens("Film", true);
+    assert_eq!(here.freed, 3);
+
+    let mut here = workstation();
+    (here.freed, here.answer) = (3, Missing::Fetch);
+    here.opens("Film", true);
+    assert_eq!(here.freed, 0);
 }
 
 #[test]

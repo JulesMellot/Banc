@@ -2,12 +2,15 @@
 //! service never opens the user's files, and the window holds no logic of
 //! its own. A synchronization goes on when the window closes.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use banc_proto::local::{Request, Response};
-use banc_proto::project::{valid_name, Presence, Reply, LAST_SYNC, LOCAL_DIR};
+use banc_proto::project::{valid_name, Presence, Reply, LAST_SYNC, LOCAL_DIR, OPENED};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::Emitter;
 
@@ -97,6 +100,77 @@ pub async fn project_fetch(
         },
     )
     .await
+}
+
+/// The files that could be deleted here to free some space, and why the others
+/// cannot. Only looks.
+#[tauri::command]
+pub async fn project_free_look(app: tauri::AppHandle, name: String) -> CommandResult<Value> {
+    let args = ["free", "--look", "--", &name].map(str::to_owned);
+    run("project", args.to_vec(), "plan", move |mut line| {
+        let _ = app.emit(PROGRESS, line["progress"].take());
+    })
+    .await
+}
+
+/// Deletes on this workstation the files of the list that was shown. The
+/// agent checks each one again, just before.
+#[tauri::command]
+pub async fn project_free(
+    app: tauri::AppHandle,
+    name: String,
+    files: Vec<Value>,
+) -> CommandResult<Value> {
+    let args = ["free", "--", &name].map(str::to_owned);
+    let list = Value::from(files).to_string();
+    run_with(
+        "project",
+        args.to_vec(),
+        Some(list),
+        "freed",
+        move |mut line| {
+            let _ = app.emit(PROGRESS, line["progress"].take());
+        },
+    )
+    .await
+}
+
+/// The disk of the Banc volume, and when each project was last open here, in
+/// Unix seconds. `None` without a volume.
+#[derive(Debug, Serialize)]
+pub struct Disk {
+    available: u64,
+    total: u64,
+    opened: BTreeMap<String, u64>,
+}
+
+#[tauri::command]
+pub async fn volume_space(names: Vec<String>) -> CommandResult<Option<Disk>> {
+    tokio::task::spawn_blocking(move || space(banc_platform::volume::path(), names))
+        .await
+        .map_err(|e| CommandError::new("internal", e))
+}
+
+fn space(volume: &Path, names: Vec<String>) -> Option<Disk> {
+    if !banc_platform::volume::is_present(volume) {
+        return None;
+    }
+    let disk = banc_platform::fs::disk_space(volume).ok()?;
+    let opened = names
+        .into_iter()
+        .filter(|name| valid_name(name))
+        .filter_map(|name| {
+            let file = volume.join(&name).join(LOCAL_DIR).join(OPENED);
+            let date = std::fs::metadata(file).ok()?.modified().ok()?;
+            let since = date.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+            Some((name, since.as_secs()))
+        })
+        .collect();
+    Some(Disk {
+        available: disk.available,
+        total: disk.total,
+        opened,
+    })
 }
 
 /// How the last synchronization of each project went, by hand or not. A
@@ -226,11 +300,16 @@ mod tests {
         let private = volume.join("Film").join(LOCAL_DIR);
         std::fs::create_dir_all(&private).unwrap();
         std::fs::write(private.join(LAST_SYNC), br#"{"at":5}"#).unwrap();
+        std::fs::write(private.join(OPENED), b"1").unwrap();
         let names = ["Film", "Clip", "../Film"].map(str::to_owned);
         let found = states(&volume, names.to_vec());
+        let disk = space(&volume, names.to_vec()).unwrap();
+        assert!(disk.total >= disk.available && disk.total > 0);
+        assert_eq!(disk.opened.keys().collect::<Vec<_>>(), ["Film"]);
         std::fs::remove_dir_all(&volume).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found["Film"]["at"], 5);
+        assert!(space(&volume, Vec::new()).is_none());
     }
 
     #[test]

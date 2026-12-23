@@ -86,7 +86,7 @@ fn now() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-fn folder_of_reports(root: &Path) -> PathBuf {
+pub(super) fn folder_of_reports(root: &Path) -> PathBuf {
     root.join(LOCAL_DIR).join(INGESTS)
 }
 
@@ -117,7 +117,9 @@ fn lock(reports: &Path, exclusive: bool) -> io::Result<Option<File>> {
     }
 }
 
-fn lock_for_copy(reports: &Path) -> Result<File> {
+/// Also taken by [`super::free`]: a card being copied may rely on the files
+/// that are there.
+pub(super) fn lock_for_copy(reports: &Path) -> Result<File> {
     // A window that looks at the reports holds it for an instant.
     for _ in 0..20 {
         if let Some(lock) = lock(reports, true).context("locking the copies")? {
@@ -632,8 +634,14 @@ pub async fn check_within(
     for ingest in &shown {
         // After the depot answered, which may have taken a while.
         let unchanged = |file: &Copied| {
-            place(&root, &file.path)
-                .is_ok_and(|path| Stamp::of(&path).is_ok_and(|stamp| stamp == file.stamp))
+            place(&root, &file.path).is_ok_and(|path| match Stamp::of(&path) {
+                Ok(stamp) => stamp == file.stamp,
+                // Freed on purpose, once other machines had proved it.
+                Err(error) => {
+                    error.kind() == io::ErrorKind::NotFound
+                        && index.freed.get(&file.path).map(|freed| freed.hash) == Some(file.hash)
+                }
+            })
         };
         let running = running && newest.as_ref() == Some(&ingest.file);
         summaries.push(judge(ingest, running, unchanged, published));

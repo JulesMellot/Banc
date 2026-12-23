@@ -64,7 +64,7 @@ The service reads the file from the disk a second time before announcing it to t
 The state of a card is worked out again at each look, and never stored. The message appears only if all of this is true:
 
 1. every file of the card was copied and verified, and the card did not change meanwhile;
-2. each copy here still has the size and the date it had when it was verified;
+2. each copy here still has the size and the date it had when it was verified, or was [freed on purpose](projects.md#freeing-space) with that same content;
 3. each file is published in the project at its place, with the content that was read from the card;
 4. **the depot proved that it holds that content.** What the server believes is not enough: a depot may have lost a file since. The workstation asks the depot itself, over the transfer protocol, for the last 16 KiB of the file. They arrive with the hashes that tie them to the hash and size of the whole file.
 
@@ -92,4 +92,4 @@ The synchronization takes the hashes of these reports for the files whose size a
 - The server must answer when the copy starts, to know the project.
 - No button to stop a copy. Unplugging the card stops it, and nothing is lost.
 - Nothing tells that a card is safe while the window is closed (lot 6.4).
-- A rush freed or moved on purpose shows as changed until lot 3.6.
+- A rush moved on purpose shows as changed.

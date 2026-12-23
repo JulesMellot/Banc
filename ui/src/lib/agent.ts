@@ -258,6 +258,101 @@ export interface Presence {
   machine: string;
 }
 
+/** About the files deleted here to free some space, when the project opens. */
+export type FreedChoice = 'fetch' | 'leave';
+
+export type FileClass = 'original' | 'export' | 'proxy' | 'media';
+
+/** A file as `banc-agent project free --look` lists it, given back as it is. */
+export interface FreeFile {
+  path: string;
+  hash: string;
+  size: number;
+  modified: unknown;
+}
+
+/** A file that stays, and why (`banc_agent::project::free::Reason`). */
+export interface KeptFile {
+  path: string;
+  size: number;
+  reason: string;
+  /** The machine to switch on. */
+  machine: string | null;
+}
+
+export interface FreePlan {
+  usage: {
+    class: FileClass;
+    here_files: number;
+    here_bytes: number;
+    team_files: number;
+    team_bytes: number;
+  }[];
+  files: FreeFile[];
+  kept: KeptFile[];
+  opened_at: number | null;
+}
+
+export interface Freed {
+  files: number;
+  bytes: number;
+  kept: KeptFile[];
+}
+
+export interface VolumeSpace {
+  available: number;
+  total: number;
+  /** When each project was last open here, in Unix seconds, to the day. */
+  opened: Record<string, number>;
+}
+
+/** The class of a path, as `banc_proto::project::Class::of` gives it. */
+export function classOf(path: string): FileClass {
+  const folders = path.toLowerCase().split('/').slice(0, -1);
+  if (folders[0] === 'rushes') {
+    return folders.slice(1).includes('proxy') ? 'proxy' : 'original';
+  }
+  return folders[0] === 'exports' ? 'export' : 'media';
+}
+
+export function totalSize(files: { size: number }[]): number {
+  return files.reduce((sum, file) => sum + file.size, 0);
+}
+
+/** The files that stay, by reason and by machine to switch on. */
+export function keptGroups(kept: KeptFile[]): (Message & { id: string; files: KeptFile[] })[] {
+  const groups = new Map<string, KeptFile[]>();
+  for (const file of kept) {
+    const id = `${file.reason} ${file.machine ?? ''}`;
+    groups.set(id, [...(groups.get(id) ?? []), file]);
+  }
+  return [...groups].map(([id, files]) => {
+    const { reason, machine } = files[0]!;
+    const key = `free.kept.${reason}`;
+    return {
+      id,
+      files,
+      key: hasMessage(key) ? key : 'free.kept.unknown',
+      values: { n: files.length, machine: machine ?? '' },
+    };
+  });
+}
+
+/** Below this share of free space, the window warns. */
+const LOW_SPACE = 0.1;
+/** Days without opening a project before its space is offered. */
+const OLD_DAYS = 30;
+
+export function isLow(space: VolumeSpace | null): boolean {
+  return space !== null && space.total > 0 && space.available < space.total * LOW_SPACE;
+}
+
+/** Nothing is offered for a project whose last opening is not known. */
+export function isOld(space: VolumeSpace | null, project: string, now: number): boolean {
+  const opened = space?.opened[project];
+  return opened !== undefined && now - opened >= OLD_DAYS * 24 * 3600;
+}
+
 /** Who has this project open. `me` is this workstation. */
 export function whoIsIn(present: Presence[], project: number, me: number): Message[] {
   const here = present.filter((one) => one.project === project);
@@ -582,8 +677,11 @@ export function commands(call: Invoke = invoke) {
     projectTemplates: () => run<ProjectTemplate[]>('project_templates'),
     createProject: (name: string, template: number | null) =>
       run<Project>('project_create', { name, template }),
-    openProject: (name: string, closeProject: boolean) =>
-      run<OpenResult>('project_open', { name, closeProject }),
+    openProject: (name: string, closeProject: boolean, freed: FreedChoice | null = null) =>
+      run<OpenResult>('project_open', { name, closeProject, freed }),
+    lookToFree: (name: string) => run<FreePlan>('project_free_look', { name }),
+    freeFiles: (name: string, files: FreeFile[]) => run<Freed>('project_free', { name, files }),
+    volumeSpace: (names: string[]) => run<VolumeSpace | null>('volume_space', { names }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
     originals: (name: string) => run<OriginalsAnswer>('project_originals', { name }),

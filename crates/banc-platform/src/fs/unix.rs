@@ -34,9 +34,12 @@ pub(super) fn plain_path(path: PathBuf) -> PathBuf {
     path
 }
 
-pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
+pub(super) fn disk_space(path: &Path) -> std::io::Result<super::Space> {
     let disk = rustix::fs::statvfs(path)?;
-    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+    Ok(super::Space {
+        available: disk.f_bavail.saturating_mul(disk.f_frsize),
+        total: disk.f_blocks.saturating_mul(disk.f_frsize),
+    })
 }
 
 pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {

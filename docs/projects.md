@@ -15,6 +15,7 @@ banc-agent project create --template 1 "Clip"
 banc-agent project sync "Film"
 banc-agent project sync --originals "Film"
 banc-session originals "Film"
+banc-agent project free --look "Film"
 banc-agent project restore --revision 2 --base 5 "Film" "Graphics/logo.png"
 banc-agent project list
 ```
@@ -38,12 +39,12 @@ The class follows from the path.
 - **New elsewhere**: fetched, verified, and put in place in one step. A file that changed on the disk in the meantime is left alone.
 - **Modified on both sides**: the first publication keeps the path. The second becomes `logo (Paul, 11-11).png`, and both workstations end up with both files. The date is in UTC.
 - **A rush, proxy or export with another content**: reported, never shared. To get the published one back, move the file away and synchronize, with `--originals` for a rush.
-- **Deleted here**: comes back at the next synchronization, except rushes and exports, which wait for a request. Nobody else loses the file.
+- **Deleted here**: comes back at the next synchronization, except rushes and exports, which wait for a request, and files [freed on purpose](#freeing-space). Nobody else loses the file.
 - **Not shared**: hidden files, `Thumbs.db`, `desktop.ini`, symbolic links. Names that do not exist on the three systems (`what?.wav`, `nul.wav`) are reported.
 - **Damaged on the disk**: a file whose content no longer matches its hash is not sent to anyone. The next synchronization reports it.
 - **Unplugged disk**: a missing volume is an error, never an empty project. See [below](#an-unplugged-disk).
 
-`.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file. `.banc/ingest/` holds the [reports of the cards](ingest.md#the-report).
+`.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file. `.banc/ingest/` holds the [reports of the cards](ingest.md#the-report). Deleting the index also brings back the [freed](#freeing-space) proxies and media.
 
 ## Without anyone asking
 
@@ -146,7 +147,7 @@ A colorist can restore, which takes nothing away from anyone, but not retire. Th
 **Ouvrir dans Resolve** runs `banc-session open <project>`, which prints one JSON line per state and ends with `opened` or `blocked`.
 
 1. The workstation is checked: enrolled, Resolve in the right version, required packages installed (`WorkstationReport::block`), and a shared library on the server.
-2. The project is synchronized. If an automatic file did not arrive, the opening stops and names it.
+2. The project is synchronized. If an automatic file did not arrive, the opening stops and names it. If some were [freed](#freeing-space), it asks whether to fetch them (`files_freed`).
 3. Resolve is started if it is closed, once. It gets 60 seconds to appear and 4 minutes to be ready. A Resolve already open gets a minute to answer.
 4. Resolve goes to the team's library.
 5. The project is opened, or created there, then set up.
@@ -276,9 +277,51 @@ An older server closes the stream of a request it does not know, without an answ
 A project takes its own size plus less than 1%: the service [holds the files in place](peer-files.md#files-held-in-place). A file being received takes twice its size until it is in place.
 
 - **Copies made by an older version** go at the first synchronization, one by one, each after its project file was read again and verified. That synchronization reads the whole project once. A copy whose project file is damaged or missing stays.
-- **A revision replaced by a newer one** is copied first when no connected depot holds it, so that the history stays complete. The copy stays until freeing space exists.
+- **A revision replaced by a newer one** is copied first when no connected depot holds it, so that the history stays complete. That copy stays: freeing space only removes the copy of the file it frees.
 - **A file you overwrite yourself** has no second copy here. If neither the depot nor another workstation had fetched it, the previous content is gone.
 - **A file with another hard link** costs a private copy.
+
+### Freeing space
+
+**Libérer de l'espace** removes files of a project from this workstation, and from nowhere else. Nothing is ever freed without a person: the window looks first and shows, per class, what is here against the whole project, the exact list with its sizes, and what stays with the reason. A second click deletes that list.
+
+A file is deleted only if all of this is true. In doubt, it stays.
+
+1. It is published, and still has the size, date and content of the current revision. A file changed, in conflict, retired, never published, touched in the last minute, reached through a link or known under a second name stays.
+2. **A depot proves now that it holds this content**, as for [a card](ingest.md#two-verified-copies). What the server believes is not enough. No depot, a depot that is off or too old, or a late answer: it stays.
+3. **An original also needs another copy**, proved now in the same way, on a machine that is neither that depot nor this workstation. A second depot counts. If the other machine does not answer, the window names it.
+4. Resolve does not have the project open here. The answer comes from [the observation](#several-people-in-one-project) already made once a minute, never from a new call. Resolve open and no answer: refused.
+5. No synchronization, no copy of a card and no other freeing runs in this project. They share one lock.
+
+**Two workstations at the same moment.** The server withdraws this workstation from the locations of the content in one transaction, and only if the copies just proved are still listed. Two workstations that count on each other's copy cannot both succeed: the second is refused. The server only answers. It never asks a workstation to delete.
+
+`banc-agent project free` runs as the user, like the synchronization, one file at a time. The service never deletes a project file. What a cut leaves after each step:
+
+| Step | If everything stops just after |
+|---|---|
+| 1. The index marks the files of the list as freed | All files are here. The next synchronization takes the marks off |
+| 2. The file is opened, following no link, read again and compared with what was shown and with the current revision | The same |
+| 3. The service asks for fresh proofs, puts the file's record aside, has the server withdraw this machine, then drops its private copy | The file is here, but no longer offered to the team. The next synchronization announces it again |
+| 4. The same file, still with the same size and date, is deleted | The file is absent with its mark, as intended |
+
+If the server's answer is lost in step 3, the file stays.
+
+**A freed file is absent on purpose.** The mark is in `.banc/index.json`. Nobody else loses the file, and the automatic synchronization does not fetch it again, not even a newer revision. **Récupérer les fichiers absents de ce poste** and [the originals of a timeline](#originals-of-a-timeline) bring it back.
+
+- **Opening the project** says first how many automatic files are missing, and offers to fetch them or to open without them.
+- **The index was lost, or an older agent wrote it**: the proxies and media come back by themselves. Rushes and exports wait for a request, as always.
+- **An older server** does not know the request, so nothing can be freed.
+
+**When it is offered.** Under 10% of free space on the disk of the volume, or when a project was not opened on this workstation for 30 days. The window measures the space when it loads and after a piece of work, never at rest. The last opening is the date of `.banc/opened`, written at most once a day by an opening from Banc or by the observation of Resolve. The first synchronization with this version creates it.
+
+Limits:
+
+- The observation of Resolve can be a minute old. A project opened by hand within that minute is not seen.
+- On Linux and macOS, an instant remains between the last check of a file and its deletion. Windows holds the file closed to writers.
+- The same content at two paths of a project: freeing one also withdraws the other, until the next synchronization announces it again.
+- The proof covers the size and the last 16 KiB on the other machine, not a new read of the whole file.
+- The 30 days cannot be changed yet.
+- **The deletion has only run on Linux.** The macOS and Windows code has been compiled, never run on a real machine.
 
 ## The Banc volume
 
@@ -321,5 +364,5 @@ A disk that goes away can leave an empty folder at `/Volumes/Banc`, or give its 
 
 - The first synchronization of a project on a workstation is started by hand.
 - The Mapped Mount, without which a Mac project shows its clips offline on Windows, is set by Banc on macOS and Windows and by hand on Linux. See [Resolve's preferences](resolve-preferences.md).
-- No way to move the volume to another disk, no freeing of space, no deletion of a project. Renaming one only changes what is shown. Moving a file publishes it at the new path, and the old path comes back.
+- No way to move the volume to another disk, no deletion of a project. Renaming one only changes what is shown. Moving a file publishes it at the new path, and the old path comes back.
 - Every member of the team sees every project.

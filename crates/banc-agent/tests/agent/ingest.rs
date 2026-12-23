@@ -309,3 +309,38 @@ async fn a_card_of_many_files_is_confirmed_over_several_looks() {
     assert_eq!(look(Duration::ZERO).await.state, State::Safe);
     studio.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_rush_freed_on_purpose_leaves_the_card_safe() {
+    use banc_agent::project::free;
+    let studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card();
+    studio.sync(0, false).await;
+    studio.wait_state(State::Safe).await;
+    studio.sync(1, true).await;
+    let options = free::Options {
+        settle: Duration::ZERO,
+        resolve: || Some(false),
+    };
+    let (socket, volume) = (&studio.agents[0].socket, studio.volume(0));
+    let plan = free::plan(socket, &volume, &studio.project, &options, |_| {})
+        .await
+        .unwrap();
+    let freed = free::free(
+        socket,
+        &volume,
+        &studio.project,
+        &plan.files,
+        &options,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(freed.files, 3, "{freed:?}");
+    assert_eq!(studio.card_state().await.state, State::Safe);
+    // Another content under this name is not the one that was freed.
+    studio.write(0, &format!("{FOLDER}/{}", CLIPS[1].0), b"edited");
+    assert_eq!(studio.card_state().await.state, State::Changed);
+    studio.close().await;
+}

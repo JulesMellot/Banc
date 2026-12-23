@@ -25,10 +25,10 @@ use super::{Files, HANDSHAKE, STREAMS};
 /// leave some of it for the files of another one.
 const CONNECT: Duration = Duration::from_secs(3);
 
-/// One connection per depot for all the files of a request. `None`: it did
+/// One connection per machine for all the files of a request. `None`: it did
 /// not answer, and is not tried again for the next file.
 #[derive(Default)]
-struct Depots(crate::Mutex<HashMap<PublicKey, Arc<OnceCell<Option<Connection>>>>>);
+pub(super) struct Peers(crate::Mutex<HashMap<PublicKey, Arc<OnceCell<Option<Connection>>>>>);
 
 impl Files {
     /// In the order of `files`. `None`: nobody could tell, or not in time.
@@ -39,7 +39,7 @@ impl Files {
     ) -> anyhow::Result<Vec<Option<bool>>> {
         ensure!(files.len() <= DEPOT_PAGE, "too many files at once");
         let deadline = Instant::now() + wait.min(DEPOT_WAIT);
-        let depots = Arc::new(Depots::default());
+        let depots = Arc::new(Peers::default());
         let mut held = vec![None; files.len()];
         let mut left = files.iter().copied().enumerate();
         let mut asked = JoinSet::new();
@@ -61,7 +61,7 @@ impl Files {
         }
     }
 
-    async fn ask_depots(&self, depots: &Depots, file: &Content) -> anyhow::Result<Option<bool>> {
+    async fn ask_depots(&self, depots: &Peers, file: &Content) -> anyhow::Result<Option<bool>> {
         let request = Request::Sources { hash: file.hash };
         let Reply::Sources { size, mut peers } = self.link.request(request).await? else {
             return Ok(Some(false));
@@ -76,7 +76,7 @@ impl Files {
         }
         let mut word = None;
         for depot in &peers {
-            match self.ask_depot(depots, depot, file).await {
+            match self.ask_peer(depots, depot, file).await {
                 Ok(()) => return Ok(Some(true)),
                 Err(error) => {
                     tracing::debug!("the depot did not prove a file: {error:#}");
@@ -92,18 +92,19 @@ impl Files {
         Ok(word)
     }
 
-    async fn ask_depot(
+    /// An error unless the machine proves at this moment that it has the file.
+    pub(super) async fn ask_peer(
         &self,
-        depots: &Depots,
-        depot: &Source,
+        peers: &Peers,
+        peer: &Source,
         file: &Content,
     ) -> anyhow::Result<()> {
-        let cell = crate::lock(&depots.0).entry(depot.key).or_default().clone();
+        let cell = crate::lock(&peers.0).entry(peer.key).or_default().clone();
         let connection = cell
-            .get_or_init(|| self.connect_depot(depot))
+            .get_or_init(|| self.connect_peer(peer))
             .await
             .as_ref()
-            .context("the depot does not answer")?;
+            .context("this machine does not answer")?;
         let (mut send, mut recv) = timeout(HANDSHAKE, connection.open_bi()).await??;
         let proof = transfer::prove(file.hash, file.size, &mut send, &mut recv);
         Ok(timeout(HANDSHAKE, proof).await??)
@@ -111,15 +112,15 @@ impl Files {
 
     /// Directly and through the relay at once: a proof is a few kilobytes,
     /// and iroh moves to the direct path by itself.
-    async fn connect_depot(&self, depot: &Source) -> Option<Connection> {
+    async fn connect_peer(&self, peer: &Source) -> Option<Connection> {
         let relay = self.relay.is_some();
-        if !self.reachable(depot, relay) {
+        if !self.reachable(peer, relay) {
             return None;
         }
-        match timeout(CONNECT, self.connect(depot, relay)).await {
+        match timeout(CONNECT, self.connect(peer, relay)).await {
             Ok(Ok(connection)) => Some(connection),
             Ok(Err(error)) => {
-                tracing::debug!("connecting to the depot: {error:#}");
+                tracing::debug!("connecting for a proof: {error:#}");
                 None
             }
             Err(_) => None,

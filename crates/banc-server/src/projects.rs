@@ -568,7 +568,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn key(seed: u8) -> banc_proto::keys::PublicKey {
+    pub(crate) fn key(seed: u8) -> banc_proto::keys::PublicKey {
         SecretKey::from_bytes(&[seed; 32]).public()
     }
 

@@ -99,12 +99,24 @@ fn blocked_by(reason: &'static str, detail: impl Into<String>) -> State {
     State::Blocked { reason, detail }
 }
 
+/// What to do about the proxies and media that a person deleted here to free
+/// some space: Resolve would show them offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// Say so, and open nothing.
+    Ask,
+    Fetch,
+    Leave,
+}
+
 /// What a synchronization left.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Synced {
     folder: PathBuf,
     /// Automatic files that did not arrive.
     missing: Vec<String>,
+    /// How many were freed here, and are absent on purpose.
+    freed: usize,
 }
 
 /// What the opening needs from the workstation, replaced in tests. The
@@ -113,7 +125,13 @@ trait Station {
     fn status(&mut self) -> Option<AgentStatus>;
     fn find(&mut self, name: &str) -> Result<Project, String>;
     fn server(&mut self, request: project::Request) -> Result<Reply, String>;
-    fn sync(&mut self, name: &str, say: &mut dyn FnMut(State)) -> Result<Synced, String>;
+    /// `freed`: also fetches the proxies and media that were freed here.
+    fn sync(
+        &mut self,
+        name: &str,
+        freed: bool,
+        say: &mut dyn FnMut(State),
+    ) -> Result<Synced, String>;
     /// `None` when the OS cannot tell.
     fn resolve_running(&mut self) -> Option<bool>;
     fn start_resolve(&mut self) -> io::Result<()>;
@@ -133,6 +151,7 @@ trait Station {
 pub fn run(
     name: &str,
     agreed: bool,
+    freed: Missing,
     events: capture::Receiver,
     socket: PathBuf,
     volume: Option<PathBuf>,
@@ -160,7 +179,7 @@ pub fn run(
             bridge: ScriptBridge::new()?,
             started: Instant::now(),
         };
-        open(&mut here, name, agreed, &mut say)
+        open(&mut here, name, agreed, freed, &mut say)
     } else {
         blocked("already_opening")
     };
@@ -175,8 +194,14 @@ pub fn run(
     Ok(())
 }
 
-fn open(here: &mut impl Station, name: &str, agreed: bool, say: &mut dyn FnMut(State)) -> State {
-    let state = steps(here, name, agreed, say).unwrap_or_else(|blocked| blocked);
+fn open(
+    here: &mut impl Station,
+    name: &str,
+    agreed: bool,
+    freed: Missing,
+    say: &mut dyn FnMut(State),
+) -> State {
+    let state = steps(here, name, agreed, freed, say).unwrap_or_else(|blocked| blocked);
     if let State::Blocked { reason, .. } = &state {
         tracing::info!(name: "resolve_project_blocked", fault = reason, "project not opened in Resolve: {reason}");
     }
@@ -188,16 +213,20 @@ fn steps(
     here: &mut impl Station,
     name: &str,
     agreed: bool,
+    freed: Missing,
     say: &mut dyn FnMut(State),
 ) -> Result<State, State> {
     gate(here)?;
     let project = here.find(name).map_err(|code| blocked_by("error", code))?;
-    let synced = synchronize(here, &project.name, say)?;
+    let synced = synchronize(here, &project.name, freed == Missing::Fetch, say)?;
     if !synced.missing.is_empty() {
         return Err(State::Blocked {
             reason: "files_missing",
             detail: synced.missing,
         });
+    }
+    if synced.freed > 0 && freed != Missing::Leave {
+        return Err(blocked_by("files_freed", synced.freed.to_string()));
     }
     // The synchronization may have taken hours.
     gate(here)?;
@@ -254,12 +283,13 @@ fn no_way(state: TunnelState) -> State {
 fn synchronize(
     here: &mut impl Station,
     name: &str,
+    freed: bool,
     say: &mut dyn FnMut(State),
 ) -> Result<Synced, State> {
     let start = here.now();
     say(State::Synchronizing { done: 0, total: 0 });
     loop {
-        match here.sync(name, say) {
+        match here.sync(name, freed, say) {
             Ok(synced) => return Ok(synced),
             // The session helper is doing it.
             Err(code) if code == "project_syncing" && here.now() - start < SYNCING => {
@@ -701,6 +731,8 @@ struct Progress {
 struct Report {
     folder: PathBuf,
     issues: Vec<Issue>,
+    #[serde(default)]
+    freed: usize,
 }
 
 #[derive(Deserialize)]
@@ -719,7 +751,7 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
                 say(State::Synchronizing { done, total });
             }
             Ok(Line::Done { report }) => {
-                let folder = report.folder;
+                let (folder, freed) = (report.folder, report.freed);
                 let missing = report
                     .issues
                     .into_iter()
@@ -728,7 +760,11 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
                     .filter(|path| !folder.join(path).exists())
                     .take(MAX_SHOWN)
                     .collect();
-                return Ok(Synced { folder, missing });
+                return Ok(Synced {
+                    folder,
+                    missing,
+                    freed,
+                });
             }
             Ok(Line::Error { code }) => return Err(code),
             Ok(Line::Other) | Err(_) => {}
@@ -787,12 +823,20 @@ impl Station for Here<'_> {
         }
     }
 
-    fn sync(&mut self, name: &str, say: &mut dyn FnMut(State)) -> Result<Synced, String> {
+    fn sync(
+        &mut self,
+        name: &str,
+        freed: bool,
+        say: &mut dyn FnMut(State),
+    ) -> Result<Synced, String> {
         let mut command = Command::new(agent_program());
         command
             .arg("--socket")
             .arg(self.socket)
             .args(["project", "sync"]);
+        if freed {
+            command.arg("--freed");
+        }
         if let Some(volume) = &self.volume {
             command.arg("--volume").arg(volume);
         }

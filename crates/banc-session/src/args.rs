@@ -7,6 +7,7 @@ use banc_resolve::bridge::Join;
 use banc_session::versions;
 
 use crate::library::Step;
+use crate::open::Missing;
 
 pub const HELP: &str = "\
 banc-session: Banc session helper
@@ -14,7 +15,8 @@ banc-session: Banc session helper
 Usage: banc-session [options]
        banc-session bridge-check [options]
        banc-session library [--look | --close-project | --confirm] [options]
-       banc-session open [--close-project] [options] <name>
+       banc-session open [--close-project] [--fetch-freed | --leave-freed]
+                         [options] <name>
        banc-session originals [options] <name>
        banc-session preferences [--confirm] [options]
        banc-session versions [--before <n>] [options] <name>
@@ -34,7 +36,9 @@ person joined the library by hand.
 open synchronizes a project of the team, starts DaVinci Resolve if needed, then
 opens the project in the shared library, or creates it there. It prints one
 JSON state per line, the last one being `opened` or `blocked`. It leaves an
-open project alone, unless --close-project says to save it and close it.
+open project alone, unless --close-project says to save it and close it. If
+proxies or media were deleted here to free some space, it says so and stops,
+unless --fetch-freed fetches them or --leave-freed opens without them.
 
 originals lists the files that the timeline shown in DaVinci Resolve uses, and
 prints a JSON state: those to fetch with their size, and those that Banc cannot
@@ -79,6 +83,7 @@ pub enum Command {
         name: String,
         /// The open project may be saved and closed.
         agreed: bool,
+        freed: Missing,
     },
     Originals {
         options: Options,
@@ -104,6 +109,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut command = None;
     let mut confirm = false;
     let mut agreed = false;
+    let mut freed = Missing::Ask;
     let mut project = None;
     let mut step = Step::Join(Join::WhenIdle);
     let mut before = None;
@@ -122,6 +128,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("confirm") if command == Some("library") => step = Step::Confirm,
             Long("look") if command == Some("library") => step = Step::Join(Join::Look),
             Long("close-project") if command == Some("open") => agreed = true,
+            Long("fetch-freed") if command == Some("open") => freed = Missing::Fetch,
+            Long("leave-freed") if command == Some("open") => freed = Missing::Leave,
             Long("close-project") if command == Some("library") => {
                 step = Step::Join(Join::CloseProject);
             }
@@ -165,6 +173,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             options,
             name: project.ok_or("open needs the name of a project")?,
             agreed,
+            freed,
         },
         Some("originals") => Command::Originals {
             options,
@@ -295,8 +304,17 @@ mod tests {
                 options: Options::default(),
                 name: name.to_owned(),
                 agreed,
+                freed: Missing::Ask,
             };
             assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        for (option, wanted) in [
+            ("--fetch-freed", Missing::Fetch),
+            ("--leave-freed", Missing::Leave),
+        ] {
+            let command = parse_args(&["open", option, "Film"]).unwrap();
+            assert!(matches!(command, Command::Open { freed, .. } if freed == wanted));
+            assert!(parse_args(&["versions", option, "Film"]).is_err());
         }
         assert!(parse_args(&["open"]).is_err());
         assert!(parse_args(&["open", "Film", "Clip"]).is_err());

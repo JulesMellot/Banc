@@ -22,6 +22,18 @@ Usage:
   banc-agent project sync --listed [--volume <dir>] <name>
                                            the same, and fetch the files that a
                                            JSON list on standard input names
+  banc-agent project sync --freed [--volume <dir>] <name>
+                                           the same, and fetch the proxies and
+                                           media that were freed here
+  banc-agent project free --look [--volume <dir>] <name>
+                                           list the files that could be deleted
+                                           here to free some space, and why the
+                                           others cannot; changes nothing
+  banc-agent project free [--volume <dir>] <name>
+                                           delete here the files of a JSON list
+                                           on standard input, as --look gives
+                                           them, once other machines prove that
+                                           they hold them
   banc-agent project originals [--volume <dir>] <name>
                                            show what fetching the files of a
                                            timeline takes, from a JSON list of
@@ -81,6 +93,13 @@ pub enum ProjectAction {
         automatic: bool,
         /// Paths of the project come on standard input.
         listed: bool,
+        freed: bool,
+    },
+    Free {
+        name: String,
+        volume: Option<PathBuf>,
+        /// Otherwise the files to delete come on standard input.
+        look: bool,
     },
     Originals {
         name: String,
@@ -162,6 +181,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut originals = false;
     let mut automatic = false;
     let mut listed = false;
+    let mut freed = false;
+    let mut look = false;
     let mut day: Option<u16> = None;
     let mut camera = None;
     let mut check = false;
@@ -182,6 +203,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("originals") => originals = true,
             Long("automatic") => automatic = true,
             Long("listed") => listed = true,
+            Long("freed") => freed = true,
+            Long("look") => look = true,
             Long("day") => day = Some(parser.value()?.parse()?),
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
@@ -207,8 +230,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if listed && (originals || automatic || !project("sync")) {
         return Err("--listed goes with `project sync`, alone".into());
     }
-    if volume.is_some() && !project("sync") && !project("originals") && !ingests {
-        return Err("--volume goes with `project sync`, `project originals` and `ingest`".into());
+    if freed && (originals || automatic || listed || !project("sync")) {
+        return Err("--freed goes with `project sync`, alone".into());
+    }
+    if look && !project("free") {
+        return Err("--look goes with `project free`".into());
+    }
+    let in_folder = ["sync", "originals", "free"].into_iter().any(project);
+    if volume.is_some() && !in_folder && !ingests {
+        return Err("--volume goes with the folder of a project and `ingest`".into());
     }
     if (day.is_some() || camera.is_some() || check) && !ingests {
         return Err("--day, --camera and --check go with `ingest`".into());
@@ -274,6 +304,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 originals,
                 automatic,
                 listed,
+                freed,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "free" => Ok(Command::Project {
+            action: ProjectAction::Free {
+                name: name.clone(),
+                volume,
+                look,
             },
             socket,
         }),
@@ -333,6 +372,32 @@ mod tests {
 
     fn parse_args(args: &[&str]) -> Result<Command, lexopt::Error> {
         parse(lexopt::Parser::from_args(args))
+    }
+
+    #[test]
+    fn freeing_looks_or_deletes_and_nothing_mixes_them_up() {
+        for (args, look) in [
+            (&["project", "free", "--look", "Film"][..], true),
+            (&["project", "free", "Film"], false),
+        ] {
+            let expected = Command::Project {
+                action: ProjectAction::Free {
+                    name: "Film".to_owned(),
+                    volume: None,
+                    look,
+                },
+                socket: None,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        for wrong in [
+            &["project", "free"][..],
+            &["project", "sync", "--look", "Film"],
+            &["project", "free", "--freed", "Film"],
+            &["project", "sync", "--freed", "--automatic", "Film"],
+        ] {
+            assert!(parse_args(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]
@@ -515,6 +580,7 @@ mod tests {
                     originals: true,
                     automatic: false,
                     listed: false,
+                    freed: false,
                 },
                 socket: None
             }
@@ -528,6 +594,7 @@ mod tests {
                     originals: false,
                     automatic: false,
                     listed: true,
+                    freed: false,
                 },
                 socket: None
             }

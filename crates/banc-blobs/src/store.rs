@@ -446,6 +446,48 @@ impl Store {
         Ok(true)
     }
 
+    /// Stops serving a content, before the server is asked to withdraw it.
+    /// An agent cut from here on no longer says that it holds the file: the
+    /// next synchronization finds it, checks it and announces it again.
+    pub fn set_aside(&self, hash: Hash) -> Result<Aside, StoreError> {
+        let guard = Busy::take(&self.busy, hash)?;
+        let path = self.path("blobs", hash, "json");
+        let record = match fs::read(&path) {
+            Ok(record) => Some(record),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        remove_if_there(&path)?;
+        Ok(Aside {
+            hash,
+            record,
+            _guard: guard,
+        })
+    }
+
+    /// Serves it again, as before.
+    pub fn put_back(&self, aside: Aside) -> Result<(), StoreError> {
+        if let Some(record) = &aside.record {
+            write_atomic(&self.path("blobs", aside.hash, "json"), record)?;
+        }
+        Ok(())
+    }
+
+    /// Drops what the store keeps of it, a private copy included. A file of
+    /// the volume is not touched.
+    pub fn drop_aside(&self, aside: Aside) -> Result<(), StoreError> {
+        for file in [
+            self.path("blobs", aside.hash, "obao"),
+            self.path("data", aside.hash, ""),
+            self.path("partial", aside.hash, "json"),
+            self.path("partial", aside.hash, "data"),
+            self.path("partial", aside.hash, "obao"),
+        ] {
+            remove_if_there(&file)?;
+        }
+        Ok(())
+    }
+
     /// Forget the index entry after a verification failure, even if the
     /// damaged file still matches its recorded length and modification time.
     /// The original file may belong to a user and must never be removed.
@@ -629,6 +671,14 @@ impl Partial {
             path,
         })
     }
+}
+
+/// A content that the store stopped serving, see [`Store::set_aside`].
+/// Nothing downloads or records it meanwhile.
+pub struct Aside {
+    hash: Hash,
+    record: Option<Vec<u8>>,
+    _guard: Busy,
 }
 
 /// Marks a file as being downloaded until dropped.
@@ -873,6 +923,32 @@ mod tests {
         // Still true content: not forgotten.
         assert!(!store.forget(hash).unwrap());
         assert_eq!(store.holding(hash).unwrap(), Holding::Copy);
+    }
+
+    #[tokio::test]
+    async fn a_content_set_aside_comes_back_or_goes_with_its_copy() {
+        let content = vec![5; 40_000];
+        let hash = Hash::of(&content);
+        let (_dir, store, file) = in_place(&content);
+        let checked = store.check_in_place("a.wav", hash, 40_000).await.unwrap();
+        store.adopt(checked.unwrap()).unwrap();
+        let aside = store.set_aside(hash).unwrap();
+        assert_eq!(store.holding(hash).unwrap(), Holding::Missing);
+        assert!(matches!(store.set_aside(hash), Err(StoreError::Busy)));
+        store.put_back(aside).unwrap();
+        assert_eq!(store.holding(hash).unwrap(), Holding::InPlace);
+
+        // Cut in between: the file is there, and no longer served.
+        drop(store.set_aside(hash).unwrap());
+        assert_eq!(store.holding(hash).unwrap(), Holding::Missing);
+
+        let copy = held(&store, &content).await;
+        let aside = store.set_aside(hash).unwrap();
+        assert!(copy.exists(), "nothing goes before the server agrees");
+        store.drop_aside(aside).unwrap();
+        assert!(!copy.exists());
+        assert_eq!(fs::read_dir(store.root.join("blobs")).unwrap().count(), 0);
+        assert_eq!(fs::read(&file).unwrap(), content);
     }
 
     #[test]

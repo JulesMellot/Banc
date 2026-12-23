@@ -38,6 +38,21 @@ impl Files {
                 .at_depot(&files, Duration::from_millis(wait_ms))
                 .await
                 .map(|held| Response::AtDepot { held }),
+            Request::CanRelease { files, wait_ms } => self
+                .can_release(&files, Duration::from_millis(wait_ms))
+                .await
+                .map(|standings| Response::Standings { standings }),
+            Request::Release {
+                file,
+                size,
+                project,
+                revision,
+            } => self
+                .release(&file, size, project, revision)
+                .await
+                .map(|standing| Response::Standings {
+                    standings: vec![standing],
+                }),
             _ => Err(anyhow::anyhow!("unexpected request")),
         };
         answer.unwrap_or_else(|error| {

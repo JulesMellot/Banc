@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use banc_agent::project::{self, ingest, originals};
+use banc_agent::project::{self, free, ingest, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -304,9 +304,26 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             originals,
             automatic,
             listed,
-        } => sync_project(socket, &name, volume, originals, automatic, listed)
-            .await
-            .map(|report| serde_json::json!({ "type": "done", "report": report })),
+            freed,
+        } => {
+            let options = project::Options {
+                originals,
+                freed,
+                ..if automatic {
+                    project::Options::automatic()
+                } else {
+                    project::Options::default()
+                }
+            };
+            sync_project(socket, &name, volume, options, automatic, listed)
+                .await
+                .map(|report| serde_json::json!({ "type": "done", "report": report }))
+        }
+        args::ProjectAction::Free { name, volume, look } => {
+            // Nothing to free where there is no volume: never creates it.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            free_project(socket, &name, &volume, look).await
+        }
         args::ProjectAction::Originals { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -347,7 +364,7 @@ async fn restore_file(
 
 /// A list of paths, on standard input: a timeline uses more clips than a
 /// Windows command line can hold.
-fn read_list() -> Result<Vec<String>, project::ProjectError> {
+fn read_list<T: serde::de::DeserializeOwned>() -> Result<Vec<T>, project::ProjectError> {
     let mut json = Vec::new();
     std::io::stdin()
         .take(MAX_LIST)
@@ -360,12 +377,34 @@ fn read_list() -> Result<Vec<String>, project::ProjectError> {
         })
 }
 
+async fn free_project(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+    look: bool,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let say = |progress: project::Progress| {
+        let line = serde_json::json!({ "type": "progress", "progress": progress });
+        let _ = print(&format!("{line}\n"));
+    };
+    let options = free::Options::default();
+    if look {
+        let found = project::find(socket, name).await?;
+        let plan = free::plan(socket, volume, &found, &options, say).await?;
+        return Ok(serde_json::json!({ "type": "plan", "plan": plan }));
+    }
+    let files: Vec<free::Shown> = read_list()?;
+    let found = project::find(socket, name).await?;
+    let freed = free::free(socket, volume, &found, &files, &options, say).await?;
+    Ok(serde_json::json!({ "type": "freed", "freed": freed }))
+}
+
 async fn plan_originals(
     socket: &Path,
     name: &str,
     volume: &Path,
 ) -> Result<originals::Plan, project::ProjectError> {
-    let paths = read_list()?;
+    let paths: Vec<String> = read_list()?;
     let found = project::find(socket, name).await?;
     originals::plan(socket, volume, &found, &paths).await
 }
@@ -374,7 +413,7 @@ async fn sync_project(
     socket: &Path,
     name: &str,
     volume: Option<PathBuf>,
-    originals: bool,
+    options: project::Options,
     automatic: bool,
     listed: bool,
 ) -> Result<project::Report, project::ProjectError> {
@@ -390,16 +429,7 @@ async fn sync_project(
         None if automatic => project::volume(socket, Creation::Never).await?,
         None => project::volume(socket, Creation::Preferred).await?,
     };
-    let defaults = if automatic {
-        project::Options::automatic()
-    } else {
-        project::Options::default()
-    };
-    let options = project::Options {
-        originals,
-        listed,
-        ..defaults
-    };
+    let options = project::Options { listed, ..options };
     let start = Instant::now();
     loop {
         let result = project::sync(socket, &volume, &found, &options, |progress| {
