@@ -86,6 +86,27 @@
         ? t('publish.resolve', { version: manifest.resolve.version })
         : t('publish.resolve_none')}
     </p>
+    {#if manifest.resolve?.builds?.length}
+      <ul>
+        {#each manifest.resolve.builds as build, index (index)}
+          <li>
+            {t(`os.${build.os}`)}
+            {build.arch ?? t('packages.arch_any')}, {t(`package_kind.${build.kind}`)}
+            {#if build.file}
+              <br />{build.file.name} ({fileSize(build.file.size)})
+              <br /><small>{t('publish.hash')} <code>{build.file.blake3}</code></small>
+            {/if}
+            {#if build.args.length > 0}<br /><code>{build.args.join(' ')}</code>{/if}
+          </li>
+        {/each}
+      </ul>
+      <p>{t('publish.resolve_installers')}</p>
+    {/if}
+    {#if manifest.resolve?.allow_downgrade}
+      <p role="alert">
+        {t('publish.allow_downgrade', { version: manifest.resolve.version })}
+      </p>
+    {/if}
     {#if manifest.limits?.consolidation_ask_above_gb != null}
       <p>{t('publish.ask_above', { size: manifest.limits.consolidation_ask_above_gb })}</p>
     {/if}

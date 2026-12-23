@@ -37,3 +37,20 @@ For each plugin the team really uses, record here the installer type, the silent
 ## Resolve version
 
 - [ ] A manifest requiring another Resolve version shows the block in the window and in the machines grid.
+
+## Installer of Resolve
+
+On a machine that does not matter, on each system, with a copy of the Resolve preferences and a backup of the local databases. Note the exact version of the installer and the arguments used.
+
+- [ ] In the web admin, send the `.zip` of Blackmagic through the real domain. Cut the network for a minute in the middle: it carries on. Look at the free space of the VPS before and after.
+- [ ] In the window, before signing: the file, its hash, its kind and its arguments are shown for each system.
+- [ ] The workstation downloads it with Resolve open, and a small package published meanwhile installs without waiting.
+- [ ] Restart the computer during the download: it carries on.
+- [ ] Click **Installer cette version** with Resolve open: nothing starts until Resolve is closed.
+- [ ] The installation shows no window, and projects open afterwards. Note how long it takes.
+- [ ] The Studio license is still active, and the person's preferences, shortcuts and databases are still there.
+- [ ] The same on a machine without Resolve. Note what Resolve asks at its first start.
+- [ ] Sign a wrong argument: the window shows the failure and does not start again. Open the installer by hand from there, finish it, and the block goes away within 5 minutes.
+- [ ] Cut the power during an installation, on a virtual machine: after the restart, nothing starts alone.
+- [ ] Ask for an older version without ticking the box: refused with the reason. With the box: note whether the installer accepts to go back.
+- [ ] `resolve/` is gone from the state folder afterwards.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ResolveInstaller } from './api';
 import {
   asksForDisk,
   CommandError,
@@ -24,6 +25,7 @@ import {
   originalsBlock,
   originalsLeft,
   proxyEnd,
+  resolveNotice,
   proxyFailures,
   proxySkips,
   rushesBlock,
@@ -564,5 +566,70 @@ describe('freeing space', () => {
     expect(isOld(space(9, { Film: now - 30 * day }), 'Film', now)).toBe(true);
     expect(isOld(space(9, { Film: now - 29 * day }), 'Film', now)).toBe(false);
     expect(isOld(space(9), 'Film', now)).toBe(false);
+  });
+});
+
+describe('the version of Resolve', () => {
+  const notice = (
+    version: string | null,
+    resolve_installer?: ResolveInstaller,
+    resolve_mismatch = true,
+  ) =>
+    resolveNotice({
+      version: '0',
+      enrollment: null,
+      inventory: {
+        hostname: '',
+        os_version: '',
+        resolve: version === null ? null : { edition: null, version },
+      },
+      packages: {
+        manifest_version: 1,
+        refused: null,
+        resolve_mismatch,
+        resolve_required: '21.1',
+        resolve_installer,
+        packages: [],
+      },
+    });
+  const keys = (found: ReturnType<typeof notice>) => found?.lines.map((line) => line.key);
+
+  it('says nothing when it fits', () => {
+    expect(notice('21.1.2', undefined, false)).toBeNull();
+  });
+
+  it('says why projects are closed and what to do', () => {
+    expect(keys(notice('20.3'))).toEqual([
+      'resolve_installer.wrong',
+      'resolve_installer.phase.no_installer',
+    ]);
+    const ready = notice(null, { phase: 'ready' });
+    expect(keys(ready)).toEqual(['resolve_installer.absent', 'resolve_installer.phase.ready']);
+    expect(ready?.action).toBe('resolve_installer.install');
+    expect(notice('20.3', { phase: 'downloading', percent: 42 })?.percent).toBe(42);
+    expect(notice('20.3', { phase: 'installing' })?.action).toBeNull();
+    expect(keys(notice('20.3', { phase: 'unknown' }))).toEqual(['resolve_installer.wrong']);
+  });
+
+  it('offers the installer by hand only when it is there', () => {
+    const download = notice('20.3', { phase: 'failed', fault: 'space' });
+    expect([download?.action, download?.byHand]).toEqual(['resolve_installer.retry', false]);
+    const failed = notice('20.3', {
+      phase: 'failed',
+      fault: 'installer',
+      number: 5,
+      by_hand: true,
+    });
+    expect(failed?.byHand).toBe(true);
+    expect(failed?.lines[1]?.values?.number).toBe(5);
+    expect(keys(notice('20.3', { phase: 'failed', fault: 'later' }))).toContain(
+      'resolve_installer.fault.other',
+    );
+  });
+
+  it('asks for a restart, and for Resolve when there is none', () => {
+    const restart = notice('21.1', { phase: 'restart_needed' }, false);
+    expect(keys(restart)).toEqual(['resolve_installer.phase.restart_needed']);
+    expect(keys(notice(null, undefined, false))).toEqual(['resolve_installer.absent_free']);
   });
 });

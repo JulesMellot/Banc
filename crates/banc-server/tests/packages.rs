@@ -18,6 +18,7 @@ use banc_server::server::{self, Running};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+const UPLOADS: &str = "/api/v1/admin/packages/uploads";
 const PASSWORD: &str = "correct horse battery staple";
 
 struct Harness {
@@ -109,14 +110,40 @@ impl Harness {
         (status, json)
     }
 
-    async fn upload(&self, name: &str, content: &'static [u8]) -> (StatusCode, Value) {
+    async fn start_upload(&self, name: &str, size: usize) -> (StatusCode, Value) {
+        let body = json!({ "name": name, "size": size, "modified": 7 });
+        self.json(Method::POST, UPLOADS, Some(body)).await
+    }
+
+    async fn piece(
+        &self,
+        id: &str,
+        name: &str,
+        offset: usize,
+        content: &'static [u8],
+    ) -> (StatusCode, Value) {
         let request = Request::builder()
-            .method(Method::POST)
-            .uri(format!("/api/v1/admin/packages/files?name={name}"))
+            .method(Method::PUT)
+            .uri(format!("{UPLOADS}/{id}?offset={offset}&name={name}"))
             .header(header::COOKIE, &self.cookie)
             .header(header::CONTENT_TYPE, "application/octet-stream");
         let (status, _, json) = send(&self.server, request, Body::from(content)).await;
         (status, json)
+    }
+
+    /// In two pieces, as the web admin sends a large file.
+    async fn upload(&self, name: &str, content: &'static [u8]) -> (StatusCode, Value) {
+        let (status, started) = self.start_upload(name, content.len()).await;
+        if status != StatusCode::OK || !started["file"].is_null() {
+            return (status, started["file"].clone());
+        }
+        let id = started["id"].as_str().unwrap();
+        let (first, rest) = content.split_at(content.len() / 2);
+        let (status, sent) = self.piece(id, name, 0, first).await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        assert_eq!(sent["received"], first.len());
+        let (status, sent) = self.piece(id, name, first.len(), rest).await;
+        (status, sent["file"].clone())
     }
 
     async fn stored_file(&self) -> PackageFile {
@@ -195,26 +222,107 @@ async fn an_uploaded_file_is_kept_under_its_hash() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_upload_needs_a_session_a_binary_body_and_a_plain_name() {
     let harness = Harness::start().await;
-    let path = "/api/v1/admin/packages/files?name=a.cube";
+    let (_, started) = harness.start_upload("a.cube", 1).await;
+    let id = started["id"].as_str().unwrap();
+    let path = &format!("{UPLOADS}/{id}?offset=0&name=a.cube");
 
     let anonymous = Request::builder()
-        .method(Method::POST)
+        .method(Method::PUT)
         .uri(path)
         .header(header::CONTENT_TYPE, "application/octet-stream");
     let (status, _, _) = send(&harness.server, anonymous, Body::from("x")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     let form = Request::builder()
-        .method(Method::POST)
+        .method(Method::PUT)
         .uri(path)
         .header(header::COOKIE, &harness.cookie)
         .header(header::CONTENT_TYPE, "text/plain");
     let (status, _, _) = send(&harness.server, form, Body::from("x")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    let (status, body) = harness.upload("..%2F..%2Fevil", b"x").await;
+    let (status, body) = harness.start_upload("../../evil", 1).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "bad_file_name");
+    let (status, _) = harness.piece(id, "..%2Fevil", 0, b"x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upload_says_what_is_wrong_and_carries_on() {
+    let harness = Harness::start().await;
+    for (size, expected) in [
+        (0, StatusCode::BAD_REQUEST),
+        (usize::MAX / 2, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        assert_eq!(harness.start_upload("a.zip", size).await.0, expected);
+    }
+    let (_, started) = harness.start_upload("a.zip", 5).await;
+    let id = started["id"].as_str().unwrap();
+    assert_eq!(
+        harness.piece(id, "a.zip", 0, b"he").await.1["received"],
+        2,
+        "the first piece"
+    );
+    let (status, body) = harness.piece(id, "a.zip", 0, b"he").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "upload_elsewhere");
+    let (status, body) = harness.piece("nothing", "a.zip", 0, b"he").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "upload_unknown");
+
+    let (_, again) = harness.start_upload("a.zip", 5).await;
+    assert_eq!(
+        (again["id"].as_str(), &again["received"]),
+        (Some(id), &json!(2))
+    );
+    let (_, whole) = harness.piece(id, "a.zip", 2, b"llo").await;
+    assert_eq!(whole["file"]["size"], 5);
+    let (_, missed) = harness.start_upload("a.zip", 5).await;
+    assert_eq!(missed["file"], whole["file"], "the last answer was lost");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_is_deleted_once_no_manifest_uses_it() {
+    let harness = Harness::start().await;
+    let file = harness.stored_file().await;
+    let path = format!("/api/v1/admin/packages/files/{}", file.blake3);
+    let stored = harness.server.state.packages_dir.join(&file.blake3);
+    let installer = json!({
+        "version": "21.1",
+        "builds": [{ "os": "linux", "kind": "run", "args": ["-i"], "file": {
+            "blake3": file.blake3, "size": file.size, "name": "Resolve.run"
+        }}],
+    });
+    let draft = "/api/v1/admin/manifest/draft";
+    let (status, body) = harness
+        .json(Method::PUT, draft, Some(json!({ "resolve": installer })))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = harness.json(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "package_file_used");
+    assert!(stored.exists());
+
+    let (_, _) = harness.json(Method::PUT, draft, Some(json!({}))).await;
+    let (status, _) = harness.json(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!stored.exists());
+
+    let mut wanted = manifest(1, vec![]);
+    wanted.resolve = Some(serde_json::from_value(installer).unwrap());
+    let signed = SignedManifest::sign(&harness.admin_key, &wanted).unwrap();
+    let (status, body) = harness.publish(&signed).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "package_file_missing");
+
+    // The same file, sent again after its deletion.
+    harness.stored_file().await;
+    assert!(stored.exists());
+    assert_eq!(harness.publish(&signed).await.0, StatusCode::NO_CONTENT);
+    let (_, _) = harness.json(Method::PUT, draft, Some(json!({}))).await;
+    let (status, _) = harness.json(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "still published");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -388,7 +496,13 @@ async fn the_package_routes_need_a_session() {
     let harness = Harness::start().await;
     for (method, path) in [
         (Method::GET, "/api/v1/admin/packages/files"),
+        (Method::DELETE, "/api/v1/admin/packages/files/ab"),
         (Method::GET, "/api/v1/admin/packages/grid"),
+        (Method::POST, UPLOADS),
+        (
+            Method::PUT,
+            "/api/v1/admin/packages/uploads/a?offset=0&name=a",
+        ),
         (Method::GET, "/api/v1/admin/manifest"),
         (Method::GET, "/api/v1/admin/projects"),
         (Method::POST, "/api/v1/admin/projects/1/forget-resolve"),

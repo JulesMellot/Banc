@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, client, diagnosticsUrl, exportsOf } from './api';
+import { ApiError, client, diagnosticsUrl, exportsOf, PIECE } from './api';
 
 function respond(status: number, body?: unknown): typeof fetch {
   return async () =>
@@ -9,6 +9,66 @@ function respond(status: number, body?: unknown): typeof fetch {
       headers: { 'Content-Type': 'application/json' },
     });
 }
+
+describe('sending a large file', () => {
+  const stored = { blake3: 'ab', name: 'R.zip', size: PIECE + 5, uploaded_at: 0 };
+  const file = new File([new Uint8Array(PIECE + 5)], 'R.zip', { lastModified: 7 });
+
+  /** A server that keeps count, and fails the requests it is told to. */
+  function server(failing: Record<number, Response | 'cut'>) {
+    let received = 0;
+    let calls = 0;
+    const offsets: string[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      calls += 1;
+      const failure = failing[calls];
+      if (failure === 'cut') throw new TypeError('network');
+      if (failure) return failure.clone();
+      if (init?.method === 'PUT') {
+        const query = new URL(String(input), 'http://x').searchParams;
+        offsets.push(query.get('offset') ?? '');
+        received += (init.body as Blob).size;
+      }
+      const whole = received === stored.size ? stored : null;
+      return new Response(JSON.stringify({ id: 'u', received, file: whole }));
+    };
+    return { fetcher, offsets, calls: () => calls };
+  }
+
+  it('goes in pieces and carries on after a cut', async () => {
+    const pauses: number[] = [];
+    const seen: number[] = [];
+    const { fetcher, offsets } = server({
+      3: 'cut',
+      4: new Response('gateway', { status: 502 }),
+    });
+    const api = client(fetcher, async (ms) => void pauses.push(ms));
+    const answer = await api.uploadPackageFile(file, (received) => seen.push(received));
+    expect(answer).toEqual(stored);
+    expect(offsets).toEqual(['0', String(PIECE)]);
+    expect(seen).toEqual([0, PIECE, PIECE]);
+    expect(pauses).toEqual([2000, 4000]);
+  });
+
+  it('stops at once when waiting changes nothing', async () => {
+    const full = new Response(JSON.stringify({ error: 'server_full' }), { status: 507 });
+    const { fetcher, calls } = server({ 1: full });
+    const sending = client(fetcher, async () => undefined).uploadPackageFile(file);
+    await expect(sending).rejects.toMatchObject({ code: 'server_full' });
+    expect(calls()).toBe(1);
+  });
+
+  it('gives up in the end', async () => {
+    let calls = 0;
+    const fetcher: typeof fetch = async () => {
+      calls += 1;
+      throw new TypeError('network');
+    };
+    const sending = client(fetcher, async () => undefined).uploadPackageFile(file);
+    await expect(sending).rejects.toMatchObject({ code: 'network' });
+    expect(calls).toBe(9);
+  });
+});
 
 describe('client', () => {
   it('sends JSON and returns the answer', async () => {

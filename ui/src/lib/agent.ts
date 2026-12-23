@@ -116,6 +116,56 @@ export function volumeWarning(volume: VolumeStatus | undefined): Message | null 
     : { key: 'volume.missing' };
 }
 
+/** What the window says of Resolve's version, and what a person can do. */
+export interface ResolveNotice {
+  lines: Message[];
+  action: MessageKey | null;
+  byHand: boolean;
+  percent: number | null;
+}
+
+/** `null` while the version fits. */
+export function resolveNotice(status: AgentStatus): ResolveNotice | null {
+  const report = status.packages ?? null;
+  const installer = report?.resolve_installer ?? null;
+  const installed = status.inventory.resolve?.version ?? null;
+  const required = report?.resolve_required ?? null;
+  const notice: ResolveNotice = { lines: [], action: null, byHand: false, percent: null };
+  if (installer?.phase === 'restart_needed') {
+    notice.lines.push({ key: 'resolve_installer.phase.restart_needed' });
+    return notice;
+  }
+  if (!report?.resolve_mismatch || required === null) {
+    if (installed !== null || report === null) return null;
+    notice.lines.push({ key: 'resolve_installer.absent_free' });
+    return notice;
+  }
+  notice.lines.push(
+    installed === null
+      ? { key: 'resolve_installer.absent', values: { required } }
+      : { key: 'resolve_installer.wrong', values: { installed, required } },
+  );
+  // An older agent does not say more.
+  const phase = installer?.phase ?? 'no_installer';
+  if (installer && phase === 'failed') {
+    const key = `resolve_installer.fault.${installer.fault ?? ''}`;
+    notice.lines.push(
+      hasMessage(key)
+        ? { key, values: { number: installer.number ?? '', required } }
+        : { key: 'resolve_installer.fault.other' },
+    );
+    notice.action = 'resolve_installer.retry';
+    notice.byHand = installer.by_hand ?? false;
+    if (notice.byHand) notice.lines.push({ key: 'resolve_installer.by_hand' });
+  } else if (phase !== 'unknown' && phase !== 'failed') {
+    const percent = installer?.percent ?? 0;
+    notice.lines.push({ key: `resolve_installer.phase.${phase}`, values: { required, percent } });
+    if (phase === 'ready') notice.action = 'resolve_installer.install';
+    if (phase === 'downloading') notice.percent = percent;
+  }
+  return notice;
+}
+
 export interface SyncProgress {
   done: number;
   total: number;
@@ -850,6 +900,8 @@ export function commands(call: Invoke = invoke) {
     confirmManual: (id: string) => run<AgentStatus>('confirm_manual', { id }),
     checkUpdate: () => run<AgentStatus>('check_update'),
     installUpdate: () => run<AgentStatus>('install_update'),
+    installResolve: () => run<AgentStatus>('install_resolve'),
+    openResolveInstaller: () => run<void>('open_resolve_installer'),
     agentInstalled: () => run<boolean>('agent_installed'),
     reopen: () => run<void>('reopen'),
     appVersion: () => run<string>('app_version'),

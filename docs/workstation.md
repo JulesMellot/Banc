@@ -28,6 +28,8 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `render`: passes a request of [the render queue](render-queue.md) to the server, and checks on the way that this machine may do the job;
 - `render_consent`: reads or changes the permission to render for others. Any local user may change it, like the other settings of the machine. The server cannot;
 - `confirm_manual`: a person followed the instructions of a manual package ([with detection rules](#packages-installed-without-banc), Banc looks for it);
+- `install_resolve`: a person agreed to install [the Resolve of the manifest](#the-installer-of-resolve), or asks to try again after a failure. The request names no version and no file;
+- `resolve_installer`: after a failure, checks the installer again and answers with its path, for the window to open it. The caller chooses nothing;
 - `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
 Nothing on this endpoint runs a command chosen by the caller.
@@ -61,6 +63,7 @@ If the service is not registered, the window offers to install it. A registered 
 | Enrollment (`agent.json`, no secret) | `/Library/Application Support/Banc` | `%ProgramData%\Banc` | `/var/lib/banc` |
 | Machine key (`machine-key`) | `/Library/Application Support/Banc/secrets`, root, 0600 | Credential Manager (LocalSystem) | `/var/lib/banc/secrets`, root, 0600 |
 | Permission to render for others, orders sent (`identities/<key>/renders.json`) | same folder as `agent.json` | same | same |
+| Installer of Resolve, until its version is there (`resolve/`), and the last attempt if it failed (`resolve-installer.json`) | `/Library/Application Support/Banc` | `%ProgramData%\Banc` | `/var/lib/banc` |
 | Logs | `/Library/Logs/Banc` | `%ProgramData%\Banc\logs` | `/var/log/banc` |
 
 On Linux the service also creates `/var/lib/banc-resolve`, open to every user, for [Resolve's cache and stills](projects.md#settings). On macOS and Windows the user's own programs create that folder, in the one the system shares between users.
@@ -138,6 +141,49 @@ Computer name and OS version are read once at start; the installed Resolve at ev
 - Linux: the desktop entry and read-me of `/opt/resolve`.
 
 These sources come from section 11 of the plan and must be confirmed on real machines (step 5 of `docs/phase1-checklist.md`).
+
+## The installer of Resolve
+
+The signed manifest can carry, next to the version of Resolve, one installer per system and architecture: file, BLAKE3 hash, kind (`pkg`, `msi`, `exe` or `run`) and silent arguments. The admin uploads the file. Banc neither ships Resolve nor fetches it from Blackmagic. The window shows all of it before the admin signs. The code is in `banc_agent::resolve_install`.
+
+**What happens on a workstation with another version, or without Resolve:**
+
+1. The agent downloads the installer in advance, whether Resolve is open or not. The packages of the day come first: it stops reading while they are worked on. It asks for free space of 3 times the file, plus what is left to download.
+2. The window shows why projects are blocked and offers **Installer cette version**. Nothing starts without this click.
+3. The agent waits until Resolve is closed, checks the file against the signed hash, takes the installer out of its `.zip` if it is in one, looks again whether Resolve is closed, and starts it with the signed arguments.
+4. It reads the installed version. That decides whether it worked. The exit code only explains a failure.
+
+| State (`InstallerPhase`) | What the window offers |
+|---|---|
+| `no_installer` | Nothing: the manifest has no installer for this system. As before this feature |
+| `newer` | Nothing: the installed version is more recent, and the admin did not allow going back (`allow_downgrade`, a box to tick) |
+| `downloading` | The percentage |
+| `ready` | Install |
+| `waiting_for_resolve`, `installing` | Wait |
+| `failed` | Try again, and open the verified installer by hand if it had been started |
+| `restart_needed` | The version is right, and Windows Installer asked for a restart. Banc never restarts a machine |
+
+**Where the file is.** In `resolve/<hash>/`, a folder only the system can write to; the agent refuses one that someone else prepared. The hash is checked when the file arrives and right before each launch. On Windows the file stays open without write sharing until the installer has ended. On macOS a `.dmg` is mounted read-only inside that folder and must hold exactly one `.pkg`.
+
+**After a failure, nothing starts again alone.** The attempt is written to disk before the installer starts. It counts for that version, file and arguments: a new manifest that changes one of them gets its own chance. Only a network cut is retried alone, every 5 minutes, from where it stopped.
+
+| A crash or a power cut during | Leaves | At the next start |
+|---|---|---|
+| The download | `download.part` | It is read again and the download carries on. A wrong hash at the end deletes it and is a failure |
+| The wait for Resolve to close | The verified file | The click is forgotten: the window offers the installation again |
+| The preparation or the installation | The attempt, marked `interrupted`, and whatever the installer had done | If the version fits, all is well and everything is cleaned. Otherwise the window offers to try again |
+| The cleaning | Some files | Cleaned at the next look |
+
+The folder is removed once the version fits, or when the manifest no longer asks for this file.
+
+**Not confirmed on a real machine:**
+
+- Blackmagic documents no silent installation that we found. The arguments proposed by the web admin are only a starting point, and are signed like the rest: `/i /q /noreboot` on Windows comes from a community guide for version 18, `-i -y` on Linux from forum posts for `-i`, and `-y` from nowhere we could confirm. On macOS the agent runs `installer -pkg ... -target /`.
+- The Linux installer is an AppImage. It may need FUSE, refuse to run as root without a session, or stop on missing packages.
+- What an upgrade does to a Studio license and to a person's settings: we found nothing written about it. Banc touches neither. Try it on a machine that does not matter first.
+- A restart asked by a macOS package or by the Linux installer is not noticed.
+
+**Known limits.** The download has no speed limit. A person can still open Resolve once the installer has started. An installation that lasts more than an hour is stopped and is a failure.
 
 ## Packages installed without Banc
 

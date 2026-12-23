@@ -55,6 +55,9 @@
                     })}
                   </small>
                 {/if}
+                {#if line?.report.resolve_installer}
+                  <br /><small>{t(`grid.resolve.${line.report.resolve_installer.phase}`)}</small>
+                {/if}
                 {#if line?.report.refused}
                   <br /><small class="failed">{t('grid.refused')}</small>
                 {/if}

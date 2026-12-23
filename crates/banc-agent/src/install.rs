@@ -12,11 +12,14 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use banc_platform::disk_image;
 use banc_platform::paths::ResolveDirs;
 use banc_proto::manifest::{PackageBuild, PackageKind, Place};
 
 /// An installer that runs longer than this is stopped.
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Resolve is larger than any package.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const FONT_EXTENSIONS: [&str; 3] = ["ttf", "otf", "ttc"];
 
 #[derive(Debug, thiserror::Error)]
@@ -294,7 +297,7 @@ fn unpack(archive: &Path, dir: &Path) -> Result<(), InstallError> {
 }
 
 /// What macOS adds to the archives it makes.
-fn is_archive_noise(path: &Path) -> bool {
+pub(crate) fn is_archive_noise(path: &Path) -> bool {
     path.components().any(
         |part| matches!(part, Component::Normal(name) if name == "__MACOSX" || name == ".DS_Store"),
     )
@@ -400,6 +403,55 @@ fn place_fonts(
     Ok(placed)
 }
 
+/// Where the disk image of an installer is shown, next to it.
+pub(crate) const VOLUME: &str = "volume";
+
+/// Runs an installer of Resolve, verified by the caller, and gives the code
+/// it ended with.
+pub fn launch_resolve(
+    kind: PackageKind,
+    file: &Path,
+    args: &[String],
+) -> Result<i32, InstallError> {
+    let image = file
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dmg"));
+    if !image {
+        return run_resolve(kind, file, args);
+    }
+    let at = file.with_file_name(VOLUME);
+    // Still open if the service was stopped during an installation.
+    disk_image::close_leftover(&at);
+    banc_platform::fs::create_protected_dir(&at)?;
+    let mounted = disk_image::Mounted::open(file, &at)?;
+    run_resolve(kind, &only_package(mounted.path())?, args)
+}
+
+/// The installer of a disk image, which also holds an uninstaller and some
+/// documents.
+fn only_package(dir: &Path) -> Result<PathBuf, InstallError> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.ends_with(".pkg") && !name.starts_with('.') {
+            found.push(entry.path());
+        }
+    }
+    match found.pop() {
+        Some(package) if found.is_empty() => Ok(package),
+        _ => Err(InstallError::Archive(
+            "not exactly one installer in the disk image".to_owned(),
+        )),
+    }
+}
+
+fn run_resolve(kind: PackageKind, file: &Path, args: &[String]) -> Result<i32, InstallError> {
+    invocation(kind, file, args)
+        .ok_or(InstallError::NotInstallable)?
+        .run(RESOLVE_TIMEOUT)
+}
+
 /// How an installer is started.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -453,7 +505,7 @@ pub fn invocation(kind: PackageKind, file: &Path, args: &[String]) -> Option<Inv
 }
 
 impl Invocation {
-    fn run(&self, limit: Duration) -> Result<(), InstallError> {
+    fn run(&self, limit: Duration) -> Result<i32, InstallError> {
         let mut child = Command::new(&self.program)
             .args(&self.args)
             .env("DEBIAN_FRONTEND", "noninteractive")
@@ -465,7 +517,7 @@ impl Invocation {
         loop {
             if let Some(status) = child.try_wait()? {
                 return match status.code() {
-                    Some(code) if self.success.contains(&code) => Ok(()),
+                    Some(code) if self.success.contains(&code) => Ok(code),
                     Some(code) => Err(InstallError::Installer(code)),
                     None => Err(InstallError::Killed),
                 };

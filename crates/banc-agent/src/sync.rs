@@ -42,6 +42,8 @@ pub enum SyncError {
     FileMissing,
     #[error("the file received does not match the signed manifest")]
     HashMismatch,
+    #[error("not enough free space")]
+    NoSpace,
     #[error("{0}")]
     Install(#[from] InstallError),
     #[error("{0}")]
@@ -51,11 +53,12 @@ pub enum SyncError {
 }
 
 impl SyncError {
-    fn fault(&self) -> &'static str {
+    pub(crate) fn fault(&self) -> &'static str {
         match self {
             Self::Network(_) => "network",
             Self::FileMissing => "missing",
             Self::HashMismatch => "hash_mismatch",
+            Self::NoSpace => "space",
             Self::State(_) => "state",
             Self::Io(_) | Self::Install(InstallError::Io(_)) => "io",
             Self::Install(InstallError::Conflict(_)) => "conflict",
@@ -68,7 +71,7 @@ impl SyncError {
         }
     }
 
-    fn number(&self) -> Option<i32> {
+    pub(crate) fn number(&self) -> Option<i32> {
         match self {
             Self::Io(e) | Self::Install(InstallError::Io(e)) => e.raw_os_error(),
             Self::Install(InstallError::Installer(code)) => Some(*code),
@@ -77,7 +80,7 @@ impl SyncError {
     }
 }
 
-fn network(error: impl std::fmt::Display) -> SyncError {
+pub(crate) fn network(error: impl std::fmt::Display) -> SyncError {
     SyncError::Network(error.to_string())
 }
 
@@ -194,6 +197,7 @@ impl Attempts {
 /// Runs for as long as the machine is enrolled.
 pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>) {
     let mut attempts = Attempts::default();
+    shared.resolve.reset();
     loop {
         let unfinished = match pass(endpoint, enrolled, shared, &mut attempts).await {
             Ok(unfinished) => unfinished,
@@ -240,6 +244,8 @@ async fn pass(
     shared: &Arc<Shared>,
     attempts: &mut Attempts,
 ) -> Result<bool, SyncError> {
+    // The installer of Resolve waits for the packages, and they for it.
+    let _turn = shared.resolve.work.lock().await;
     let dir = &shared.state_dir;
     let mut stored = load(dir, enrolled.admin_key)?;
     apply_confirmations(&mut stored, shared);
@@ -278,6 +284,10 @@ async fn pass(
     let manifest = stored.applied();
     let found = detect(manifest.as_ref(), os, &stored.local, shared).await?;
     attempts.after_look(&found);
+    if reachable || manifest.is_some() {
+        let resolve = manifest.as_ref().and_then(|found| found.resolve.clone());
+        shared.resolve.want(resolve);
+    }
     let Some(manifest) = manifest else {
         publish(
             shared,
@@ -349,7 +359,8 @@ async fn pass(
         .any(|action| !matches!(action, Action::Manual { .. })))
 }
 
-fn publish(shared: &Shared, report: WorkstationReport) {
+fn publish(shared: &Shared, mut report: WorkstationReport) {
+    report.resolve_installer = shared.resolve.state();
     shared.report.send_if_modified(|current| {
         let changed = current.as_ref() != Some(&report);
         *current = Some(report);
@@ -471,7 +482,10 @@ async fn remove(id: &str, stored: &mut Stored, shared: &Arc<Shared>) -> Result<(
     Ok(())
 }
 
-async fn connect(endpoint: &Endpoint, enrolled: &Enrolled) -> Result<Connection, SyncError> {
+pub(crate) async fn connect(
+    endpoint: &Endpoint,
+    enrolled: &Enrolled,
+) -> Result<Connection, SyncError> {
     let addr = server::server_addr(enrolled);
     tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(addr, ALPN))
         .await
@@ -480,7 +494,7 @@ async fn connect(endpoint: &Endpoint, enrolled: &Enrolled) -> Result<Connection,
 }
 
 /// Sends a request. `None` when the server does not have what was asked.
-async fn ask(
+pub(crate) async fn ask(
     connection: &Connection,
     request: &Request,
 ) -> Result<Option<(u64, RecvStream)>, SyncError> {
@@ -520,6 +534,7 @@ async fn download(
 ) -> Result<PathBuf, SyncError> {
     let request = Request::File {
         blake3: file.blake3.clone(),
+        from: 0,
     };
     let Some((size, mut recv)) = ask(connection, &request).await? else {
         return Err(SyncError::FileMissing);

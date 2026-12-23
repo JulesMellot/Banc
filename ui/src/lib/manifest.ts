@@ -114,6 +114,40 @@ export function packageFromFile(stored: PackageFile, taken: string[]): Package {
   };
 }
 
+/** What an installer of Resolve is on each system, and how it stays silent.
+ * Blackmagic Design documents none of these arguments: the admin can change
+ * them, and signs them. */
+const RESOLVE: Record<Os, { kind: PackageKind; args: string[] }> = {
+  macos: { kind: 'pkg', args: [] },
+  windows: { kind: 'exe', args: ['/i', '/q', '/noreboot'] },
+  linux: { kind: 'run', args: ['-i', '-y'] },
+};
+
+/** Whether Banc knows how to install Resolve from such a file. */
+export function mayInstallResolve(os: Os, name: string): boolean {
+  const extensions = { macos: 'zip|dmg|pkg', windows: 'zip|exe|msi', linux: 'zip|run' }[os];
+  return new RegExp(`.\\.(${extensions})$`, 'i').test(name);
+}
+
+/** The system and the version in the name of a file from Blackmagic Design,
+ * `DaVinci_Resolve_Studio_21.1.2_Windows.zip`. */
+export function readResolveName(name: string): { os: Os; version: string } | null {
+  const found = /^DaVinci[_ ]Resolve[_ ].*?(\d+(?:\.\d+){1,2})[^_ ]*[_ ](Mac|Windows|Linux)/i.exec(
+    name,
+  );
+  const os = { mac: 'macos', windows: 'windows', linux: 'linux' }[
+    found?.[2]?.toLowerCase() ?? ''
+  ] as Os | undefined;
+  return found?.[1] && os && mayInstallResolve(os, name) ? { os, version: found[1] } : null;
+}
+
+export function resolveBuild(os: Os, stored: PackageFile): PackageBuild {
+  const msi = /\.msi$/i.test(stored.name);
+  const { kind, args } = msi ? { kind: 'msi' as const, args: [] } : RESOLVE[os];
+  const file = { blake3: stored.blake3, size: stored.size, name: stored.name };
+  return { ...blankBuild(os), kind, args: [...args], file, place: null };
+}
+
 /** Drops what the build's system and kind do not use. */
 export function tidyBuild(build: PackageBuild): PackageBuild {
   const kind = kindsFor(build.os).includes(build.kind) ? build.kind : 'copy';

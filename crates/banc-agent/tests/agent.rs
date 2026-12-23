@@ -44,6 +44,8 @@ use tokio::task::JoinHandle;
 mod ingest;
 #[path = "agent/render_queue.rs"]
 mod render_queue;
+#[path = "agent/resolve.rs"]
+mod resolve;
 #[path = "agent/sources.rs"]
 mod sources;
 
@@ -178,6 +180,23 @@ fn places(dir: &Path) -> Places {
     }
 }
 
+fn config(dir: &Path, resolve_open: ResolveOpen, program: Option<PathBuf>) -> Config {
+    Config {
+        state_dir: dir.join("state"),
+        secrets: SecretStore::in_dir(dir.join("state/secrets")),
+        socket: banc_platform::local::endpoint_in(dir, "agent"),
+        inventory: inventory(),
+        places: places(dir),
+        resolve_open,
+        launcher: Arc::new(|_, _, _| panic!("no installer of Resolve here")),
+        volume: Arc::new(banc_agent::volume::Folder(dir.join("volume"))),
+        package_retry: Duration::from_millis(200),
+        update: None,
+        program,
+        tunnel: banc_agent::tunnel::Settings::default(),
+    }
+}
+
 impl Agent {
     fn start(dir: &Path) -> Self {
         Self::start_with(dir, Arc::new(|| false))
@@ -188,20 +207,11 @@ impl Agent {
     }
 
     fn start_full(dir: &Path, resolve_open: ResolveOpen, program: Option<PathBuf>) -> Self {
-        let socket = banc_platform::local::endpoint_in(dir, "agent");
-        let config = Config {
-            state_dir: dir.join("state"),
-            secrets: SecretStore::in_dir(dir.join("state/secrets")),
-            socket: socket.clone(),
-            inventory: inventory(),
-            places: places(dir),
-            resolve_open,
-            volume: Arc::new(banc_agent::volume::Folder(dir.join("volume"))),
-            package_retry: Duration::from_millis(200),
-            update: None,
-            program,
-            tunnel: banc_agent::tunnel::Settings::default(),
-        };
+        Self::run(config(dir, resolve_open, program))
+    }
+
+    fn run(config: Config) -> Self {
+        let socket = config.socket.clone();
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(banc_agent::run(config, async {
             let _ = stopped.await;
@@ -534,6 +544,7 @@ impl Server {
             version,
             resolve: resolve.map(|version| RequiredResolve {
                 version: version.to_owned(),
+                ..RequiredResolve::default()
             }),
             packages,
             limits: banc_proto::manifest::Limits::default(),

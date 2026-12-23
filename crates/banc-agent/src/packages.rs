@@ -276,6 +276,7 @@ pub fn report(
         resolve_mismatch: planned.resolve_mismatch,
         resolve_required: manifest.resolve.as_ref().map(|r| r.version.clone()),
         consolidation_ask_above: Some(manifest.limits.consolidation_ask_above()),
+        resolve_installer: None,
         packages,
     }
 }
@@ -613,6 +614,7 @@ mod tests {
         let mut wanted = manifest(vec![]);
         wanted.resolve = Some(RequiredResolve {
             version: "21.0".to_owned(),
+            ..RequiredResolve::default()
         });
         let result = report(&wanted, MAC, &LocalState::new(), &HashMap::new());
         assert!(!result.can_open_projects());
@@ -630,6 +632,7 @@ mod tests {
 
         wanted.resolve = Some(RequiredResolve {
             version: "21.1".to_owned(),
+            ..RequiredResolve::default()
         });
         assert!(!check(&wanted, Some("21.1.0")));
         assert!(check(&wanted, Some("21.0.4")));

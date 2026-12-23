@@ -240,6 +240,7 @@ impl Agent {
             inventory: Arc::new(Inventory::default),
             places: places(dir.path()),
             resolve_open: Arc::new(|| false),
+            launcher: Arc::new(|_, _, _| Ok(0)),
             package_retry: Duration::from_secs(60),
             volume: Arc::new(banc_agent::volume::Folder(dir.path().join("volume"))),
             update: None,

@@ -4,19 +4,29 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
-use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
+    SE_FILE_OBJECT,
 };
-use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Security::{
+    EqualSid, GetTokenInformation, IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid,
+    WinLocalSystemSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateDirectoryW, GetDiskFreeSpaceExW, MoveFileExW, FILE_FLAG_NO_BUFFERING,
+    CreateDirectoryW, GetDiskFreeSpaceExW, MoveFileExW, FILE_FLAG_NO_BUFFERING, FILE_SHARE_READ,
     MOVEFILE_WRITE_THROUGH,
 };
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// Full control for the system, administrators and the folder's owner, and
 /// nothing inherited from the parent folder.
 const PRIVATE_DIR: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
+
+/// The same, and every user may read and run what is inside.
+const PROTECTED_DIR: &str =
+    "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)(A;OICI;0x1200a9;;;BU)";
 
 /// On Windows the file inherits the folder's permissions. The server does
 /// not run on Windows; the workstations use the keychain.
@@ -34,7 +44,94 @@ pub(super) fn set_installed_mode(_path: &Path, _executable: bool) -> std::io::Re
 }
 
 pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    let rules: Vec<u16> = PRIVATE_DIR.encode_utf16().chain([0]).collect();
+    create_dir_with(path, PRIVATE_DIR)
+}
+
+pub(super) fn create_protected_dir(path: &Path) -> std::io::Result<()> {
+    create_dir_with(path, PROTECTED_DIR)
+}
+
+/// A local user can neither give a folder to the system nor to the
+/// administrators. The only folders with one of these owners, or this
+/// process's, under these names are the ones made here, with their rights.
+pub(super) fn is_protected_dir(path: &Path) -> std::io::Result<bool> {
+    let name = wide(path);
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `name` ends with a zero. `owner` points into `descriptor`,
+    // released below.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(std::io::Error::from_raw_os_error(status as i32));
+    }
+    // SAFETY: `owner` is a valid identifier until `descriptor` is released.
+    let known = unsafe {
+        IsWellKnownSid(owner, WinLocalSystemSid) != 0
+            || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+    };
+    let ours = if known { Ok(true) } else { is_this_user(owner) };
+    // SAFETY: the buffer comes from the call above and is not used again.
+    unsafe { LocalFree(descriptor) };
+    ours
+}
+
+/// Whether `owner`, a valid identifier, is the user of this process.
+fn is_this_user(owner: PSID) -> std::io::Result<bool> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle of the process is always valid, and `token`
+    // receives a handle closed below.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // As `u64`, for the alignment of the structure at its start.
+    let mut buffer = [0_u64; 32];
+    let mut needed = 0;
+    // SAFETY: the buffer is as large as said, and larger than the longest
+    // identifier.
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            size_of_val(&buffer) as u32,
+            &mut needed,
+        )
+    };
+    let error = std::io::Error::last_os_error();
+    // SAFETY: opened above, not used again.
+    unsafe { CloseHandle(token) };
+    if read == 0 {
+        return Err(error);
+    }
+    // SAFETY: the call above filled a `TOKEN_USER`, whose identifier is in
+    // the same buffer.
+    Ok(unsafe {
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        EqualSid(owner, user.User.Sid) != 0
+    })
+}
+
+/// Others may read, not write, delete or rename.
+pub(super) fn open_held(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+}
+
+fn create_dir_with(path: &Path, rules: &str) -> std::io::Result<()> {
+    let rules: Vec<u16> = rules.encode_utf16().chain([0]).collect();
     let name = wide(path);
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: `rules` ends with a zero, and `descriptor` receives a buffer

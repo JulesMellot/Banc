@@ -67,9 +67,16 @@ pub(super) fn start_resolve() -> std::io::Result<()> {
         .iter()
         .find(|bundle| std::path::Path::new(bundle).is_dir())
         .ok_or(std::io::ErrorKind::NotFound)?;
-    let status = Command::new("/usr/bin/open")
-        .args(["-a", bundle])
-        .status()?;
+    open(Command::new("/usr/bin/open").args(["-a", bundle]))
+}
+
+/// A `.pkg` opens in the system's installer, a disk image in the Finder.
+pub(super) fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
+    open(Command::new("/usr/bin/open").arg(path))
+}
+
+fn open(command: &mut Command) -> std::io::Result<()> {
+    let status = command.status()?;
     if status.success() {
         Ok(())
     } else {

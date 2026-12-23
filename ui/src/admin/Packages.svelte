@@ -3,6 +3,7 @@
     api,
     type ManifestDraft,
     type ManifestView,
+    type Os,
     type Package,
     type PackageBuild,
     type StoredFile,
@@ -15,9 +16,12 @@
     blankPackage,
     fileSize,
     kindsFor,
+    mayInstallResolve,
     packageFromFile,
     parseArgs,
     PLACES,
+    readResolveName,
+    resolveBuild,
     SYSTEMS,
     takesArgs,
     tidyBuild,
@@ -40,9 +44,13 @@
   let draft = $state<ManifestDraft>({ resolve: null, packages: [] });
   let loaded = $state(false);
   let resolveVersion = $state('');
+  let installers = $state<PackageBuild[]>([]);
+  let allowDowngrade = $state(false);
   /** Gigabytes, or nothing for the default. */
   let askAbove = $state<number | null>(null);
   let uploading = $state('');
+  let percent = $state(0);
+  let deleting = $state('');
   let saved = $state(false);
   let dirty = $state(false);
   let toFix = $state(false);
@@ -82,6 +90,8 @@
     if (!loaded) {
       draft = structuredClone($state.snapshot(view.draft));
       resolveVersion = view.draft.resolve?.version ?? '';
+      installers = structuredClone($state.snapshot(view.draft.resolve?.builds ?? []));
+      allowDowngrade = view.draft.resolve?.allow_downgrade ?? false;
       askAbove = view.draft.limits?.consolidation_ask_above_gb ?? null;
       loaded = true;
     }
@@ -102,7 +112,43 @@
   }
 
   const usedBy = (file: StoredFile) =>
-    draft.packages.some((item) => item.builds.some((build) => build.file?.blake3 === file.blake3));
+    [...installers, ...draft.packages.flatMap((item) => item.builds)].some(
+      (build) => build.file?.blake3 === file.blake3,
+    );
+
+  /** One installer per system here. One for a single architecture, made elsewhere, is kept. */
+  const installerOf = (os: Os) =>
+    installers.find((build) => build.os === os && build.arch === null);
+
+  function setInstaller(os: Os, build: PackageBuild | null) {
+    const others = installers.filter((other) => other.os !== os || other.arch !== null);
+    installers = build ? [...others, build] : others;
+    touched();
+  }
+
+  function chooseInstaller(os: Os, blake3: string) {
+    const stored = files.find((file) => file.blake3 === blake3);
+    setInstaller(os, stored ? resolveBuild(os, stored) : null);
+  }
+
+  function receive(file: StoredFile) {
+    const resolve = readResolveName(file.name);
+    if (resolve === null) {
+      addPackage(file);
+      return;
+    }
+    setInstaller(resolve.os, resolveBuild(resolve.os, file));
+    if (resolveVersion.trim() === '') {
+      resolveVersion = resolve.version;
+    }
+  }
+
+  async function remove(file: StoredFile) {
+    deleting = file.blake3;
+    await attempt(() => api.deletePackageFile(file.blake3));
+    deleting = '';
+    await onChanged();
+  }
 
   function addPackage(file: StoredFile) {
     if (!usedBy(file)) {
@@ -116,8 +162,12 @@
   async function send(list: File[]) {
     for (const file of list) {
       uploading = file.name;
+      percent = 0;
       await attempt(async () => {
-        addPackage(await api.uploadPackageFile(file));
+        const stored = await api.uploadPackageFile(file, (received) => {
+          percent = Math.floor((received * 100) / file.size);
+        });
+        receive(stored);
       });
     }
     uploading = '';
@@ -149,7 +199,13 @@
     }
     const version = resolveVersion.trim();
     const content: ManifestDraft = {
-      resolve: version ? { version } : null,
+      resolve: version
+        ? {
+            version,
+            builds: $state.snapshot(installers),
+            allow_downgrade: allowDowngrade,
+          }
+        : null,
       packages: $state.snapshot(draft.packages),
       limits: { consolidation_ask_above_gb: askAbove },
     };
@@ -187,10 +243,53 @@
         bind:value={resolveVersion}
         oninput={touched}
         placeholder="21.1…"
+        required={installers.length > 0}
+        pattern={'[0-9]+([.][0-9]+){1,2}'}
         autocomplete="off"
         spellcheck="false"
       />
     </label>
+    <div class="installers">
+      <h3>{t('packages.resolve_installers')}</h3>
+      <small>{t('packages.resolve_installers_hint')}</small>
+      {#each SYSTEMS as os (os)}
+        {@const build = installerOf(os)}
+        <div class="installer">
+          <label>
+            {t(`os.${os}`)}
+            <select
+              value={build?.file?.blake3 ?? ''}
+              onchange={(event) => chooseInstaller(os, event.currentTarget.value)}
+            >
+              <option value="">{t('packages.resolve_by_hand')}</option>
+              {#each files.filter((file) => mayInstallResolve(os, file.name)) as file (file.blake3)}
+                <option value={file.blake3}>{file.name}</option>
+              {/each}
+            </select>
+          </label>
+          {#if build && takesArgs(build.kind)}
+            <label>
+              {t('packages.args')}
+              <input
+                value={build.args.join(' ')}
+                autocomplete="off"
+                spellcheck="false"
+                onchange={(event) =>
+                  setInstaller(os, { ...build, args: parseArgs(event.currentTarget.value) })}
+              />
+            </label>
+          {/if}
+        </div>
+      {/each}
+      {#if installers.length > 0}
+        <small>{t('packages.resolve_args_hint')}</small>
+        <label class="inline">
+          <input type="checkbox" bind:checked={allowDowngrade} onchange={touched} />
+          {t('packages.allow_downgrade')}
+        </label>
+        <small>{t('packages.allow_downgrade_hint')}</small>
+      {/if}
+    </div>
   </section>
 
   <section class="settings">
@@ -435,7 +534,9 @@
   >
     <input type="file" multiple onchange={upload} disabled={uploading !== ''} />
     {#if uploading}
-      <span aria-live="polite">{t('packages.uploading', { name: uploading })}</span>
+      <span>{t('packages.uploading', { name: uploading, percent })}</span>
+      <progress max="100" value={percent} aria-label={uploading}></progress>
+      <small>{t('packages.uploading_hint')}</small>
     {:else}
       <strong>{t('packages.drop')}</strong>
       <small>{t('packages.drop_hint')}</small>
@@ -457,6 +558,14 @@
               {:else}
                 <button type="button" class="small" onclick={() => addPackage(file)}>
                   {t('packages.add_file')}
+                </button>
+                <button
+                  type="button"
+                  class="small ghost danger"
+                  disabled={deleting !== ''}
+                  onclick={() => remove(file)}
+                >
+                  {t('packages.delete_file')}
                 </button>
               {/if}
             </td>
@@ -496,6 +605,19 @@
   }
   .resolve {
     width: 12rem;
+  }
+  .installers {
+    flex-basis: 100%;
+    display: grid;
+    gap: 0.6rem;
+  }
+  .installers h3 {
+    margin: 0;
+  }
+  .installer {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
   }
   .sr {
     position: absolute;

@@ -8,7 +8,8 @@
 //! enrollment, which only works on a machine without a team, reading the
 //! status, a person saying a manual package is done, and asking the agent to
 //! look for a new version or to install it, which it only does if the
-//! release key signed it.
+//! release key signed it. Resolve's installer is the one of the signed
+//! manifest.
 
 use std::time::Duration;
 
@@ -149,6 +150,13 @@ pub enum Request {
         #[serde(default)]
         allow: Option<bool>,
     },
+    /// A person wants the version of Resolve that the signed manifest asks
+    /// for, once Resolve is closed. After a failure, tries again. The caller
+    /// says nothing of what is installed.
+    InstallResolve,
+    /// Checks the installer again and answers with its place, for a person
+    /// to open it. Only after the silent installation failed.
+    ResolveInstaller,
 }
 
 /// Longest time for which one [`Request::Busy`] counts.
@@ -357,6 +365,9 @@ pub enum Response {
     },
     RenderConsent {
         allowed: bool,
+    },
+    ResolveInstaller {
+        path: std::path::PathBuf,
     },
 }
 

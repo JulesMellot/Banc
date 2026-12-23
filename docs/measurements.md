@@ -196,3 +196,17 @@ The render queue adds nothing at rest: it comes with the observation of Resolve 
 | Session helper | 4.6 MB | 1 |
 
 Three more starts, measured for 3 seconds each, gave 13.9, 12.0 and 12.1 MB for the connected agent: the range already seen on `main` (12.3 to 14.5 MB). The queue adds no task and no timer to the agent, and reads the permission from its file at each request. The server looks at the queue every 30 seconds; its memory was not measured again.
+
+## Lot 2.2, installer of Resolve, 2026-12-23
+
+`cargo xtask idle-bench`, release build, same machine, while another build ran beside it:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.3 MB | 0 |
+| Agent, enrolled and connected | 12.3 MB | 3 |
+| Session helper | 4.6 MB | 2 |
+
+At rest the installer only waits for a new manifest or another version of Resolve: no timer. The memory during a download of several GB is not measured; the agent reads it 64 KB at a time.
+
+Only one session helper runs per user session, so two `idle-bench` at the same time on one machine make the second fail with "VmRSS missing": run them one after the other.

@@ -144,10 +144,7 @@ impl Package {
     /// The build for this machine: its exact architecture first, then a
     /// build for any architecture.
     pub fn build_for(&self, os: Os, arch: &str) -> Option<&PackageBuild> {
-        let of_os = || self.builds.iter().filter(|build| build.os == os);
-        of_os()
-            .find(|build| build.arch.as_deref() == Some(arch))
-            .or_else(|| of_os().find(|build| build.arch.is_none()))
+        build_for(&self.builds, os, arch)
     }
 
     fn check(&self) -> Result<(), ManifestError> {
@@ -170,6 +167,13 @@ impl Package {
         }
         Ok(())
     }
+}
+
+fn build_for<'a>(builds: &'a [PackageBuild], os: Os, arch: &str) -> Option<&'a PackageBuild> {
+    let of_os = || builds.iter().filter(|build| build.os == os);
+    of_os()
+        .find(|build| build.arch.as_deref() == Some(arch))
+        .or_else(|| of_os().find(|build| build.arch.is_none()))
 }
 
 fn check_build(id: &str, build: &PackageBuild) -> Result<(), ManifestError> {
@@ -235,14 +239,46 @@ fn is_package_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// The Resolve version every workstation must run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The Resolve version every workstation must run, and how to get there.
+///
+/// Agents from before the installers skip the fields they do not know. A
+/// version to switch to at a later date needs a field of its own next to
+/// this one: an agent that skipped the date would install at once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequiredResolve {
     /// `21.1` accepts every `21.1.x`, `21.1.2` only that one.
     pub version: String,
+    /// The installer of each system, uploaded by the admin. Empty: everyone
+    /// installs Resolve by hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub builds: Vec<PackageBuild>,
+    /// The admin wants this version even where a newer one is installed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_downgrade: bool,
 }
 
 impl RequiredResolve {
+    /// The installer for this machine.
+    pub fn build_for(&self, os: Os, arch: &str) -> Option<&PackageBuild> {
+        build_for(&self.builds, os, arch)
+    }
+
+    /// Whether reaching the required version means going back. A version
+    /// that cannot be read counts as newer: Banc then leaves it alone.
+    pub fn is_older_than(&self, installed: &str) -> bool {
+        let numbers = |text: &str| -> Option<Vec<u32>> {
+            text.split('.').map(|part| part.parse().ok()).collect()
+        };
+        match (numbers(&self.version), numbers(installed)) {
+            (Some(wanted), Some(mut found)) => {
+                // `21.1` is no step back from `21.1.3`.
+                found.resize(wanted.len(), 0);
+                wanted < found
+            }
+            _ => true,
+        }
+    }
+
     /// Whether the installed version is the required one. A number missing
     /// from the installed version counts as 0.
     pub fn accepts(&self, installed: &str) -> bool {
@@ -255,12 +291,49 @@ impl RequiredResolve {
             && parts
                 .iter()
                 .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
-        if valid {
-            Ok(())
-        } else {
-            malformed(format!("Resolve version `{}`", self.version))
+        if !valid {
+            return malformed(format!("Resolve version `{}`", self.version));
         }
+        let mut seen = HashSet::new();
+        for build in &self.builds {
+            if !seen.insert((build.os, build.arch.as_deref())) {
+                return malformed("Resolve has the same installer twice");
+            }
+            check_build("resolve", build)?;
+            let named = build.file.as_ref().is_some_and(|file| {
+                is_installer_name(build.kind, &file.name) || has_extension(&file.name, "zip")
+            });
+            let installs = !installer_extensions(build.kind).is_empty();
+            if !installs || !named || !build.detect.is_empty() {
+                return malformed("installer of Resolve");
+            }
+        }
+        Ok(())
     }
+}
+
+/// How a Resolve installer of this kind is named. Blackmagic Design puts the
+/// `.pkg` of macOS in a disk image. Empty: this kind cannot install Resolve.
+fn installer_extensions(kind: PackageKind) -> &'static [&'static str] {
+    match kind {
+        PackageKind::Pkg => &["dmg", "pkg"],
+        PackageKind::Msi => &["msi"],
+        PackageKind::Exe => &["exe"],
+        PackageKind::Run => &["run"],
+        _ => &[],
+    }
+}
+
+/// Whether this is the name of a Resolve installer of this kind.
+pub fn is_installer_name(kind: PackageKind, name: &str) -> bool {
+    installer_extensions(kind)
+        .iter()
+        .any(|extension| has_extension(name, extension))
+}
+
+fn has_extension(name: &str, extension: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(stem, found)| !stem.is_empty() && found.eq_ignore_ascii_case(extension))
 }
 
 /// Whether `found` starts with every number of `wanted`, 0 when it has less.
@@ -312,6 +385,15 @@ impl Limits {
 }
 
 impl Manifest {
+    /// Every file the workstations may ask for.
+    pub fn files(&self) -> impl Iterator<Item = &PackageFile> {
+        self.packages
+            .iter()
+            .flat_map(|package| &package.builds)
+            .chain(self.resolve.iter().flat_map(|resolve| &resolve.builds))
+            .filter_map(|build| build.file.as_ref())
+    }
+
     /// Whether the manifest can be signed.
     pub fn check(&self) -> Result<(), ManifestError> {
         self.check_to_apply()?;
@@ -468,6 +550,7 @@ mod tests {
             version: 12,
             resolve: Some(RequiredResolve {
                 version: "21.1".to_owned(),
+                ..RequiredResolve::default()
             }),
             packages,
             limits: Limits::default(),
@@ -677,6 +760,7 @@ mod tests {
         let mut resolve = manifest(vec![]);
         resolve.resolve = Some(RequiredResolve {
             version: "latest".to_owned(),
+            ..RequiredResolve::default()
         });
         assert!(is_malformed(&resolve));
 
@@ -838,6 +922,7 @@ mod tests {
     fn resolve_versions() {
         let required = |version: &str| RequiredResolve {
             version: version.to_owned(),
+            ..RequiredResolve::default()
         };
         assert!(required("21.1").accepts("21.1"));
         assert!(required("21.1").accepts("21.1.0"));
@@ -849,6 +934,97 @@ mod tests {
         assert!(!required("21.1.2").accepts("21.1.3"));
         assert!(!required("21.1.2").accepts("21.1"));
         assert!(required("21.1.0").accepts("21.1"));
+
+        assert!(required("21.1").is_older_than("21.2"));
+        assert!(required("21.1").is_older_than("22.0.1"));
+        assert!(required("21.1.2").is_older_than("21.1.10"));
+        assert!(!required("21.1").is_older_than("21.1.3"), "it fits");
+        assert!(!required("21.1").is_older_than("20.9"));
+        assert!(!required("21.1.2").is_older_than("21.1"));
+        assert!(required("21.1").is_older_than("21.0b4"), "unreadable");
+    }
+
+    fn installer(os: Os, kind: PackageKind, name: &str) -> PackageBuild {
+        PackageBuild {
+            file: Some(PackageFile {
+                blake3: "cd".repeat(32),
+                size: 4_000_000_000,
+                name: name.to_owned(),
+            }),
+            ..build(os, None, kind)
+        }
+    }
+
+    fn with_installers(builds: Vec<PackageBuild>) -> Manifest {
+        let mut manifest = manifest(vec![font()]);
+        manifest.resolve = Some(RequiredResolve {
+            version: "21.1".to_owned(),
+            builds,
+            allow_downgrade: false,
+        });
+        manifest
+    }
+
+    #[test]
+    fn the_installers_of_resolve_are_signed_with_their_arguments() {
+        let mut windows = installer(Os::Windows, PackageKind::Exe, "Resolve.zip");
+        windows.args = vec!["/q".to_owned()];
+        let mac = installer(Os::Macos, PackageKind::Pkg, "Resolve.DMG");
+        let linux = installer(Os::Linux, PackageKind::Run, "Resolve.run");
+        let manifest = with_installers(vec![windows.clone(), mac, linux]);
+        let mut signed = SignedManifest::sign(&key(1), &manifest).unwrap();
+        let read = signed.open(&key(1).public(), None).unwrap();
+        let resolve = read.resolve.as_ref().unwrap();
+        assert_eq!(resolve.build_for(Os::Windows, "x86_64"), Some(&windows));
+        assert_eq!(read.files().count(), 4, "the font and the installers");
+        signed.payload = signed.payload.replace("/q", "/x");
+        assert_eq!(
+            signed.open(&key(1).public(), None),
+            Err(ManifestError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn an_agent_from_before_the_installers_reads_the_version_only() {
+        #[derive(Deserialize)]
+        struct OldManifest {
+            resolve: Option<OldResolve>,
+            packages: Vec<Package>,
+        }
+        #[derive(Deserialize)]
+        struct OldResolve {
+            version: String,
+        }
+        let mut manifest = with_installers(vec![installer(Os::Linux, PackageKind::Run, "R.run")]);
+        if let Some(resolve) = &mut manifest.resolve {
+            resolve.allow_downgrade = true;
+        }
+        let signed = SignedManifest::sign(&key(1), &manifest).unwrap();
+        let old: OldManifest = serde_json::from_str(&signed.payload).unwrap();
+        assert_eq!(old.resolve.unwrap().version, "21.1");
+        assert_eq!(old.packages, manifest.packages);
+    }
+
+    #[test]
+    fn only_an_installer_can_install_resolve() {
+        let run = || installer(Os::Linux, PackageKind::Run, "Resolve.run");
+        assert!(!is_malformed(&with_installers(vec![run()])));
+        for builds in [
+            vec![run(), run()],
+            vec![build(Os::Linux, None, PackageKind::Manual)],
+            vec![installer(Os::Macos, PackageKind::Copy, "Resolve.zip")],
+            vec![installer(Os::Linux, PackageKind::Deb, "Resolve.deb")],
+            vec![installer(Os::Linux, PackageKind::Run, "Resolve.exe")],
+            vec![installer(Os::Macos, PackageKind::Pkg, ".dmg")],
+            vec![installer(Os::Macos, PackageKind::Exe, "Resolve.exe")],
+            vec![PackageBuild {
+                file: None,
+                ..run()
+            }],
+        ] {
+            let manifest = with_installers(builds);
+            assert!(is_malformed(&manifest), "{manifest:?}");
+        }
     }
 
     #[test]

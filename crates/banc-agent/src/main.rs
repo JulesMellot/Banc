@@ -148,6 +148,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
         places: banc_agent::system_places()?,
         volume: std::sync::Arc::new(banc_agent::volume::System),
         resolve_open: std::sync::Arc::new(banc_platform::machine::resolve_running),
+        launcher: std::sync::Arc::new(banc_agent::install::launch_resolve),
         package_retry: banc_agent::PACKAGE_RETRY,
         update: None,
         program,

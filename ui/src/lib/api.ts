@@ -124,8 +124,15 @@ export interface Package {
   builds: PackageBuild[];
 }
 
+export interface RequiredResolve {
+  version: string;
+  /** The installer of each system. Absent when there is none. */
+  builds?: PackageBuild[];
+  allow_downgrade?: boolean;
+}
+
 export interface ManifestDraft {
-  resolve: { version: string } | null;
+  resolve: RequiredResolve | null;
   packages: Package[];
   /** Left out when nobody set any. */
   limits?: { consolidation_ask_above_gb?: number | null };
@@ -161,11 +168,35 @@ export interface PackageReport {
   found?: Found;
 }
 
+export type InstallerPhase =
+  | 'no_installer'
+  | 'newer'
+  | 'downloading'
+  | 'ready'
+  | 'waiting_for_resolve'
+  | 'installing'
+  | 'failed'
+  | 'restart_needed'
+  | 'unknown';
+
+/** The way to the required Resolve (`banc_proto::packages::ResolveInstaller`). */
+export interface ResolveInstaller {
+  phase: InstallerPhase;
+  fault?: string;
+  number?: number;
+  /** The verified installer can be opened by a person. */
+  by_hand?: boolean;
+  /** Only in the window. */
+  percent?: number;
+}
+
 export interface WorkstationReport {
   manifest_version: number | null;
   refused: string | null;
   resolve_mismatch: boolean;
   resolve_required: string | null;
+  /** Absent when the version fits, and from an older agent. */
+  resolve_installer?: ResolveInstaller | null;
   packages: PackageReport[];
 }
 
@@ -315,8 +346,35 @@ export class ApiError extends Error {
 
 type Fetch = typeof fetch;
 
+/** Sent at once: a proxy may cut a request that lasts more than a minute. */
+export const PIECE = 4 * 1024 * 1024;
+/** Attempts in a row without a piece received: about three minutes. */
+const ATTEMPTS = 9;
+const UPLOADS = '/api/v1/admin/packages/uploads';
+
+interface UploadView {
+  id: string;
+  received: number;
+  file: StoredFile | null;
+}
+
+/** Whether sending the same thing again a little later can work. */
+function passes(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  return (
+    ['upload_unknown', 'upload_elsewhere'].includes(error.code) ||
+    [0, 408, 429].includes(error.status) ||
+    (error.status >= 500 && error.status !== 507)
+  );
+}
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 /** Builds the client. `fetcher` is replaced in tests. */
-export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
+export function client(
+  fetcher: Fetch = (input, init) => fetch(input, init),
+  pause: (ms: number) => Promise<void> = sleep,
+) {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const init: RequestInit = { method, credentials: 'same-origin' };
     if (body !== undefined) {
@@ -346,6 +404,35 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
       );
     }
     return data as T;
+  }
+
+  /** In pieces. After a cut, asks the server where it stands and goes on. */
+  async function uploadPackageFile(
+    file: File,
+    onProgress: (received: number) => void = () => undefined,
+  ): Promise<StoredFile> {
+    const { name, size, lastModified: modified } = file;
+    for (let failures = 0; ;) {
+      try {
+        let view = await request<UploadView>('POST', UPLOADS, { name, size, modified });
+        while (view.file === null) {
+          onProgress(view.received);
+          const query = new URLSearchParams({ offset: String(view.received), name });
+          view = await send<UploadView>(`${UPLOADS}/${view.id}?${query}`, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: file.slice(view.received, view.received + PIECE),
+          });
+          failures = 0;
+        }
+        return view.file;
+      } catch (error) {
+        failures += 1;
+        if (!passes(error) || failures >= ATTEMPTS) throw error;
+        await pause(Math.min(30, 2 ** failures) * 1000);
+      }
+    }
   }
 
   return {
@@ -397,13 +484,9 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
       request<InviteCreated>('POST', '/api/v1/admin/invites', invite),
     revokeInvite: (id: number) => request<void>('POST', `/api/v1/admin/invites/${id}/revoke`),
     packageFiles: () => request<StoredFile[]>('GET', '/api/v1/admin/packages/files'),
-    uploadPackageFile: (file: File) =>
-      send<StoredFile>(`/api/v1/admin/packages/files?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      }),
+    uploadPackageFile,
+    deletePackageFile: (blake3: string) =>
+      request<void>('DELETE', `/api/v1/admin/packages/files/${blake3}`),
     packagesGrid: () => request<MachinePackages[]>('GET', '/api/v1/admin/packages/grid'),
     manifest: () => request<ManifestView>('GET', '/api/v1/admin/manifest'),
     saveManifestDraft: (draft: ManifestDraft) =>

@@ -111,6 +111,8 @@ pub struct Monitor {
     /// another chance. Kept through a failed download, so that the next
     /// check carries on.
     agreed: AtomicBool,
+    /// Resolve is being installed: stopping the service would cut it.
+    held: AtomicBool,
 }
 
 impl Monitor {
@@ -119,6 +121,10 @@ impl Monitor {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    pub(crate) fn hold(&self, on: bool) {
+        self.held.store(on, Ordering::Relaxed);
     }
 
     /// Looks for a new version now.
@@ -262,7 +268,7 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
     monitor.set(UpdatePhase::Downloading, Some(version), None);
     download_all(&client, settings, &release, files, &work).await?;
 
-    while banc_platform::machine::resolve_running() {
+    while banc_platform::machine::resolve_running() || monitor.held.load(Ordering::Relaxed) {
         monitor.set(UpdatePhase::WaitingForResolve, Some(version), None);
         tracing::debug!(name: "update_waiting", "update waiting for Resolve to close");
         tokio::time::sleep(RESOLVE_POLL).await;
