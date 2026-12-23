@@ -20,6 +20,7 @@ import {
   openProgress,
   notReceived,
   consolidationGroups,
+  renderGroups,
   originalsBlock,
   originalsLeft,
   proxyEnd,
@@ -356,6 +357,21 @@ describe('opening in Resolve', () => {
     expect(proxySkips(plan)).toEqual([
       { key: 'rushes.skipped.lut', n: 30, names: ['A001'] },
       { key: 'rushes.skipped', n: 1, names: ['A002'] },
+    ]);
+  });
+
+  it('groups the renders that the team does not have', () => {
+    const render = (name: string) => ({ name, folder: '/Users/lea/Desktop', timeline: 'Film' });
+    const several = { ...render('a.mov'), stage: 'skipped' as const, reason: 'several' };
+    const newer = { ...render('b.mov'), stage: 'skipped' as const, reason: 'of a newer version' };
+    const first = { ...render('c.mov'), stage: 'waiting' as const, reason: null };
+    const old = { ...render('d.mov'), stage: 'old' as const };
+    const older = { ...render('e.mov'), stage: 'old' as const };
+    expect(renderGroups([several, newer, first, old, older])).toEqual([
+      { key: 'renders.skipped.several', renders: [several] },
+      { key: 'renders.skipped', renders: [newer] },
+      { key: 'renders.waiting', renders: [first] },
+      { key: 'renders.old', renders: [old, older] },
     ]);
   });
 

@@ -172,3 +172,15 @@ At rest, `cargo xtask idle-bench` with this version:
 | Session helper | 4.1 MB | 0 |
 
 13.7 MB is more than the 11.3 MB of the day before, so three agents of this version and three of `main` just before it ran side by side against one server, for 40 seconds: 12.2 to 12.6 MB for this version, 12.3 to 14.5 MB for `main`, 2 to 3 ticks each. This lot did not move the agent at rest. The figure varies by about 2 MB from one start to the next, and the 15 MB target is now close.
+
+## Phase 6, renders made in Resolve, 2026-12-23
+
+`cargo xtask idle-bench`, release build, same machine, while another build ran beside it:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.3 MB | 0 |
+| Agent, enrolled and connected | 12.1 MB | 2 |
+| Session helper | 4.4 MB | 1 |
+
+The render queue adds nothing at rest: it comes with the observation of Resolve that is already made once a minute, and only while Resolve is open. The duration of that call on a long queue is still to be measured on a real Resolve (`seconds_during` in the `render_queue` check).

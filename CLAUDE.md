@@ -187,6 +187,10 @@ Phase 5 decisions:
 
 - **Presence is information, never a lock** (`banc_session::presence`, `banc_server::presence`): in memory on the server, expires after 3 minutes. It holds the one background observation of Resolve a minute: add to that call, do not start another. The folders of another system are kept (`Setup::keep`). See [projects](docs/projects.md#several-people-in-one-project).
 
+Phase 6 decisions:
+
+- **Renders made in Resolve** (`banc_session::renders`, `banc-agent project export`): Banc only reads the queue. Finished is 100%, no error and a file that no longer changes; an unknown queue is never an empty one. The pause of the uploads is said again every minute and expires by itself. See [projects](docs/projects.md#renders-made-in-resolve).
+
 ## Commits and CI
 
 Details are in section 15 of `docs/PLAN.md`. To be followed every time:

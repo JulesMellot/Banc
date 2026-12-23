@@ -9,6 +9,12 @@
 //! of each source went, so that a pass that was cut, or a replacement that
 //! waits, never makes a second copy. Without it, the search for a name finds
 //! the copy again: it has the same name and the same content.
+//!
+//! The finished renders of Resolve take the same way ([`Options::exports`]),
+//! to `Exports/`, with a memory of their own that also holds their timeline:
+//! whichever synchronization publishes them sends it. A render already in
+//! `Exports/` is not copied. If it was written over a published export, it
+//! gets another name, since an export never changes.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -20,7 +26,9 @@ use anyhow::Context;
 use banc_blobs::Hash;
 use banc_proto::local::{Request, Response};
 use banc_proto::manifest::Limits;
-use banc_proto::project::{valid_name, valid_path, Project, CONSOLIDATION, INDEX, LOCAL_DIR};
+use banc_proto::project::{
+    valid_name, valid_path, Class, Project, CONSOLIDATION, INDEX, LOCAL_DIR,
+};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +69,9 @@ pub struct Item {
     /// A person agreed to copy it, whatever its size.
     #[serde(default)]
     pub agreed: bool,
+    /// Of a render.
+    #[serde(default)]
+    pub timeline: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -132,6 +143,8 @@ pub struct Options {
     pub quiet: Duration,
     /// Files that nobody agreed to are copied up to this many bytes in all.
     pub ask_above: u64,
+    /// The files are renders that Resolve finished.
+    pub exports: bool,
 }
 
 impl Default for Options {
@@ -140,11 +153,23 @@ impl Default for Options {
             settle: SETTLE,
             quiet: QUIET,
             ask_above: Limits::default().consolidation_ask_above(),
+            exports: false,
         }
     }
 }
 
 impl Options {
+    /// Someone asked for these files, whatever their size, and Resolve says
+    /// that they are finished.
+    pub fn exports() -> Self {
+        Self {
+            quiet: SETTLE,
+            ask_above: u64::MAX,
+            exports: true,
+            ..Self::default()
+        }
+    }
+
     /// With the limit of the signed manifest.
     pub async fn of_the_team(socket: &Path) -> Result<Self> {
         let Response::Status(status) = ask(socket, &Request::Status).await? else {
@@ -173,35 +198,46 @@ struct Copy {
     /// It reached the team. From then on it lives its own life: a new
     /// revision of it is still the file of this source.
     published: bool,
+    /// Of a render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeline: Option<String>,
 }
 
-/// By path of the source.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Copies(BTreeMap<String, Copy>);
+/// By path of the source, in a file of [`folder`].
+#[derive(Debug, Default)]
+struct Copies {
+    file: &'static str,
+    all: BTreeMap<String, Copy>,
+}
+
+/// What was imported, and what was rendered.
+const COPIES: &str = "copies.json";
+const EXPORTS: &str = "exports.json";
 
 fn folder(root: &Path) -> PathBuf {
     root.join(LOCAL_DIR).join(CONSOLIDATION)
 }
 
 impl Copies {
-    fn load(root: &Path) -> Self {
-        fs::read(folder(root).join("copies.json"))
+    fn load(root: &Path, file: &'static str) -> Self {
+        let all = fs::read(folder(root).join(file))
             .ok()
             .and_then(|json| serde_json::from_slice(&json).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        Self { file, all }
     }
 
     fn save(&self, root: &Path) -> anyhow::Result<()> {
-        let file = folder(root).join("copies.json");
+        let file = folder(root).join(self.file);
         let temporary = file.with_extension("tmp");
-        fs::write(&temporary, serde_json::to_vec(self)?)?;
+        fs::write(&temporary, serde_json::to_vec(&self.all)?)?;
         fs::rename(temporary, file).context("writing the list of copies")
     }
 
     /// The copy of this source that is still there. `source` is `None` if
     /// the source is gone.
     fn of(&self, root: &Path, path: &str, source: Option<Stamp>) -> Option<&Copy> {
-        let copy = self.0.get(path)?;
+        let copy = self.all.get(path)?;
         let there = Stamp::of(&place(root, &copy.target).ok()?).ok()?;
         let same_source = source.is_none_or(|source| source == copy.source);
         (same_source && (copy.published || there == copy.placed)).then_some(copy)
@@ -210,10 +246,21 @@ impl Copies {
 
 /// The content of the copies, for the synchronization that publishes them.
 pub(super) fn copied(root: &Path) -> BTreeMap<String, (Stamp, Hash)> {
-    let copies = Copies::load(root).0.into_values();
+    let copies = [COPIES, EXPORTS].map(|file| Copies::load(root, file).all.into_values());
+    let copies = copies.into_iter().flatten();
     copies
         .map(|copy| (copy.target, (copy.placed, copy.hash)))
         .collect()
+}
+
+/// The timeline of an export about to be published, if Banc saw its render.
+pub(super) fn timeline_of(root: &Path, path: &str, hash: Hash) -> Option<String> {
+    if Class::of(path) != Class::Export {
+        return None;
+    }
+    let mut copies = Copies::load(root, EXPORTS).all.into_values();
+    let copy = copies.find(|copy| copy.target == path && copy.hash == hash)?;
+    copy.timeline
 }
 
 // --------------------------------------------------------------- the source
@@ -229,6 +276,12 @@ enum Look {
         path: PathBuf,
         stamp: Stamp,
         folder: &'static str,
+    },
+    /// A render in `Exports/`, by its path there, valid or not.
+    Export {
+        path: PathBuf,
+        stamp: Stamp,
+        relative: String,
     },
 }
 
@@ -339,6 +392,53 @@ fn to_ask(sizes: &[(usize, u64)], limit: u64) -> Vec<usize> {
         })
         .map(|(position, _)| position)
         .collect()
+}
+
+/// The same for a render. Its extension says nothing about where it goes,
+/// except that an image is one of a sequence.
+fn look_at_render(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
+    let known = Look::Known;
+    let path = inside(raw, &[volume], project).map_or_else(
+        || PathBuf::from(raw),
+        |relative| real.join(relative.split('/').collect::<PathBuf>()),
+    );
+    let path = match path.canonicalize() {
+        Ok(found) if path.is_absolute() => found,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            return known(Outcome::Later {
+                reason: Delay::Unreadable,
+            });
+        }
+        _ => return known(Outcome::Absent),
+    };
+    let skipped = |reason| known(Outcome::Skipped { reason });
+    let Ok(stamp) = Stamp::of(&path) else {
+        return skipped(Skip::NotAFile);
+    };
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    let extension = extension.to_lowercase();
+    if [GRAPHICS, CAMERA].concat().contains(&&*extension) {
+        return skipped(Skip::Sequence);
+    }
+    let Ok(relative) = path.strip_prefix(real) else {
+        return Look::File {
+            path,
+            stamp,
+            folder: "Exports",
+        };
+    };
+    let names: Vec<_> = relative.iter().map(|name| name.to_string_lossy()).collect();
+    let relative = names.join("/");
+    if Class::of(&relative) == Class::Export {
+        Look::Export {
+            path,
+            stamp,
+            relative,
+        }
+    } else {
+        // The team gets it from there, like any file of the project.
+        known(Outcome::Inside)
+    }
 }
 
 // ------------------------------------------------------------------ the name
@@ -473,7 +573,10 @@ impl Work<'_> {
     /// not given to the others: it does not count.
     fn holds(&self, path: &str, hash: Hash, size: u64) -> bool {
         let team = self.index.team.get(path);
-        if team.is_some_and(|team| team.retired) {
+        let replaced = |team: &super::Remote| {
+            team.retired || (Class::of(path) == Class::Export && team.version.hash != hash)
+        };
+        if team.is_some_and(replaced) {
             return false;
         }
         let Ok(full) = place(self.root, path) else {
@@ -500,6 +603,7 @@ impl Work<'_> {
         source: &Path,
         stamp: Stamp,
         folder: &str,
+        timeline: Option<String>,
     ) -> Result<String, Delay> {
         let available = banc_platform::fs::available_space(self.root).map_err(|_| Delay::Disk)?;
         if !fits(stamp.size, available) {
@@ -517,10 +621,86 @@ impl Work<'_> {
             target: target.clone(),
             placed: Stamp::of(&full).map_err(|_| Delay::Disk)?,
             published: false,
+            timeline,
         };
-        self.copies.0.insert(raw.to_owned(), copy);
-        self.copies.save(self.root).map_err(|_| Delay::Disk)?;
+        self.remember(raw, copy)?;
         Ok(target)
+    }
+
+    fn remember(&mut self, raw: &str, copy: Copy) -> Result<(), Delay> {
+        self.copies.all.insert(raw.to_owned(), copy);
+        self.copies.save(self.root).map_err(|_| Delay::Disk)
+    }
+
+    /// A render that is already in `Exports/`: only read, to know its
+    /// content. It gets another name if the team has another export under
+    /// this one, or if a system cannot hold it. That name is remembered
+    /// first: cut in between, the next pass finds the file where it was.
+    fn adopt(
+        &mut self,
+        raw: &str,
+        source: Stamp,
+        path: &Path,
+        relative: &str,
+        timeline: Option<String>,
+    ) -> Result<String, Delay> {
+        let stamp = Stamp::of(path).map_err(|_| Delay::Unreadable)?;
+        let hash = hash_of(path).map_err(|_| Delay::Unreadable)?;
+        if Stamp::of(path).ok() != Some(stamp) {
+            return Err(Delay::Busy);
+        }
+        let mut copy = Copy {
+            source,
+            hash,
+            target: relative.to_owned(),
+            placed: stamp,
+            published: false,
+            timeline,
+        };
+        let team = self.index.team.iter();
+        let mut team = team.filter(|(known, _)| same(known) == same(relative));
+        let free = team
+            .all(|(known, team)| known == relative && team.version.hash == hash && !team.retired);
+        if free && valid_path(relative) {
+            self.remember(raw, copy)?;
+            return Ok(relative.to_owned());
+        }
+        let (folder, name) = relative.rsplit_once('/').unwrap_or(("Exports", relative));
+        let folder = if valid_path(folder) {
+            folder
+        } else {
+            "Exports"
+        };
+        let name = clean(name);
+        self.names.add(relative);
+        loop {
+            let target = self.names.choose(folder, &name, |_| false);
+            let full = place(self.root, &target).map_err(|_| Delay::Disk)?;
+            copy.target.clone_from(&target);
+            self.remember(raw, copy.clone())?;
+            match banc_platform::fs::rename_new(path, &full) {
+                Ok(()) => {
+                    self.names.add(&target);
+                    return Ok(target);
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists && !self.names.has(&target) =>
+                {
+                    self.names.add(&target);
+                }
+                // Another program has it open.
+                Err(_) => return Err(Delay::Busy),
+            }
+        }
+    }
+
+    /// The export under this name that the team got from someone else since
+    /// this copy was made: it is not there for the next synchronization.
+    fn lost_its_name(&self, copy: &Copy) -> bool {
+        let team = self.index.team.get(&copy.target);
+        self.copies.file == EXPORTS
+            && !copy.published
+            && team.is_some_and(|team| team.version.hash != copy.hash || team.retired)
     }
 
     fn put(
@@ -593,7 +773,14 @@ pub async fn consolidate(
     let volume_text = volume.to_string_lossy();
     let looks: Vec<Look> = items
         .iter()
-        .map(|item| look(&item.path, &volume_text, &real, &project.name))
+        .map(|item| {
+            let look = if options.exports {
+                look_at_render
+            } else {
+                look
+            };
+            look(&item.path, &volume_text, &real, &project.name)
+        })
         .collect();
     let mut names = Names::default();
     for path in scan(&root)?.files.keys().chain(index.team.keys()) {
@@ -605,7 +792,7 @@ pub async fn consolidate(
         temporary: folder(&root).join("copy.tmp"),
         index,
         names,
-        copies: Copies::load(&root),
+        copies: Copies::load(&root, if options.exports { EXPORTS } else { COPIES }),
     };
     let mut outcomes = work.bring_all(items, &looks, options).await;
     drop(locks);
@@ -622,7 +809,7 @@ pub async fn consolidate(
         // A publication may have changed the name of a copy.
         for (item, outcome) in items.iter().zip(&mut outcomes) {
             if let (Outcome::Ready { target, .. }, Some(copy)) =
-                (outcome, work.copies.0.get(&item.path))
+                (outcome, work.copies.all.get(&item.path))
             {
                 target.clone_from(&copy.target);
             }
@@ -662,7 +849,7 @@ async fn publish(
     };
     // Someone published another file under the same name at the same moment.
     for conflict in report.map(|report| report.conflicts).unwrap_or_default() {
-        for copy in copies.0.values_mut() {
+        for copy in copies.all.values_mut() {
             if copy.target == conflict.path && !copy.published {
                 copy.target.clone_from(&conflict.kept_as);
             }
@@ -683,16 +870,22 @@ impl Work<'_> {
             bytes: 0,
         };
         let mut outcomes: Vec<Option<Outcome>> = Vec::new();
+        let mut lost: BTreeMap<usize, Copy> = BTreeMap::new();
         let mut sizes = Vec::new();
         for (position, (item, look)) in items.iter().zip(looks).enumerate() {
             let source = match look {
-                Look::File { stamp, .. } => Some(*stamp),
+                Look::File { stamp, .. } | Look::Export { stamp, .. } => Some(*stamp),
                 _ => None,
             };
             let is_gone = *look == Look::Known(Outcome::Absent);
             let copy = (source.is_some() || is_gone)
                 .then(|| self.copies.of(self.root, &item.path, source))
                 .flatten();
+            if let Some(copy) = copy.filter(|copy| self.lost_its_name(copy)) {
+                lost.insert(position, copy.clone());
+                outcomes.push(None);
+                continue;
+            }
             outcomes.push(match (look, copy) {
                 (_, Some(copy)) => Some(ready(&copy.target)),
                 (Look::Known(outcome), None) => Some(outcome.clone()),
@@ -703,6 +896,7 @@ impl Work<'_> {
                     }
                     None
                 }
+                (Look::Export { .. }, None) => None,
             });
         }
         for position in to_ask(&sizes, options.ask_above) {
@@ -714,9 +908,25 @@ impl Work<'_> {
             tokio::time::sleep(options.settle).await;
         }
         let mut done = Vec::new();
-        for ((item, look), outcome) in items.iter().zip(looks).zip(outcomes) {
-            done.push(match (outcome, look) {
-                (Some(outcome), _) => outcome,
+        for (position, ((item, look), outcome)) in items.iter().zip(looks).zip(outcomes).enumerate()
+        {
+            let settled = |path: &Path, stamp: Stamp| {
+                let settled = Stamp::of(path).is_ok_and(|now| {
+                    now.size > 0 && is_settled(Some(stamp), now, now.age(), options.quiet)
+                });
+                settled.then_some(()).ok_or(Delay::Busy)
+            };
+            let (raw, timeline) = (&*item.path, item.timeline.clone());
+            let brought = match (outcome, look) {
+                _ if lost.contains_key(&position) => {
+                    let copy = &lost[&position];
+                    let at = place(self.root, &copy.target).map_err(|_| Delay::Disk);
+                    at.and_then(|at| self.adopt(raw, copy.source, &at, &copy.target, timeline))
+                }
+                (Some(outcome), _) => {
+                    done.push(outcome);
+                    continue;
+                }
                 (
                     None,
                     Look::File {
@@ -724,21 +934,25 @@ impl Work<'_> {
                         stamp,
                         folder,
                     },
-                ) => {
-                    let settled = Stamp::of(path).is_ok_and(|now| {
-                        now.size > 0 && is_settled(Some(*stamp), now, now.age(), options.quiet)
-                    });
-                    let brought = if settled {
-                        self.bring(&item.path, path, *stamp, folder)
-                    } else {
-                        Err(Delay::Busy)
-                    };
-                    match brought {
-                        Ok(target) => ready(&target),
-                        Err(reason) => Outcome::Later { reason },
-                    }
+                ) => settled(path, *stamp)
+                    .and_then(|()| self.bring(raw, path, *stamp, folder, timeline)),
+                (
+                    None,
+                    Look::Export {
+                        path,
+                        stamp,
+                        relative,
+                    },
+                ) => settled(path, *stamp)
+                    .and_then(|()| self.adopt(raw, *stamp, path, relative, timeline)),
+                (None, Look::Known(_) | Look::Linked(_)) => {
+                    done.push(Outcome::Absent);
+                    continue;
                 }
-                (None, _) => Outcome::Absent,
+            };
+            done.push(match brought {
+                Ok(target) => ready(&target),
+                Err(reason) => Outcome::Later { reason },
             });
         }
         done
@@ -764,7 +978,7 @@ impl Work<'_> {
             return;
         };
         let version = self.index.here.get(target).map(|known| known.version);
-        let copies = self.copies.0.values();
+        let copies = self.copies.all.values();
         // Not published yet, it must still be the content that was copied.
         let mut waiting = copies.filter(|copy| copy.target == *target && !copy.published);
         let is_ours = waiting.all(|copy| Some(copy.hash) == version.map(|version| version.hash));
@@ -776,7 +990,7 @@ impl Work<'_> {
             };
             return;
         };
-        for copy in self.copies.0.values_mut() {
+        for copy in self.copies.all.values_mut() {
             copy.published |= copy.target == *target;
         }
         (*file, *bytes) = (path, stamp.size);

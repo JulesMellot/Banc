@@ -128,7 +128,18 @@ pub enum Request {
         project: i64,
         revision: u32,
     },
+    /// Resolve renders: this workstation sends no file to the others for
+    /// this long, [`BUSY_LIMIT`] at most. Said again as long as it lasts, so
+    /// that it ends by itself if the caller does. 0 ends it at once. A depot
+    /// does not listen. Any local user may say it, hence nothing more than
+    /// that.
+    Busy {
+        seconds: u32,
+    },
 }
+
+/// Longest time for which one [`Request::Busy`] counts.
+pub const BUSY_LIMIT: Duration = Duration::from_secs(180);
 
 /// Most files in a [`Request::CanRelease`].
 pub const RELEASE_PAGE: usize = 128;
@@ -327,6 +338,7 @@ pub enum Response {
     Standings {
         standings: Vec<Standing>,
     },
+    BusyNoted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

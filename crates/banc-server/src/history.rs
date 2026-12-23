@@ -30,7 +30,7 @@ pub(crate) fn browse(
     }
     let mut query = db.prepare(
         "SELECT f.path, b.size, f.revision, coalesce(m.user_name, ''), coalesce(m.name, ''),
-                r.published_at, f.retired_at, f.change
+                r.published_at, f.retired_at, f.change, r.timeline
          FROM project_files f JOIN blobs b ON b.id = f.blob_id
          JOIN project_file_revisions r ON r.file_id = f.id AND r.revision = f.revision
          LEFT JOIN machines m ON m.id = r.machine_id
@@ -50,6 +50,7 @@ pub(crate) fn browse(
             published_at: row.get(5)?,
             retired_at: row.get(6)?,
             change: row.get(7)?,
+            timeline: row.get(8)?,
         })
     })?;
     Ok(Reply::Browsed {
@@ -135,6 +136,8 @@ pub(crate) fn restore(
         blob,
         base,
         restored_from: Some(revision),
+        // An export has a single revision.
+        timeline: None,
     };
     commit(db, machine, &asked, now)
 }

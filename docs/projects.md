@@ -60,7 +60,7 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 - **The helper decides, nobody commands it.** The server's notice is a project number. The helper runs `banc-agent project sync --automatic`, as the user, like the window does. The rules are pure functions in `banc_session::sync::plan`.
 - **Never twice at once.** A notice received during a run makes another run after it. If someone synchronizes by hand, the folder is locked and the helper comes back later. Two projects run side by side at most.
 - **Its own changes** are not announced to a workstation. A burst of publications gives the others one notice every 2 seconds at most.
-- **A file still being written waits.** A new or modified file is looked at twice, 2 seconds apart: same size, same date, and nothing written in the last 2 seconds. Without a person asking, a rush, a proxy or an export must be untouched for a minute, because once published it can never be corrected. The helper tries again after 15 seconds, then 30, up to 5 minutes. A program that writes nothing for more than a minute can still be caught out, until Banc follows renders itself (lot 6.1).
+- **A file still being written waits.** A new or modified file is looked at twice, 2 seconds apart: same size, same date, and nothing written in the last 2 seconds. Without a person asking, a rush, a proxy or an export must be untouched for a minute, because once published it can never be corrected. The helper tries again after 15 seconds, then 30, up to 5 minutes. An export waits 3 minutes, so that the helper has time to read the render queue: a render that is not over, or was stopped, [is never published](#renders-made-in-resolve). Another program that writes nothing for that long can still be caught out.
 - **A file left waiting when Resolve closes** goes at the next opening, or by hand.
 - **Rushes and exports of the others** are still fetched on request only.
 
@@ -285,6 +285,69 @@ Banc does not save the project. If it is closed without being saved, the clip ha
 
 - macOS may ask the person, once, to let Banc read Downloads, Desktop or an external disk. Without that, the file is listed as unreadable.
 - Files that arrive a few at a time each stay under the limit, even if their total does not.
+
+## Renders made in Resolve
+
+Someone renders in Resolve, to any folder. When the render ends, Banc copies the file to `Exports/`, publishes it with its timeline, author and date, and **Exports** lists it under the project, in the window and in the web admin. Nobody clicks. Banc only reads the render queue: it never adds, starts, stops, changes or deletes a job.
+
+### When, and which project
+
+- Like [consolidation](#files-imported-from-elsewhere): only while Resolve is open, on a project of the team's library that is linked to a folder of this workstation by Resolve's identifier.
+- The queue comes with the one observation of Resolve a minute. One call lists it, then one call per job that is not known to be over, 200 at most, the latest ones first.
+- `banc-session` decides (`banc_session::renders`). `banc-agent project export` copies and publishes, as the user, with the code and the locks of consolidation. A long copy runs beside the observations.
+
+### Which render is published
+
+**Finished** means 100%, no error, and a file. The text of the status is translated and never read. The size and date are noted when the end is seen, a file touched in the last minute waits, and one that changes during the copy is dropped and tried again.
+
+| The job | What Banc does |
+|---|---|
+| Seen in the queue before its end, then finished | Published |
+| Already finished the first time Banc sees it | Published if its file was written since the last look at this project (10 minutes of margin) and less than 7 days ago. Otherwise it is an old one: listed, never copied. At the very first look at a project, every finished job is an old one |
+| Cancelled, failed, waiting, started again | Not published. Its file is left alone, even in `Exports/` |
+| Gone from the queue before Banc saw its end | Nothing proves that the file is whole. Listed, not published, for as long as that file is there unchanged |
+| The queue did not answer | Nothing is concluded: the last known state stays |
+| Several files: clips one by one, sound apart | Listed, none copied |
+| An image sequence | Listed, not copied |
+| Output in a `Proxy` folder of the Banc volume | Ignored: proxies [have their own path](ingest.md#into-resolve). It still pauses the uploads |
+| A job that Banc added for its proxies, known by the name of its timeline | Ignored, even the one that never starts and holds the settings of the person, with their folder |
+
+Resolve names one file per job. Banc finds the others in the same folder: same extension, or sound, written since the start of the render, and not the file of another job. A file that another program writes there meanwhile makes it "several": it is listed, and a person copies it. To publish what Banc leaves, put it in `Exports/` by hand.
+
+**Resolve closed right after a render.** If the end was seen, the file goes at once. If not, its file waits, and the queue tells at the next opening of the project.
+
+### Where it goes
+
+| The file is | Result |
+|---|---|
+| Outside the project | A verified copy in `Exports/`, by [the same steps](#the-copy) as consolidation. The source is only read. Same name and content: that file is used. Same name, other content: `film 2.mov` |
+| In `Exports/` | Published where it is, without a copy |
+| In `Exports/`, written over a published export | The new one is renamed `film 2.mov`. A published export never changes, and the first content comes back on request |
+| Elsewhere in the project, `Media/` for instance | Goes to the team like any file there |
+
+The same file rendered again to the same path is therefore always a new name, never a new revision: someone may have sent the first one to a client. The size limit of consolidation does not apply, because the person asked for this file by rendering it. Without enough free space, it waits and the window says so.
+
+### What a cut leaves
+
+| Cut during | What is left | At the next pass |
+|---|---|---|
+| The copy | A temporary file in `.banc/` | It is written over |
+| Between the name and the record | The copy under its name | Found again by its name and content, no second copy |
+| Between the record and the publication | The copy, recorded with its timeline | Published with it by any synchronization |
+| Between the record and the renaming, in `Exports/` | The file under its first name | Renamed to the name recorded |
+| After the publication, before `state.json` | The job still waiting | Asked again, found published |
+
+`.banc/renders/` holds `state.json` (the jobs) and `unfinished.json` (the files that no synchronization may publish, written first). `.banc/consolidation/exports.json` holds where each file went. The timeline goes to the server in an optional field of the commit. An older server ignores it: the export is published without its timeline. `banc-session renders "Film"` prints what the team does not have, and why.
+
+### The pause of the uploads
+
+While Resolve renders, any job, this workstation sends no file to the others. See [peer files](peer-files.md#pause-during-a-render).
+
+### Not solved
+
+- A render started and stopped by hand in `Exports/` between two observations, then deleted from the queue, is a file like any other: it is published after 3 minutes.
+- Two workstations do not know of each other's queue: each publishes its own renders.
+- A project of a local library, or never synchronized here, is not followed. Neither is anything with a server older than presence (5.4).
 
 ## Versions
 

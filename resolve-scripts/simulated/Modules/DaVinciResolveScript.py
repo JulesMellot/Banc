@@ -434,6 +434,8 @@ class Project(Remote):
     def __init__(self, data, project=None):
         super().__init__(data, project)
         self.render = data.setdefault("render", {"settings": {}, "jobs": []})
+        if WORLD.get("no_render_list"):
+            self.GetRenderJobList = None
 
     def GetTimelineCount(self):
         return len(self.data["timelines"])
@@ -548,7 +550,11 @@ class Project(Remote):
             "id": str(uuid.uuid4()),
             "name": f"Job {len(self.render['jobs']) + 1}",
             "timeline": timeline.GetName(),
-            "settings": {**self.render["settings"], "TargetDir": target},
+            "settings": {
+                **self.render["settings"],
+                "TargetDir": target,
+                "OutputFilename": "render_0001.mov",
+            },
             "percent": 0,
             "failed": False,
         }
@@ -617,11 +623,15 @@ class Project(Remote):
         if WORLD["rendering"] == identifier:
             self.advance(job)
             changed("Rendered")
+        if job.get("silent"):
+            return None
         # The status is translated by Resolve: French here, on purpose.
         text = "Terminer" if job["percent"] == COMPLETE else "Prêt"
         status = {"JobStatus": text, "CompletionPercentage": job["percent"]}
         if job["failed"]:
             status.update(JobStatus="Échec", Error="Disque plein")
+        if job.get("took_ms") is not None:
+            status["TimeTakenToRenderInMs"] = job["took_ms"]
         return status
 
 

@@ -12,6 +12,7 @@ fn limits() -> Limits {
         settle: Duration::from_millis(20),
         quiet: Duration::ZERO,
         ask_above: 1000,
+        exports: false,
     }
 }
 
@@ -35,6 +36,7 @@ impl Studio {
         let item = |path: &&str| Item {
             path: (*path).to_owned(),
             agreed: false,
+            timeline: None,
         };
         let items: Vec<_> = paths.iter().map(item).collect();
         let found = self.try_bring(&items).await.unwrap();
@@ -173,6 +175,7 @@ async fn what_must_wait_or_stay_is_not_copied() {
     let item = |path: &str, agreed| Item {
         path: path.to_owned(),
         agreed,
+        timeline: None,
     };
     let options = Limits {
         quiet: Duration::from_secs(60),
@@ -216,6 +219,7 @@ async fn nothing_is_copied_while_something_else_works_on_the_project() {
     let items = [Item {
         path,
         agreed: false,
+        timeline: None,
     }];
     for (file, code) in [
         (".banc/lock", "project_syncing"),

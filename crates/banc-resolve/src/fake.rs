@@ -15,7 +15,7 @@ use crate::bridge::{
     self, Bridge, BridgeError, Clip, Database, DatabaseKind, Export, Exported, Import, Imported,
     Join, Joining, Leave, Observation, Opening, Order, Replace, Replacement, Replacing,
     ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Sourced, Sources, Swap, Target,
-    TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
+    TimelineSources, TrackKind, Watch, CLIPS_PER_CALL, RENDERS_PER_CALL,
 };
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
@@ -66,6 +66,9 @@ pub struct World {
     pub render_fault: Option<RenderFault>,
     /// The render presets of the person.
     pub presets: BTreeMap<String, serde_json::Value>,
+    /// This version of Resolve has no list of the render jobs.
+    #[serde(default)]
+    pub no_render_list: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +191,7 @@ impl Default for World {
             rendering: None,
             render_fault: None,
             presets: BTreeMap::new(),
+            no_render_list: false,
         }
     }
 }
@@ -383,6 +387,35 @@ impl Project {
         (clips, more)
     }
 
+    fn render_queue(&self, finished: &BTreeSet<String>, rendering: bool) -> bridge::Renders {
+        let jobs = &self.render.jobs;
+        let text = |job: &Job, name: &str| Some(job.settings.get(name)?.as_str()?.to_owned());
+        let queue = jobs.iter().map(|job| job.id.clone()).collect();
+        let mut jobs: Vec<_> = jobs
+            .iter()
+            .filter(|job| !finished.contains(&job.id))
+            .map(|job| bridge::RenderJob {
+                id: job.id.clone(),
+                timeline: job.timeline.clone(),
+                path: text(job, Key::RenderFolder.name())
+                    .zip(text(job, "OutputFilename"))
+                    .map(|(folder, file)| {
+                        let path = std::path::Path::new(&folder).join(file);
+                        path.to_string_lossy().into_owned()
+                    }),
+                percent: (!job.silent).then_some(job.percent),
+                failed: job.failed,
+                took_ms: job.took_ms,
+            })
+            .collect();
+        jobs.drain(..jobs.len().saturating_sub(RENDERS_PER_CALL));
+        bridge::Renders {
+            rendering,
+            queue,
+            jobs,
+        }
+    }
+
     fn sources(&self) -> Option<TimelineSources> {
         let find = |id: &String| self.timelines.iter().find(|one| one.id == *id);
         let first = find(self.current_timeline.as_ref()?)?;
@@ -516,6 +549,7 @@ impl Bridge for FakeBridge {
             clips: Vec::new(),
             more_clips: false,
             timeline: None,
+            renders: None,
         };
         let Some(project) = world.open_project() else {
             return Ok(observation);
@@ -533,6 +567,9 @@ impl Bridge for FakeBridge {
         }
         if watch.timeline {
             observation.timeline = project.open_timeline();
+        }
+        if let Some(finished) = watch.renders.filter(|_| !world.no_render_list) {
+            observation.renders = Some(project.render_queue(finished, world.rendering.is_some()));
         }
         Ok(observation)
     }

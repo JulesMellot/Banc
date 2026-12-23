@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, client, diagnosticsUrl } from './api';
+import { ApiError, client, diagnosticsUrl, exportsOf } from './api';
 
 function respond(status: number, body?: unknown): typeof fetch {
   return async () =>
@@ -62,6 +62,21 @@ describe('client', () => {
       '/api/v1/admin/projects/3/files?search=logo+%26+co&retired=true&before=12',
       '/api/v1/admin/projects/3/history?path=Audio%2F%C3%89t%C3%A9+%231.wav',
     ]);
+  });
+
+  it('keeps the files of the exports, which a search finds elsewhere too', () => {
+    const file = (path: string) => ({
+      path,
+      size: 1,
+      revision: 1,
+      user: '',
+      machine: '',
+      published_at: 0,
+      retired_at: null,
+      change: 1,
+    });
+    const files = [file('Exports/film.mov'), file('Media/Exports/film.mov')];
+    expect(exportsOf(files)).toEqual([files[0]]);
   });
 
   it('reports a server that does not answer', async () => {

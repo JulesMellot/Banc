@@ -24,6 +24,7 @@ Usage: banc-session [options]
                          [options] <name>
        banc-session originals [options] <name>
        banc-session preferences [--confirm] [options]
+       banc-session renders [options] <name>
        banc-session rushes [--import | --plan | --render | --stop | --resume]
                          [options] <name>
        banc-session versions [--before <n>] [options] <name>
@@ -59,6 +60,9 @@ fetch. It changes nothing, in Resolve or on the disk.
 preferences sets the Banc volume and local scripting in the preferences of
 DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
 waits for it to close. --confirm says that a person made these settings.
+
+renders lists the renders of the queue of a project that the team does not
+have, and why, as a JSON state.
 
 rushes says what became of the rushes of a project in DaVinci Resolve, as a JSON
 state. --import adds the cards copied entirely to bins of the open project.
@@ -116,6 +120,10 @@ pub enum Command {
     Preferences {
         options: Options,
         confirm: bool,
+    },
+    Renders {
+        options: Options,
+        name: String,
     },
     Rushes {
         options: Options,
@@ -196,6 +204,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("resume") if command == Some("consolidation") => {
                 consolidation = consolidation::Step::Resume;
             }
+            Value(name) if command.is_none() && name == "renders" => command = Some("renders"),
             Value(name) if command.is_none() && name == "rushes" => command = Some("rushes"),
             Long(option) if command == Some("rushes") && rushes == rushes::Step::Look => {
                 rushes = match option {
@@ -214,7 +223,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Value(name)
                 if matches!(
                     command,
-                    Some("consolidation" | "open" | "originals" | "rushes" | "versions")
+                    Some(
+                        "consolidation" | "open" | "originals" | "renders" | "rushes" | "versions"
+                    )
                 ) && project.is_none() =>
             {
                 project = Some(name.into_string()?);
@@ -251,6 +262,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         Some("originals") => Command::Originals {
             options,
             name: project.ok_or("originals needs the name of a project")?,
+        },
+        Some("renders") => Command::Renders {
+            options,
+            name: project.ok_or("renders needs the name of a project")?,
         },
         Some("rushes") => Command::Rushes {
             options,
@@ -328,6 +343,17 @@ mod tests {
         );
         assert!(parse_args(&["originals"]).is_err());
         assert!(parse_args(&["originals", "Film", "Pub"]).is_err());
+    }
+
+    #[test]
+    fn renders_of_a_project() {
+        let name = "Film".to_owned();
+        let options = Options::default();
+        assert_eq!(
+            parse_args(&["renders", "Film"]).unwrap(),
+            Command::Renders { options, name }
+        );
+        assert!(parse_args(&["renders"]).is_err());
     }
 
     #[test]

@@ -149,6 +149,12 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 None => error("not_enrolled", "this machine has not joined a team"),
             }
         }
+        Request::Busy { seconds } => {
+            if let Some(files) = crate::lock(&shared.files).clone() {
+                files.set_busy(Duration::from_secs(seconds.into()));
+            }
+            Response::BusyNoted
+        }
         Request::LibraryPassword => {
             let files = crate::lock(&shared.files).clone();
             crate::library::password(files).await

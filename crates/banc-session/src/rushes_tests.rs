@@ -197,9 +197,7 @@ fn theirs() -> Job {
         id: "theirs".to_owned(),
         name: "Export client".to_owned(),
         timeline: "Montage".to_owned(),
-        settings: BTreeMap::new(),
-        percent: 0,
-        failed: false,
+        ..Job::default()
     }
 }
 

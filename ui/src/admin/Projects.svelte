@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type AdminProject } from '../lib/api';
+  import Exports from '../lib/Exports.svelte';
   import Files from '../lib/Files.svelte';
   import { relativeTime } from '../lib/format';
   import { t } from '../lib/i18n';
@@ -45,6 +46,11 @@
                 {#if project.title}
                   <br /><small>{t('projects.first_name', { name: project.name })}</small>
                 {/if}
+                <Exports
+                  files={(search, retired, before) =>
+                    api.projectFiles(project.id, search, retired, before)}
+                  {now}
+                />
                 <Files
                   source={{
                     files: (search, retired, before) =>

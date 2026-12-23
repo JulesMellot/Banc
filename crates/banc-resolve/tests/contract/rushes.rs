@@ -43,8 +43,7 @@ impl Bench {
                 name: "Job 1".to_owned(),
                 timeline: "Montage".to_owned(),
                 settings: project.render.settings.clone(),
-                percent: 0,
-                failed: false,
+                ..Job::default()
             });
             project.timelines.push(timeline());
             project.current_timeline = Some(timeline().id);

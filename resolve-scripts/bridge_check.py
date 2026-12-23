@@ -400,6 +400,61 @@ def check_render(bench):
     return verdict(facts, "started", "finished_in_time", "percentage_complete", "size_stable")
 
 
+def check_render_queue(bench):
+    """What the queue says of a render in a single file, during it and after."""
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the timeline and the format of the render"}
+    project = bench.project
+    output = os.path.dirname(bench.path("queue", "file"))
+    settings = {"TargetDir": output, "CustomName": "queue", "SelectAllFrames": True}
+    timeline = bridge.need(bridge.need(project, "GetCurrentTimeline"), "GetName")
+    facts = {
+        "single_clip": bool(bridge.call(project, "SetCurrentRenderMode", 1)),
+        "settings_accepted": bool(bridge.call(project, "SetRenderSettings", settings)),
+    }
+    job = bridge.call(project, "AddRenderJob")
+    if not job:
+        return DIFFERS, facts
+
+    def look():
+        started = time.monotonic()
+        queue = bench.observe(renders={"finished": [], "limit": 200})["renders"]
+        found = None
+        if queue is not None:
+            found = next((one for one in queue["jobs"] if one["id"] == str(job)), None)
+        return queue, found, round(time.monotonic() - started, 2)
+
+    facts["started"] = bool(bridge.call(project, "StartRendering", [job]))
+    queue, _, facts["seconds_during"] = look()
+    facts["answers_during"] = queue is not None
+    # Recorded only: so small a render may already be over.
+    facts["seen_rendering"] = bool(queue and queue["rendering"])
+    _, facts["finished_in_time"] = wait_for_render(project, job)
+    queue, found, facts["seconds_after"] = look()
+    listed = (bridge.render_jobs(project) or [{}])[-1]
+    facts["fields"] = sorted(str(field) for field in listed)
+    # Recorded to compare languages. Banc never reads it.
+    facts["mode_text"] = str(listed.get("RenderMode"))
+    facts["listed"] = found is not None
+    facts["idle_after"] = queue is not None and not queue["rendering"]
+    found = found or {"timeline": None, "percent": None, "path": None, "took_ms": None}
+    facts["timeline_named"] = found["timeline"] == timeline
+    facts["percentage_complete"] = found["percent"] == COMPLETE
+    facts["file_named"] = bool(found["path"]) and os.path.isfile(found["path"])
+    facts["duration_given"] = found["took_ms"] is not None
+    return verdict(
+        facts,
+        "started",
+        "answers_during",
+        "finished_in_time",
+        "listed",
+        "idle_after",
+        "timeline_named",
+        "percentage_complete",
+        "file_named",
+    )
+
+
 def check_proxy_link(bench):
     """A proxy in `Proxy/` is linked by the import, and any other by LinkProxyMedia."""
     if bench.rendered is None:
@@ -693,6 +748,7 @@ CHECKS = (
     ("timeline_sources", check_timeline_sources),
     ("proxy_format", check_proxy_format),
     ("render", check_render),
+    ("render_queue", check_render_queue),
     ("proxy_link", check_proxy_link),
     ("media_storage", check_media_storage),
     ("proxy_command", check_proxy_command),

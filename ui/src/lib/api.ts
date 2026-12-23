@@ -208,7 +208,13 @@ export interface FileSummary {
   published_at: number;
   retired_at: number | null;
   change: number;
+  /** The timeline it was rendered from. An older server does not know it. */
+  timeline?: string | null;
 }
+
+/** The class of a file follows from its folder. */
+export const exportsOf = (files: FileSummary[]): FileSummary[] =>
+  files.filter((file) => file.path.startsWith('Exports/'));
 
 export interface FileRevision {
   revision: number;

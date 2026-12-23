@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use crate::bridge::{
     Bridge, BridgeError, Database, Export, Exported, Import, Imported, Join, Joining, Observation,
     Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
+    RENDERS_PER_CALL,
 };
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
@@ -356,6 +357,9 @@ impl Bridge for ScriptBridge {
         if let Some(index) = watch.clips {
             request["clips"] = json!(index);
             request["clips"]["limit"] = json!(CLIPS_PER_CALL);
+        }
+        if let Some(finished) = watch.renders {
+            request["renders"] = json!({ "finished": finished, "limit": RENDERS_PER_CALL });
         }
         self.ask(&request)
     }

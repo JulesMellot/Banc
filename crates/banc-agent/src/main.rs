@@ -331,11 +331,13 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|plan| serde_json::json!({ "type": "originals", "plan": plan }))
         }
-        args::ProjectAction::Consolidate { name, volume } => {
-            consolidate_project(socket, &name, volume)
-                .await
-                .map(|files| serde_json::json!({ "type": "consolidated", "files": files }))
-        }
+        args::ProjectAction::Consolidate {
+            name,
+            volume,
+            exports,
+        } => consolidate_project(socket, &name, volume, exports)
+            .await
+            .map(|files| serde_json::json!({ "type": "consolidated", "files": files })),
         args::ProjectAction::Rushes { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -426,6 +428,7 @@ async fn consolidate_project(
     socket: &Path,
     name: &str,
     volume: Option<PathBuf>,
+    exports: bool,
 ) -> Result<Vec<consolidate::Found>, project::ProjectError> {
     let items: Vec<consolidate::Item> = read_list()?;
     let found = project::find(socket, name).await?;
@@ -434,7 +437,11 @@ async fn consolidate_project(
         // Nobody is there to choose a disk.
         None => project::volume(socket, Creation::Never).await?,
     };
-    let options = consolidate::Options::of_the_team(socket).await?;
+    let options = if exports {
+        consolidate::Options::exports()
+    } else {
+        consolidate::Options::of_the_team(socket).await?
+    };
     consolidate::consolidate(socket, &volume, &found, &items, &options).await
 }
 

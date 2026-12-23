@@ -36,7 +36,7 @@ use uplink::{Counter, Uplink};
 
 pub(crate) use local::local_request;
 pub use local::{fetch, publish};
-pub(crate) use local::{hold, receive, send};
+pub(crate) use local::{hold, receive, send, SourceBusy};
 
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);
@@ -203,8 +203,15 @@ impl Files {
         if !proof {
             tracing::debug!(name: "upload_started", item, size, "serving a file");
         }
+        let light = request.is_light();
+        if !light && self.uplink.is_busy() {
+            tracing::debug!(item, size, "not while Resolve renders");
+            transfer::refuse_for_now(&mut send).await?;
+            let _ = timeout(HANDSHAKE, send.stopped()).await;
+            return Ok(());
+        }
         let result = {
-            let mut paced = self.uplink.paced(connection, counter, &mut send);
+            let mut paced = self.uplink.paced(connection, counter, light, &mut send);
             transfer::serve_request(&self.store, request, &mut paced).await
         };
         match &result {
@@ -215,6 +222,12 @@ impl Files {
             }
             Err(TransferError::LocalCorrupt(_)) | Ok(Served::NotFound { .. }) => {
                 self.withdraw_if_gone(hash).await?;
+            }
+            // Asked again, it is told to look elsewhere.
+            Err(TransferError::Io(_)) if !light && self.uplink.is_busy() => {
+                tracing::debug!(item, size, "cut: Resolve renders");
+                let _ = send.reset(0u32.into());
+                return Ok(());
             }
             // The rest of its range comes from another machine.
             Err(TransferError::Io(error))
@@ -237,6 +250,11 @@ impl Files {
             Reply::Project { reply } => Ok(reply),
             _ => anyhow::bail!("the server refused this machine"),
         }
+    }
+
+    /// See [`banc_proto::local::Request::Busy`].
+    pub fn set_busy(&self, time: Duration) {
+        self.uplink.set_busy(time);
     }
 
     /// See [`crate::control::latency_ms`].

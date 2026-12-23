@@ -32,10 +32,13 @@ use banc_proto::template::NamedTemplate;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+use crate::files::SourceBusy;
+
 pub mod consolidate;
 pub mod free;
 pub mod ingest;
 pub mod originals;
+mod renders;
 
 /// Files received at the same time.
 const PARALLEL: usize = 4;
@@ -48,6 +51,8 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 /// The same for a rush, a proxy or an export in a synchronization nobody
 /// asked for. Published too early, such a file could never be corrected.
 pub const QUIET: Duration = Duration::from_secs(60);
+/// How many times [`QUIET`] an export waits.
+const EXPORT_LOOKS: u32 = 3;
 /// Conflicts stay in the record of the last synchronization this long, and
 /// no more than this many.
 const CONFLICTS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -198,7 +203,14 @@ pub async fn restore(
         .ok_or_else(|| ProjectError::refused(Refusal::UnknownFile))?;
     crate::files::hold(socket, old.hash)
         .await
-        .map_err(|error| ProjectError::new("project_content_missing", format!("{error:#}")))?;
+        .map_err(|error| {
+            let code = if error.is::<SourceBusy>() {
+                "project_source_renders"
+            } else {
+                "project_content_missing"
+            };
+            ProjectError::new(code, format!("{error:#}"))
+        })?;
     let request = project::Request::Restore {
         project: project.id,
         path: path.to_owned(),
@@ -545,10 +557,14 @@ impl Options {
     }
 
     fn quiet(&self, path: &str) -> Duration {
-        if Class::of(path).is_mutable() {
-            self.settle
-        } else {
-            self.quiet.max(self.settle)
+        match Class::of(path) {
+            Class::Media => self.settle,
+            Class::Original | Class::Proxy => self.quiet.max(self.settle),
+            // The session helper looks at the render queue every minute: it
+            // must have the time to say that this render is not over, or was
+            // cancelled.
+            Class::Export if self.quiet > self.settle => self.quiet * EXPORT_LOOKS,
+            Class::Export => self.settle,
         }
     }
 }
@@ -574,6 +590,10 @@ pub enum IssueKind {
     Damaged,
     /// Still being written, or changed meanwhile: seen next time.
     Busy,
+    /// A render of Resolve that is not over, or that was stopped.
+    Unfinished,
+    /// The only workstation that has it renders, and sends nothing meanwhile.
+    SourceRenders,
     Failed,
 }
 
@@ -1009,8 +1029,16 @@ impl Run<'_> {
                 .get(path)
                 .is_none_or(|known| known.stamp != *stamp)
         };
+        let mut copied = BTreeMap::new();
         if found.files.iter().any(|(path, stamp)| unknown(path, stamp)) {
             tokio::time::sleep(self.options.settle).await;
+            // Copied by Banc, and read back then. The service still reads
+            // them before they go to the team.
+            copied = ingest::copied(&self.root);
+            copied.extend(consolidate::copied(&self.root));
+            let is_copied =
+                |path: &str, stamp: &Stamp| copied.get(path).is_some_and(|(then, _)| then == stamp);
+            let unfinished = renders::Unfinished::load(&self.root, &self.project.name);
             let before = std::mem::replace(&mut found, scan(&self.root)?).files;
             let moving: Vec<_> = found
                 .files
@@ -1018,13 +1046,29 @@ impl Run<'_> {
                 .filter(|(path, stamp)| {
                     let before = before.get(*path).copied();
                     let quiet = self.options.quiet(path);
-                    unknown(path, stamp) && !is_settled(before, **stamp, stamp.age(), quiet)
+                    unknown(path, stamp)
+                        && !is_copied(path, stamp)
+                        && !is_settled(before, **stamp, stamp.age(), quiet)
                 })
                 .map(|(path, _)| path.clone())
                 .collect();
-            for path in moving {
+            let held: Vec<_> = found
+                .files
+                .iter()
+                .filter(|(path, stamp)| {
+                    unknown(path, stamp)
+                        && !is_copied(path, stamp)
+                        && unfinished.holds(path, **stamp)
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
+            for path in moving.iter().filter(|path| !held.contains(path)) {
+                found.files.remove(path);
+                self.issue(path, IssueKind::Busy, "still being written");
+            }
+            for path in held {
                 found.files.remove(&path);
-                self.issue(&path, IssueKind::Busy, "still being written");
+                self.issue(&path, IssueKind::Unfinished, "this render is not over");
             }
         }
         for path in found.refused {
@@ -1035,7 +1079,6 @@ impl Run<'_> {
             );
         }
         let mut files = BTreeMap::new();
-        let mut copied = None;
         for (path, stamp) in found.files {
             if let Some(known) = self.index.here.get(&path).filter(|k| k.stamp == stamp) {
                 let local = Local {
@@ -1045,13 +1088,6 @@ impl Run<'_> {
                 files.insert(path, local);
                 continue;
             }
-            // Copied by Banc, and read back then. The service still reads it
-            // before it goes to the team.
-            let copied = copied.get_or_insert_with(|| {
-                let mut copied = ingest::copied(&self.root);
-                copied.extend(consolidate::copied(&self.root));
-                copied
-            });
             if let Some((_, hash)) = copied.get(&path).filter(|(then, _)| *then == stamp) {
                 files.insert(path, Local { stamp, hash: *hash });
                 continue;
@@ -1239,6 +1275,7 @@ impl Run<'_> {
             path: path.to_owned(),
             hash: file.hash,
             base,
+            timeline: consolidate::timeline_of(&self.root, path, file.hash),
         };
         let (kept_as, revision) = match ask_server(self.socket, request).await {
             Ok(Reply::Committed { path, revision }) => (path, revision),
@@ -1312,6 +1349,7 @@ impl Run<'_> {
             };
             let (received, folder, hash, paths) = finished.map_err(anyhow::Error::from)?;
             let last = paths.len();
+            let waits = matches!(&received, Err(error) if error.is::<SourceBusy>());
             for (number, (path, before)) in (1..).zip(paths) {
                 let old = before
                     .and_then(|_| self.index.here.get(&path))
@@ -1341,6 +1379,9 @@ impl Run<'_> {
                         // keeps its copy, and the next synchronization
                         // tries again.
                         let _ = self.register(&path, hash, stamp.size, old).await;
+                    }
+                    Err(_) if waits => {
+                        self.issue(&path, IssueKind::SourceRenders, SourceBusy);
                     }
                     Err(error) => self.issue(&path, IssueKind::Failed, format!("{error:#}")),
                 }
@@ -1577,12 +1618,12 @@ mod tests {
     #[test]
     fn only_what_never_changes_waits_longer_without_a_person() {
         let automatic = Options::automatic();
-        for path in [
-            "Exports/v1.mov",
-            "Rushes/D01/A.mov",
-            "Rushes/D01/Proxy/A.mov",
+        for (path, times) in [
+            ("Exports/v1.mov", EXPORT_LOOKS),
+            ("Rushes/D01/A.mov", 1),
+            ("Rushes/D01/Proxy/A.mov", 1),
         ] {
-            assert_eq!(automatic.quiet(path), QUIET, "{path}");
+            assert_eq!(automatic.quiet(path), QUIET * times, "{path}");
             assert_eq!(Options::default().quiet(path), SETTLE, "{path}");
         }
         assert_eq!(automatic.quiet("Audio/a.wav"), SETTLE);

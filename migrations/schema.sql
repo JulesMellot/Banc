@@ -169,7 +169,7 @@ CREATE TABLE project_file_revisions (
     revision INTEGER NOT NULL,
     blob_id INTEGER NOT NULL REFERENCES blobs (id),
     machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
-    published_at INTEGER NOT NULL, restored_from INTEGER,
+    published_at INTEGER NOT NULL, restored_from INTEGER, timeline TEXT,
     PRIMARY KEY (file_id, revision)
 ) WITHOUT ROWID;
 

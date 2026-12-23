@@ -19,9 +19,22 @@ use super::Files;
 #[serde(untagged)]
 enum Response {
     Ranges(transfer::Request),
-    Ready { size: u64 },
-    Failed { error: String },
+    Ready {
+        size: u64,
+    },
+    Failed {
+        error: String,
+        /// See [`SourceBusy`].
+        #[serde(default)]
+        busy: bool,
+    },
 }
+
+/// Nobody sent the file, but a workstation that has it would, were it not
+/// rendering. To ask again later: nothing is lost, and nothing failed.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the workstation that has this file is rendering")]
+pub(crate) struct SourceBusy;
 
 pub(crate) async fn local_request(
     files: Option<Arc<Files>>,
@@ -56,11 +69,15 @@ pub(crate) async fn local_request(
     let (files, entry, fetch) = match work.await {
         Ok(result) => result,
         Err(error) => {
-            tracing::warn!(name: "local_transfer_failed", "local file transfer: {error:#}");
+            let busy = error.is::<SourceBusy>();
+            if !busy {
+                tracing::warn!(name: "local_transfer_failed", "local file transfer: {error:#}");
+            }
             write_frame(
                 &mut stream,
                 &Response::Failed {
                     error: error.to_string(),
+                    busy,
                 },
             )
             .await?;
@@ -90,7 +107,8 @@ pub(crate) async fn local_request(
 
 async fn response(stream: &mut local::ClientStream) -> anyhow::Result<Response> {
     match read_frame(stream).await?.context("agent disconnected")? {
-        Response::Failed { error } => anyhow::bail!("{error}"),
+        Response::Failed { busy: true, .. } => Err(SourceBusy.into()),
+        Response::Failed { error, .. } => anyhow::bail!("{error}"),
         reply => Ok(reply),
     }
 }

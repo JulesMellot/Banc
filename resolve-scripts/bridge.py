@@ -281,6 +281,7 @@ def observe(resolve, request):
         "clips": [],
         "more_clips": False,
         "timeline": None,
+        "renders": None,
     }
     project = call(manager, "GetCurrentProject")
     if project is None:
@@ -296,6 +297,12 @@ def observe(resolve, request):
         answer["clips"], answer["more_clips"] = new_clips(project, known, wanted["limit"])
     if request.get("timeline"):
         answer["timeline"] = describe_timeline(project)
+    if request.get("renders") is not None:
+        try:
+            answer["renders"] = render_queue(project, request["renders"])
+        except (BridgeError, TypeError, ValueError):
+            # An unknown form: the rest of the answer does not depend on it.
+            answer["renders"] = None
     # The user may have opened another project, or another database, during
     # the reading.
     if current_database(manager) != answer["database"]:
@@ -304,6 +311,54 @@ def observe(resolve, request):
     if current is None or call(current, "GetUniqueId") != identifier:
         raise BridgeError(REFUSED, "another project was opened during the call")
     return answer
+
+
+def render_jobs(project):
+    """The render queue as Resolve lists it, oldest first. None if it does not say."""
+    listed = call(project, "GetRenderJobList") if has(project, "GetRenderJobList") else None
+    if isinstance(listed, dict):
+        # Old versions number the entries of their lists.
+        listed = [listed[key] for key in sorted(listed)]
+    if not isinstance(listed, (list, tuple)):
+        return None
+    return [job for job in listed if isinstance(job, dict) and job.get("JobId")]
+
+
+def describe_render(project, job):
+    """One job. The text of its status is translated: it is never read."""
+    status = call(project, "GetRenderJobStatus", job["JobId"])
+    status = status if isinstance(status, dict) else {}
+    percent = status.get("CompletionPercentage")
+    folder, name = job.get("TargetDir"), job.get("OutputFilename")
+    took = status.get("TimeTakenToRenderInMs")
+    return {
+        "id": str(job["JobId"]),
+        "timeline": str(job.get("TimelineName") or ""),
+        "path": os.path.join(folder, name) if folder and name else None,
+        "percent": None if percent is None else max(0, min(100, int(percent))),
+        "failed": bool(status.get("Error")),
+        "took_ms": None if took is None else max(0, int(took)),
+    }
+
+
+def render_queue(project, wanted):
+    """What the queue holds, and whether Resolve renders. Only reads.
+
+    Every job is listed by one call, but the state of each one takes another:
+    it is asked for the jobs that are not known to be finished, the last
+    ones first. None if this Resolve does not tell.
+    """
+    jobs = render_jobs(project)
+    if jobs is None or not has(project, "IsRenderingInProgress"):
+        return None
+    finished = set(wanted["finished"])
+    asked = [job for job in jobs if str(job["JobId"]) not in finished]
+    asked = asked[-wanted["limit"] :]
+    return {
+        "rendering": bool(call(project, "IsRenderingInProgress")),
+        "queue": [str(job["JobId"]) for job in jobs],
+        "jobs": [describe_render(project, job) for job in asked],
+    }
 
 
 def database_host(database):

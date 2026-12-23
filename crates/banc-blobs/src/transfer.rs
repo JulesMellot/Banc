@@ -50,6 +50,12 @@ impl Request {
     pub fn is_proof(&self) -> bool {
         last_group(self.size).is_some_and(|(start, end)| start > 0 && self.ranges == [start, end])
     }
+
+    /// Whether answering costs next to nothing: a proof, or a file of a
+    /// single group, for which a proof is the whole file.
+    pub fn is_light(&self) -> bool {
+        last_group(self.size).is_none_or(|(start, end)| self.ranges == [start, end])
+    }
 }
 
 /// The chunks of the last group of a file. An empty file has none.
@@ -65,6 +71,10 @@ pub enum Answer {
     /// The ranges follow.
     Found,
     NotFound,
+    /// It sends nothing for now, and says nothing about the file: a person
+    /// needs this machine. An older receiver does not know this answer, and
+    /// takes it for a network failure.
+    Busy,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +87,8 @@ pub enum TransferError {
     Io(#[from] std::io::Error),
     #[error("the other machine does not have this file")]
     NotFound,
+    #[error("the other machine sends nothing for now")]
+    Busy,
     #[error("the other machine sent data that does not match the hash")]
     Corrupt,
     #[error("the connection ended before the file was complete")]
@@ -112,6 +124,12 @@ where
         return Ok(Served::Nothing);
     };
     serve_request(store, request, send).await
+}
+
+/// Tells the other machine to ask elsewhere, or later.
+pub async fn refuse_for_now<W: AsyncWrite + Unpin>(send: &mut W) -> Result<(), TransferError> {
+    write_frame(send, &Answer::Busy).await?;
+    Ok(send.shutdown().await?)
 }
 
 /// Allows the caller to check access to the precise hash requested before
@@ -225,6 +243,7 @@ async fn download_inner<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         match read_frame::<_, Answer>(recv).await? {
             Some(Answer::Found) => {}
             Some(Answer::NotFound) => return Err(TransferError::NotFound),
+            Some(Answer::Busy) => return Err(TransferError::Busy),
             None => return Err(TransferError::Incomplete),
         }
         let wanted = from_boundaries(&request.ranges);
@@ -320,6 +339,7 @@ impl Download {
         match read_frame::<_, Answer>(recv).await? {
             Some(Answer::Found) => {}
             Some(Answer::NotFound) => return Err(TransferError::NotFound),
+            Some(Answer::Busy) => return Err(TransferError::Busy),
             None => return Err(TransferError::Incomplete),
         }
         let tree = BaoTree::new(self.size, BLOCK_SIZE);
@@ -389,6 +409,7 @@ where
     match read_frame::<_, Answer>(recv).await? {
         Some(Answer::Found) => {}
         Some(Answer::NotFound) => return Err(TransferError::NotFound),
+        Some(Answer::Busy) => return Err(TransferError::Busy),
         None => return Err(TransferError::Incomplete),
     }
     let wanted = from_boundaries(&request.ranges);

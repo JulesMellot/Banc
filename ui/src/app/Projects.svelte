@@ -28,6 +28,7 @@
   import Consolidation from './Consolidation.svelte';
   import DiskChoice from './DiskChoice.svelte';
   import Space from './Space.svelte';
+  import Exports from '../lib/Exports.svelte';
   import Files, { type FileActions } from '../lib/Files.svelte';
   import Ingest from './Ingest.svelte';
   import Originals from './Originals.svelte';
@@ -377,6 +378,12 @@
         {#if last}<Consolidation {banc} project={project.name} {resolveOpen} />{/if}
         <Ingest {banc} project={project.name} {now} {withDisk} onPublished={load} />
         {#if last}<Rushes {banc} project={project.name} {resolveOpen} {now} />{/if}
+        <Exports
+          files={(search, retired, before) =>
+            banc.projectFiles(project.id, search, retired, before)}
+          renders={() => banc.renders(project.name)}
+          {now}
+        />
         <Files
           source={{
             files: (search, retired, before) =>

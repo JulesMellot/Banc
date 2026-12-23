@@ -299,3 +299,46 @@ fn a_new_title_leaves_the_name() {
     let unknown = rename(&mut team.db, 1, 99, "x", NOW).unwrap();
     assert_eq!(unknown, Err(Refusal::UnknownProject));
 }
+
+#[test]
+fn an_export_keeps_its_timeline() {
+    const FILM: &str = "Exports/film.mov";
+    let mut team = Team::new();
+    let project = team.project;
+    let mut publish = |path: &str, content: &[u8], timeline: Option<&str>| {
+        let hash = team.announce(1, content);
+        let request = Request::Commit {
+            project,
+            path: path.to_owned(),
+            hash,
+            base: 0,
+            timeline: timeline.map(str::to_owned),
+        };
+        assert_eq!(team.ask(1, request), committed(path, 1));
+    };
+    publish(FILM, b"one", Some("Montage v3"));
+    // Sent again after a lost answer.
+    publish(FILM, b"one", None);
+    publish("Exports/by hand.mov", b"two", None);
+    // Only information: the file is not refused.
+    publish("Exports/strange.mov", b"three", Some("a\nb"));
+    publish(LOGO, b"four", Some("Montage v3"));
+
+    let timeline = |team: &mut Team, path: &str| {
+        let mut found = browse(team, path, false, None);
+        assert_eq!(found.len(), 1, "{path}");
+        found.remove(0).timeline
+    };
+    assert_eq!(timeline(&mut team, FILM).as_deref(), Some("Montage v3"));
+    for path in ["Exports/by hand.mov", "Exports/strange.mov", LOGO] {
+        assert_eq!(timeline(&mut team, path), None, "{path}");
+    }
+
+    // An older workstation does not send the field.
+    let old = format!(
+        r#"{{"type":"commit","project":1,"path":"{FILM}","hash":"{}","base":0}}"#,
+        banc_proto::hash::Hash::of(b"one")
+    );
+    let read: Request = serde_json::from_str(&old).unwrap();
+    assert!(matches!(read, Request::Commit { timeline: None, .. }));
+}
