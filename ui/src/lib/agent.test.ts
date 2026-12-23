@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  asksForDisk,
   CommandError,
   commands,
   inWindow,
@@ -17,8 +18,10 @@ import {
   originalsBlock,
   originalsLeft,
   versionOutcome,
+  volumeWarning,
   whoIsIn,
   type ConnectionState,
+  type Disk,
   type Enrollment,
   type TunnelState,
   RESTART_MS,
@@ -192,6 +195,29 @@ describe('versions', () => {
     expect(isOlder('0.9.0', '0.10.0')).toBe(true);
     expect(isOlder('0.4.0', '0.4.0')).toBe(false);
     expect(isOlder('1.0.0', '0.9.9')).toBe(false);
+  });
+});
+
+describe('the disk of the volume', () => {
+  const disk = (id: string): Disk => ({ id, name: id, free: 1, total: 2, internal: true });
+
+  it('is asked once, and only when there is a choice', () => {
+    const two = [disk('a'), disk('b')];
+    expect(asksForDisk({ volume: 'absent', disks: two, preferred: 'a' })).toBe(true);
+    expect(asksForDisk({ volume: 'absent', disks: [disk('a')], preferred: 'a' })).toBe(false);
+    for (const volume of ['ready', 'missing', 'unknown'] as const) {
+      expect(asksForDisk({ volume, disks: two, preferred: 'a' })).toBe(false);
+    }
+  });
+
+  it('is named when it is not connected', () => {
+    expect(volumeWarning({ state: 'missing', disk: 'Rushes' })).toEqual({
+      key: 'volume.missing_disk',
+      values: { disk: 'Rushes' },
+    });
+    expect(volumeWarning({ state: 'missing' })?.key).toBe('volume.missing');
+    expect(volumeWarning({ state: 'absent' })).toBeNull();
+    expect(volumeWarning(undefined)).toBeNull();
   });
 });
 

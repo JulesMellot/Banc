@@ -43,7 +43,7 @@ The service runs as the system, and every local user can write to the volume. So
 4. Reads the whole file and compares its hash with the one given. Someone who cannot read a file cannot have it shared.
 5. Announces it to the team, checks that the file did not change meanwhile, records it, and only then drops the private copy it may have.
 
-Steps 1 to 3 are done again each time the file is served. A file whose size or date changed is not served, and each group of 16 KiB is checked before it leaves. The service then withdraws its announcement, and the next synchronization checks the file again and reports it. A volume that is not mounted withdraws nothing.
+Steps 1 to 3 are done again each time the file is served. A file whose size or date changed is not served, and each group of 16 KiB is checked before it leaves. The service then withdraws its announcement, and the next synchronization checks the file again and reports it. A volume that is not there withdraws nothing, even with an empty folder in its place.
 
 A file the service refuses is still shared, through a private copy, as with `publish`. This covers files with another hard link, and a synchronization with `--volume` on another folder than the Banc volume.
 

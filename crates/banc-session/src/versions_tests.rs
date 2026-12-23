@@ -535,3 +535,16 @@ fn a_drp_is_compared_by_what_it_holds() {
     // Not a zip: the whole file.
     assert_eq!(of(b"x"), Hash::of(b"x"));
 }
+
+#[test]
+fn an_unplugged_disk_is_not_a_project_that_is_not_here() {
+    let answer = unplugged(VolumeState::Missing);
+    assert_eq!(answer, Some(blocked_by("error", "volume_missing")));
+    for other in [
+        VolumeState::Ready,
+        VolumeState::Absent,
+        VolumeState::Unknown,
+    ] {
+        assert_eq!(unplugged(other), None);
+    }
+}

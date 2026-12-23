@@ -7,6 +7,7 @@
     CommandError,
     linkWarnings,
     silence,
+    volumeWarning,
     type AgentStatus,
     type Silence,
   } from '../lib/agent';
@@ -113,6 +114,8 @@
       <Publish {banc} server={status.enrollment.server} wake={publishWake} />
     {/if}
     {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
+      {@const unplugged = volumeWarning(status.volume)}
+      {#if unplugged}<p role="alert">{t(unplugged.key, unplugged.values)}</p>{/if}
       {#each linkWarnings(status) as warning (warning.key)}
         <p role="alert">{t(warning.key, warning.values)}</p>
       {/each}
@@ -121,6 +124,7 @@
       <Projects
         {banc}
         me={status.enrollment.machine_id}
+        volume={status.volume?.state ?? 'unknown'}
         resolveOpen={(status.tunnel ?? 'off') === 'open'}
         onSynced={() => (synced += 1)}
       />

@@ -16,8 +16,16 @@
     banc,
     project,
     now,
+    withDisk,
     onPublished,
-  }: { banc: Commands; project: string; now: number; onPublished: () => void } = $props();
+  }: {
+    banc: Commands;
+    project: string;
+    now: number;
+    /** Runs this once the volume has its disk. */
+    withDisk: (then: () => void) => void;
+    onPublished: () => void;
+  } = $props();
 
   let cards = $state<Ingest[]>([]);
   let answer = $state<IngestAnswer | null>(null);
@@ -147,7 +155,8 @@
   <form
     onsubmit={(event) => {
       event.preventDefault();
-      void copy({ source, day, camera: camera.trim() });
+      const card = { source, day, camera: camera.trim() };
+      withDisk(() => void copy(card));
     }}
   >
     <p>

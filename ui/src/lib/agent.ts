@@ -67,6 +67,51 @@ export interface AgentStatus {
   tunnel?: TunnelState;
   /** Round trip to the server. Absent from an older agent. */
   latency_ms?: number | null;
+  /** Absent from an older agent. */
+  volume?: VolumeStatus;
+}
+
+/** Where the Banc volume stands (`banc_proto::local::VolumeState`). */
+export type VolumeState = 'absent' | 'ready' | 'missing' | 'unknown';
+
+export interface VolumeStatus {
+  state: VolumeState;
+  /** The name of its disk, when Banc knows it. */
+  disk?: string | null;
+}
+
+/** A disk that can hold the Banc volume. */
+export interface Disk {
+  id: string;
+  name: string;
+  free: number;
+  total: number;
+  internal: boolean;
+}
+
+/** `disks` is empty once the volume exists. */
+export interface DiskList {
+  volume: VolumeState;
+  disks: Disk[];
+  preferred: string | null;
+}
+
+/**
+ * Whether the first synchronization has to ask for a disk. One disk is no
+ * question, and neither is a volume that exists, even with its disk away.
+ */
+export function asksForDisk(list: DiskList): boolean {
+  return list.volume === 'absent' && list.disks.length > 1;
+}
+
+/** What to say while the disk of the volume is not connected. */
+export function volumeWarning(volume: VolumeStatus | undefined): Message | null {
+  if (volume?.state !== 'missing') {
+    return null;
+  }
+  return volume.disk
+    ? { key: 'volume.missing_disk', values: { disk: volume.disk } }
+    : { key: 'volume.missing' };
 }
 
 export interface SyncProgress {
@@ -253,7 +298,8 @@ export type LibraryState = { prepared: boolean } & (
         | 'not_declared'
         | 'project_open'
         | 'project_not_saved'
-        | 'not_selected';
+        | 'not_selected'
+        | 'volume_needed';
     }
   | {
       state: 'blocked';
@@ -544,6 +590,8 @@ export function commands(call: Invoke = invoke) {
       run<VersionOutcome>('project_version_publish', { name, comment }),
     restoreVersion: (name: string, number: number) =>
       run<VersionOutcome>('project_version_restore', { name, number }),
+    volumeDisks: () => run<DiskList>('volume_disks'),
+    prepareVolume: (disk: string) => run<void>('volume_prepare', { disk }),
     chooseSource: () => run<string | null>('ingest_choose'),
     copyCard: (project: string, card: Card) =>
       run<IngestAnswer>('ingest_copy', { project, ...card }),

@@ -21,6 +21,7 @@ pub mod state;
 pub mod sync;
 pub mod tunnel;
 pub mod update;
+pub mod volume;
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -101,9 +102,9 @@ pub struct Config {
     /// Where packages are installed.
     pub places: Places,
     pub resolve_open: ResolveOpen,
-    /// The Banc volume: the service opens project files under this folder
+    /// The Banc volume: the service opens project files under its folder
     /// and nowhere else.
-    pub volume: PathBuf,
+    pub volume: Arc<dyn volume::Station>,
     /// See [`PACKAGE_RETRY`].
     pub package_retry: Duration,
     /// The automatic update, for a service that updates itself.
@@ -139,6 +140,7 @@ pub struct Shared {
     files: Mutex<Option<Arc<files::Files>>>,
     tunnel: Mutex<TunnelState>,
     changes: changes::Changes,
+    volume: Arc<volume::Keeper>,
 }
 
 /// Held during an enrollment.
@@ -185,6 +187,10 @@ impl Shared {
             files: Mutex::new(None),
             tunnel: Mutex::new(TunnelState::Off),
             changes: changes::Changes::default(),
+            volume: Arc::new(volume::Keeper::new(
+                config.volume.clone(),
+                &config.state_dir,
+            )),
         }
     }
 
@@ -243,6 +249,7 @@ impl Shared {
         self.enrolled().is_none() || *lock(&self.connection) == ConnectionState::Revoked
     }
 
+    /// Without the state of the volume, which means reading its disk.
     pub fn status(&self) -> AgentStatus {
         let connection = *lock(&self.connection);
         AgentStatus {
@@ -263,6 +270,7 @@ impl Shared {
             latency_ms: lock(&self.files)
                 .as_ref()
                 .and_then(|files| files.latency_ms()),
+            volume: banc_proto::local::VolumeStatus::default(),
         }
     }
 
@@ -328,6 +336,10 @@ pub async fn run_with_diagnostics(
         tracing::info!(name: "waiting_for_invite", "not enrolled yet, waiting for an invitation");
     }
     let shared = Arc::new(Shared::new(&config, enrolled, tx));
+    // Before the first answer, so that nobody takes the volume of an older
+    // version for a missing one.
+    let volume = shared.volume.clone();
+    tokio::task::spawn_blocking(move || volume.start()).await?;
     let mut replaced = false;
     let stop = async {
         tokio::select! {
@@ -381,12 +393,18 @@ async fn serve(
             .join(bound.id().to_string());
         let pending = root.join("diagnostics.json");
         let link = Arc::new(control::Link::default());
-        let files = files::Files::open(&root, &config.volume, &bound, &enrolled, link.clone())
-            .inspect_err(
-                |error| tracing::error!(name: "storage_failed", "opening file store: {error:#}"),
-            )
-            .ok()
-            .map(Arc::new);
+        let files = files::Files::open(
+            &root,
+            shared.volume.clone(),
+            &bound,
+            &enrolled,
+            link.clone(),
+        )
+        .inspect_err(
+            |error| tracing::error!(name: "storage_failed", "opening file store: {error:#}"),
+        )
+        .ok()
+        .map(Arc::new);
         *lock(&shared.files) = files.clone();
         let services = async {
             if let Some(files) = files {

@@ -18,6 +18,7 @@ mod preferences;
 mod project;
 mod server;
 mod versions;
+mod volume;
 
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -87,6 +88,8 @@ fn main() {
             project::project_originals,
             project::project_fetch,
             project::project_states,
+            volume::volume_disks,
+            volume::volume_prepare,
             versions::project_versions,
             versions::project_version_publish,
             versions::project_version_restore,

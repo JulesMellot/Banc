@@ -18,8 +18,11 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Context;
 use banc_blobs::{Hash, Store};
 use banc_platform::local;
+use banc_platform::volume::is_present;
 use banc_proto::control::{read_frame, write_frame};
-use banc_proto::local::{Holding, PlacedFile, Registration, Request, Response, HELD_PAGE};
+use banc_proto::local::{
+    Creation, Holding, PlacedFile, Registration, Request, Response, HELD_PAGE,
+};
 use banc_proto::project::{
     self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, INDEX, LAST_SYNC,
     LOCAL_DIR,
@@ -161,9 +164,11 @@ pub async fn templates(socket: &Path) -> Result<Vec<NamedTemplate>> {
     }
 }
 
-/// The Banc volume, created on the way if this workstation has none.
-pub async fn volume(socket: &Path) -> Result<PathBuf> {
-    match ask(socket, &Request::PrepareVolume).await? {
+/// The Banc volume, created on the way if this workstation never had one and
+/// `create` allows it.
+pub async fn volume(socket: &Path, create: Creation) -> Result<PathBuf> {
+    let request = Request::PrepareVolume { disk: None, create };
+    match ask(socket, &request).await? {
         Response::Volume { path } => Ok(path),
         _ => Err(ProjectError::unexpected()),
     }
@@ -524,7 +529,7 @@ fn folder_of(volume: &Path, name: &str) -> Result<PathBuf> {
         return Err(ProjectError::refused(Refusal::BadName));
     }
     // An unplugged disk is not an empty project.
-    if !volume.is_dir() {
+    if !is_present(volume) {
         return Err(ProjectError::new(
             "volume_missing",
             format!("{} is not there", volume.display()),

@@ -119,15 +119,7 @@ fn run() -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Originals { name }) => {
-            let volume = options
-                .volume
-                .unwrap_or_else(|| banc_platform::volume::path().into());
-            let mut desk = originals::Workstation {
-                socket,
-                agent: agent_program(),
-                bridge: ScriptBridge::new()?,
-            };
-            let answer = originals::answer(&mut desk, &volume, &name);
+            let answer = timeline_originals(&name, socket, options.volume)?;
             return print(&format!("{}\n", serde_json::to_string(&answer)?));
         }
         Some(Task::Preferences { confirm }) => {
@@ -225,6 +217,31 @@ fn run() -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The originals of the timeline open in Resolve.
+fn timeline_originals(
+    name: &str,
+    socket: PathBuf,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<originals::Answer> {
+    if volume.is_none() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("starting the runtime")?;
+        let status = runtime.block_on(agent_status(&socket));
+        if let Some(answer) = status.and_then(|s| originals::unplugged(s.volume.state)) {
+            return Ok(answer);
+        }
+    }
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let mut desk = originals::Workstation {
+        socket,
+        agent: agent_program(),
+        bridge: ScriptBridge::new()?,
+    };
+    Ok(originals::answer(&mut desk, &volume, name))
+}
+
 /// `banc-session versions`: prints how it ended, as one line of JSON.
 fn versions(
     name: String,
@@ -237,9 +254,17 @@ fn versions(
         .enable_all()
         .build()
         .context("starting the runtime")?;
+    let own = volume.is_none();
     let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
     let bridge = Box::new(ScriptBridge::new()?);
     let answer = runtime.block_on(async {
+        // The list comes from the server, and does not need the disk.
+        if own && !matches!(step, versions::Step::List { .. }) {
+            let status = agent_status(&socket).await;
+            if let Some(answer) = status.and_then(|s| versions::unplugged(s.volume.state)) {
+                return Ok(answer);
+            }
+        }
         let mut station = Workstation::new(socket.clone(), agent_program(), bridge);
         tokio::task::spawn_blocking(move || versions::answer(&mut station, &volume, &name, step))
             .await

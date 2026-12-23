@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::Context;
+use banc_platform::volume::is_present;
 use banc_proto::control;
 use banc_proto::local::{Position, Request, Response, WAIT_LIMIT};
 use banc_proto::project::{self, valid_name, INDEX, LOCAL_DIR};
@@ -188,8 +189,9 @@ fn resolve(settings: &Settings) -> Option<bool> {
 }
 
 fn has_projects(volume: &Path) -> bool {
-    std::fs::read_dir(volume)
-        .is_ok_and(|entries| entries.flatten().any(|entry| is_project(&entry.path())))
+    is_present(volume)
+        && std::fs::read_dir(volume)
+            .is_ok_and(|entries| entries.flatten().any(|entry| is_project(&entry.path())))
 }
 
 fn is_project(folder: &Path) -> bool {

@@ -377,6 +377,7 @@ dependencies = [
  "getrandom 0.4.4",
  "keyring-core",
  "rustix",
+ "serde_json",
  "tao",
  "tempfile",
  "thiserror 2.0.21",
