@@ -30,7 +30,13 @@
     switch (item.kind) {
       case 'no_admin_key':
       case 'unpublished':
+      case 'backup_none':
+      case 'backup_never':
+      case 'backup_late':
+      case 'backup_library':
         return t(`attention.${item.kind}`);
+      case 'damaged':
+        return t('attention.damaged', { count: item.count });
       case 'refused':
       case 'behind':
         return t(`attention.${item.kind}`, { machine: item.machine });
@@ -43,6 +49,9 @@
   }
 
   function target(item: Attention): string {
+    if (item.kind === 'damaged' || item.kind.startsWith('backup_')) {
+      return '#/sauvegardes';
+    }
     return item.kind === 'unpublished' ? '#/paquets' : '#/postes';
   }
 </script>

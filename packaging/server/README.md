@@ -71,7 +71,7 @@ To turn it off, remove the variable and deploy again. If `banc-postgres` and `ba
 
 The library is backed up when it starts, then every hour, in the `banc-backups` volume. Banc keeps the last 24 backups, then the last one of each day for 14 days. `BANC_BACKUP_KEEP_HOURLY` and `BANC_BACKUP_KEEP_DAILY` change these numbers. If backups fail for two hours, the `banc-postgres-backup` service becomes unhealthy, and its logs say why.
 
-The backups are on the same server as the database: they undo a mistake, not the loss of the server. Until Banc copies them to the depot, copy them elsewhere yourself.
+The backups are on the same server as the database: they undo a mistake, not the loss of the server. For that, the latest one goes to the depot every night, with the [backup of the server](#backup-on-the-depot).
 
 ### Restoring a backup
 
@@ -81,11 +81,86 @@ In the **Terminal** of the `banc-postgres-backup` service (on a plain VPS, put `
 banc-postgres-restore                          # lists the backups
 banc-postgres-restore 20261222T130000Z.backup  # restores that one
 banc-postgres-restore latest                   # or the last hourly one
+banc-postgres-restore -                        # or the one given on standard input
 ```
 
 Times are in UTC. Ask the editors to close their projects first: the command cuts their connections. It loads the backup next to the library before replacing it, so a damaged file changes nothing. It also saves the library's last state in a file ending in `-before-restore.backup`, which restores the same way. The last five of those are kept.
 
 The files are in the custom format of `pg_dump`, the one Resolve restores.
+
+## Backup on the depot
+
+Every night after 02:00 UTC, the server makes one encrypted file of what a new server cannot make again, and the [depot](../depot/README.md) fetches it. There is nothing to set up. It needs an admin key and a depot in the team. The page **Sauvegardes** of the web admin shows the last good backup: one that the depot wrote, read again from its disk and confirmed. It warns when that one is more than 48 hours old, and has a button to make one now.
+
+**The recovery code of the admin key opens it, and nothing else does.** Neither the server nor the NAS can read it. Keep that code away from both, on paper or in a password manager. If the admin key is replaced, a new backup is made at once, and the older ones still need the older code: the page lists which keys open the backups you have.
+
+A backup holds:
+
+| Inside | Why |
+|---|---|
+| The database | Machines, admins, projects, the list and history of the files, templates, the signed manifest, settings such as the public address |
+| The server's identity (`server.key`) | The machines know the server by it: with another one, every machine would have to join again |
+| The latest backup of the shared library, and its password | Only when PostgreSQL is turned on. It can be an hour older than the rest |
+
+It does not hold:
+
+| Left out | What to do |
+|---|---|
+| The files of the packages, installers of Resolve included | They weigh gigabytes. The restore lists the missing ones: add the same files again on the page **Paquets**, and the published manifest works as before |
+| The environment variables (`BANC_DOMAIN`, `COMPOSE_PROFILES`…) | Set them again. Write down the ones you use |
+| The files of the projects | They are on the depot already |
+| Logs, and the backups themselves | Nothing |
+
+## Restoring a lost server
+
+You need the NAS, the recovery code of the admin key, a computer with a terminal, and a new server on **the same domain name**. Count an hour. The workstations keep their files and go on working on them in the meantime.
+
+Never type the recovery code on the server or on the NAS: it signs what the workstations install.
+
+**1. Take the last backup out of the NAS.** Over SSH to the NAS, or in its folder if the depot uses a shared one (`identities/…/backups`, the last file by name):
+
+```sh
+docker exec banc-depot-depot-1 banc-latest-backup --list   # dates, in UTC
+docker exec banc-depot-depot-1 banc-latest-backup > banc.backup
+```
+
+`docker ps` gives the container's name if it is another one. Copy `banc.backup` to your computer.
+
+**2. Open it on your computer.** Banc must be installed there, but it does not have to be in the team. In a terminal, in the folder of the file, run the line of your system, then type the recovery code when asked:
+
+```sh
+/Applications/Banc.app/Contents/MacOS/banc-agent backup open banc.backup restored
+"C:\Program Files\Banc\banc-agent.exe" backup open banc.backup restored
+```
+
+It checks the whole file and creates the folder `restored`. If the code belongs to another admin key, it says so. If the file is damaged or incomplete, it writes nothing: take an earlier one with `banc-latest-backup <name>`.
+
+**3. Install a new server** as at the beginning of this page, **without creating an admin**. Point the domain to it, with the same variables as before. If you had the shared library, turn it on now.
+
+**4. Give it the backup.** From your computer, in the folder `restored`. `banc-server-1` stands for the container's name, that `docker ps` shows on the server. On Windows, use the Command Prompt: PowerShell damages the file.
+
+```sh
+ssh root@<server> docker exec -i banc-server-1 banc-restore < server.restore
+```
+
+It checks the backup before it accepts it, says how old it is, and lists the packages to upload again. Then restart the service (**Restart** on the platform, or `docker compose restart banc-server`). Whatever the new server held is moved to `before-restore-1` in its volume, not deleted.
+
+**5. The shared library**, if you had it. The first line gives it back the password that the workstations know, the second its projects:
+
+```sh
+ssh root@<server> docker exec -i banc-postgres-1 banc-postgres-password < library.password
+ssh root@<server> docker exec -i banc-postgres-backup-1 banc-postgres-restore - < library.backup
+```
+
+**6. Check.** Sign in with your usual password. The machines come back online by themselves within a few minutes. Then:
+
+- **Machines revoked after the backup are active again: revoke them again first.** A machine that joined after it needs a new invitation.
+- Upload the packages that step 4 listed. If you published a manifest after the backup, publish it again from the window: the workstations refuse an older one.
+- Files published after the backup come back with the next synchronization of a workstation that has them.
+- On the page **Sauvegardes**, make a backup now.
+- Delete the folder `restored` and `banc.backup` from your computer: they hold the server's identity and the library's password in clear.
+
+`packaging/server/restore-test.sh` runs these steps in containers, before every publication of the images.
 
 ## Updating
 

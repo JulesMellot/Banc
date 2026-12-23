@@ -377,6 +377,10 @@ struct Index {
     uid: String,
     /// Position in the project's history.
     change: i64,
+    /// Which history: another one after the server was restored from a
+    /// backup.
+    #[serde(default)]
+    restored: i64,
     team: BTreeMap<String, Remote>,
     here: BTreeMap<String, Known>,
     /// Deleted here by [`free`], with the revision they had: absent on
@@ -430,12 +434,18 @@ impl Index {
                 project,
                 after: self.change,
             };
-            let Reply::Files { files, latest } = ask_server(socket, request).await? else {
+            let Reply::Files {
+                files,
+                latest,
+                restored,
+            } = ask_server(socket, request).await?
+            else {
                 return Err(ProjectError::unexpected());
             };
             // A server restored from an older backup: its list replaces ours.
-            if latest < self.change {
+            if latest < self.change || restored != self.restored {
                 self.change = 0;
+                self.restored = restored;
                 self.team.clear();
                 continue;
             }

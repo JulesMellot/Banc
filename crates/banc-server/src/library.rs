@@ -144,6 +144,7 @@ mod tests {
         Library::new(&CollaborationConfig {
             postgres: Some("banc-postgres:5432".to_owned()),
             password_file: file,
+            backups_dir: None,
         })
         .unwrap()
     }

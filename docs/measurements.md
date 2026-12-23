@@ -210,3 +210,15 @@ Three more starts, measured for 3 seconds each, gave 13.9, 12.0 and 12.1 MB for 
 At rest the installer only waits for a new manifest or another version of Resolve: no timer. The memory during a download of several GB is not measured; the agent reads it 64 KB at a time.
 
 Only one session helper runs per user session, so two `idle-bench` at the same time on one machine make the second fail with "VmRSS missing": run them one after the other.
+
+## Phase 7, backups on the depot, 2026-12-24
+
+`cargo xtask idle-bench`, release build, same machine, while another build ran beside it:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.6 MB | 0 |
+| Agent, enrolled and connected | 12.3 MB | 1 |
+| Session helper | 4.3 MB | 1 |
+
+Nothing moved: a workstation does nothing more, and a depot sleeps between two notices and between two files that are due. Not measured: the memory of the server while it seals a backup (64 KB at a time, plus SQLite's cache), and that of a depot during a check.

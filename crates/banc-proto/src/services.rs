@@ -69,6 +69,19 @@ pub enum Request {
     Render {
         request: crate::render::Request,
     },
+    /// The backups of the server. For a depot only.
+    Backup {
+        request: crate::backup::Request,
+    },
+    /// Files read again whole and found intact, with the date, at most
+    /// [`PAGE`] of them. For a depot only.
+    Checked {
+        files: Vec<(Hash, i64)>,
+    },
+    /// The copy this machine has just withdrawn is damaged. For a depot only.
+    Damaged {
+        hash: Hash,
+    },
 }
 
 /// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
@@ -104,4 +117,5 @@ pub enum Reply {
     LibraryPassword { password: crate::library::Password },
     Holders { size: u64, holders: Vec<Holder> },
     Render { reply: crate::render::Reply },
+    Backup { reply: crate::backup::Reply },
 }

@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use tokio::sync::watch;
 
 use crate::auth::AuthError;
+use crate::backup::Backups;
 use crate::client_address::Network;
 use crate::control::Registry;
 use crate::library::Library;
@@ -46,6 +47,7 @@ pub struct AppState {
     pub present: Present,
     /// Who offers to render, and who is at it.
     pub renders: Board,
+    pub backups: Backups,
     /// Built web admin, served on every path outside the API.
     pub admin_ui: Option<PathBuf>,
     /// Local address of the relay, once it has started.
@@ -101,6 +103,7 @@ impl AppState {
             connections: Registry::default(),
             present: Present::default(),
             renders: Board::default(),
+            backups: Backups::default(),
             admin_ui,
             relay_addr: OnceLock::new(),
             uploads: crate::uploads::Uploads::new(packages_dir.clone()),

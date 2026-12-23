@@ -43,6 +43,7 @@ RUN groupadd --gid 10001 banc \
     && install -d -m 1777 /run/banc
 COPY --from=agent /src/target/release/banc-agent /usr/local/bin/banc-agent
 COPY --chmod=0755 packaging/depot/entrypoint.sh /usr/local/bin/banc-depot
+COPY --chmod=0755 packaging/depot/latest-backup.sh /usr/local/bin/banc-latest-backup
 USER banc
 VOLUME /var/lib/banc
 # No EXPOSE: the depot only connects outwards.
@@ -54,15 +55,17 @@ LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
 RUN groupadd --gid 10001 banc \
     && useradd --system --uid 10001 --gid banc --no-create-home --shell /usr/sbin/nologin banc \
     && install -d -o banc -g banc -m 0700 /var/lib/banc /run/banc
-# The volume of the library's password takes its rights from the first container
-# that mounts it, this one or PostgreSQL's: the same in both images. The owner
-# is PostgreSQL's account there.
-RUN install -d -o 999 -g banc -m 2750 /var/lib/banc-postgres
+# The volumes of the library's password and of its backups take their rights
+# from the first container that mounts them, this one or PostgreSQL's: the same
+# in both images. The owner is PostgreSQL's account there.
+RUN install -d -o 999 -g banc -m 2750 /var/lib/banc-postgres /var/lib/banc-backups
 COPY --from=server /src/target/release/banc-server /usr/local/bin/banc-server
 COPY --from=admin /src/ui/dist/ /usr/share/banc/admin/
 COPY packaging/server/entrypoint.sh /usr/local/bin/banc-entrypoint
 COPY packaging/server/reset-password.sh /usr/local/bin/banc-reset-password
-RUN chmod 0755 /usr/local/bin/banc-entrypoint /usr/local/bin/banc-reset-password
+COPY packaging/server/restore.sh /usr/local/bin/banc-restore
+RUN chmod 0755 /usr/local/bin/banc-entrypoint /usr/local/bin/banc-reset-password \
+    /usr/local/bin/banc-restore
 USER banc
 VOLUME /var/lib/banc
 # HTTP: API, web admin and relay. UDP: optional direct iroh connections.

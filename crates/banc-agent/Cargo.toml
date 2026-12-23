@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+banc-backup.workspace = true
 banc-blobs.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true

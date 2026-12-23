@@ -18,7 +18,9 @@ The server keeps in `data_dir` (the `banc-data` Docker volume):
 
 - `banc.sqlite`: the database;
 - `server.key`: its iroh key, mode 0600. The VPS has no keychain;
-- `setup-token`: present only until the first admin exists.
+- `setup-token`: present only until the first admin exists;
+- `packages/`: the files of the packages;
+- `backup/`: the last encrypted backup, until every depot has it.
 
 At rest the release build uses 13.4 MB of resident memory and no CPU (see `docs/measurements.md`).
 
@@ -29,7 +31,7 @@ Two optional containers next to the server, from one image (`packaging/server/po
 - **Address**: `banc-postgres:5432`, from the server's container only. No port is published. `compose.yaml` puts the two on an `internal` network that Caddy does not join. The platforms' `docker-compose.yml` uses the project's own network instead: a second network on the `banc` service could send Coolify's proxy to the wrong one.
 - **One account, one database**, both named `banc`. The account owns its database and is not a superuser: a workstation cannot run a program on the server through it. The superuser only answers on the Unix socket, whose volume the backup container shares.
 - **Password**: 40 hexadecimal characters generated at the first start, in the `password` file of the `banc-postgres-secret` volume. Its group, 10001, is the server's, so the server reads it through a read-only mount of that volume, and no other account can. Both images create the folder with the same rights, because a new volume takes those of the first container that mounts it. Deleting the file and restarting `banc-postgres` generates another, which the server hands out at the next request.
-- **Volumes**: `banc-postgres-data`, `banc-postgres-secret`, `banc-postgres-socket` (nothing to keep) and `banc-backups`.
+- **Volumes**: `banc-postgres-data`, `banc-postgres-secret`, `banc-postgres-socket` (nothing to keep) and `banc-backups`, which the server reads for the [backup on the depot](#backups-on-the-depot). `banc-postgres-backup --loop` opens to group 10001 a volume made before that.
 - **Major versions**: the image's tag names it, because PostgreSQL 19 cannot read the files of 18. Moving on goes through a backup and a restore.
 - **Memory**: PostgreSQL is limited to 1 GB. See [measurements](measurements.md).
 
@@ -94,6 +96,26 @@ The agents learn from the welcome of the control channel (`tunnel: true`) that t
 
 A workstation asks for it on its authenticated connection (`library_password`, an extra stream of `banc/control/1`), only when a person opens the four values in the window. The server reads the file at each request and keeps nothing. It refuses a depot and a machine that is not enrolled or is revoked. Each delivery is written in the journal (`library_password_sent`, with the machine), and an unreadable file too (`library_password_failed`). The password itself is in no event, log or error: its type, `banc_proto::library::Password`, does not print it. The web admin never shows it.
 
+## Backups on the depot
+
+What to do with them is in [`packaging/server/README.md`](../packaging/server/README.md#backup-on-the-depot). This is how they are made (`banc_server::backup`, `banc_backup`).
+
+**When.** Once a night after 02:00 UTC. At once when the first depot joins, when the admin key changes, and when a depot says that its copy of the last one is gone. A failure is tried again after an hour. Nothing is made without an admin key or without a depot.
+
+**The database** is copied with `VACUUM INTO`, through a read-only connection of its own: in WAL mode the server goes on writing meanwhile, and SQLite reads page by page. The copy passes `integrity_check` before it is used. It is in clear in `data_dir/backup` for the time of sealing it, in a folder that only the server reads, and is deleted then, at a failure, and at the next start.
+
+**The library.** The server mounts the `banc-backups` volume read-only and takes the last finished file. It cannot ask PostgreSQL for a new one. `Good::library` carries that file's own date.
+
+**The seal.** HPKE (RFC 9180, base mode, X25519, HKDF-SHA256, ChaCha20-Poly1305), from the `hpke` crate. The recipient is the admin key: its Ed25519 public half converts to X25519 the way libsodium does, and using one key for both has been analyzed ([eprint 2021/509](https://eprint.iacr.org/2021/509)). The server makes a new key pair for each backup and forgets it, so it cannot open its own. The label `banc/backup/1` and the admin key are bound to the context. The content goes in chunks of 64 KiB, numbered by HPKE, and the last one is marked: a cut, reordered or changed file is refused. Sealing proves nothing about the author, since the public key is enough to do it. A forged backup would give a server that no machine recognizes, unless its author also has `server.key`.
+
+**The depot fetches.** The server sends a notice (`backup_ready` on the control channel), and the depot asks which backup is the last, then downloads it on `banc/packages/1`. That protocol only gives it to an active depot, and a workstation gets the answer of a file that does not exist. A cut download resumes. The depot syncs the file, reads it back from the disk, compares its BLAKE3 hash, gives it its name, applies the retention, then confirms. A backup is never in the catalog.
+
+**What a cut leaves.** During the copy or the sealing: temporary files, deleted at the next start, and the previous backup still counts. During the download: a partial file, resumed. Between the name and the confirmation: the depot confirms at the next connection. The server deletes its own copy only once every depot has confirmed.
+
+**For other code**: `backup::last_good(&db)` gives the last confirmed backup and its date. `backup::now(&state, patience)` makes one and waits for the confirmation, or says why not. An operation that needs the library as it is now must run `banc-postgres-backup` first and compare `Good::library`.
+
+**Restoring** (`banc-server --restore`, `backup::restore`): the opened parts are checked and staged in `data_dir/restore`, and take their place at the next start, before the database is opened. The old files move to `before-restore-N`. A cut in the middle goes on at the next start. The `restores` table gives the catalog a new epoch: the workstations then announce their files and read the projects again from the beginning, since revision numbers may have gone back.
+
 ## Render queue
 
 The jobs are in `render_jobs`. The server chooses a machine and keeps the leases, but never sends a job: machines come and ask. See [the render queue](render-queue.md). A failure of the queue itself is `render_queue_failed` in the diagnostics.
@@ -129,6 +151,8 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `PUT /api/v1/admin/projects/{id}/title` | yes | Change the name shown for a project. Its folder keeps the first one |
 | `GET /api/v1/admin/projects/{id}/files` | yes | Its files, last changed first, 32 at a time (`search`, `retired`, `before`) |
 | `GET /api/v1/admin/projects/{id}/history` | yes | The revisions of a file (`path`, `before`) |
+| `GET /api/v1/admin/backups` | yes | Last good backup, alert, depots, keys that open the backups, dates of the monthly check, damaged files |
+| `POST /api/v1/admin/backups` | yes | Makes a backup now and answers at once: follow `busy`. `admin_key_missing`, `no_depot`, `depot_offline` |
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |
 
 Enrollment refusal codes: `invite_unknown`, `invite_used`, `invite_revoked`, `invite_expired`, `invite_obsolete` (admin key replaced), `machine_key_known`, `bad_signature`.
@@ -158,7 +182,7 @@ The full setup on the VPS is step 1 of `docs/phase1-checklist.md`. `packaging/se
 
 Optional, per admin, in the "Sécurité" page of the web admin: one-time codes of RFC 6238 (SHA-1, 6 digits, 30 seconds). It is on only once the admin has typed a first code back. A code of the previous or the next step is accepted, for clocks that drift, and the last step used is stored, so a code never works twice. Ten recovery codes, each good for one sign-in, replace a lost telephone.
 
-What this protects: someone who learns the password, through a leak elsewhere or over a shoulder, cannot sign in. What it does not: **the server has to read the secret to compute the codes, so the secret is in the database as it is.** Whoever reads the database, a backup of it or the container's volume can make valid codes. Encrypting it with a key kept next to it would change nothing. Passwords (argon2id), recovery codes and session cookies (BLAKE3 of random values) are stored hashed. The second factor does not protect the admin key either, which stays on the admin's workstation: a stolen session still cannot sign a manifest.
+What this protects: someone who learns the password, through a leak elsewhere or over a shoulder, cannot sign in. What it does not: **the server has to read the secret to compute the codes, so the secret is in the database as it is.** Whoever reads the database or the container's volume can make valid codes, and so can whoever opens a [backup](#backups-on-the-depot), which takes the admin key. Encrypting it with a key kept next to it would change nothing. Passwords (argon2id), recovery codes and session cookies (BLAKE3 of random values) are stored hashed. The second factor does not protect the admin key either, which stays on the admin's workstation: a stolen session still cannot sign a manifest.
 
 Registering the admin key from the Banc window signs in too, so it has a field for the code. A code used in the browser does not work there: wait for the next one.
 

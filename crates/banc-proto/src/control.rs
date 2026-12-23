@@ -65,6 +65,10 @@ pub enum ServerMessage {
         /// tunnels to it. Which one is the server's business.
         #[serde(default)]
         tunnel: bool,
+        /// The server knows the requests of [`crate::backup`], and those that
+        /// report the monthly check of the files.
+        #[serde(default)]
+        backups: bool,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
@@ -82,6 +86,9 @@ pub enum ServerMessage {
     /// Renders wait for a machine. Only a notice: a workstation that can
     /// render asks with [`crate::render::Request::Next`], and may get none.
     RendersWaiting,
+    /// A backup of the server waits. Only a notice, for a depot: it asks for
+    /// it with [`crate::backup::Request::Latest`].
+    BackupReady,
 }
 
 /// Close codes of the control connection.

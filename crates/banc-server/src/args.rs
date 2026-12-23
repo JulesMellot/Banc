@@ -13,6 +13,9 @@ Options:
   --reset-password give an admin a new password, turn off their two-step
                    sign-in, print the password and exit
   --admin <name>   the admin of --reset-password, needed if there are several
+  --restore        read an opened backup from standard input, check it and
+                   put it in place at the next start; what is there now is
+                   kept in a folder next to it
   --stderr         also copy the logs to standard error
   --version        print the version
   --help           print this help
@@ -32,6 +35,7 @@ pub enum Command {
         config: PathBuf,
         admin: Option<String>,
     },
+    Restore(PathBuf),
     Help,
     Version,
 }
@@ -43,12 +47,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut stderr = false;
     let mut diagnostics = false;
     let mut reset_password = false;
+    let mut restore = false;
     let mut admin = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("config") => config = Some(PathBuf::from(parser.value()?)),
             Long("diagnostics") => diagnostics = true,
             Long("reset-password") => reset_password = true,
+            Long("restore") => restore = true,
             Long("admin") => admin = Some(parser.value()?.string()?),
             Long("stderr") => stderr = true,
             Long("version") => return Ok(Command::Version),
@@ -60,10 +66,17 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if admin.is_some() && !reset_password {
         return Err("--admin only goes with --reset-password".into());
     }
-    if diagnostics && reset_password {
-        return Err("--diagnostics and --reset-password exclude each other".into());
+    if [diagnostics, reset_password, restore]
+        .iter()
+        .filter(|&&asked| asked)
+        .count()
+        > 1
+    {
+        return Err("--diagnostics, --reset-password and --restore exclude each other".into());
     }
-    if reset_password {
+    if restore {
+        Ok(Command::Restore(config))
+    } else if reset_password {
         Ok(Command::ResetPassword { config, admin })
     } else if diagnostics {
         Ok(Command::Diagnostics(config))
@@ -112,6 +125,19 @@ mod tests {
         // Never starts a server by mistake.
         assert!(parse_args(&["--config", "c.toml", "--admin", "jules"]).is_err());
         assert!(parse_args(&[&base[..], &["--diagnostics"]].concat()).is_err());
+    }
+
+    #[test]
+    fn restore_goes_alone() {
+        let base = ["--config", "c.toml", "--restore"];
+        assert_eq!(
+            parse_args(&base).unwrap(),
+            Command::Restore("c.toml".into())
+        );
+        assert!(parse_args(&["--restore"]).is_err());
+        for other in ["--diagnostics", "--reset-password"] {
+            assert!(parse_args(&[&base[..], &[other]].concat()).is_err());
+        }
     }
 
     #[test]

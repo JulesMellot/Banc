@@ -100,6 +100,7 @@ fn start() -> anyhow::Result<u32> {
             let socket = socket.unwrap_or_else(paths::agent_socket);
             client_runtime()?.block_on(run_ingest(&socket, &project, volume, action))
         }
+        args::Command::OpenBackup { file, folder } => open_backup(&file, &folder),
         args::Command::InstallService => {
             let program = std::env::current_exe().context("locating the agent binary")?;
             banc_platform::service::install(&program).context("installing the service")?;
@@ -277,6 +278,19 @@ fn apply_update(pending: &std::path::Path) -> anyhow::Result<u32> {
         .runtime
         .block_on(capture::forward(rx, service.socket.clone()));
     banc_platform::service::finish_updater();
+    Ok(0)
+}
+
+/// On the admin's workstation: the code stays there.
+fn open_backup(file: &Path, folder: &Path) -> anyhow::Result<u32> {
+    write!(
+        std::io::stderr(),
+        "Recovery code of the admin key (11 groups of 5 characters): "
+    )?;
+    let mut code = String::new();
+    std::io::stdin().read_line(&mut code)?;
+    let opened = banc_agent::backup::open(file, folder, &code)?;
+    print(&opened.to_string())?;
     Ok(0)
 }
 

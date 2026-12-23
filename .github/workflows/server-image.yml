@@ -48,6 +48,8 @@ jobs:
         run: packaging/server/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Check the depot
         run: packaging/depot/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-depot-${{ matrix.arch }}"
+      - name: Check the restore
+        run: packaging/server/restore-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-depot-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Push
         run: |
           # The registry sometimes loses a layer ("unknown blob"). Pushing

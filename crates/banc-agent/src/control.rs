@@ -43,6 +43,11 @@ pub struct Link {
     /// Whether the server opens tunnels to its database. Kept during a cut:
     /// Resolve may go on with its connections.
     pub tunnel: watch::Sender<bool>,
+    /// Connected to a server that knows the requests about its backups and
+    /// the checks of the files.
+    pub backups: watch::Sender<bool>,
+    /// A backup of the server may wait for this depot.
+    pub backup_ready: Notify,
 }
 
 impl Link {
@@ -73,6 +78,7 @@ pub async fn maintain(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Sha
         let started = tokio::time::Instant::now();
         let result = session(endpoint, addr.clone(), shared, link).await;
         link.server.send_replace(None);
+        link.backups.send_replace(false);
         link.permissions.send_replace(());
         match result {
             Ok(End::Revoked) => {
@@ -161,13 +167,14 @@ async fn session(
         welcome = tokio::time::timeout(CONNECT_TIMEOUT, control::read_frame::<_, ServerMessage>(&mut recv)) => welcome,
         reason = connection.closed() => return Ok(end_of(&reason)),
     };
-    let (heartbeat, delivers_packages, services, tunnel) = match welcome {
+    let (heartbeat, delivers_packages, services, tunnel, backups) = match welcome {
         Ok(Ok(Some(ServerMessage::Welcome {
             heartbeat_secs,
             machine_id,
             packages,
             services,
             tunnel,
+            backups,
         }))) => {
             tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
             (
@@ -175,6 +182,7 @@ async fn session(
                 packages,
                 services,
                 tunnel,
+                backups,
             )
         }
         Ok(Ok(Some(_))) => anyhow::bail!("welcome expected"),
@@ -197,6 +205,10 @@ async fn session(
             Ok(Reply::Ok)
         ) {
             link.catalog.notify_one();
+            if backups {
+                link.backups.send_replace(true);
+                link.backup_ready.notify_one();
+            }
             shared.changes.any();
         } else {
             tracing::warn!(name: "transfer_unavailable", "could not register file service");
@@ -247,6 +259,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
                 shared.package_wake.notify_one();
             }
             Ok(Some(ServerMessage::CatalogChanged)) => link.catalog.notify_one(),
+            Ok(Some(ServerMessage::BackupReady)) => link.backup_ready.notify_one(),
             Ok(Some(ServerMessage::PermissionsChanged)) => {
                 link.permissions.send_replace(());
             }

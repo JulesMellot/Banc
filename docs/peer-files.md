@@ -31,6 +31,18 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 - Transfer uses `banc/blobs/1` and verified 16 KiB groups. Checkpoints keep verified ranges on the agent so a retry can continue from other sources. Rerun a failed command with the same hash or unchanged source. User-facing output appears only after verification. A source detecting corruption invalidates its record and attempts to withdraw its announcement.
 - The depot checks missing hashes on connection and on catalog notices, and retries unfinished work after five minutes. It skips workstation package installation. Use [Diagnostics](diagnostics.md) to check transfers and reported copies. A successful publish confirms a catalog entry. It does **not** confirm another copy. Counts include offline machines and can become stale. Keep the originals and a separate backup. For the files of a card, the workstation [asks the depot for a proof](ingest.md#two-verified-copies).
 
+## Monthly check of the depot
+
+`banc_agent::files::check` reads every file of the depot again, 30 days after the last time, and compares it with its hash (`banc_blobs::check`). A file just received was verified, so its month starts then.
+
+- **Slow on purpose.** Pieces of 16 MiB, each followed by a rest three times as long as the read: a quarter of the disk's time at most. It waits for the transfers to end, for a minute at most per piece, so that a depot that is never idle is checked too.
+- **It resumes.** The record of each file keeps its date and how far the check is. A restart goes on in the middle of the file.
+- **At rest, nothing.** The depot looks once a day which files are due. Workstations do not check anything.
+- **A damaged file** is marked in its record before anything else. From then on the store does not serve it, does not count it and gives no proof for it, even after a restart. If only the hashes next to the file were damaged, the depot writes them again. Otherwise it withdraws the file from the catalog, tells the server (`damaged_copies`), and fetches it like any other it lacks. The damaged data stays until a good copy replaces it: nobody may have another.
+- **Dates.** The server keeps `checked_at` for each copy of a depot. The page "Sauvegardes" shows the oldest, how many files have none yet (those received before this feature, until their first check), and the damaged files.
+
+**Limit.** A [proof](ingest.md#two-verified-copies) reads the last 16 KiB of a file, not all of it. Damage elsewhere in the file is unknown until the next check, or until someone fetches it.
+
 ## Several sources
 
 `banc_blobs::shares` decides who gives what, as pure rules. `banc_agent::files::sources` connects to the machines.

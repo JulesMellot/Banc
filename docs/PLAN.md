@@ -272,7 +272,7 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 
 - Blobs stored by hash in a folder chosen by the admin. No interface.
 - Full integrity check once a month, at low priority.
-- Receives the VPS's SQLite and PostgreSQL backups every night.
+- Receives the VPS's SQLite and PostgreSQL backups every night, encrypted for the admin key, and keeps some of each day, week and month.
 
 ## 6. The life of a project
 
@@ -397,6 +397,7 @@ A render machine is a bonus. Everything works without one.
 | Wrong version of Resolve, and an installer in the manifest | One download, behind the packages. Then a check every 10 seconds whether Resolve is closed, only once a person clicked, until it is. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
+| On a depot | Once a night, the backup of the server. Once a month per file, a slow check between the transfers. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |

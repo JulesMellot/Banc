@@ -5,6 +5,7 @@
 //! agent, machine descriptions, the admin key.
 
 pub mod admin_key;
+pub mod backup;
 pub mod control;
 pub mod detect;
 pub mod diagnostics;

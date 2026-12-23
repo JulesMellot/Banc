@@ -7,6 +7,7 @@
     type Admin,
     type AdminKey,
     type AdminProject,
+    type BackupStatus,
     type InviteCreated,
     type InviteRow,
     type Machine,
@@ -20,6 +21,7 @@
   import { errorMessage, nowSeconds } from '../lib/format';
   import { t } from '../lib/i18n';
   import { activeMachines, attention } from '../lib/overview';
+  import Backups from './Backups.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import Invites from './Invites.svelte';
   import Machines from './Machines.svelte';
@@ -37,13 +39,21 @@
   }: { admin: Admin; onLogout: () => void; onSessionExpired: () => void } = $props();
 
   type Page =
-    'overview' | 'projects' | 'machines' | 'packages' | 'invites' | 'security' | 'diagnostics';
+    | 'overview'
+    | 'projects'
+    | 'machines'
+    | 'packages'
+    | 'invites'
+    | 'backups'
+    | 'security'
+    | 'diagnostics';
   const PAGES: { page: Page; hash: string }[] = [
     { page: 'overview', hash: '#/' },
     { page: 'projects', hash: '#/projets' },
     { page: 'machines', hash: '#/postes' },
     { page: 'packages', hash: '#/paquets' },
     { page: 'invites', hash: '#/invitations' },
+    { page: 'backups', hash: '#/sauvegardes' },
     { page: 'security', hash: '#/securite' },
     { page: 'diagnostics', hash: '#/diagnostics' },
   ];
@@ -60,14 +70,18 @@
   let manifest = $state<ManifestView | null>(null);
   let files = $state<StoredFile[]>([]);
   let grid = $state<MachinePackages[]>([]);
+  let backups = $state<BackupStatus | null>(null);
   let now = $state(nowSeconds());
   let loaded = $state(false);
   let error = $state('');
 
-  const items = $derived(attention(machines, grid, manifest, Boolean(adminKey?.fingerprint)));
+  const items = $derived(
+    attention(machines, grid, manifest, Boolean(adminKey?.fingerprint), backups),
+  );
   const counts = $derived({
     diagnostics: 0,
     security: 0,
+    backups: 0,
     overview: items.length,
     projects: projects.length,
     machines: activeMachines(machines).length,
@@ -93,8 +107,8 @@
 
   async function refresh() {
     await attempt(async () => {
-      [adminKey, machines, projects, templates, invites, manifest, files, grid] = await Promise.all(
-        [
+      [adminKey, machines, projects, templates, invites, manifest, files, grid, backups] =
+        await Promise.all([
           api.adminKey(),
           api.machines(),
           api.projects(),
@@ -103,8 +117,8 @@
           api.manifest(),
           api.packageFiles(),
           api.packagesGrid(),
-        ],
-      );
+          api.backups(),
+        ]);
       now = nowSeconds();
     });
     loaded = true;
@@ -232,6 +246,10 @@
     {:else if page === 'packages'}
       {#if manifest}
         <Packages view={manifest} {files} {attempt} onChanged={refresh} />
+      {/if}
+    {:else if page === 'backups'}
+      {#if backups}
+        <Backups status={backups} {now} {attempt} onChanged={(status) => (backups = status)} />
       {/if}
     {:else if page === 'security'}
       <Security {attempt} />

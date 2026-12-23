@@ -1224,6 +1224,8 @@ async fn an_unplugged_disk_is_not_an_empty_volume() {
     .unwrap();
 }
 
+#[path = "agent/backups.rs"]
+mod backups;
 #[path = "agent/consolidate.rs"]
 mod consolidate;
 #[path = "agent/free.rs"]

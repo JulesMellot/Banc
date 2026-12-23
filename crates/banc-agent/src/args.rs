@@ -55,6 +55,9 @@ Usage:
                                            copy a card into its rushes
   banc-agent ingest --check [--volume <dir>] <project>
                                            show which cards can be formatted
+  banc-agent backup open <file> <folder>   open a backup of the server, with the
+                                           recovery code of the admin key read
+                                           from standard input, into a new folder
   banc-agent update                        install the latest version now
   banc-agent service install|uninstall     register or remove the system service
   banc-agent update-apply <file>           install a downloaded update (started by the agent)
@@ -173,6 +176,10 @@ pub enum Command {
         volume: Option<PathBuf>,
         action: IngestAction,
         socket: Option<PathBuf>,
+    },
+    OpenBackup {
+        file: PathBuf,
+        folder: PathBuf,
     },
     Update {
         socket: Option<PathBuf>,
@@ -381,6 +388,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             }),
             _ => Err("restore needs --revision and --base".into()),
         },
+        (Some("backup"), [action, file, folder]) if action == "open" => Ok(Command::OpenBackup {
+            file: file.into(),
+            folder: folder.into(),
+        }),
         (Some("ingest"), [project]) if check && day.is_none() && camera.is_none() => {
             Ok(Command::Ingest {
                 project: project.clone(),
@@ -694,6 +705,20 @@ mod tests {
         };
         assert_eq!(parse_args(&args).unwrap(), expected);
         assert!(parse_args(&["project", "rushes"]).is_err());
+    }
+
+    #[test]
+    fn opens_a_backup() {
+        assert_eq!(
+            parse_args(&["backup", "open", "a.backup", "out"]).unwrap(),
+            Command::OpenBackup {
+                file: "a.backup".into(),
+                folder: "out".into()
+            }
+        );
+        // The code never goes on the command line, which others can read.
+        assert!(parse_args(&["backup", "open", "a.backup", "out", "CODE"]).is_err());
+        assert!(parse_args(&["backup", "open", "a.backup"]).is_err());
     }
 
     #[test]

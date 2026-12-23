@@ -76,6 +76,7 @@ public_addrs = [$public_addrs]
 [collaboration]
 postgres = "banc-postgres:5432"
 password_file = "/var/lib/banc-postgres/password"
+backups_dir = "/var/lib/banc-backups"
 
 [relay]
 enabled = true

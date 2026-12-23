@@ -55,6 +55,10 @@ listen = "127.0.0.1:3340"
 # that joins. The library is off until this file exists. Without this key, the
 # library is on at once, and Banc does not know its password.
 # password_file = "/var/lib/banc-postgres/password"
+# Folder of the backups of the library, made by banc-postgres-backup. The
+# latest one goes into the backup of the server that the depot keeps. Needs
+# password_file.
+# backups_dir = "/var/lib/banc-backups"
 
 [logs]
 # Log folder, one file per day. Default: /var/log/banc.

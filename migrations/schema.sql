@@ -42,10 +42,29 @@ CREATE TABLE admins (
     created_at INTEGER NOT NULL
 , reset_hash BLOB);
 
+CREATE TABLE backup_copies (
+    backup_id INTEGER NOT NULL REFERENCES backups (id) ON DELETE CASCADE,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    confirmed_at INTEGER NOT NULL,
+    PRIMARY KEY (backup_id, machine_id)
+) WITHOUT ROWID;
+
+CREATE TABLE backups (
+    -- Never used twice: a late word about an old one must not reach another.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    made_at INTEGER NOT NULL,
+    hash TEXT UNIQUE NOT NULL CHECK (length(hash) = 64),
+    size INTEGER NOT NULL CHECK (size > 0),
+    -- The only key that opens it.
+    admin_key BLOB NOT NULL CHECK (length(admin_key) = 32),
+    -- The backup of the shared library inside, as JSON.
+    library TEXT NOT NULL
+);
+
 CREATE TABLE blob_locations (
     blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
     machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
-    reported_at INTEGER NOT NULL,
+    reported_at INTEGER NOT NULL, checked_at INTEGER,
     PRIMARY KEY (blob_id, machine_id)
 ) WITHOUT ROWID;
 
@@ -57,6 +76,13 @@ CREATE TABLE blobs (
     size INTEGER NOT NULL CHECK (size >= 0),
     published_at INTEGER NOT NULL
 );
+
+CREATE TABLE damaged_copies (
+    blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    found_at INTEGER NOT NULL,
+    PRIMARY KEY (blob_id, machine_id)
+) WITHOUT ROWID;
 
 CREATE TABLE diagnostics (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -257,6 +283,12 @@ CREATE TABLE resolve_projects (
     name TEXT,
     machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
     at INTEGER NOT NULL
+);
+
+CREATE TABLE restores (
+    id INTEGER PRIMARY KEY,
+    restored_at INTEGER NOT NULL,
+    made_at INTEGER NOT NULL
 );
 
 CREATE TABLE server_settings (

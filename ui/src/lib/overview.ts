@@ -1,6 +1,6 @@
 // What the admin overview puts in front of the admin: what needs a hand, and how far each
 // machine is from the published manifest.
-import type { Machine, MachinePackages, ManifestView } from './api';
+import type { BackupStatus, Machine, MachinePackages, ManifestView } from './api';
 
 export type Severity = 'bad' | 'warn';
 
@@ -11,6 +11,9 @@ export type Attention =
   | { kind: 'resolve_mismatch'; severity: Severity; machine: string; version: string }
   | { kind: 'failed'; severity: Severity; machine: string; package: string; error: string | null }
   | { kind: 'manual'; severity: Severity; machine: string; package: string }
+  | { kind: 'backup_none' | 'backup_never' | 'backup_late'; severity: Severity }
+  | { kind: 'backup_library'; severity: Severity }
+  | { kind: 'damaged'; severity: Severity; count: number }
   | { kind: 'behind'; severity: Severity; machine: string; version: number | null };
 
 /** How a machine stands against the packages it reported. */
@@ -53,10 +56,14 @@ export function attention(
   grid: MachinePackages[],
   manifest: ManifestView | null,
   hasAdminKey: boolean,
+  backups: BackupStatus | null = null,
 ): Attention[] {
   const items: Attention[] = [];
   if (!hasAdminKey) {
     items.push({ kind: 'no_admin_key', severity: 'bad' });
+  }
+  if (backups) {
+    items.push(...backupAttention(backups));
   }
   const published = manifest?.published?.version ?? null;
   for (const machine of activeMachines(machines)) {
@@ -106,6 +113,27 @@ export function attention(
     items.push({ kind: 'unpublished', severity: 'warn' });
   }
   return items.sort((a, b) => rank(a.severity) - rank(b.severity));
+}
+
+/** Without an admin key, the key itself is asked for: nothing more about backups. */
+function backupAttention(status: BackupStatus): Attention[] {
+  const items: Attention[] = [];
+  if (status.alert === 'no_depot') {
+    items.push({ kind: 'backup_none', severity: 'bad' });
+  } else if (status.alert === 'late') {
+    items.push({ kind: 'backup_late', severity: 'bad' });
+  } else if (status.alert === 'never') {
+    items.push({ kind: 'backup_never', severity: 'warn' });
+  }
+  if (status.last_good?.library.state === 'missing') {
+    items.push({ kind: 'backup_library', severity: 'bad' });
+  }
+  // The others repair themselves.
+  const count = status.damaged.filter((file) => !file.elsewhere).length;
+  if (count > 0) {
+    items.push({ kind: 'damaged', severity: 'bad', count });
+  }
+  return items;
 }
 
 function rank(severity: Severity): number {

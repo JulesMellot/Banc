@@ -53,6 +53,21 @@ Everything is in one volume, `depot-data`: the depot's identity (`secrets/machin
 
 To use a shared folder instead, replace `depot-data` in the service's `volumes` with its path, for example `/volume1/banc-depot:/var/lib/banc`, and add a line `user: "1026:100"` to the service with the numbers of the account that owns the folder (`id <account>` over SSH). Decide this before the first start.
 
+## Backups of the server
+
+Every night the depot also receives a backup of the Banc server, encrypted: the NAS cannot read it. They are next to the files, in `identities/<identity>/backups`, named after the date they arrived, in UTC. The depot keeps the last 10, then the last one of each of 14 days, 8 weeks and 12 months. It deletes nothing because of its age alone. Whatever the server sends, the depot refuses a file that is not an encrypted backup, one over 8 GiB, more than 10 in 24 hours, and one that would leave less than 1 GiB free.
+
+```sh
+docker compose exec -T depot banc-latest-backup --list
+docker compose exec -T depot banc-latest-backup > banc.backup
+```
+
+What to do with that file: [restoring a lost server](../server/README.md#restoring-a-lost-server).
+
+## The monthly check
+
+Once a month, the depot reads each of its files whole, slowly and between the transfers, and compares it with its hash. A file that the disk damaged no longer counts as a copy, and the depot fetches it again from a workstation that has it. If none has it, the page **Sauvegardes** of the web admin says so, and the depot keeps what is left of the file.
+
 ## Updating
 
 The container has no update of its own, unlike the workstations: a new version is a new image, and someone has to ask for it. Update the depot when you update the server. The volume is kept.

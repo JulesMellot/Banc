@@ -5,10 +5,12 @@
 
 pub mod api;
 pub mod auth;
+pub mod backup;
 pub mod catalog;
 pub mod client_address;
 pub mod config;
 pub mod control;
+pub mod damage;
 pub mod db;
 pub mod diagnostics;
 pub mod history;

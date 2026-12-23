@@ -110,6 +110,12 @@ pub fn open_held(path: &Path) -> std::io::Result<File> {
     os::open_held(path)
 }
 
+/// Creates a folder for the files of the user who runs this program. An error
+/// if it exists.
+pub fn create_user_dir(path: &Path) -> std::io::Result<()> {
+    os::create_user_dir(path)
+}
+
 /// Create a persistent private folder once. Existing contents are never removed.
 pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {

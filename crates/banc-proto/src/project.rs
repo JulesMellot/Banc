@@ -440,6 +440,10 @@ pub enum Reply {
     Files {
         files: Vec<ProjectFile>,
         latest: i64,
+        /// Changes when the server is restored from a backup: the positions
+        /// before and after are not of the same history.
+        #[serde(default)]
+        restored: i64,
     },
     /// Where the content went. Another path than the one asked means that
     /// someone else published first: both versions are kept.
@@ -561,6 +565,7 @@ mod tests {
         let reply = Reply::Files {
             files: vec![file; crate::services::PAGE],
             latest: i64::MAX,
+            restored: i64::MAX,
         };
         let project = Project {
             id: i64::MAX,
