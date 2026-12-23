@@ -70,7 +70,7 @@ token=$(docker exec "$server" cat /var/lib/banc/setup-token)
 json='Content-Type: application/json'
 cookie=$(curl -fsS -D - -o /dev/null -H "$json" "$api/admin/setup" \
   -d "{\"token\":\"$token\",\"name\":\"smoke\",\"password\":\"correct horse battery\"}" |
-  sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
+  sed -n 's/^[Ss]et-[Cc]ookie: \(banc_session=[^;]*\).*/\1/p')
 [ -n "$cookie" ] || fail "no admin session"
 curl -fsS -o /dev/null -X PUT -H "$json" -H "Cookie: $cookie" "$api/admin/admin-key" \
   -d '{"public_key":"9109db55f79797a396462fb895c2adcea7e8683c2f3056c07a5475155537b73e","signature":"8bfc37dbec608e6c112c5f3d9493a11a3a7b7e2f23e5aea248dab6f8b5a07aee30442b186fd91eb3d2f6248b76ac51110ec32bbe0f76d6455e588bb1bc672a03"}' || fail "admin key refused"
