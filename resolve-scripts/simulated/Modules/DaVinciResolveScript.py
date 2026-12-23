@@ -8,11 +8,15 @@ written back to it, and each changing call is added to `<file>.calls`.
 BANC_SIMULATED_FAULT adds what only a script can meet: `not_loadable`,
 `noise`, `crash`, `project_switched`, `database_switched`, `unsaved`,
 `timeline_moves`, `created_by_another`, `library_leaves`,
-`project_leaves`.
+`project_leaves`, and `cut_after:<n>`, which ends the script right after its
+n-th change, or `leaves_after:<n>`, when the person opens another project.
+
+A media file may be a JSON object with its properties (`fake::Media`).
 """
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -22,6 +26,10 @@ PATH = os.environ["BANC_SIMULATED_WORLD"]
 FAULT = os.environ.get("BANC_SIMULATED_FAULT")
 FRAMES_PER_SECOND = 24
 TIMELINE_START = 86400
+COMPLETE = 100
+IMAGES = (".dpx", ".png", ".jpg")
+MEDIA = (*IMAGES, ".mov", ".mp4", ".mxf", ".wav")
+CHANGES = []
 
 with open(PATH, encoding="utf-8") as world_file:
     WORLD = json.load(world_file)
@@ -31,10 +39,15 @@ if FAULT == "not_loadable":
 
 
 def changed(name):
+    CHANGES.append(name)
+    if FAULT == f"leaves_after:{len(CHANGES)}":
+        WORLD["current_project"] = "another"
     with open(PATH, "w", encoding="utf-8") as file:
         json.dump(WORLD, file)
     with open(PATH + ".calls", "a", encoding="utf-8") as file:
         file.write(name + "\n")
+    if FAULT == f"cut_after:{len(CHANGES)}":
+        os._exit(9)
 
 
 class Remote:
@@ -73,6 +86,81 @@ def duration_of(path):
     return os.path.getsize(path) // 4000 if os.path.exists(path) else 0
 
 
+def media_of(path):
+    """What Resolve reads in a file."""
+    found = {"frames": 0, "fps": 24.0, "start": "00:00:00:00", "width": 1920, "height": 1080}
+    sequence = re.search(r"\[(\d+)-(\d+)\]", path or "")
+    if sequence:
+        found["frames"] = int(sequence.group(2)) - int(sequence.group(1)) + 1
+    elif path and os.path.isfile(path):
+        found["frames"] = duration_of(path)
+        with open(path, "rb") as file:
+            content = file.read()
+        if content.startswith(b"{"):
+            found.update(json.loads(content))
+    return found
+
+
+def current_bin(project):
+    wanted = project.get("current_bin", "")
+    return next((one for one in bins(project["root"]) if one["name"] == wanted), project["root"])
+
+
+def add_media(project, paths):
+    """Into the current bin. A locked one takes nothing."""
+    if WORLD["bins_locked"]:
+        return []
+    clips = []
+    for path in paths:
+        folder, name = os.path.split(path)
+        if name in WORLD["unreadable"]:
+            continue
+        proxy = os.path.join(folder, "Proxy", name)
+        clip = {
+            "id": str(uuid.uuid4()),
+            "name": name,
+            "path": path,
+            "duration": duration_of(path),
+            "proxy": proxy if os.path.exists(proxy) else None,
+        }
+        current_bin(project)["clips"].append(clip)
+        clips.append(Clip(clip, project))
+    return clips
+
+
+class MediaStorage(Remote):
+    GetName = None
+    GetUniqueId = None
+
+    def GetSubFolderList(self, folder):
+        found = (os.path.join(folder, name) for name in os.listdir(folder))
+        return [path for path in found if os.path.isdir(path)]
+
+    def GetFileList(self, folder):
+        """An image sequence is one entry, and what is not a medium is not listed."""
+        entries = []
+        sequences = {}
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isdir(path) or not name.lower().endswith(MEDIA):
+                continue
+            image = re.match(r"^(.*?)(\d+)(\.\w+)$", path)
+            if image and name.lower().endswith(IMAGES):
+                sequences.setdefault((image.group(1), image.group(3)), []).append(image.group(2))
+            else:
+                entries.append(path)
+        for (before, after), numbers in sequences.items():
+            found = f"[{numbers[0]}-{numbers[-1]}]" if len(numbers) > 1 else numbers[0]
+            entries.append(before + found + after)
+        return entries
+
+    def AddItemListToMediaPool(self, paths):
+        project = ProjectManager({}).GetCurrentProject()
+        clips = add_media(project.data, paths)
+        changed("AddItemListToMediaPool")
+        return clips
+
+
 class Clip(Remote):
     GetUniqueId = None
 
@@ -85,7 +173,20 @@ class Clip(Remote):
             "File Path": path,
             "Duration": str(self.data.get("duration", 0)),
             "Proxy Media Path": self.data.get("proxy") or "",
+            **self.media(),
         }.get(name, "")
+
+    def media(self):
+        if not self.data["path"]:
+            return {}
+        media = media_of(self.data["path"])
+        return {
+            "Frames": str(media["frames"]),
+            "FPS": media["fps"],
+            "Start TC": media["start"],
+            "Resolution": f"{media['width']}x{media['height']}" if media["width"] else "",
+            "Input LUT": media.get("lut", ""),
+        }
 
     def GetAudioMapping(self):
         linked = self.data.get("linked_audio", [])
@@ -171,6 +272,21 @@ class Item(Remote):
 
 
 class Timeline(Remote):
+    def GetSetting(self, name):
+        own = self.data.get("settings", {})
+        return own.get(name, self.project["settings"].get(name, ""))
+
+    def SetSetting(self, name, value):
+        if not isinstance(value, str) or name in WORLD["fixed_settings"]:
+            return False
+        self.data.setdefault("settings", {})[name] = value
+        changed("Timeline.SetSetting")
+        return True
+
+    def SetStartTimecode(self, _timecode):
+        changed("SetStartTimecode")
+        return True
+
     def GetMediaPoolItem(self):
         for folder in bins(self.project["root"]):
             for clip in folder["clips"]:
@@ -204,21 +320,89 @@ class MediaPool(Remote):
         return Folder(self.project["root"], self.project)
 
     def ImportMedia(self, paths):
-        clips = []
-        for path in paths:
-            folder, name = os.path.split(path)
-            proxy = os.path.join(folder, "Proxy", name)
-            clip = {
-                "id": str(uuid.uuid4()),
-                "name": name,
-                "path": path,
-                "duration": duration_of(path),
-                "proxy": proxy if os.path.exists(proxy) else "",
-            }
-            self.project["root"]["clips"].append(clip)
-            clips.append(Clip(clip, self.project))
+        clips = add_media(self.project, paths)
         changed("ImportMedia")
         return clips
+
+    def GetCurrentFolder(self):
+        return Folder(current_bin(self.project), self.project)
+
+    def SetCurrentFolder(self, folder):
+        root = folder.data is self.project["root"]
+        self.project["current_bin"] = "" if root else folder.data["name"]
+        changed("SetCurrentFolder")
+        return True
+
+    def AddSubFolder(self, folder, name):
+        if WORLD["bins_locked"]:
+            return None
+        child = {"name": name, "clips": [], "bins": []}
+        folder.data["bins"].append(child)
+        # As Resolve does.
+        self.project["current_bin"] = name
+        changed("AddSubFolder")
+        return Folder(child, self.project)
+
+    def RefreshFolders(self):
+        return True
+
+    def DeleteFolders(self, folders):
+        gone = [folder.data for folder in folders]
+        for folder in bins(self.project["root"]):
+            folder["bins"] = [child for child in folder["bins"] if child not in gone]
+        changed("DeleteFolders")
+        return True
+
+    def DeleteClips(self, clips):
+        self.delete({clip.data["id"] for clip in clips})
+        changed("DeleteClips")
+        return True
+
+    def delete(self, identifiers):
+        for folder in bins(self.project["root"]):
+            folder["clips"] = [clip for clip in folder["clips"] if clip["id"] not in identifiers]
+
+    def CreateEmptyTimeline(self, name):
+        timeline = {"id": str(uuid.uuid4()), "name": name, "items": []}
+        self.project["timelines"].append(timeline)
+        self.project["current_timeline"] = timeline["id"]
+        clip = {"id": str(uuid.uuid4()), "name": name, "path": None, "timeline": timeline["id"]}
+        current_bin(self.project)["clips"].append(clip)
+        changed("CreateEmptyTimeline")
+        return Timeline(timeline, self.project)
+
+    def AppendToTimeline(self, clips):
+        timeline = Project(self.project).GetCurrentTimeline()
+        length = media_of(clips[0].data["path"])["frames"]
+        item = {
+            "track": "video",
+            "track_index": 1,
+            "start": TIMELINE_START,
+            "end": TIMELINE_START + length,
+            "source_start": 0,
+            "source_end": length,
+            "clip": clips[0].data["id"],
+        }
+        timeline.data["items"].append(item)
+        changed("AppendToTimeline")
+        return [Item(item, self.project)]
+
+    def DeleteTimelines(self, timelines):
+        gone = {timeline.data["id"] for timeline in timelines}
+        project = self.project
+        project["timelines"] = [one for one in project["timelines"] if one["id"] not in gone]
+        if project["current_timeline"] in gone:
+            project["current_timeline"] = None
+        self.delete(
+            {
+                clip["id"]
+                for folder in bins(project["root"])
+                for clip in folder["clips"]
+                if clip.get("timeline") in gone
+            }
+        )
+        changed("DeleteTimelines")
+        return True
 
     def CreateTimelineFromClips(self, name, clips):
         items = []
@@ -241,13 +425,15 @@ class MediaPool(Remote):
         self.project["timelines"].append(timeline)
         # A timeline is also a clip of the Media Pool, without a path.
         clip = {"id": str(uuid.uuid4()), "name": name, "path": None, "timeline": timeline["id"]}
-        self.project["root"]["clips"].append(clip)
+        current_bin(self.project)["clips"].append(clip)
         changed("CreateTimelineFromClips")
         return Timeline(timeline, self.project)
 
 
 class Project(Remote):
-    render = {}
+    def __init__(self, data, project=None):
+        super().__init__(data, project)
+        self.render = data.setdefault("render", {"settings": {}, "jobs": []})
 
     def GetTimelineCount(self):
         return len(self.data["timelines"])
@@ -290,41 +476,153 @@ class Project(Remote):
     def GetRenderCodecs(self, _format):
         return {"Apple ProRes 422 Proxy": "ProRes422P", "DNxHR LB": "DNxHRLB"}
 
-    def SetCurrentRenderFormatAndCodec(self, name, codec):
-        self.render["format"] = {"format": name, "codec": codec}
+    def set_render(self, name, **values):
+        self.render["settings"].update(values)
+        changed(name)
         return True
+
+    def SetCurrentRenderFormatAndCodec(self, name, codec):
+        return self.set_render("SetCurrentRenderFormatAndCodec", format=name, codec=codec)
 
     def GetCurrentRenderFormatAndCodec(self):
-        return self.render.get("format")
+        settings = self.render["settings"]
+        return {"format": settings.get("format", ""), "codec": settings.get("codec", "")}
 
-    def SetCurrentRenderMode(self, _mode):
-        return True
+    def GetCurrentRenderMode(self):
+        return self.render["settings"].get("mode", 1)
+
+    def SetCurrentRenderMode(self, mode):
+        return self.set_render("SetCurrentRenderMode", mode=mode)
 
     def SetRenderSettings(self, settings):
         if "TargetDir" in WORLD["fixed_settings"]:
             return False
-        self.render["settings"] = settings
-        if len(settings) == 1:
-            # Not during the self-test, which gives more of them.
-            self.data["settings"].update(settings)
-            changed("SetRenderSettings")
+        settings = dict(settings)
+        if "TargetDir" in settings:
+            self.data["settings"]["TargetDir"] = settings.pop("TargetDir")
+        return self.set_render("SetRenderSettings", **settings)
+
+    def GetRenderPresetList(self):
+        return list(WORLD["presets"])
+
+    def SaveAsNewRenderPreset(self, name):
+        if name in WORLD["presets"]:
+            return False
+        # Without the target folder, which Resolve may not keep.
+        WORLD["presets"][name] = dict(self.render["settings"])
+        changed("SaveAsNewRenderPreset")
         return True
+
+    def LoadRenderPreset(self, name):
+        if WORLD["render_fault"] == "settings_lost" or name not in WORLD["presets"]:
+            return False
+        self.render["settings"] = dict(WORLD["presets"][name])
+        changed("LoadRenderPreset")
+        return True
+
+    def DeleteRenderPreset(self, name):
+        found = WORLD["presets"].pop(name, None) is not None
+        changed("DeleteRenderPreset")
+        return found
+
+    def GetRenderJobList(self):
+        return [
+            {
+                "JobId": job["id"],
+                "RenderJobName": job["name"],
+                "TimelineName": job["timeline"],
+                **job["settings"],
+            }
+            for job in self.render["jobs"]
+        ]
+
+    def job(self, identifier):
+        return next(job for job in self.render["jobs"] if job["id"] == identifier)
 
     def AddRenderJob(self):
-        return "job"
+        timeline = self.GetCurrentTimeline()
+        target = self.data["settings"].get("TargetDir")
+        if timeline is None or not target:
+            return ""
+        job = {
+            "id": str(uuid.uuid4()),
+            "name": f"Job {len(self.render['jobs']) + 1}",
+            "timeline": timeline.GetName(),
+            "settings": {**self.render["settings"], "TargetDir": target},
+            "percent": 0,
+            "failed": False,
+        }
+        self.render["jobs"].append(job)
+        changed("AddRenderJob")
+        return job["id"]
 
-    def StartRendering(self, _jobs):
-        source = self.GetCurrentTimeline().data["items"][0]["clip"]
-        target = os.path.join(self.render["settings"]["TargetDir"], "render.mov")
-        shutil.copyfile(find_clip(self.data, source)["path"], target)
+    def DeleteRenderJob(self, identifier):
+        self.render["jobs"].remove(self.job(identifier))
+        changed("DeleteRenderJob")
         return True
 
-    def IsRenderingInProgress(self):
-        return False
+    def StartRendering(self, jobs):
+        if WORLD["render_fault"] == "refused":
+            return False
+        WORLD["rendering"] = jobs[0]
+        WORLD["page"] = "deliver"
+        changed("StartRendering")
+        return True
 
-    def GetRenderJobStatus(self, _job):
+    def StopRendering(self):
+        WORLD["rendering"] = None
+        changed("StopRendering")
+
+    def IsRenderingInProgress(self):
+        return WORLD["rendering"] is not None
+
+    def advance(self, job):
+        """Half of the job each time someone looks at it."""
+        fault = WORLD["render_fault"]
+        if fault == "stuck":
+            return
+        if fault == "fails":
+            job["failed"] = True
+            WORLD["rendering"] = None
+            return
+        job["percent"] += 50
+        if job["percent"] == COMPLETE:
+            self.write(job, fault)
+        elif fault == "stopped":
+            WORLD["rendering"] = None
+
+    def write(self, job, fault):
+        WORLD["rendering"] = None
+        timelines = self.data["timelines"]
+        timeline = next(one for one in timelines if one["name"] == job["timeline"])
+        source = find_clip(self.data, timeline["items"][0]["clip"])["path"]
+        # Resolve chooses the name: Banc must not rely on it.
+        target = os.path.join(job["settings"]["TargetDir"], "render_0001.mov")
+        with open(source, "rb") as file:
+            content = file.read()
+        if not content.startswith(b"{"):
+            shutil.copyfile(source, target)
+            return
+        media = media_of(source)
+        media["width"], media["height"] = (
+            job["settings"][name] for name in ("FormatWidth", "FormatHeight")
+        )
+        if fault == "shorter":
+            media["frames"] -= 1
+        with open(target, "w", encoding="utf-8") as file:
+            json.dump(media, file)
+
+    def GetRenderJobStatus(self, identifier):
+        job = self.job(identifier)
+        if WORLD["rendering"] == identifier:
+            self.advance(job)
+            changed("Rendered")
         # The status is translated by Resolve: French here, on purpose.
-        return {"JobStatus": "Terminer", "CompletionPercentage": 100}
+        text = "Terminer" if job["percent"] == COMPLETE else "Prêt"
+        status = {"JobStatus": text, "CompletionPercentage": job["percent"]}
+        if job["failed"]:
+            status.update(JobStatus="Échec", Error="Disque plein")
+        return status
 
 
 class ProjectManager(Remote):
@@ -491,10 +789,15 @@ class Resolve(Remote):
     def GetProjectManager(self):
         return None if WORLD["fault"] == "refuses" else ProjectManager({})
 
-    def GetCurrentPage(self):
-        return "edit"
+    def GetMediaStorage(self):
+        return MediaStorage({})
 
-    def OpenPage(self, _page):
+    def GetCurrentPage(self):
+        return WORLD["page"]
+
+    def OpenPage(self, page):
+        WORLD["page"] = page
+        changed("OpenPage")
         return True
 
 

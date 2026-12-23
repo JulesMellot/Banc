@@ -22,6 +22,10 @@ import {
   consolidationGroups,
   originalsBlock,
   originalsLeft,
+  proxyEnd,
+  proxyFailures,
+  proxySkips,
+  rushesBlock,
   versionOutcome,
   volumeWarning,
   whoIsIn,
@@ -292,6 +296,66 @@ describe('opening in Resolve', () => {
       { key: 'consolidation.waiting.refused', n: 1, names: ['c.wav'] },
       { key: 'consolidation.skipped.camera', n: 1, names: ['e.r3d'] },
       { key: 'consolidation.absent', n: 30, names: ['g.mov'] },
+    ]);
+  });
+
+  it('says how the proxies ended', () => {
+    const run = {
+      started_at: 1,
+      total: 3,
+      done: 2,
+      linked: 1,
+      current: null,
+      percent: 0,
+      failed: [
+        { name: 'A001', reason: 'different' },
+        { name: 'A002', reason: 'reason of a newer version' },
+      ],
+      end: null,
+    };
+    const values = { done: 2, total: 3 };
+    expect(proxyEnd(run)).toEqual({ key: 'rushes.end.cut', values });
+    for (const how of ['stopped', 'stopped_in_resolve'] as const) {
+      expect(proxyEnd({ ...run, end: { how } })).toEqual({ key: `rushes.end.${how}`, values });
+      expect(hasMessage(`rushes.end.${how}`)).toBe(true);
+    }
+    const end = { how: 'done' as const };
+    expect(proxyEnd({ ...run, end }).key).toBe('rushes.end.partly');
+    const whole = { key: 'rushes.end.done', values: { n: 3 } };
+    expect(proxyEnd({ ...run, failed: [], end })).toEqual(whole);
+    const blocked = { how: 'blocked' as const, reason: 'resolve_rendering' };
+    expect(proxyEnd({ ...run, end: blocked }).key).toBe('rushes.blocked.resolve_rendering');
+    expect(proxyFailures(run)).toEqual([
+      { key: 'rushes.failed.different', n: 1, names: ['A001'] },
+      { key: 'rushes.failed', n: 1, names: ['A002'] },
+    ]);
+  });
+
+  it('says why the rushes wait', () => {
+    const key = (reason: string, detail: string[] = []) => rushesBlock(reason, detail).key;
+    expect(key('other_project')).toBe('rushes.blocked.other_project');
+    expect(key('never_opened')).toBe('versions.blocked.never_opened');
+    expect(key('resolve_busy')).toBe('open.blocked.resolve_busy');
+    // The end of a run has no detail.
+    expect(key('volume_missing')).toBe('error.volume_missing');
+    expect(key('error', ['project_disk'])).toBe('error.project_disk');
+    expect(key('brand_new')).toBe('error.unknown');
+    const plan = {
+      state: 'plan' as const,
+      render: 0,
+      link: 0,
+      seconds: 0,
+      bytes: 0,
+      available: 0,
+      fits: true,
+      skipped: [
+        { reason: 'lut', count: 30, names: ['A001'] },
+        { reason: 'brand_new', count: 1, names: ['A002'] },
+      ],
+    };
+    expect(proxySkips(plan)).toEqual([
+      { key: 'rushes.skipped.lut', n: 30, names: ['A001'] },
+      { key: 'rushes.skipped', n: 1, names: ['A002'] },
     ]);
   });
 

@@ -427,3 +427,43 @@ fn a_deep_card_is_copied_and_its_source_can_be_asked_again() {
     assert_eq!(reports[1].started.source, source);
     assert!(reports[0].is_covered_by(&reports[1]));
 }
+
+#[test]
+fn only_whole_and_unchanged_cards_go_to_resolve() {
+    let bench = Bench::new();
+    let ready = || ready(&bench.volume(), "Film").unwrap().0;
+    assert_eq!(ready(), []);
+    bench.copy().unwrap();
+    let files = ["CLIP/A001.mov", "CLIP/A002.mov", "INDEX.XML"];
+    let expected = Ready {
+        folder: "Rushes/D03/CamA".to_owned(),
+        bins: vec!["D03".to_owned(), "CamA".to_owned()],
+        files: files
+            .iter()
+            .map(|name| format!("Rushes/D03/CamA/{name}"))
+            .collect(),
+    };
+    assert_eq!(ready(), [expected]);
+    // One damaged file holds the card back.
+    bench.put("CLIP/A002.mov", b"other content");
+    assert_eq!(ready(), []);
+    fs::remove_file(bench.here("CLIP/A002.mov")).unwrap();
+    assert_eq!(ready(), []);
+}
+
+#[test]
+fn a_card_that_was_not_copied_whole_stays_out_of_resolve() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    let reports = folder_of_reports(&bench.volume().join("Film"));
+    let report = fs::read_dir(&reports)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|found| found == "jsonl"))
+        .unwrap();
+    let text = fs::read_to_string(&report).unwrap();
+    let cut: Vec<_> = text.lines().filter(|l| !l.contains("complete")).collect();
+    fs::write(&report, cut.join("\n")).unwrap();
+    assert_eq!(ready(&bench.volume(), "Film").unwrap().0, []);
+}

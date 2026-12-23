@@ -31,6 +31,7 @@
   import Files, { type FileActions } from '../lib/Files.svelte';
   import Ingest from './Ingest.svelte';
   import Originals from './Originals.svelte';
+  import Rushes from './Rushes.svelte';
   import Versions from './Versions.svelte';
 
   /** Synchronizations also run without the window: it looks at their result. */
@@ -375,6 +376,7 @@
         />
         {#if last}<Consolidation {banc} project={project.name} {resolveOpen} />{/if}
         <Ingest {banc} project={project.name} {now} {withDisk} onPublished={load} />
+        {#if last}<Rushes {banc} project={project.name} {resolveOpen} {now} />{/if}
         <Files
           source={{
             files: (search, retired, before) =>

@@ -1,6 +1,6 @@
 # Adding rushes
 
-Copies a camera card, a disk or a folder into a project, checks the copy, and says when the card can be formatted. Section 6 of the plan, "Adding rushes". Proxies and the import into Resolve come later (lot 4.8).
+Copies a camera card, a disk or a folder into a project, checks the copy, and says when the card can be formatted. Then, on a click, imports it into Resolve and makes the proxies. Section 6 of the plan, "Adding rushes" and "Proxies".
 
 ## Using it
 
@@ -86,6 +86,78 @@ What it does not prove:
 One file per copy in `.banc/ingest/`, never published and never deleted. One JSON object per line: what was asked, each file with its hash, size and date, the end or the reason of the stop, then the proofs of the depot. A line that is cut or damaged makes the card incomplete, never safe. The window shows the last five cards of a project. A copy that was cut is no longer shown once a later one, from the same source to the same folder, is complete and has all its files.
 
 The synchronization takes the hashes of these reports for the files whose size and date did not change. It saves one read, and a copy damaged since is not published in the place of the good one.
+
+## Into Resolve
+
+Under the cards, **Rushes dans Resolve** has two buttons. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
+
+```sh
+banc-session rushes "Film"            # what became of the last import and proxies
+banc-session rushes --import "Film"
+banc-session rushes --plan "Film"     # what there is to render
+banc-session rushes --render "Film"
+banc-session rushes --stop "Film"
+```
+
+The project is recognized by Resolve's identifier, checked again in each call, before and after each change. Another project or library: nothing is done.
+
+### The import
+
+- **Which files**: those of the cards whose copy is complete, read back, and unchanged since. They must have been copied on this workstation.
+- **Bins**: `D03`, then `CamA`, `CamA2`: the folders of the card. `banc_agent::project::ingest::plan::bins` is the only place that names them.
+- **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip or an image sequence is one entry. An entry comes in only if every file of it is verified.
+- **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone. So a second click, another workstation or a cut in the middle adds nothing twice, and a bin that exists is used.
+- What Resolve refuses, and the files that it does not read, are listed. If Resolve does not make a bin or does not add to it, a colleague may hold it: the window says to try later.
+
+### The proxies
+
+"Préparer les proxies" lists first what there is to do: the number of clips, their duration, an estimate of the space (never less than DNxHR needs) and the clips left out. Nothing starts before a second click. **Resolve cannot be used while it renders.** Banc renders one clip after the other, so a stop loses one proxy at most. The window can be closed.
+
+For each clip:
+
+1. Resolve must not be rendering, and the disk must have room.
+2. Banc writes in `.banc/proxies/state.json` what it is about to make in Resolve.
+3. It makes a temporary bin and timeline, adds its job, puts the render settings of the person back, and starts this job only.
+4. It asks how the render goes every 5 seconds. At 100% without error, there must be one file, whose size is stable.
+5. Resolve reads this file: number of frames, frame rate and start timecode must be those of the original. The original must not have changed.
+6. The file goes from `.banc/proxies/` to `Proxy/` beside the original, under the name of the original, in one step that fails if the name is taken. **The synchronization sees it only now.**
+7. The clip is linked to it, and the link is read back.
+
+The size is the one of the original, brought down to 1920×1080, with its shape. The format is the one of the project's template.
+
+A proxy that is already in `Proxy/`, made with any tool, is never rendered again: it is compared the same way, then linked. One that is different is listed, and stays.
+
+| Left without a proxy | Why |
+|---|---|
+| Image sequence, still image | no proxy of one file per clip |
+| A clip with an input LUT | the LUT would be burnt into the proxy |
+| Two rushes of one folder that differ by their extension only | they would have the same proxy |
+| A file changed less than a minute ago | it may still be written |
+| A proxy that the team has and not this workstation | synchronize |
+
+A clip that fails is listed with its reason and the others go on. What stops everything: a render of the person, no space, the volume unplugged, Resolve closed or on another project, a stop in Resolve, a render that does not advance for 30 minutes.
+
+### What a cut leaves
+
+| Cut | What is left | Who removes it |
+|---|---|---|
+| During the import | the clips already added, in their bins | nobody: the next import goes on from there |
+| Before the render starts | in Resolve, one bin, one timeline, one render preset and up to three jobs, all named or made with `Banc proxy ...`; the render settings may be those of the proxy | the next import, plan, render or stop. It loads the settings of the person from the preset |
+| During the render | the same bin and timeline and one job, which goes on by itself in Resolve; a file in `.banc/proxies/` | the same. While it renders, only "Arrêter" or "Retirer maintenant" stops it |
+| Between the render and the link | a proxy in `Proxy/`, whole and verified, not linked yet | the next run links it |
+
+After a cut, Resolve may show the temporary timeline or bin rather than those the person had. Banc says in the window that something is left. A bin of Banc in which a person put something is not deleted.
+
+If the render settings do not come back as they were, Banc says so and renders no other proxy with this version of Resolve, until "J'ai vérifié, reprendre".
+
+### Not covered
+
+- "À la fermeture du projet" is not offered: Banc would have to open again a project that the person just closed.
+- Nothing has run on a real Resolve. The checks `media_storage` and `proxy_command` of the [self-test](resolve-bridge.md#the-self-test) try it.
+- The sound channels are not compared. A clip with a pixel aspect ratio other than 1 is not detected.
+- Two workstations that render the same clip at the same time both do the work. The server keeps the first proxy, and the other is reported.
+- Two workstations that import at the same moment may both make the bin. Banc asks Resolve for the last state just before, no more.
+- A version made during a render may hold the temporary timeline.
 
 ## Limits
 

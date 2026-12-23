@@ -4,6 +4,8 @@
 //! (`tests/contract.rs`). A test arranges [`FakeBridge::world`] directly,
 //! as a user would in Resolve.
 
+mod rushes;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -15,7 +17,13 @@ use crate::bridge::{
     ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Sourced, Sources, Swap, Target,
     TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
 };
+use crate::rushes::{
+    AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
+    StartProxy, Starting, SweepProxy, Sweeping,
+};
 use crate::settings::{self, Key, Setting};
+
+pub use rushes::{Job, Media, Render, RenderFault};
 
 /// The time limit the fake says it reached, without waiting.
 pub const FAKE_LIMIT: Duration = Duration::from_secs(1);
@@ -47,6 +55,17 @@ pub struct World {
     /// What goes wrong when a clip gets another file.
     #[serde(default)]
     pub replace_fault: Option<ReplaceFault>,
+    /// A colleague holds the bins: nothing can be added.
+    pub bins_locked: bool,
+    /// Names of the media that Resolve does not read.
+    pub unreadable: Vec<String>,
+    /// `edit`, `deliver`.
+    pub page: String,
+    /// Identifier of the job being rendered.
+    pub rendering: Option<String>,
+    pub render_fault: Option<RenderFault>,
+    /// The render presets of the person.
+    pub presets: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +108,11 @@ pub struct Project {
     pub timelines: Vec<Timeline>,
     /// Identifier of the open timeline.
     pub current_timeline: Option<String>,
+    /// Name of the bin that is shown, empty for the first level.
+    #[serde(default)]
+    pub current_bin: String,
+    #[serde(default)]
+    pub render: Render,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +182,12 @@ impl Default for World {
             no_export: false,
             no_import: false,
             replace_fault: None,
+            bins_locked: false,
+            unreadable: Vec::new(),
+            page: "edit".to_owned(),
+            rendering: None,
+            render_fault: None,
+            presets: BTreeMap::new(),
         }
     }
 }
@@ -176,6 +206,8 @@ impl World {
             root: Bin::default(),
             timelines: Vec::new(),
             current_timeline: None,
+            current_bin: String::new(),
+            render: Render::default(),
         });
         let last = self.projects.len() - 1;
         &mut self.projects[last]
@@ -705,5 +737,35 @@ impl Bridge for FakeBridge {
             }
         }
         Ok(Replacing::Tried { outcomes })
+    }
+
+    fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError> {
+        self.calls += 1;
+        self.world.import_rushes(order)
+    }
+
+    fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError> {
+        self.calls += 1;
+        self.world.rushes(place)
+    }
+
+    fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError> {
+        self.calls += 1;
+        self.world.start_proxy(order)
+    }
+
+    fn follow_proxy(&mut self, job: &FollowProxy) -> Result<Following, BridgeError> {
+        self.calls += 1;
+        self.world.follow_proxy(job)
+    }
+
+    fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError> {
+        self.calls += 1;
+        self.world.sweep_proxy(order)
+    }
+
+    fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
+        self.calls += 1;
+        self.world.attach_proxies(order)
     }
 }

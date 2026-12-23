@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Context;
 use banc_blobs::Hash;
 use banc_proto::local::{Content, Request, Response};
-use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
+use banc_proto::project::{Class, Project, INGESTS, LOCAL_DIR};
 use serde::Serialize;
 
 use super::{ask, folder_of, place, scan, Index, ProjectError, Result, Stamp};
@@ -591,6 +591,66 @@ fn judge(
     }
 }
 
+/// The files of the cards that Resolve can have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ready {
+    /// In the project: `Rushes/D03/CamA`.
+    pub folder: String,
+    pub bins: Vec<String>,
+    /// In the project. Without those freed on purpose.
+    pub files: BTreeSet<String>,
+}
+
+/// The cards copied whole, whose every file is still what was verified, and
+/// the proxies that the team has and this workstation has not. Does not ask
+/// the depot, nor the server.
+pub fn ready(volume: &Path, name: &str) -> Result<(Vec<Ready>, Vec<String>)> {
+    let root = folder_of(volume, name)?;
+    let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
+    let mut cards: BTreeMap<String, Ready> = BTreeMap::new();
+    for ingest in journal::read_all(&folder_of_reports(&root)) {
+        let whole = ingest.complete.is_some() && ingest.stopped.is_none();
+        if !whole
+            || !ingest
+                .files
+                .iter()
+                .all(|file| is_unchanged(&root, &index, file))
+        {
+            continue;
+        }
+        let here = |file: &&Copied| !index.freed.contains_key(&file.path);
+        let files = ingest.files.iter().filter(here);
+        let folder = ingest.started.folder;
+        cards
+            .entry(folder.clone())
+            .or_insert_with(|| Ready {
+                bins: plan::bins(&folder),
+                folder,
+                files: BTreeSet::new(),
+            })
+            .files
+            .extend(files.map(|file| file.path.clone()));
+    }
+    let away = index.team.iter().filter(|(path, remote)| {
+        !remote.retired
+            && Class::of(path) == Class::Proxy
+            && place(&root, path).is_ok_and(|path| !path.exists())
+    });
+    let away = away.map(|(path, _)| path.clone()).collect();
+    Ok((cards.into_values().collect(), away))
+}
+
+fn is_unchanged(root: &Path, index: &Index, file: &Copied) -> bool {
+    place(root, &file.path).is_ok_and(|path| match Stamp::of(&path) {
+        Ok(stamp) => stamp == file.stamp,
+        // Freed on purpose, once other machines had proved it.
+        Err(error) => {
+            error.kind() == io::ErrorKind::NotFound
+                && index.freed.get(&file.path).map(|freed| freed.hash) == Some(file.hash)
+        }
+    })
+}
+
 /// The last cards copied into a project, the newest first. Asks the depot
 /// about the files it did not confirm yet, for a few seconds.
 pub async fn check(socket: &Path, volume: &Path, name: &str) -> Result<Vec<Summary>> {
@@ -633,16 +693,7 @@ pub async fn check_within(
     let mut summaries = Vec::new();
     for ingest in &shown {
         // After the depot answered, which may have taken a while.
-        let unchanged = |file: &Copied| {
-            place(&root, &file.path).is_ok_and(|path| match Stamp::of(&path) {
-                Ok(stamp) => stamp == file.stamp,
-                // Freed on purpose, once other machines had proved it.
-                Err(error) => {
-                    error.kind() == io::ErrorKind::NotFound
-                        && index.freed.get(&file.path).map(|freed| freed.hash) == Some(file.hash)
-                }
-            })
-        };
+        let unchanged = |file: &Copied| is_unchanged(&root, &index, file);
         let running = running && newest.as_ref() == Some(&ingest.file);
         summaries.push(judge(ingest, running, unchanged, published));
     }

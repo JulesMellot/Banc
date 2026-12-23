@@ -567,14 +567,16 @@ fn the_list_of_what_is_done_has_an_end() {
 #[test]
 fn paths_in_the_project_in_the_form_of_any_system() {
     let volume = Path::new("/mnt/banc");
-    for inside in [
+    for path in [
         "/mnt/banc/Film/a.wav",
         "/Volumes/Banc/Film/Audio/a.wav",
         r"B:\FILM\Audio\a.wav",
         "B:/Film/a.wav",
     ] {
-        assert!(is_inside(inside, volume, "Film"), "{inside}");
+        assert!(inside(path, volume, "Film").is_some(), "{path}");
     }
+    let found = inside(r"B:\film\Audio\Été.wav", volume, "Film");
+    assert_eq!(found.as_deref(), Some("Audio/Été.wav"));
     for outside in [
         "/Volumes/Banc/Film 2/a.wav",
         "/Volumes/Banc/Film/../Pub/a.wav",
@@ -583,7 +585,7 @@ fn paths_in_the_project_in_the_form_of_any_system() {
         "/Volumes/Banc/Film",
         "",
     ] {
-        assert!(!is_inside(outside, volume, "Film"), "{outside}");
+        assert_eq!(inside(outside, volume, "Film"), None, "{outside}");
     }
 }
 
@@ -610,4 +612,36 @@ fn the_answer_of_the_agent_is_read() {
     };
     assert_eq!(found[0].outcome, ready);
     assert_eq!(found[2].outcome, Outcome::Inside);
+}
+
+#[test]
+fn nothing_is_followed_while_banc_works_on_the_rushes() {
+    let mut fake = Fake::new();
+    fake.import("c1", "musique.wav");
+    let folder = fake.volume().join("Film").join(LOCAL_DIR).join("proxies");
+    fs::create_dir_all(&folder).unwrap();
+    let lock = fs::File::create(folder.join("lock")).unwrap();
+    lock.try_lock().unwrap();
+    let mut consolidator = fake.consolidator();
+    fake.minutes(&mut consolidator, 5);
+    assert!(fake.asked.is_empty());
+    drop(lock);
+    fake.minutes(&mut consolidator, 5);
+    assert_eq!(fake.path_of("c1"), fake.target("musique.wav"));
+}
+
+#[test]
+fn the_timeline_of_a_render_is_not_a_clip_of_the_person() {
+    let mut fake = Fake::new();
+    let root = &mut fake.bridge.world.projects[0].root;
+    root.add_clip("t1", "Montage", None);
+    root.add_clip("t2", &format!("{TAG}42"), None);
+    let mut consolidator = fake.consolidator();
+    fake.minutes(&mut consolidator, 3);
+    let (settings, volume) = (fake.settings(), fake.volume());
+    let answer = answer(&settings, &volume, "Film", Step::Look);
+    let Answer::Listed { no_file, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(no_file.names, ["Montage"]);
 }

@@ -149,6 +149,10 @@ macro_rules! contract {
     };
 }
 
+// After the macro, which it uses.
+#[path = "contract/rushes.rs"]
+mod rushes;
+
 contract!(
     resolve_without_a_project,
     new_clips_once,
@@ -1663,7 +1667,9 @@ fn the_self_test_leaves_resolve_as_it_was() {
                 "{check:#}"
             );
         }
-        assert_eq!(checked(&report, "replace_clip")["status"], "works");
+        for name in ["replace_clip", "media_storage", "proxy_command"] {
+            assert_eq!(checked(&report, name)["status"], "works", "{report:#}");
+        }
         let sources = &checked(&report, "timeline_sources")["facts"];
         assert_eq!(sources["nested_opened"], true);
         assert_eq!(sources["compound_opened"], false);

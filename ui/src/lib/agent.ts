@@ -658,6 +658,101 @@ export function consolidationGroups(
   return [...found, ...counted.filter((group) => group.n > 0)];
 }
 
+/** The rushes of a project in Resolve (`banc-session rushes`). */
+export interface RushesState {
+  state: 'known';
+  /** Proxies are being made, by a program that does not need the window. */
+  running: boolean;
+  stopping: boolean;
+  /** The last import. */
+  import: RushesImport | null;
+  /** The last proxies. */
+  run: ProxyRun | null;
+  /** Something of Banc is still in Resolve. */
+  leftover: boolean;
+  /** The render settings of a person were not given back. */
+  lost: boolean;
+}
+
+export interface RushesImport {
+  at: number;
+  imported: number;
+  already: number;
+  refused: ClipListing;
+  unread: ClipListing;
+  /** Bins that Resolve did not make. */
+  later: string[];
+}
+
+export interface ProxyRun {
+  started_at: number;
+  total: number;
+  done: number;
+  linked: number;
+  current: string | null;
+  percent: number;
+  failed: { name: string; reason: string }[];
+  /** `null` without a program that runs: it was cut. */
+  end:
+    { how: 'done' | 'stopped' | 'stopped_in_resolve' } | { how: 'blocked'; reason: string } | null;
+}
+
+export interface ProxyPlan {
+  state: 'plan';
+  render: number;
+  link: number;
+  /** Of picture, not of render. */
+  seconds: number;
+  bytes: number;
+  available: number;
+  fits: boolean;
+  skipped: ({ reason: string } & ClipListing)[];
+}
+
+export type RushesAnswer =
+  RushesState | ProxyPlan | { state: 'blocked'; reason: string; detail: string[] };
+
+export type RushesStep = 'import' | 'plan' | 'render' | 'stop' | 'resume';
+
+/** Why nothing goes on with the rushes, in words. */
+export function rushesBlock(reason: string, detail: string[] = []): Message {
+  const keys = ['rushes', 'versions'].map((area) => `${area}.blocked.${reason}`);
+  const key = [...keys, `error.${reason}`].find(hasMessage);
+  return key === undefined ? openBlock({ state: 'blocked', reason, detail }) : { key };
+}
+
+/** How the last proxies ended. */
+export function proxyEnd(run: ProxyRun): Message {
+  const { end, done, total } = run;
+  if (end?.how === 'blocked') {
+    return rushesBlock(end.reason);
+  }
+  const values = { done, total };
+  if (end?.how === 'done' && run.failed.length === 0) {
+    return { key: 'rushes.end.done', values: { n: done + run.linked } };
+  }
+  return { key: `rushes.end.${end?.how === 'done' ? 'partly' : (end?.how ?? 'cut')}`, values };
+}
+
+/** The names of what failed, by reason. */
+export function proxyFailures(run: ProxyRun): ConsolidationGroup[] {
+  const groups = new Map<MessageKey, string[]>();
+  for (const { name, reason } of run.failed) {
+    const wanted = `rushes.failed.${reason}`;
+    const key = hasMessage(wanted) ? wanted : 'rushes.failed';
+    groups.set(key, [...(groups.get(key) ?? []), name]);
+  }
+  return [...groups].map(([key, names]) => ({ key, n: names.length, names }));
+}
+
+/** The clips that get no proxy, by reason. */
+export function proxySkips(plan: ProxyPlan): ConsolidationGroup[] {
+  return plan.skipped.map(({ reason, count, names }) => {
+    const key = `rushes.skipped.${reason}`;
+    return { key: hasMessage(key) ? key : 'rushes.skipped', n: count, names };
+  });
+}
+
 /** The files asked for that did not arrive. */
 export function notReceived(files: string[], report: SyncReport): string[] {
   const asked = new Set(files);
@@ -762,6 +857,8 @@ export function commands(call: Invoke = invoke) {
       run<ConsolidationAnswer>('consolidation_replace', { name, replace }),
     resumeConsolidation: (name: string) =>
       run<ConsolidationAnswer>('consolidation_resume', { name }),
+    rushes: (name: string, step?: RushesStep) =>
+      run<RushesAnswer>('project_rushes', { name, step }),
     fetchFiles: (name: string, files: string[]) =>
       run<SyncReport>('project_fetch', { name, files }),
     versions: (name: string, before: number | null) =>

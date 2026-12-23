@@ -22,6 +22,10 @@ use crate::bridge::{
     Bridge, BridgeError, Database, Export, Exported, Import, Imported, Join, Joining, Observation,
     Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
 };
+use crate::rushes::{
+    AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
+    StartProxy, Starting, SweepProxy, Sweeping,
+};
 
 /// Time given to one observation, everything included.
 const OBSERVE_LIMIT: Duration = Duration::from_secs(60);
@@ -31,6 +35,8 @@ const OPEN_LIMIT: Duration = Duration::from_secs(180);
 const SEARCH_LIMIT: Duration = Duration::from_secs(90);
 /// After this long, no other clip is replaced in the same call.
 const REPLACE_LIMIT: Duration = Duration::from_secs(60);
+/// After this long, no other rush is imported or compared in the same call.
+const RUSHES_LIMIT: Duration = Duration::from_secs(60);
 /// The self-test stops by itself before, to clean up.
 const CHECK_LIMIT: Duration = Duration::from_secs(360);
 /// Time given to one Python to load Resolve's module.
@@ -45,6 +51,7 @@ const MAX_ERROR_TEXT: u64 = 64 << 10;
 type Module = (&'static str, &'static str);
 
 const BRIDGE: Module = ("bridge", include_str!("../../../resolve-scripts/bridge.py"));
+const RUSHES: Module = ("rushes", include_str!("../../../resolve-scripts/rushes.py"));
 const BRIDGE_CHECK: Module = (
     "bridge_check",
     include_str!("../../../resolve-scripts/bridge_check.py"),
@@ -147,7 +154,7 @@ impl ScriptBridge {
     /// Resolve, and returns a report. It closes the open project, after
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
-        self.call(&[BRIDGE, BRIDGE_CHECK], &json!({}), CHECK_LIMIT)
+        self.call(&[BRIDGE, RUSHES, BRIDGE_CHECK], &json!({}), CHECK_LIMIT)
     }
 
     /// One command of `bridge.py`.
@@ -160,9 +167,20 @@ impl ScriptBridge {
         request: &Value,
         limit: Duration,
     ) -> Result<T, BridgeError> {
-        let answer = self.call(&[BRIDGE], request, limit)?;
-        serde_json::from_value(answer)
-            .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
+        read(self.call(&[BRIDGE], request, limit)?)
+    }
+
+    /// One command of `rushes.py`.
+    fn ask_rushes<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+        limit: Duration,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        request["seconds"] = json!(RUSHES_LIMIT.as_secs());
+        read(self.call(&[BRIDGE, RUSHES], &request, limit)?)
     }
 
     fn call(
@@ -387,6 +405,35 @@ impl Bridge for ScriptBridge {
         request["seconds"] = json!(REPLACE_LIMIT.as_secs());
         self.ask_within(&request, self.settings.open_limit)
     }
+
+    fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError> {
+        self.ask_rushes("import_rushes", order, self.settings.open_limit)
+    }
+
+    fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError> {
+        self.ask_rushes("list_rushes", place, self.settings.open_limit)
+    }
+
+    fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError> {
+        self.ask_rushes("start_proxy", order, self.settings.open_limit)
+    }
+
+    fn follow_proxy(&mut self, job: &FollowProxy) -> Result<Following, BridgeError> {
+        self.ask_rushes("follow_proxy", job, self.settings.limit)
+    }
+
+    fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError> {
+        self.ask_rushes("sweep_proxy", order, self.settings.open_limit)
+    }
+
+    fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
+        self.ask_rushes("attach_proxies", order, self.settings.open_limit)
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(answer: Value) -> Result<T, BridgeError> {
+    serde_json::from_value(answer)
+        .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
 }
 
 fn failure(kind: &str, detail: String) -> Failure {

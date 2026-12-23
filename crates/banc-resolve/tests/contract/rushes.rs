@@ -1,0 +1,715 @@
+//! Rushes, their proxies, and the render queue of a person.
+
+use std::fs;
+use std::path::PathBuf;
+
+use banc_resolve::fake::{Job, Media, RenderFault, World};
+use banc_resolve::rushes::*;
+use serde_json::json;
+
+use super::*;
+
+const NAME: &str = "Banc proxy 1";
+
+/// A project on the disk, open in Resolve, that a person works in.
+struct Bench {
+    dir: tempfile::TempDir,
+}
+
+impl Bench {
+    fn new(case: &mut dyn Case) -> Self {
+        let bench = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir_all(bench.output()).unwrap();
+        case.change(&|world| {
+            world.page = "color".to_owned();
+            world.presets.insert("Client".to_owned(), json!({ "a": 1 }));
+            let project = world.open_new("p1", "Film");
+            let target = ("TargetDir".to_owned(), "/exports".to_owned());
+            project.settings.extend([target]);
+            let settings = [
+                ("format", json!("mp4")),
+                ("codec", json!("H264")),
+                ("mode", json!(1)),
+                ("FormatWidth", json!(3840)),
+                ("CustomName", json!("Client 3")),
+            ];
+            let settings = settings.map(|(name, value)| (name.to_owned(), value));
+            project.render.settings.extend(settings);
+            // Added by hand, to be rendered tonight.
+            project.render.jobs.push(Job {
+                id: "theirs".to_owned(),
+                name: "Job 1".to_owned(),
+                timeline: "Montage".to_owned(),
+                settings: project.render.settings.clone(),
+                percent: 0,
+                failed: false,
+            });
+            project.timelines.push(timeline());
+            project.current_timeline = Some(timeline().id);
+            project.root.bins.push(Bin {
+                name: "Sélection".to_owned(),
+                ..Bin::default()
+            });
+            project.current_bin = "Sélection".to_owned();
+        });
+        bench
+    }
+
+    /// Of the project, with the names of `path`.
+    fn at(&self, path: &str) -> PathBuf {
+        let root = self.dir.path().join("Film");
+        path.split('/').fold(root, |at, name| at.join(name))
+    }
+
+    fn output(&self) -> PathBuf {
+        self.at(".banc/proxies/1/Proxy")
+    }
+
+    fn write(&self, path: &str) -> String {
+        Media::default().write(&self.at(path)).unwrap();
+        self.at(path).to_str().unwrap().to_owned()
+    }
+
+    /// A clip of the Media Pool.
+    fn rush(&self, case: &mut dyn Case, id: &str, name: &str) -> String {
+        let path = self.write(&format!("Rushes/D03/CamA/{name}"));
+        case.change(&|world| world.projects[0].root.add_clip(id, name, Some(&path)));
+        path
+    }
+
+    fn import(&self, files: &[&str]) -> ImportRushes {
+        ImportRushes {
+            place: place("p1"),
+            folder: self.at("Rushes/D03/CamA"),
+            roots: vec![
+                self.at("").to_str().unwrap().to_owned(),
+                "/Volumes/Banc/Film".to_owned(),
+                r"B:\Film".to_owned(),
+            ],
+            bins: vec!["D03".to_owned(), "CamA".to_owned()],
+            files: files
+                .iter()
+                .map(|name| format!("Rushes/D03/CamA/{name}"))
+                .collect(),
+            skip: Vec::new(),
+        }
+    }
+
+    fn start(&self, id: &str, path: &str) -> StartProxy {
+        StartProxy {
+            place: place("p1"),
+            tag: NAME.to_owned(),
+            clip: id.to_owned(),
+            path: path.to_owned(),
+            output: self.output(),
+            codec: "DNXHRLB",
+            width: 1920,
+            height: 1080,
+        }
+    }
+
+    fn sweep(&self, stop: bool) -> SweepProxy {
+        SweepProxy {
+            place: place("p1"),
+            tag: NAME.to_owned(),
+            output: self.output(),
+            page: Some("color".to_owned()),
+            stop,
+        }
+    }
+
+    fn attach(&self, clip: &str, path: &str, file: PathBuf, link: bool) -> AttachProxies {
+        AttachProxies {
+            place: place("p1"),
+            tag: NAME.to_owned(),
+            output: self.output(),
+            proxies: vec![Proxy {
+                clip: clip.to_owned(),
+                path: path.to_owned(),
+                file,
+            }],
+            link,
+        }
+    }
+}
+
+fn place(project: &str) -> Place {
+    Place {
+        library: ours(),
+        project: project.to_owned(),
+    }
+}
+
+fn started(case: &mut dyn Case, order: &StartProxy) -> String {
+    match case.bridge().start_proxy(order).unwrap() {
+        Starting::Started { job, page } => {
+            assert_eq!(page.as_deref(), Some("color"));
+            job
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn not_started(case: &mut dyn Case, order: &StartProxy) -> NotStarted {
+    match case.bridge().start_proxy(order).unwrap() {
+        Starting::NotStarted { reason } => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Looks until the render is over.
+fn follow(case: &mut dyn Case, job: &str) -> Progress {
+    let order = FollowProxy {
+        place: place("p1"),
+        job: job.to_owned(),
+    };
+    for _ in 0..5 {
+        match case.bridge().follow_proxy(&order).unwrap() {
+            Following::Job(progress) if !progress.running => return progress,
+            Following::Job(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("the render does not end");
+}
+
+fn attached(case: &mut dyn Case, order: &AttachProxies) -> Attached {
+    match case.bridge().attach_proxies(order).unwrap() {
+        Attaching::Tried { outcomes } if outcomes.len() == 1 => outcomes[0],
+        other => panic!("{other:?}"),
+    }
+}
+
+fn imported(case: &mut dyn Case, order: &ImportRushes) -> RushesImported {
+    match case.bridge().import_rushes(order).unwrap() {
+        Importing::Done(done) => done,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The names in the bin of the camera.
+fn in_bin(world: &World) -> Vec<String> {
+    let root = &world.projects[0].root;
+    let days: Vec<_> = root.bins.iter().filter(|bin| bin.name == "D03").collect();
+    assert_eq!(days.len(), 1, "one bin for the day");
+    assert_eq!(days[0].bins.len(), 1, "one bin for the camera");
+    assert_eq!(days[0].bins[0].name, "CamA");
+    let mut names: Vec<_> = days[0].bins[0]
+        .clips
+        .iter()
+        .map(|clip| clip.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+contract!(
+    nothing_is_done_in_another_project,
+    nothing_starts_during_a_render,
+    a_refusal_leaves_everything_as_it_was,
+    settings_that_do_not_come_back_are_told,
+    a_proxy_is_rendered_and_the_queue_stays,
+    only_a_proxy_like_its_original_is_linked,
+    a_render_that_fails_or_stops,
+    a_render_is_stopped_only_if_it_is_ours,
+    a_bin_that_holds_something_else_stays,
+    rushes_come_into_their_bin_once,
+    rushes_that_a_colleague_imported_are_known,
+    what_does_not_come_in_is_listed,
+    a_locked_bin_means_later,
+    the_clips_that_use_rushes,
+);
+
+fn nothing_is_done_in_another_project(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    for (change, library) in [
+        (
+            (|world| {
+                world.open_new("p2", "Film");
+            }) as fn(&mut World),
+            false,
+        ),
+        (|world| world.current_project = None, false),
+        (
+            |world| {
+                world.current_project = Some("p1".to_owned());
+                world.database.name = "autre".to_owned();
+            },
+            true,
+        ),
+    ] {
+        case.change(&change);
+        let before = case.world();
+        let bridge = case.bridge();
+        let job = FollowProxy {
+            place: place("p1"),
+            job: "theirs".to_owned(),
+        };
+        let answers = [
+            format!("{:?}", bridge.import_rushes(&bench.import(&["A001.mov"]))),
+            format!("{:?}", bridge.rushes(&place("p1"))),
+            format!("{:?}", bridge.start_proxy(&bench.start("c1", &path))),
+            format!("{:?}", bridge.follow_proxy(&job)),
+            format!("{:?}", bridge.sweep_proxy(&bench.sweep(true))),
+            format!(
+                "{:?}",
+                bridge.attach_proxies(&bench.attach("c1", &path, path.clone().into(), true))
+            ),
+        ];
+        let expected = if library {
+            "Ok(OtherLibrary)"
+        } else {
+            "Ok(OtherProject)"
+        };
+        assert_eq!(answers, [expected; 6]);
+        assert_eq!(case.world(), before);
+    }
+}
+
+fn nothing_starts_during_a_render(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    case.change(&|world| world.rendering = Some("theirs".to_owned()));
+    let before = case.world();
+    let reason = not_started(case, &bench.start("c1", &path));
+    assert_eq!(reason, NotStarted::Rendering);
+    assert_eq!(case.world(), before);
+}
+
+fn a_refusal_leaves_everything_as_it_was(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    let first = case.world();
+    let color = |world: &mut World| {
+        world.fixed_settings.push("colorScienceMode".to_owned());
+        let settings = &mut world.projects[0].settings;
+        settings.insert("colorScienceMode".to_owned(), "acescct".to_owned());
+    };
+    for (change, expected) in [
+        (
+            (|world| {
+                world.projects[0].settings.remove("TargetDir");
+            }) as fn(&mut World),
+            NotStarted::NoTarget,
+        ),
+        (|world| world.bins_locked = true, NotStarted::Held),
+        (color, NotStarted::Color),
+        (
+            |world| world.projects[0].root.clips[0].proxy = Some("/p.mov".to_owned()),
+            NotStarted::Changed,
+        ),
+        (
+            |world| world.projects[0].root.clips.clear(),
+            NotStarted::Changed,
+        ),
+        (
+            |world| world.render_fault = Some(RenderFault::Refused),
+            NotStarted::Refused,
+        ),
+    ] {
+        case.change(&|world| world.clone_from(&first));
+        case.change(&change);
+        let before = case.world();
+        let reason = not_started(case, &bench.start("c1", &path));
+        assert_eq!(reason, expected);
+        assert_eq!(case.world(), before, "{expected:?}");
+    }
+    case.change(&|world| world.clone_from(&first));
+    let other = bench.start("c1", "/Volumes/Banc/Film/Rushes/D03/CamA/B001.mov");
+    assert_eq!(not_started(case, &other), NotStarted::Changed);
+    let codec = StartProxy {
+        codec: "VP9",
+        ..bench.start("c1", &path)
+    };
+    assert_eq!(not_started(case, &codec), NotStarted::NoCodec);
+    assert_eq!(case.world(), first);
+}
+
+fn settings_that_do_not_come_back_are_told(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    case.change(&|world| world.render_fault = Some(RenderFault::SettingsLost));
+    let before = case.world();
+    let reason = not_started(case, &bench.start("c1", &path));
+    assert_eq!(reason, NotStarted::SettingsLost);
+    let after = case.world();
+    assert_eq!(after.rendering, None);
+    assert_eq!(after.presets, before.presets);
+    let (was, is) = (&before.projects[0], &after.projects[0]);
+    assert_eq!(is.render.jobs, was.render.jobs);
+    assert_eq!((&is.root, &is.timelines), (&was.root, &was.timelines));
+}
+
+fn a_proxy_is_rendered_and_the_queue_stays(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    let before = case.world();
+    let job = started(case, &bench.start("c1", &path));
+    let during = case.world();
+    assert_eq!(during.rendering.as_ref(), Some(&job));
+    let (was, is) = (&before.projects[0], &during.projects[0]);
+    assert_eq!(is.render.settings, was.render.settings);
+    assert_eq!(is.settings, was.settings);
+    assert_eq!(during.presets, before.presets);
+    assert_eq!(is.render.jobs.len(), 2);
+    assert_eq!(is.render.jobs[0], was.render.jobs[0]);
+    assert_eq!(is.current_timeline, was.current_timeline);
+    assert_eq!(is.current_bin, was.current_bin);
+
+    let progress = follow(case, &job);
+    assert_eq!((progress.percent, progress.failed), (100, false));
+    let file = bench.output().join("render_0001.mov");
+    let media: Media = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!((media.width, media.height), (1920, 1080));
+
+    let staged = bench.attach("c1", &path, file.clone(), false);
+    assert_eq!(attached(case, &staged), Attached::Same);
+    let swept = case.bridge().sweep_proxy(&bench.sweep(false)).unwrap();
+    assert_eq!(swept, Sweeping::Clean);
+    assert_eq!(case.world(), before);
+    // Asked twice, as after a crash.
+    let swept = case.bridge().sweep_proxy(&bench.sweep(false)).unwrap();
+    assert_eq!(swept, Sweeping::Clean);
+    assert_eq!(case.world(), before);
+
+    let place = bench.at("Rushes/D03/CamA/Proxy/A001.mov");
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    fs::rename(file, &place).unwrap();
+    let last = bench.attach("c1", &path, place.clone(), true);
+    assert_eq!(attached(case, &last), Attached::Linked);
+    let mut expected = before;
+    expected.projects[0].root.clips[0].proxy = Some(place.to_str().unwrap().to_owned());
+    assert_eq!(case.world(), expected);
+    assert_eq!(attached(case, &last), Attached::Already);
+}
+
+fn only_a_proxy_like_its_original_is_linked(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    let proxy = bench.at("Rushes/D03/CamA/Proxy/A001.mov");
+    let before = case.world();
+    for media in [
+        Media {
+            frames: 99,
+            ..Media::default()
+        },
+        Media {
+            fps: 24.0,
+            ..Media::default()
+        },
+        Media {
+            start: "00:00:00:00".to_owned(),
+            ..Media::default()
+        },
+    ] {
+        media.write(&proxy).unwrap();
+        let order = bench.attach("c1", &path, proxy.clone(), true);
+        assert_eq!(attached(case, &order), Attached::Different);
+        assert_eq!(case.world(), before);
+    }
+    Media::default().write(&proxy).unwrap();
+    let other = bench.attach("c1", "/elsewhere/A001.mov", proxy.clone(), true);
+    assert_eq!(attached(case, &other), Attached::Changed);
+    case.change(&|world| world.bins_locked = true);
+    let order = bench.attach("c1", &path, proxy, true);
+    assert_eq!(attached(case, &order), Attached::Refused);
+}
+
+fn a_render_that_fails_or_stops(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    for (fault, percent, failed) in [
+        (RenderFault::Fails, 0, true),
+        (RenderFault::Stopped, 50, false),
+    ] {
+        case.change(&|world| world.render_fault = Some(fault));
+        let before = case.world();
+        let job = started(case, &bench.start("c1", &path));
+        let progress = follow(case, &job);
+        assert_eq!((progress.percent, progress.failed), (percent, failed));
+        case.bridge().sweep_proxy(&bench.sweep(true)).unwrap();
+        assert_eq!(case.world(), before);
+    }
+    let gone = FollowProxy {
+        place: place("p1"),
+        job: "gone".to_owned(),
+    };
+    let found = case.bridge().follow_proxy(&gone).unwrap();
+    assert_eq!(found, Following::Gone);
+}
+
+fn a_render_is_stopped_only_if_it_is_ours(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    case.change(&|world| world.render_fault = Some(RenderFault::Stuck));
+    let before = case.world();
+    started(case, &bench.start("c1", &path));
+    let during = case.world();
+    // Nobody asked to stop.
+    let swept = case.bridge().sweep_proxy(&bench.sweep(false)).unwrap();
+    assert_eq!(swept, Sweeping::Rendering);
+    assert_eq!(case.world(), during);
+    let swept = case.bridge().sweep_proxy(&bench.sweep(true)).unwrap();
+    assert_eq!(swept, Sweeping::Clean);
+    assert_eq!(case.world(), before);
+
+    case.change(&|world| {
+        world.rendering = Some("theirs".to_owned());
+        world.projects[0].render.jobs[0].percent = 10;
+    });
+    let before = case.world();
+    let swept = case.bridge().sweep_proxy(&bench.sweep(true)).unwrap();
+    assert_eq!(swept, Sweeping::Rendering);
+    assert_eq!(case.world(), before);
+}
+
+fn a_bin_that_holds_something_else_stays(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    let job = started(case, &bench.start("c1", &path));
+    follow(case, &job);
+    case.change(&|world| {
+        let bins = &mut world.projects[0].root.bins;
+        let bin = bins.iter_mut().find(|bin| bin.name == NAME).unwrap();
+        bin.add_clip("c9", "theme.wav", Some("/theme.wav"));
+    });
+    let swept = case.bridge().sweep_proxy(&bench.sweep(false)).unwrap();
+    assert_eq!(swept, Sweeping::Left);
+    let project = case.world().projects.remove(0);
+    let bin = project.root.bins.iter().find(|bin| bin.name == NAME);
+    assert_eq!(bin.unwrap().clips.len(), 1);
+    assert_eq!(project.render.jobs.len(), 1);
+}
+
+const CARD: [&str; 7] = [
+    "CLIP/A001.mov",
+    "CLIP/A002.mxf",
+    "CLIP/INDEX.XML",
+    "CLIP/Proxy/A001.mov",
+    "SEQ/shot.0001.dpx",
+    "SEQ/shot.0002.dpx",
+    "SEQ/shot.0003.dpx",
+];
+
+fn card(bench: &Bench) {
+    for name in CARD {
+        bench.write(&format!("Rushes/D03/CamA/{name}"));
+    }
+}
+
+fn rushes_come_into_their_bin_once(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    card(&bench);
+    let before = case.world();
+    let done = imported(case, &bench.import(&CARD));
+    assert_eq!((done.imported, done.already, done.more), (3, 0, false));
+    assert_eq!(done.refused, [""; 0]);
+    assert_eq!(done.unread.names, ["Rushes/D03/CamA/CLIP/INDEX.XML"]);
+    let world = case.world();
+    let names = ["A001.mov", "A002.mxf", "shot.[0001-0003].dpx"];
+    assert_eq!(in_bin(&world), names);
+    // The person stays where they were.
+    let (was, is) = (&before.projects[0], &world.projects[0]);
+    assert_eq!(is.current_bin, was.current_bin);
+    assert_eq!(is.current_timeline, was.current_timeline);
+    assert_eq!((is.render == was.render, &world.page), (true, &before.page));
+
+    let done = imported(case, &bench.import(&CARD));
+    assert_eq!((done.imported, done.already), (0, 3));
+    assert_eq!(case.world(), world);
+
+    // A person sorted them.
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        let day = root.bins.iter_mut().find(|bin| bin.name == "D03").unwrap();
+        let moved = day.bins[0].clips.split_off(1);
+        root.clips.extend(moved);
+    });
+    let world = case.world();
+    imported(case, &bench.import(&CARD));
+    assert_eq!(case.world(), world);
+}
+
+fn rushes_that_a_colleague_imported_are_known(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    card(&bench);
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        for (id, path) in [
+            ("m1", "/Volumes/Banc/Film/Rushes/D03/CamA/CLIP/A001.mov"),
+            ("m2", r"B:\Film\Rushes\D03\CamA\CLIP\A002.mxf"),
+            (
+                "m3",
+                "/Volumes/Banc/Film/Rushes/D03/CamA/SEQ/shot.[0001-0003].dpx",
+            ),
+            ("m4", "/Volumes/Banc/Pub/Rushes/D03/CamA/CLIP/A003.mov"),
+        ] {
+            root.add_clip(id, id, Some(path));
+        }
+    });
+    let before = case.world();
+    let done = imported(case, &bench.import(&CARD));
+    assert_eq!((done.imported, done.already), (0, 3));
+    assert_eq!(case.world(), before, "nor an empty bin");
+}
+
+fn what_does_not_come_in_is_listed(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    card(&bench);
+    case.change(&|world| world.unreadable.push("A002.mxf".to_owned()));
+    let done = imported(case, &bench.import(&CARD));
+    assert_eq!(done.imported, 2);
+    assert_eq!(done.refused, ["rushes/d03/cama/clip/a002.mxf"]);
+    assert_eq!(in_bin(&case.world()).len(), 2);
+    let order = ImportRushes {
+        skip: done.refused,
+        ..bench.import(&CARD)
+    };
+    let done = imported(case, &order);
+    assert_eq!((done.imported, done.already), (0, 2));
+    assert_eq!(done.refused, [""; 0], "not tried again");
+}
+
+fn a_locked_bin_means_later(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    card(&bench);
+    case.change(&|world| world.bins_locked = true);
+    let before = case.world();
+    let answer = case.bridge().import_rushes(&bench.import(&CARD)).unwrap();
+    assert_eq!(answer, Importing::Later);
+    assert_eq!(case.world(), before);
+}
+
+fn the_clips_that_use_rushes(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let path = bench.rush(case, "c1", "A001.mov");
+    let graded = bench.at("Rushes/D03/CamA/A002.mov");
+    let lut = Media {
+        lut: "film.cube".to_owned(),
+        width: 0,
+        height: 0,
+        ..Media::default()
+    };
+    lut.write(&graded).unwrap();
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        root.bins[0].add_clip("c2", "A002.mov", graded.to_str());
+        root.bins[0].add_clip("c3", "theme.wav", Some("/music/theme.wav"));
+        root.bins[0].add_clip("c4", "Montage", None);
+        root.bins[0].clips[0].proxy = Some("/p.mov".to_owned());
+    });
+    let before = case.world();
+    let Listed::Clips { mut clips } = case.bridge().rushes(&place("p1")).unwrap() else {
+        panic!("the project is open");
+    };
+    clips.sort_by(|a, b| a.id.cmp(&b.id));
+    let first = Rush {
+        id: "c1".to_owned(),
+        name: "A001.mov".to_owned(),
+        path,
+        proxy: false,
+        frames: Some(100),
+        fps: Some(25.0),
+        size: Some((3840, 2160)),
+        lut: false,
+    };
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[0], first);
+    assert_eq!((clips[1].proxy, clips[1].lut), (true, true));
+    assert_eq!(clips[1].size, None);
+    assert_eq!(case.world(), before);
+}
+
+// What only the script can meet.
+
+/// Another process of Banc, on the same Resolve.
+fn again(cut: &Simulated, fault: Option<&str>) -> Simulated {
+    let mut case = Simulated::with(fault, vec![python()], Duration::from_secs(60));
+    let world = read(&cut.file);
+    case.change(&|now| now.clone_from(&world));
+    case
+}
+
+/// The script ends after each of the changes it makes, in turn.
+#[test]
+fn a_start_that_is_cut_anywhere_is_cleaned_by_the_next_call() {
+    let mut first = Simulated::new();
+    let bench = Bench::new(&mut first);
+    let path = bench.rush(&mut first, "c1", "A001.mov");
+    let before = first.world();
+    let mut cuts = 0;
+    loop {
+        cuts += 1;
+        let mut case = again(&first, Some(&format!("cut_after:{cuts}")));
+        if case.bridge.start_proxy(&bench.start("c1", &path)).is_ok() {
+            break;
+        }
+        let mut next = again(&case, None);
+        let mut swept = Sweeping::Rendering;
+        // Cut right after the start of the render: it goes on.
+        for _ in 0..3 {
+            swept = next.bridge.sweep_proxy(&bench.sweep(true)).unwrap();
+            if swept != Sweeping::Rendering {
+                break;
+            }
+        }
+        assert_eq!(swept, Sweeping::Clean, "cut {cuts}: {:?}", case.calls());
+        // Where the person was is known by the call that ended: the bin and
+        // the timeline that are shown may differ. Nothing else does.
+        let mut after = next.world();
+        after.page.clone_from(&before.page);
+        let (is, was) = (&mut after.projects[0], &before.projects[0]);
+        is.current_bin.clone_from(&was.current_bin);
+        is.current_timeline.clone_from(&was.current_timeline);
+        assert_eq!(after, before, "cut {cuts}: {:?}", case.calls());
+    }
+    assert!(cuts > 20, "{cuts}");
+}
+
+#[test]
+fn an_import_that_is_cut_is_finished_by_the_next_call() {
+    let mut first = Simulated::new();
+    let bench = Bench::new(&mut first);
+    card(&bench);
+    for cut in 1..=3 {
+        let mut case = again(&first, Some(&format!("cut_after:{cut}")));
+        assert!(case.bridge.import_rushes(&bench.import(&CARD)).is_err());
+        let mut next = again(&case, None);
+        imported(&mut next, &bench.import(&CARD));
+        assert_eq!(in_bin(&next.world()).len(), 3, "cut {cut}");
+    }
+}
+
+#[test]
+fn only_our_job_is_started_and_deleted() {
+    let mut case = Simulated::new();
+    let bench = Bench::new(&mut case);
+    let path = bench.rush(&mut case, "c1", "A001.mov");
+    started(&mut case, &bench.start("c1", &path));
+    let calls = case.calls();
+    let count = |name: &str| calls.iter().filter(|call| *call == name).count();
+    assert_eq!(count("StartRendering"), 1);
+    assert_eq!(count("AddRenderJob"), 3, "two only to compare the settings");
+    assert_eq!(count("DeleteRenderJob"), 2);
+    assert_eq!(count("SaveProject"), 0);
+}
+
+#[test]
+fn nothing_more_once_the_person_opens_another_project() {
+    let mut first = Simulated::new();
+    let bench = Bench::new(&mut first);
+    let path = bench.rush(&mut first, "c1", "A001.mov");
+    card(&bench);
+    for changes in [1, 4, 9, 14, 20] {
+        let fault = format!("leaves_after:{changes}");
+        let mut case = again(&first, Some(&fault));
+        assert!(case.bridge.start_proxy(&bench.start("c1", &path)).is_err());
+        assert_eq!(case.calls().len(), changes, "{:?}", case.calls());
+    }
+    let mut case = again(&first, Some("leaves_after:2"));
+    assert!(case.bridge.import_rushes(&bench.import(&CARD)).is_err());
+    assert_eq!(case.calls().len(), 2, "{:?}", case.calls());
+}

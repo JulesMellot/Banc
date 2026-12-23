@@ -180,7 +180,7 @@ An admin makes the templates in the web admin. A project keeps the settings of i
 | Capture and render folders | at each opening, in the project's folder |
 | Cache and stills | at each opening, on the workstation's own disk: `/Users/Shared/Banc`, `C:\Users\Public\Banc` or `/var/lib/banc-resolve` |
 | Proxy location, "Render in Place" | by hand: Resolve has no documented key. The window says so when the project is created |
-| Proxy format | kept for proxy generation (lot 4.8) |
+| Proxy format | when Banc [makes the proxies](ingest.md#the-proxies) |
 
 A setting that Resolve refuses is listed in the window. The project is open all the same.
 
@@ -229,6 +229,7 @@ Someone drags a file from Downloads into Resolve. For the others, the clip is of
 - The new clips come with the one observation of Resolve a minute (`banc_session::presence`). A list of the clips already seen stays in memory until Resolve closes, so only new clips are read. The clips follow one observation after the project was first seen open, 1,000 a minute at most.
 - `banc-session` decides (`banc_session::consolidation`). `banc-agent project consolidate` copies and publishes, as the user, with the lock of the synchronization and the one of the card copies. A long copy runs beside the observations, one at a time.
 - A second call to Resolve is made only when a clip is ready to be replaced.
+- While Banc [imports rushes or makes proxies](ingest.md#into-resolve), nothing is followed. The new clips come at the next observation. The rushes are in the project's folder, so they are not copied.
 
 ### Which file goes where
 
