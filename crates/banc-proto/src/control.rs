@@ -79,6 +79,9 @@ pub enum ServerMessage {
     /// The server now has a database for the shared library, as if the
     /// welcome had said `tunnel: true`.
     LibraryAvailable,
+    /// Renders wait for a machine. Only a notice: a workstation that can
+    /// render asks with [`crate::render::Request::Next`], and may get none.
+    RendersWaiting,
 }
 
 /// Close codes of the control connection.

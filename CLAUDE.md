@@ -190,6 +190,7 @@ Phase 5 decisions:
 Phase 6 decisions:
 
 - **Renders made in Resolve** (`banc_session::renders`, `banc-agent project export`): Banc only reads the queue. Finished is 100%, no error and a file that no longer changes; an unknown queue is never an empty one. The pause of the uploads is said again every minute and expires by itself. See [projects](docs/projects.md#renders-made-in-resolve).
+- **Render queue** (`banc_server::renders`, `banc_agent::renders`): a job is data, and a machine asks for it. The permission to render for others is on the workstation and only the agent checks it: never let the server, nor the role of render machine, stand in for it. Timelines and presets are names to compare, never paths. See [the render queue](docs/render-queue.md).
 
 ## Commits and CI
 

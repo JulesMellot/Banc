@@ -42,6 +42,8 @@ use tokio::task::JoinHandle;
 
 #[path = "agent/ingest.rs"]
 mod ingest;
+#[path = "agent/render_queue.rs"]
+mod render_queue;
 #[path = "agent/sources.rs"]
 mod sources;
 

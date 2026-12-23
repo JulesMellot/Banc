@@ -155,6 +155,16 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             }
             Response::BusyNoted
         }
+        Request::Render { .. } | Request::RenderConsent { .. } => {
+            let Some(files) = crate::lock(&shared.files).clone() else {
+                return error("not_enrolled", "this machine has not joined a team");
+            };
+            match request {
+                Request::Render { request } => crate::renders::answer(files, request).await,
+                Request::RenderConsent { allow } => crate::renders::consent(&files, allow),
+                _ => error("bad_request", "not a render request"),
+            }
+        }
         Request::LibraryPassword => {
             let files = crate::lock(&shared.files).clone();
             crate::library::password(files).await

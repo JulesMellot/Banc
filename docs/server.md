@@ -94,6 +94,10 @@ The agents learn from the welcome of the control channel (`tunnel: true`) that t
 
 A workstation asks for it on its authenticated connection (`library_password`, an extra stream of `banc/control/1`), only when a person opens the four values in the window. The server reads the file at each request and keeps nothing. It refuses a depot and a machine that is not enrolled or is revoked. Each delivery is written in the journal (`library_password_sent`, with the machine), and an unreadable file too (`library_password_failed`). The password itself is in no event, log or error: its type, `banc_proto::library::Password`, does not print it. The web admin never shows it.
 
+## Render queue
+
+The jobs are in `render_jobs`. The server chooses a machine and keeps the leases, but never sends a job: machines come and ask. See [the render queue](render-queue.md). A failure of the queue itself is `render_queue_failed` in the diagnostics.
+
 ## HTTP API
 
 Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web admin maps codes to French text (`error.<code>` in `ui/src/lib/i18n/fr.json`).

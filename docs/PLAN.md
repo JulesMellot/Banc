@@ -382,6 +382,7 @@ A render machine is a bonus. Everything works without one.
 - **Originals first.** Resolve refuses to render from proxies (P2). Before any render, on any machine, Banc fetches the originals of the timeline.
 - The render job status is translated in Resolve's interface language (`Terminer`, `Échec` in French). Banc never compares it with an English word.
 - Order of choice: free dedicated machine, idle volunteer workstation, otherwise the user's workstation.
+- Every machine that renders for others needs the permission of its owner, given on that machine, a dedicated one included: the role comes from the server, so it only sets the order. See [the render queue](render-queue.md).
 - A machine only receives a render if it has the right Resolve version and all required packages.
 - `render_job.py` script: open the project, `LoadRenderPreset`, `SetRenderSettings`, `AddRenderJob`, `StartRendering`, track progress.
 - System notification, and optional webhook (Discord, Slack, ntfy).

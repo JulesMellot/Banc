@@ -18,6 +18,7 @@ mod library;
 pub mod local;
 pub mod packages;
 pub mod project;
+mod renders;
 pub mod state;
 pub mod sync;
 pub mod tunnel;

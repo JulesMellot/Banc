@@ -184,3 +184,15 @@ At rest, `cargo xtask idle-bench` with this version:
 | Session helper | 4.4 MB | 1 |
 
 The render queue adds nothing at rest: it comes with the observation of Resolve that is already made once a minute, and only while Resolve is open. The duration of that call on a long queue is still to be measured on a real Resolve (`seconds_during` in the `render_queue` check).
+
+## Phase 6, render queue, server side, 2026-12-23
+
+`cargo xtask idle-bench`, release build, same machine, nothing else running:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.4 MB | 0 |
+| Agent, enrolled and connected | 14.5 MB | 1 |
+| Session helper | 4.6 MB | 1 |
+
+Three more starts, measured for 3 seconds each, gave 13.9, 12.0 and 12.1 MB for the connected agent: the range already seen on `main` (12.3 to 14.5 MB). The queue adds no task and no timer to the agent, and reads the permission from its file at each request. The server looks at the queue every 30 seconds; its memory was not measured again.

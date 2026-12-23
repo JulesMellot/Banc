@@ -25,6 +25,8 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
 - `next_change`: waits for another machine to change a project, 5 minutes at most, and answers with the numbers of the projects, which `project` lists anyway. The caller gives the position of its last answer, so nothing is lost in between. Eight callers wait at the same time at most; the next ones get `busy`;
 - `library_password`: asks the server for the password of the shared library, for the window. The agent keeps nothing;
+- `render`: passes a request of [the render queue](render-queue.md) to the server, and checks on the way that this machine may do the job;
+- `render_consent`: reads or changes the permission to render for others. Any local user may change it, like the other settings of the machine. The server cannot;
 - `confirm_manual`: a person followed the instructions of a manual package ([with detection rules](#packages-installed-without-banc), Banc looks for it);
 - `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
@@ -58,6 +60,7 @@ If the service is not registered, the window offers to install it. A registered 
 |---|---|---|---|
 | Enrollment (`agent.json`, no secret) | `/Library/Application Support/Banc` | `%ProgramData%\Banc` | `/var/lib/banc` |
 | Machine key (`machine-key`) | `/Library/Application Support/Banc/secrets`, root, 0600 | Credential Manager (LocalSystem) | `/var/lib/banc/secrets`, root, 0600 |
+| Permission to render for others, orders sent (`identities/<key>/renders.json`) | same folder as `agent.json` | same | same |
 | Logs | `/Library/Logs/Banc` | `%ProgramData%\Banc\logs` | `/var/log/banc` |
 
 On Linux the service also creates `/var/lib/banc-resolve`, open to every user, for [Resolve's cache and stills](projects.md#settings). On macOS and Windows the user's own programs create that folder, in the one the system shares between users.

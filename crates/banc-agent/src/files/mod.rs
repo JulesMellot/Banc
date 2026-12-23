@@ -61,6 +61,8 @@ pub(crate) struct Files {
     /// that asks in between must not have it withdrawn.
     catalog: Mutex<()>,
     uplink: Uplink,
+    /// Whether this machine renders for the others.
+    pub(crate) renders: crate::renders::Permission,
     /// Machines that sent wrong data for a file: not asked again for it
     /// while this agent runs.
     liars: crate::Mutex<HashSet<(PublicKey, Hash)>>,
@@ -94,6 +96,7 @@ impl Files {
             volume,
             hashing: Semaphore::new(1),
             catalog: Mutex::new(()),
+            renders: crate::renders::Permission::new(root),
             uplink: Uplink::new(team.machine_role != MachineRole::Depot),
             liars: crate::Mutex::default(),
         })

@@ -64,6 +64,11 @@ pub enum Request {
         hash: Hash,
         witnesses: Vec<PublicKey>,
     },
+    /// The queue of renders. An older server closes the stream without a
+    /// reply.
+    Render {
+        request: crate::render::Request,
+    },
 }
 
 /// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
@@ -98,4 +103,5 @@ pub enum Reply {
     Project { reply: crate::project::Reply },
     LibraryPassword { password: crate::library::Password },
     Holders { size: u64, holders: Vec<Holder> },
+    Render { reply: crate::render::Reply },
 }

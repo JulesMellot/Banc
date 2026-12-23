@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 /// Writes an enum whose variants have a fixed lowercase name, used in JSON
 /// and in the server database.
 macro_rules! named_enum {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($(#[$on:meta])* $variant:ident => $text:literal),+ $(,)? }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum $name {
-            $(#[serde(rename = $text)] $variant),+
+            $(#[serde(rename = $text)] $(#[$on])* $variant),+
         }
 
         impl $name {
@@ -43,6 +43,7 @@ macro_rules! named_enum {
         }
     };
 }
+pub(crate) use named_enum;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("unknown value: {0}")]

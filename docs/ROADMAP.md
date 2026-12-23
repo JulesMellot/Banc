@@ -21,9 +21,9 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4) | Never run on a real Resolve; collaboration mode is turned on by hand |
-| Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1) | Never run on a real Resolve; renders in several files are only listed; notifications (6.4); the rest of phase 6 |
+| Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); the queue of deferred and delegated renders on the server, with the permission of each machine (6.2), shown nowhere yet | Never run on a real Resolve; renders in several files are only listed; nothing runs a job of the queue yet (6.3); notifications (6.4) |
 
-**Released.** 0.12.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.1, 4.6, 4.8 and 6.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, and 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue. 25 lots of 34 are done. No lot is in progress.
+**Released.** 0.12.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.1, 4.6, 4.8, 6.1 and 6.2, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, and 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue. 26 lots of 34 are done. No lot is in progress.
 
 ## 2. Order
 
@@ -439,7 +439,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 5.4 Several people in one project
 - [ ] 5.5 Changing the Resolve version
 - [x] 6.1 Renders made in Resolve
-- [ ] 6.2 Render queue, server side
+- [x] 6.2 Render queue, server side
 - [ ] 6.3 Deferred and delegated renders
 - [ ] 6.4 Notifications
 - [ ] 7.1 Backups on the depot, monthly check
