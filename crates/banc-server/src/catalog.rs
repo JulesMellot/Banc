@@ -261,6 +261,23 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 return Ok(Reply::Refused);
             }
         }
+        Request::Render { request } => {
+            let context = crate::renders::Context {
+                board: &state.renders,
+                manifest: *state.manifest_version.borrow(),
+                connected: &|key| state.connections.is_connected(key),
+            };
+            let now = crate::renders::Moment {
+                date: now,
+                steady: tokio::time::Instant::now(),
+            };
+            let (reply, waiting) =
+                crate::renders::answer(&mut db, &context, &machine, request, now)?;
+            if waiting {
+                state.connections.renders.send_replace(());
+            }
+            return Ok(Reply::Render { reply });
+        }
         Request::LibraryPassword => {
             // Released first: this reads a file.
             drop(db);

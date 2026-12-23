@@ -21,7 +21,7 @@ use crate::library::{self, Library};
 use crate::packages::PackagesProtocol;
 use crate::state::{AppState, Clock, SetupToken};
 use crate::tunnel::TunnelProtocol;
-use crate::{api, db, relay, store};
+use crate::{api, db, relay, renders, store};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// File where the first-admin token is written, in `data_dir`.
@@ -39,6 +39,7 @@ pub struct Running {
     iroh: IrohRouter,
     relay: Option<iroh_relay::server::Server>,
     library: tokio::task::JoinHandle<()>,
+    renders: tokio::task::JoinHandle<()>,
 }
 
 /// Starts everything. Listening addresses with port 0 get a free port,
@@ -130,6 +131,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     }
     let iroh = protocols.spawn();
     let library = tokio::spawn(library::wait(state.clone()));
+    let renders = tokio::spawn(renders::watch(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
         .await
@@ -162,6 +164,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         iroh,
         relay,
         library,
+        renders,
     })
 }
 
@@ -174,6 +177,7 @@ impl Running {
     pub async fn shutdown(self) -> anyhow::Result<()> {
         let _ = self.http_stop.send(());
         self.library.abort();
+        self.renders.abort();
         self.state.connections.close_all();
         self.iroh
             .shutdown()

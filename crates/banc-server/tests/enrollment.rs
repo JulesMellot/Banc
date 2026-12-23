@@ -1047,6 +1047,93 @@ mod versions {
         harness.server.shutdown().await.unwrap();
     }
 
+    /// Two render machines that ask at the same instant, over the network.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_render_is_announced_then_goes_to_one_machine() {
+        use banc_proto::render::{Offer, Order, Reply as Given, Request as Render};
+
+        let mut harness = Harness::start(false).await;
+        let (one, two) = (SecretKey::generate(), SecretKey::generate());
+        let (cookie, _) = harness.enrolled(&one).await;
+        let invite = harness.invite(&cookie).await;
+        harness.enroll(&invite, &two).await;
+        let db = |sql: &str, harness: &Harness| {
+            harness.server.state.db().execute_batch(sql).unwrap();
+        };
+        db("UPDATE machines SET role = 'render'", &harness);
+        let first = Station::connect(&harness, &one).await;
+        let name = "Film".to_owned();
+        let template = None;
+        let Reply::Created { project } = first.ask(Ask::Create { name, template }).await else {
+            panic!("project expected");
+        };
+        let hash = first.announce(b"drp").await;
+        first.publish(project.id, hash, None).await;
+        let ask = |timeline: &str| Service::Render {
+            request: Render::Ask {
+                order: Order {
+                    project: project.id,
+                    version: 1,
+                    timeline: timeline.to_owned(),
+                    preset: "ProRes".to_owned(),
+                    not_before: None,
+                    own_only: false,
+                },
+            },
+        };
+        let next = Service::Render {
+            request: Render::Next {
+                offer: Offer {
+                    idle: true,
+                    for_others: true,
+                },
+            },
+        };
+        let mut second = Station::connect(&harness, &two).await;
+        for round in 0..5 {
+            let answer = rpc(&first.connection, &ask(&format!("Montage {round}"))).await;
+            assert!(matches!(answer, Answer::Render { .. }), "{answer:?}");
+            loop {
+                let notice = control::read_frame(&mut second._streams.1).await.unwrap();
+                if notice == Some(ServerMessage::RendersWaiting) {
+                    break;
+                }
+            }
+            let (a, b) = tokio::join!(
+                rpc(&first.connection, &next),
+                rpc(&second.connection, &next)
+            );
+            let taken = [a, b].into_iter().filter(|answer| {
+                matches!(
+                    answer,
+                    Answer::Render {
+                        reply: Given::Job { .. }
+                    }
+                )
+            });
+            assert_eq!(taken.count(), 1);
+            db("UPDATE render_jobs SET state = 'done'", &harness);
+        }
+
+        // Both cut at once: only the machine that asks now is there.
+        let answer = rpc(&first.connection, &ask("Dernier")).await;
+        assert!(matches!(answer, Answer::Render { .. }));
+        first.endpoint.close().await;
+        second.endpoint.close().await;
+        harness = harness.restart().await;
+        let second = Station::connect(&harness, &two).await;
+        let answer = rpc(&second.connection, &next).await;
+        let Answer::Render {
+            reply: Given::Job { job },
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(job.order.timeline, "Dernier");
+        second.endpoint.close().await;
+        harness.server.shutdown().await.unwrap();
+    }
+
     /// What a server of today does with a request of tomorrow: no answer on
     /// that stream, and the connection goes on.
     #[tokio::test]

@@ -33,6 +33,8 @@ pub struct Registry {
     pub(crate) catalog: watch::Sender<()>,
     permissions: watch::Sender<()>,
     pub(crate) projects: watch::Sender<ProjectChanges>,
+    /// Told when renders wait for a machine.
+    pub(crate) renders: watch::Sender<()>,
 }
 
 #[derive(Debug)]
@@ -267,11 +269,13 @@ async fn announce(
     let mut quiet_until = Instant::now();
     let mut catalog = registry.catalog.subscribe();
     let mut permissions = registry.permissions.subscribe();
+    let mut renders = registry.renders.subscribe();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
             _ = catalog.changed(), if depot => ServerMessage::CatalogChanged,
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
+            _ = renders.changed(), if !depot => ServerMessage::RendersWaiting,
             // The depot follows the catalog instead.
             changes = notices::next(&mut projects, seen, quiet_until), if !depot => {
                 let Some(changes) = changes else { return };

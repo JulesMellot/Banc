@@ -13,6 +13,7 @@ use crate::client_address::Network;
 use crate::control::Registry;
 use crate::library::Library;
 use crate::presence::Present;
+use crate::renders::Board;
 use crate::throttle::Throttle;
 
 /// Current time in Unix seconds. Replaced in tests.
@@ -43,6 +44,8 @@ pub struct AppState {
     pub connections: Registry,
     /// Who has which project open in Resolve.
     pub present: Present,
+    /// Who offers to render, and who is at it.
+    pub renders: Board,
     /// Built web admin, served on every path outside the API.
     pub admin_ui: Option<PathBuf>,
     /// Local address of the relay, once it has started.
@@ -95,6 +98,7 @@ impl AppState {
             setup: Mutex::new(None),
             connections: Registry::default(),
             present: Present::default(),
+            renders: Board::default(),
             admin_ui,
             relay_addr: OnceLock::new(),
             packages_dir,

@@ -136,6 +136,19 @@ pub enum Request {
     Busy {
         seconds: u32,
     },
+    /// The queue of renders, passed on to the server as this machine. The
+    /// service checks the owner's permission on the way: a render for someone
+    /// else never reaches the caller without it.
+    Render {
+        request: crate::render::Request,
+    },
+    /// Whether this machine renders for the others. With `allow`, a person
+    /// at this machine just decided it. Kept here, and nothing the server
+    /// says can change it.
+    RenderConsent {
+        #[serde(default)]
+        allow: Option<bool>,
+    },
 }
 
 /// Longest time for which one [`Request::Busy`] counts.
@@ -339,6 +352,12 @@ pub enum Response {
         standings: Vec<Standing>,
     },
     BusyNoted,
+    Render {
+        reply: crate::render::Reply,
+    },
+    RenderConsent {
+        allowed: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
