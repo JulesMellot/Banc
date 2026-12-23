@@ -133,6 +133,31 @@ pub(crate) fn same(found: &str, wanted: &str) -> bool {
     }
 }
 
+/// The system a folder belongs to, by the way it is written.
+/// `bridge.system_of` says the same.
+fn system_of(folder: &str) -> Option<&'static str> {
+    let folder = folder.replace('\\', "/");
+    let drive =
+        matches!(folder.as_bytes(), [letter, b':', b'/', ..] if letter.is_ascii_alphabetic());
+    if drive || folder.starts_with("//") {
+        Some("windows")
+    } else if folder.starts_with("/Users/") || folder.starts_with("/Volumes/") {
+        Some("macos")
+    } else if folder.starts_with('/') {
+        Some("linux")
+    } else {
+        None
+    }
+}
+
+/// Whether `found` is a folder of another system than `wanted`.
+pub(crate) fn is_foreign(found: &str, wanted: &str) -> bool {
+    match (system_of(found), system_of(wanted)) {
+        (Some(found), Some(wanted)) => found != wanted,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +200,32 @@ mod tests {
             Key::RenderFolder,
         ] {
             assert_eq!(serde_json::to_value(key).unwrap(), key.name());
+        }
+    }
+
+    #[test]
+    fn folders_of_another_system() {
+        let (mac, pc, linux) = (
+            "/Users/Shared/Banc/cache",
+            r"C:\Users\Public\Banc\cache",
+            "/var/lib/banc-resolve/cache",
+        );
+        for (found, wanted) in [
+            (mac, pc),
+            (pc, mac),
+            (linux, mac),
+            (mac, linux),
+            ("D:/a", mac),
+        ] {
+            assert!(is_foreign(found, wanted), "{found} {wanted}");
+        }
+        for (found, wanted) in [
+            ("", mac),
+            ("Cache", pc),
+            ("/Users/lea/Cache", mac),
+            ("D:/a", pc),
+        ] {
+            assert!(!is_foreign(found, wanted), "{found} {wanted}");
         }
     }
 

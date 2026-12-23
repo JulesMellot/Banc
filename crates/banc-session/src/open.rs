@@ -29,7 +29,7 @@ use banc_resolve::bridge::{
 };
 use banc_resolve::preferences::{Outcome, Preferences};
 use banc_resolve::script::ScriptBridge;
-use banc_resolve::settings::{self, LocalFolders};
+use banc_resolve::settings::{self, Key, LocalFolders};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
 
@@ -78,6 +78,8 @@ enum State {
         /// Someone created the project at the same time. This one, made
         /// here, stays in the library under this name.
         duplicate: Option<String>,
+        /// Folders left on another system's disk ([`Setup::keep`]).
+        kept: Vec<&'static str>,
     },
     /// `reason` is a key of the interface text, `detail` what goes with it:
     /// a code, names or paths.
@@ -433,6 +435,11 @@ fn enter(
             Opening::ProjectOpen => return Err(blocked("project_open")),
             Opening::ProjectNotSaved => return Err(blocked("project_not_saved")),
             Opening::NotLoaded => {
+                let people = others(here, project.id, project::Request::Presence);
+                if let Some(detail) = people.filter(|people| !people.is_empty()) {
+                    let reason = "in_use";
+                    return Err(State::Blocked { reason, detail });
+                }
                 let name = target.map_or(provisional, |project| project.name);
                 return Err(blocked_by("not_loaded", name));
             }
@@ -465,11 +472,22 @@ fn enter(
             }
             remember(&file, &resolve, true);
         }
-        let ready = set_up(here, project, folder, &resolve, template.as_ref());
-        let (name, refused) = match ready {
-            Some((name, refused)) => (name, Some(refused)),
-            None => (resolve.name.clone(), None),
+        // Said before the settings: of two people opening it at the same
+        // time, one at least sees the other.
+        let request = project::Request::Present {
+            resolve: Some(resolve.id.clone()),
         };
+        let alone = others(here, project.id, request).is_some_and(|people| people.is_empty());
+        let ready = set_up(here, project, folder, &resolve, template.as_ref(), alone);
+        let unchecked = ready.is_none();
+        let Ready {
+            name,
+            refused,
+            kept,
+        } = ready.unwrap_or_else(|| Ready {
+            name: resolve.name.clone(),
+            ..Ready::default()
+        });
         let current = ResolveProject {
             id: resolve.id,
             name,
@@ -484,9 +502,10 @@ fn enter(
         return Ok(State::Opened {
             name: current.name,
             created,
-            unchecked: refused.is_none(),
-            refused: refused.unwrap_or_default(),
+            unchecked,
+            refused,
             duplicate,
+            kept,
         });
     }
     Err(blocked("resolve_busy"))
@@ -558,7 +577,43 @@ fn forget(file: &Path) {
     }
 }
 
-/// The project's name afterwards, and the settings that Resolve refused.
+/// The other people who have the project open. `None` if nobody can tell: the
+/// server is older, or cannot be reached.
+fn others(here: &mut impl Station, project: i64, request: project::Request) -> Option<Vec<String>> {
+    let me = here.status()?.enrollment?.machine_id;
+    let Ok(Reply::Presence { present }) = here.server(request) else {
+        return None;
+    };
+    let mut people: Vec<_> = present
+        .into_iter()
+        .filter(|one| one.project == project && one.machine_id != me)
+        .map(|one| one.user)
+        .collect();
+    people.sort_unstable();
+    people.dedup();
+    Some(people)
+}
+
+/// The folders that stay where another system put them. Emptying a gallery
+/// cannot be undone from here, so the stills always do. The cache is only
+/// computed again: it comes to this workstation when nobody else needs it.
+fn kept_folders(alone: bool) -> Vec<Key> {
+    if alone {
+        vec![Key::StillsFolder]
+    } else {
+        vec![Key::StillsFolder, Key::CacheFolder]
+    }
+}
+
+#[derive(Default)]
+struct Ready {
+    /// The project's name now.
+    name: String,
+    /// The settings that Resolve refused, then those left as they were.
+    refused: Vec<&'static str>,
+    kept: Vec<&'static str>,
+}
+
 /// `None` if they could not be checked: the project is open all the same.
 fn set_up(
     here: &mut impl Station,
@@ -566,7 +621,8 @@ fn set_up(
     folder: &Path,
     resolve: &ResolveProject,
     template: Option<&Template>,
-) -> Option<(String, Vec<&'static str>)> {
+    alone: bool,
+) -> Option<Ready> {
     let local = here
         .local_folders()
         .map_err(|error| {
@@ -580,6 +636,7 @@ fn set_up(
         name: project.name.clone(),
         first: template.map(settings::of_template).unwrap_or_default(),
         always: settings::folders(folder, &local),
+        keep: kept_folders(alone),
     };
     let settled = here.bridge().set_up(&setup);
     let Ok(Settled::Done { name, settings }) = settled else {
@@ -587,7 +644,11 @@ fn set_up(
         return None;
     };
     let mut refused = Vec::new();
+    let mut kept = Vec::new();
     for setting in settings {
+        if setting.outcome == SettingOutcome::Kept {
+            kept.push(setting.key.code());
+        }
         if setting.outcome != SettingOutcome::Refused {
             continue;
         }
@@ -596,7 +657,11 @@ fn set_up(
             refused.push(setting.key.code());
         }
     }
-    Some((name, refused))
+    Some(Ready {
+        name,
+        refused,
+        kept,
+    })
 }
 
 /// This workstation.

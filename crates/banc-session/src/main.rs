@@ -27,6 +27,7 @@ use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
+use banc_session::presence;
 use banc_session::sync::{self, Conflicts};
 
 use crate::text::Text;
@@ -124,6 +125,7 @@ fn run() -> anyhow::Result<ExitCode> {
         conflicts.clone(),
     );
     let target = socket.clone();
+    let (teller, open) = (socket.clone(), synchronization.open.subscribe());
     std::thread::Builder::new()
         .name("background".into())
         .spawn(move || {
@@ -131,9 +133,13 @@ fn run() -> anyhow::Result<ExitCode> {
                 .enable_all()
                 .build()
             {
-                // Both wait nearly all the time: one thread for the two.
+                // They wait nearly all the time: one thread for the three.
                 runtime.block_on(async {
-                    tokio::join!(capture::forward(rx, target), sync::run(synchronization))
+                    tokio::join!(
+                        capture::forward(rx, target),
+                        sync::run(synchronization),
+                        presence::run(teller, open),
+                    )
                 });
             }
         })?;

@@ -10,6 +10,7 @@ use tokio::sync::watch;
 
 use crate::control::Registry;
 use crate::library::Library;
+use crate::presence::Present;
 
 /// Current time in Unix seconds. Replaced in tests.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -37,6 +38,8 @@ pub struct AppState {
     pub setup: Mutex<Option<SetupToken>>,
     /// Open control connections.
     pub connections: Registry,
+    /// Who has which project open in Resolve.
+    pub present: Present,
     /// Built web admin, served on every path outside the API.
     pub admin_ui: Option<PathBuf>,
     /// Local address of the relay, once it has started.
@@ -84,6 +87,7 @@ impl AppState {
             relay_follows_public_url,
             setup: Mutex::new(None),
             connections: Registry::default(),
+            present: Present::default(),
             admin_ui,
             relay_addr: OnceLock::new(),
             packages_dir,

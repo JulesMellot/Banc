@@ -8,6 +8,8 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 |---|---|---|---|---|
 | `project_id` | A project keeps its identifier when it is saved | to do | to do | to do |
 | `project_settings` | Each setting of `banc_resolve::settings::Key` exists under that name and reads back the value written, in an empty project | to do | to do | to do |
+| `foreign_folder` | A stills folder of another system stays as it was written | to do | to do | to do |
+| `collaboration_setting` | Recorded only: the names of the settings that mention collaboration, since none is documented | to do | to do | to do |
 | `new_clips` | Clips are found by identifier, with their path | to do | to do | to do |
 | `timeline_items` | The items of a timeline lead to their clips and paths | to do | to do | to do |
 | `replace_clip` | `ReplaceClip` leaves the timeline as it was, both ways | to do | to do | to do |

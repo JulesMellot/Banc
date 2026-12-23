@@ -6,11 +6,12 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use banc_proto::project::{valid_name, LAST_SYNC, LOCAL_DIR};
+use banc_proto::local::{Request, Response};
+use banc_proto::project::{valid_name, Presence, Reply, LAST_SYNC, LOCAL_DIR};
 use serde_json::{Map, Value};
 use tauri::Emitter;
 
-use crate::agent::{agent_binary, endpoint};
+use crate::agent::{agent_binary, ask, endpoint};
 use crate::error::{CommandError, CommandResult};
 
 /// Progress of the synchronization, for the page.
@@ -19,6 +20,20 @@ const PROGRESS: &str = "banc-sync";
 #[tauri::command]
 pub async fn project_list() -> CommandResult<Value> {
     run("project", vec!["list".to_owned()], "projects", |_| {}).await
+}
+
+/// Who has a project open in Resolve. Empty with an older server.
+#[tauri::command]
+pub async fn project_presence() -> CommandResult<Vec<Presence>> {
+    let request = Request::Project {
+        request: banc_proto::project::Request::Presence,
+    };
+    Ok(match ask(&request).await? {
+        Response::Project {
+            reply: Reply::Presence { present },
+        } => present,
+        _ => Vec::new(),
+    })
 }
 
 #[tauri::command]

@@ -13,6 +13,7 @@ pub mod diagnostics;
 pub mod library;
 pub mod notices;
 pub mod packages;
+pub mod presence;
 pub mod projects;
 pub mod recovery;
 pub mod relay;

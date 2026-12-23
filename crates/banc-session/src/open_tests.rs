@@ -2,6 +2,7 @@ use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{Connection, Enrollment};
 use banc_proto::machine::{Inventory, MachineRole, PersonRole, ResolveInstall};
 use banc_proto::packages::{PackageReport, PackageState, WorkstationReport};
+use banc_proto::project::Presence;
 use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat};
 use banc_resolve::bridge::{Database, DatabaseKind};
 use banc_resolve::fake::{FakeBridge, Fault, World};
@@ -37,6 +38,9 @@ struct Fake {
     /// The server does not answer the next records.
     deaf: bool,
     template: Option<Template>,
+    /// Who else has the project open. `None`: an older server.
+    others: Option<Vec<(i64, &'static str)>>,
+    told: Vec<Option<String>>,
     clock: Duration,
     said: Vec<State>,
     dir: tempfile::TempDir,
@@ -72,6 +76,7 @@ fn workstation() -> Fake {
             packages: None,
             update: None,
             tunnel: TunnelState::Open,
+            latency_ms: None,
         },
         syncs: Vec::new(),
         running: false,
@@ -95,6 +100,8 @@ fn workstation() -> Fake {
             color: ColorManagement::DavinciYrgb,
             proxy: ProxyFormat::DnxhrLb,
         }),
+        others: Some(Vec::new()),
+        told: Vec::new(),
         clock: Duration::ZERO,
         said: Vec::new(),
         dir: tempfile::tempdir().unwrap(),
@@ -140,6 +147,7 @@ impl Fake {
             refused: Vec::new(),
             unchecked: false,
             duplicate: None,
+            kept: Vec::new(),
         };
         assert_eq!(self.open(), expected);
     }
@@ -171,7 +179,27 @@ impl Station for Fake {
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
+        if let project::Request::Present { resolve } = &request {
+            self.told.push(resolve.clone());
+        }
         let link = match request {
+            project::Request::Present { .. } | project::Request::Presence => {
+                let others = self.others.clone();
+                let others = others.ok_or_else(|| "server_unreachable".to_owned())?;
+                // This workstation too, and someone in another project.
+                let all = [(7, 1, "Paul"), (8, 9, "Zoé")]
+                    .into_iter()
+                    .chain(others.into_iter().map(|(machine, user)| (7, machine, user)));
+                let present = all.map(|(project, machine_id, user)| Presence {
+                    project,
+                    machine_id,
+                    user: user.to_owned(),
+                    machine: "Station".to_owned(),
+                });
+                return Ok(Reply::Presence {
+                    present: present.collect(),
+                });
+            }
             project::Request::OpenInResolve { project: 7 } => match &self.link {
                 Some(project) => ResolveLink::Linked {
                     project: project.clone(),
@@ -357,6 +385,7 @@ fn a_project_created_twice_loses_nothing() {
         refused: Vec::new(),
         unchecked: false,
         duplicate: Some(PROVISIONAL.to_owned()),
+        kept: Vec::new(),
     };
     assert_eq!(state, expected);
     let world = here.world();
@@ -595,6 +624,52 @@ fn refused_settings_are_listed_and_block_nothing() {
 }
 
 #[test]
+fn folders_of_a_colleague_on_another_system() {
+    let (cache, stills) = ("perfCacheClipsLocation", "colorGalleryStillsLocation");
+    let theirs = r"C:\Users\Public\Banc\";
+    for (others, moved) in [
+        (Some(vec![]), true),
+        (Some(vec![(2, "Léa")]), false),
+        // An older server cannot tell: nothing is taken from anyone.
+        (None, false),
+    ] {
+        let mut here = at_work();
+        here.link = Some(resolve("p1", "Film"));
+        let project = here.world().open_new("p1", "Film");
+        for key in [cache, stills] {
+            project.settings.insert(key.to_owned(), theirs.to_owned());
+        }
+        here.others = others.clone();
+        let State::Opened { kept, refused, .. } = here.open() else {
+            panic!("opened expected");
+        };
+        assert!(refused.is_empty());
+        assert_eq!(kept.contains(&"cache"), !moved, "{others:?}");
+        assert!(kept.contains(&"stills"));
+        assert_eq!(here.told, [Some("p1".to_owned())]);
+        let settings = &here.world().projects[0].settings;
+        assert_eq!(settings[stills], theirs);
+        assert_eq!(settings[cache] == "/local/cache", moved);
+    }
+}
+
+#[test]
+fn a_project_resolve_does_not_share_says_who_has_it() {
+    let mut here = at_work();
+    here.link = Some(resolve("p1", "Film"));
+    here.world().open_new("p1", "Film").locked = true;
+    here.world().current_project = None;
+    assert_eq!(here.open(), blocked_by("not_loaded", "Film"));
+    here.others = Some(vec![(2, "Léa"), (3, "Léa"), (4, "Anne")]);
+    let detail = vec!["Anne".to_owned(), "Léa".to_owned()];
+    let reason = "in_use";
+    assert_eq!(here.open(), State::Blocked { reason, detail });
+    here.others = None;
+    assert_eq!(here.open(), blocked_by("not_loaded", "Film"));
+    assert!(here.told.is_empty(), "it is not open here");
+}
+
+#[test]
 fn the_lines_of_a_synchronization() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("here.wav"), b"x").unwrap();
@@ -640,10 +715,11 @@ fn json_for_the_window() {
         refused: vec!["color"],
         unchecked: false,
         duplicate: None,
+        kept: vec!["stills"],
     };
     assert_eq!(
         line(&opened),
-        r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null}"#
+        r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null,"kept":["stills"]}"#
     );
 }
 
@@ -672,7 +748,7 @@ fn every_reason_has_its_text() {
         reasons += 1;
     }
     assert!(reasons > 15, "{reasons}");
-    for key in ["packages", "files_missing", "resolve_not_started"] {
+    for key in ["packages", "files_missing", "in_use"] {
         assert!(texts[format!("open.blocked.{key}")].is_string());
     }
 }

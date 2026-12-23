@@ -393,6 +393,7 @@ A render machine is a bonus. Everything works without one.
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
+| Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |
 | Proxy generation | Watching of the folder concerned, until it finishes. |
 | Time of a deferred render | Starting Resolve and the render. |
@@ -432,8 +433,9 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Finding a project of Resolve | By its identifier (`GetUniqueId`), compared after opening by name, then by trying the others of the library | The person opens it by hand, Banc recognizes it |
 | Creating a project | Provisional name with Banc's identifier, one workstation at a time by the server, final name once set up | The first one recorded wins, the other stays in the library and is reported |
 | Project settings | `SetSetting`, each one read back; resolution, frame rate and color only in an empty project | Listed in the window, the project opens anyway |
-| Cache and stills folders in a shared project | One path per OS, the same on every machine, set at each opening if it differs. A Mac and a PC in one project still replace each other's path: to settle in lot 5.4 | The setting is listed as refused, the project opens anyway |
-| Latency of collaboration | Warning above 40 ms, adjustable | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
+| Cache and stills folders in a shared project | One path per OS, the same on every machine, set at each opening if it differs. The stills folder of another system is never replaced, its cache folder only when nobody else has the project open | The setting is listed as refused, the project opens anyway |
+| Collaboration mode | No documented function: one instruction in the window, when the project is created or when Resolve refuses it | The person turns it on in Resolve |
+| Latency of collaboration | Warning above 40 ms | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
 | Silent installation of a plugin | Signed arguments in the manifest, tried on one machine first | `manual` package with instructions |
 
 `banc-session bridge-check` tries these behaviors in a temporary project on a real Resolve. Results are recorded in `docs/resolve-behavior.md`, per system and Resolve version. A result that contradicts this table corrects it.

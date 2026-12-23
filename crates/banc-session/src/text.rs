@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use banc_platform::tray::TrayStatus;
-use banc_proto::local::{AgentStatus, Connection, UpdatePhase};
+use banc_proto::local::{AgentStatus, Connection, TunnelState, UpdatePhase};
 
 static FR: &str = include_str!("../../../ui/src/lib/i18n/fr.json");
 
@@ -20,12 +20,25 @@ impl Text {
         self.0.get(key).cloned().unwrap_or_else(|| key.to_owned())
     }
 
-    /// What the icon says: a new version first, the agent's state otherwise.
+    /// What the icon says: a library that Resolve lost, then a new version, the agent's state otherwise.
     pub fn status(&self, status: Option<&AgentStatus>) -> TrayStatus {
         let available = status
             .and_then(|status| status.update.as_ref())
             .filter(|update| update.phase == UpdatePhase::Available)
             .and_then(|update| update.version.as_deref());
+        // Resolve needs it at this moment: more urgent than a new version.
+        let lost = status.is_some_and(|status| {
+            matches!(
+                status.tunnel,
+                TunnelState::ServerUnreachable | TunnelState::DatabaseUnreachable
+            )
+        });
+        if lost {
+            return TrayStatus {
+                line: self.get("tray.library_lost"),
+                notice: Some(self.get("tray.library_badge")),
+            };
+        }
         match available {
             Some(version) => TrayStatus {
                 line: self.get("tray.update").replace("{version}", version),
@@ -91,6 +104,8 @@ mod tests {
             "tray.conflict",
             "tray.conflicts",
             "tray.conflict_badge",
+            "tray.library_lost",
+            "tray.library_badge",
             "error.agent_unreachable",
             "connection.connecting",
             "connection.connected",
@@ -124,6 +139,7 @@ mod tests {
             packages: None,
             update: None,
             tunnel: banc_proto::local::TunnelState::default(),
+            latency_ms: None,
         };
         assert_eq!(
             text.status_line(Some(&status)),
@@ -155,6 +171,10 @@ mod tests {
         let shown = text.status(Some(&status));
         assert!(shown.line.contains("0.9.0"), "{}", shown.line);
         assert!(shown.notice.is_some());
+        status.tunnel = TunnelState::DatabaseUnreachable;
+        let shown = text.status(Some(&status));
+        assert_eq!(shown.line, text.get("tray.library_lost"));
+        status.tunnel = TunnelState::Open;
         status.update = update(UpdatePhase::Downloading);
         assert_eq!(
             text.status(Some(&status)).line,

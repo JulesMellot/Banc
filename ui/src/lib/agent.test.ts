@@ -10,8 +10,13 @@ import {
   needsPerson,
   nextLibraryStep,
   openBlock,
+  linkWarnings,
   openNotes,
   openProgress,
+  whoIsIn,
+  type ConnectionState,
+  type Enrollment,
+  type TunnelState,
   RESTART_MS,
   silence,
   UPDATE_MS,
@@ -234,6 +239,52 @@ describe('opening in Resolve', () => {
       'open.other_name',
       'open.unchecked',
       'open.by_hand',
+      'open.collaboration',
     ]);
+    const kept = (...folders: ('cache' | 'stills')[]) =>
+      openNotes({ ...opened, kept: folders }, 'Film').map((note) => note.key);
+    expect(kept('stills')).toEqual(['open.kept_stills']);
+    expect(kept('cache', 'stills')).toEqual(['open.kept_cache']);
+  });
+});
+
+describe('several people in a project', () => {
+  it('names the others, then this workstation', () => {
+    const at = (project: number, machine_id: number, user: string) => ({
+      project,
+      machine_id,
+      user,
+      machine: 'Mac',
+    });
+    const present = [at(7, 1, 'Paul'), at(7, 2, 'Léa'), at(7, 3, 'Anne'), at(8, 4, 'Zoé')];
+    expect(whoIsIn(present, 7, 1)).toEqual([
+      { key: 'team.present', values: { people: 'Léa (Mac), Anne (Mac)' } },
+      { key: 'team.present_here' },
+    ]);
+    expect(whoIsIn(present, 8, 1).map((one) => one.key)).toEqual(['team.present']);
+    expect(whoIsIn(present, 9, 1)).toEqual([]);
+  });
+
+  it('warns about a slow or cut link', () => {
+    const warnings = (
+      tunnel: TunnelState,
+      latency_ms: number | null,
+      connection: ConnectionState = 'connected',
+    ) =>
+      linkWarnings({
+        version: '0',
+        enrollment: { connection } as Enrollment,
+        inventory: { hostname: '', os_version: '', resolve: null },
+        tunnel,
+        latency_ms,
+      }).map((one) => one.key);
+    expect(warnings('open', 40)).toEqual([]);
+    expect(warnings('open', null)).toEqual([]);
+    expect(warnings('open', 41)).toEqual(['team.latency']);
+    expect(warnings('waiting_for_resolve', 90)).toEqual(['team.latency']);
+    expect(warnings('off', 90)).toEqual([]);
+    expect(warnings('database_unreachable', 90)).toEqual(['team.library_lost']);
+    expect(warnings('open', null, 'connecting')).toEqual(['team.library_lost']);
+    expect(warnings('waiting_for_resolve', null, 'connecting')).toEqual([]);
   });
 });

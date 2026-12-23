@@ -1255,6 +1255,33 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
     // Created all the same: the first one stays, and Léa learns it.
     assert_eq!(ask(1, link("second")).await, first);
     assert_eq!(ask(1, open).await, first);
+
+    // Who has it open, told by one and seen by the other.
+    let present = async |who: usize, request| {
+        let answer = studio.agents[who].ask(&Request::Project { request }).await;
+        let Response::Project {
+            reply: Reply::Presence { present },
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        present
+            .into_iter()
+            .map(|one| one.project)
+            .collect::<Vec<_>>()
+    };
+    let says = |id: Option<&str>| banc_proto::project::Request::Present {
+        resolve: id.map(str::to_owned),
+    };
+    let look = banc_proto::project::Request::Presence;
+    assert_eq!(present(0, says(Some("first"))).await, [project]);
+    assert_eq!(present(1, look.clone()).await, [project]);
+    assert!(present(0, says(None)).await.is_empty());
+    assert!(present(1, look).await.is_empty());
+    let Response::Status(status) = studio.agents[0].ask(&Request::Status).await else {
+        panic!("status expected");
+    };
+    assert!(status.latency_ms.is_some_and(|ms| ms < 1000));
     studio.close().await;
 }
 

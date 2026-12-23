@@ -79,6 +79,7 @@ fn main() {
             preferences::resolve_settings_confirm,
             open::project_open,
             project::project_list,
+            project::project_presence,
             project::project_templates,
             project::project_create,
             project::project_sync,
