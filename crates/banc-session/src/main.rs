@@ -28,6 +28,7 @@ use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
 use banc_resolve::script::ScriptBridge;
+use banc_session::consolidation;
 use banc_session::originals;
 use banc_session::presence;
 use banc_session::sync::{self, Conflicts};
@@ -49,6 +50,10 @@ static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 /// What the program does instead of staying in the session.
 enum Task {
     BridgeCheck,
+    Consolidation {
+        name: String,
+        step: consolidation::Step,
+    },
     Library(library::Step),
     Open {
         name: String,
@@ -87,6 +92,11 @@ fn run() -> anyhow::Result<ExitCode> {
     let (options, task) = match command {
         args::Command::Run(options) => (options, None),
         args::Command::BridgeCheck(options) => (options, Some(Task::BridgeCheck)),
+        args::Command::Consolidation {
+            options,
+            name,
+            step,
+        } => (options, Some(Task::Consolidation { name, step })),
         args::Command::Library { options, step } => (options, Some(Task::Library(step))),
         args::Command::Open {
             options,
@@ -128,6 +138,10 @@ fn run() -> anyhow::Result<ExitCode> {
         Some(Task::BridgeCheck) => {
             let succeeded = bridge_check::run(rx, socket)?;
             return Ok(ExitCode::from(u8::from(!succeeded)));
+        }
+        Some(Task::Consolidation { name, step }) => {
+            let answer = consolidation(&name, step, &socket, options.volume)?;
+            return print(&format!("{}\n", serde_json::to_string(&answer)?));
         }
         Some(Task::Library(step)) => {
             library::run(step, rx, socket)?;
@@ -171,6 +185,7 @@ fn run() -> anyhow::Result<ExitCode> {
     let target = socket.clone();
     let (teller, open) = (socket.clone(), synchronization.open.subscribe());
     let volume = synchronization.volume.clone();
+    let settings = consolidation_settings()?;
     std::thread::Builder::new()
         .name("background".into())
         .spawn(move || {
@@ -183,7 +198,7 @@ fn run() -> anyhow::Result<ExitCode> {
                     tokio::join!(
                         capture::forward(rx, target),
                         sync::run(synchronization),
-                        presence::run(teller, volume, agent_program(), open),
+                        presence::run(teller, volume, agent_program(), settings, open),
                     )
                 });
             }
@@ -238,6 +253,33 @@ fn run() -> anyhow::Result<ExitCode> {
     }
     tracing::info!(name: "stopped", "session helper stopped");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Those of this workstation, for every project.
+fn consolidation_settings() -> anyhow::Result<PathBuf> {
+    Ok(paths::state_dir(Scope::User)?.join("consolidation.json"))
+}
+
+/// The files imported from elsewhere into a project.
+fn consolidation(
+    name: &str,
+    step: consolidation::Step,
+    socket: &std::path::Path,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<consolidation::Answer> {
+    if volume.is_none() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("starting the runtime")?;
+        let status = runtime.block_on(agent_status(socket));
+        if let Some(answer) = status.and_then(|s| consolidation::unplugged(s.volume.state)) {
+            return Ok(answer);
+        }
+    }
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let settings = consolidation_settings()?;
+    Ok(consolidation::answer(&settings, &volume, name, step))
 }
 
 /// The originals of the timeline open in Resolve.

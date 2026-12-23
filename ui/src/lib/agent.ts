@@ -588,6 +588,76 @@ export function originalsLeft(
     .map(({ key, n, names }) => ({ key, values: { n }, names }));
 }
 
+/** Where a file imported from elsewhere stands. */
+export type ConsolidationStage =
+  /** `reason` says what stopped the last try. */
+  | { stage: 'waiting'; reason: string | null }
+  /** Too large to be copied without asking. */
+  | { stage: 'ask'; bytes: number }
+  | { stage: 'refused'; bytes: number }
+  /** In the project, but the clips still use the first file. */
+  | { stage: 'copied'; target: string }
+  | { stage: 'done'; target: string; at: number }
+  | { stage: 'skipped'; reason: string };
+
+export type ConsolidatedFile = { source: string; name: string; clips: number } & ConsolidationStage;
+
+/** Clips that are only counted. `names` holds the first ones. */
+export interface ClipListing {
+  count: number;
+  names: string[];
+}
+
+/** The files imported from elsewhere (`banc-session consolidation`). */
+export type ConsolidationAnswer =
+  | {
+      state: 'listed';
+      /** Clips of this workstation may point at the copies. */
+      replace: boolean;
+      /** No clip is replaced any more, since this one was not as before. */
+      stopped: { why: 'undone' | 'not_undone' | 'unchecked'; project: string; clip: string } | null;
+      files: ConsolidatedFile[];
+      no_file: ClipListing;
+      absent: ClipListing;
+      error: string | null;
+    }
+  | { state: 'blocked'; reason: string; detail: string[] };
+
+export interface ConsolidationGroup {
+  key: MessageKey;
+  n: number;
+  names: string[];
+}
+
+/** What became of the files, one group per state and reason. Those that wait
+ * for an answer, or were refused, are shown one by one instead. */
+export function consolidationGroups(
+  answer: Extract<ConsolidationAnswer, { state: 'listed' }>,
+): ConsolidationGroup[] {
+  const groups = new Map<MessageKey, string[]>();
+  const add = (wanted: string, fallback: MessageKey, name: string) => {
+    const key = hasMessage(wanted) ? wanted : fallback;
+    groups.set(key, [...(groups.get(key) ?? []), name]);
+  };
+  for (const file of answer.files) {
+    if (file.stage === 'done') {
+      add('', 'consolidation.done', file.target);
+    } else if (file.stage === 'copied') {
+      add('', 'consolidation.copied', file.target);
+    } else if (file.stage === 'waiting') {
+      add(`consolidation.waiting.${file.reason}`, 'consolidation.waiting', file.name);
+    } else if (file.stage === 'skipped') {
+      add(`consolidation.skipped.${file.reason}`, 'consolidation.skipped', file.name);
+    }
+  }
+  const found = [...groups].map(([key, names]) => ({ key, n: names.length, names }));
+  const counted = [
+    { key: 'consolidation.absent' as const, n: answer.absent.count, names: answer.absent.names },
+    { key: 'consolidation.no_file' as const, n: answer.no_file.count, names: answer.no_file.names },
+  ];
+  return [...found, ...counted.filter((group) => group.n > 0)];
+}
+
 /** The files asked for that did not arrive. */
 export function notReceived(files: string[], report: SyncReport): string[] {
   const asked = new Set(files);
@@ -685,6 +755,13 @@ export function commands(call: Invoke = invoke) {
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
     originals: (name: string) => run<OriginalsAnswer>('project_originals', { name }),
+    consolidation: (name: string) => run<ConsolidationAnswer>('consolidation', { name }),
+    answerConsolidation: (name: string, source: string, agreed: boolean) =>
+      run<ConsolidationAnswer>('consolidation_answer', { name, source, agreed }),
+    setReplacement: (name: string, replace: boolean) =>
+      run<ConsolidationAnswer>('consolidation_replace', { name, replace }),
+    resumeConsolidation: (name: string) =>
+      run<ConsolidationAnswer>('consolidation_resume', { name }),
     fetchFiles: (name: string, files: string[]) =>
       run<SyncReport>('project_fetch', { name, files }),
     versions: (name: string, before: number | null) =>

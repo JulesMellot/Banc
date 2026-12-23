@@ -7,7 +7,8 @@ written back to it, and each changing call is added to `<file>.calls`.
 
 BANC_SIMULATED_FAULT adds what only a script can meet: `not_loadable`,
 `noise`, `crash`, `project_switched`, `database_switched`, `unsaved`,
-`timeline_moves`, `created_by_another`, `library_leaves`.
+`timeline_moves`, `created_by_another`, `library_leaves`,
+`project_leaves`.
 """
 
 import json
@@ -83,7 +84,7 @@ class Clip(Remote):
         return {
             "File Path": path,
             "Duration": str(self.data.get("duration", 0)),
-            "Proxy Media Path": self.data.get("proxy", ""),
+            "Proxy Media Path": self.data.get("proxy") or "",
         }.get(name, "")
 
     def GetAudioMapping(self):
@@ -91,13 +92,43 @@ class Clip(Remote):
         tracks = {str(n): {"channels": 2, "path": path} for n, path in enumerate(linked, 1)}
         return json.dumps({"embedded_audio_channels": 2, "linked_audio": tracks})
 
+    def GetClipColor(self):
+        return self.data.get("color") or ""
+
+    def SetClipColor(self, color):
+        self.data["color"] = color
+        changed("SetClipColor")
+        return True
+
+    def GetMarkers(self):
+        return self.data.get("markers", {})
+
+    def AddMarker(self, frame, color, name, note, duration):
+        marker = {"color": color, "name": name, "note": note, "duration": duration}
+        self.data.setdefault("markers", {})[str(frame)] = marker
+        changed("AddMarker")
+        return True
+
+    def GetMetadata(self):
+        return {"File Name": self.data["name"], "Scene": "12"}
+
     def ReplaceClip(self, path):
+        fault = WORLD.get("replace_fault")
+        if fault == "refuses":
+            return False
+        home = self.data.setdefault("home", self.data["path"])
         self.data["path"] = path
         self.data["duration"] = duration_of(path)
-        if FAULT == "timeline_moves":
+        if FAULT == "timeline_moves" or fault in ("moves", "moves_for_good"):
+            back = fault == "moves" and path == home
             for timeline in self.project["timelines"]:
                 for item in timeline["items"]:
-                    item["end"] += 1
+                    if item["clip"] == self.data["id"]:
+                        item["end"] += -1 if back else 1
+        if fault == "loses_color":
+            self.data["color"] = None
+        if FAULT == "project_leaves":
+            WORLD["current_project"] = None
         changed("ReplaceClip")
         return True
 

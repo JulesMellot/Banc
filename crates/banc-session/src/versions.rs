@@ -552,7 +552,7 @@ pub fn opened(folder: &Path, name: &str) {
 }
 
 /// The projects synchronized on this workstation.
-fn folders(volume: &Path) -> Vec<PathBuf> {
+pub(crate) fn folders(volume: &Path) -> Vec<PathBuf> {
     // Another disk at the same place is not this workstation's.
     if !is_present(volume) {
         return Vec::new();
@@ -823,9 +823,9 @@ fn restore(desk: &mut dyn Desk, volume: &Path, name: &str, number: u32) -> Resul
 
 /// This workstation. Only on a thread that may block, inside a runtime.
 pub struct Workstation {
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     /// `banc-agent`, run as the user.
-    agent: PathBuf,
+    pub(crate) agent: PathBuf,
     pub bridge: Box<dyn Bridge>,
     runtime: tokio::runtime::Handle,
 }

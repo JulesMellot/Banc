@@ -38,6 +38,10 @@ Usage:
                                            show what fetching the files of a
                                            timeline takes, from a JSON list of
                                            their paths on standard input
+  banc-agent project consolidate [--volume <dir>] <name>
+                                           copy files from elsewhere into the
+                                           project and publish them, from a JSON
+                                           list on standard input
   banc-agent project restore --revision <n> --base <n> <name> <path>
                                            publish an old revision of a file
                                            again; <base> is the current one
@@ -102,6 +106,10 @@ pub enum ProjectAction {
         look: bool,
     },
     Originals {
+        name: String,
+        volume: Option<PathBuf>,
+    },
+    Consolidate {
         name: String,
         volume: Option<PathBuf>,
     },
@@ -236,7 +244,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if look && !project("free") {
         return Err("--look goes with `project free`".into());
     }
-    let in_folder = ["sync", "originals", "free"].into_iter().any(project);
+    let in_folder = ["sync", "originals", "free", "consolidate"]
+        .into_iter()
+        .any(project);
     if volume.is_some() && !in_folder && !ingests {
         return Err("--volume goes with the folder of a project and `ingest`".into());
     }
@@ -323,6 +333,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             },
             socket,
         }),
+        (Some("project"), [action, name]) if action == "consolidate" => Ok(Command::Project {
+            action: ProjectAction::Consolidate {
+                name: name.clone(),
+                volume,
+            },
+            socket,
+        }),
         (Some("project"), [action, name, path]) if action == "restore" => match (revision, base) {
             (Some(revision), Some(base)) => Ok(Command::Project {
                 action: ProjectAction::Restore {
@@ -398,6 +415,21 @@ mod tests {
         ] {
             assert!(parse_args(wrong).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn consolidating_takes_a_project_and_a_folder() {
+        let args = ["project", "consolidate", "--volume", "/v", "--", "Film"];
+        let expected = Command::Project {
+            action: ProjectAction::Consolidate {
+                name: "Film".to_owned(),
+                volume: Some("/v".into()),
+            },
+            socket: None,
+        };
+        assert_eq!(parse_args(&args).unwrap(), expected);
+        assert!(parse_args(&["project", "consolidate"]).is_err());
+        assert!(parse_args(&["project", "consolidate", "--originals", "Film"]).is_err());
     }
 
     #[test]

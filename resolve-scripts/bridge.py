@@ -23,6 +23,17 @@ FAILED = "failed"
 FOLDER_DEPTH = 4
 # The one setting that is not a project setting.
 RENDER_FOLDER = "TargetDir"
+# What a person may have given to a clip, compared as Resolve returns it.
+CLIP_READS = ("GetClipColor", "GetFlagList", "GetMarkers", "GetMarkInOut")
+CLIP_PROPERTIES = (
+    "FPS",
+    "PAR",
+    "Start TC",
+    "Data Level",
+    "Alpha mode",
+    "Input Color Space",
+    "Input LUT",
+)
 
 
 class BridgeError(Exception):
@@ -687,6 +698,149 @@ def sources(resolve, request):
     return dict(found, state="timeline")
 
 
+def same_path(found, wanted):
+    """True for two ways to write a path. Resolve may change the separators."""
+    if not found or not wanted:
+        return False
+    if found.replace("\\", "/") == wanted.replace("\\", "/"):
+        return True
+    try:
+        return os.path.samefile(found, wanted)
+    except OSError:
+        return False
+
+
+def uses_of(project, identifiers):
+    """Where these clips sit in every timeline of the project."""
+    found = []
+    for index in range(1, int(need(project, "GetTimelineCount")) + 1):
+        timeline = need(project, "GetTimelineByIndex", index)
+        name = need(timeline, "GetUniqueId")
+        for kind in ("video", "audio"):
+            for track in range(1, int(need(timeline, "GetTrackCount", kind)) + 1):
+                for item in call(timeline, "GetItemListInTrack", kind, track) or []:
+                    clip = call(item, "GetMediaPoolItem")
+                    identifier = None if clip is None else need(clip, "GetMediaId")
+                    if identifier not in identifiers:
+                        continue
+                    start, end = frame(item, "GetStart"), frame(item, "GetEnd")
+                    first = optional_frame(item, "GetSourceStartFrame")
+                    last = optional_frame(item, "GetSourceEndFrame")
+                    where = (name, kind, track, identifier, start, end)
+                    found.append((*where, str(first), str(last)))
+    return sorted(found)
+
+
+def given_to(clip):
+    """What a person may have given to a clip, and could lose with its file."""
+    reads = {name: call(clip, name) for name in CLIP_READS if has(clip, name)}
+    properties = {name: call(clip, "GetClipProperty", name) for name in CLIP_PROPERTIES}
+    metadata = (call(clip, "GetMetadata") if has(clip, "GetMetadata") else None) or {}
+    return {
+        "reads": reads,
+        "properties": properties,
+        "metadata": {name for name, value in metadata.items() if value},
+        "name": need(clip, "GetName"),
+    }
+
+
+def has_lost(before, after, file):
+    """True if something given to the clip is not there any more.
+
+    Without a name of its own, a clip has the name of its file, which changes.
+    """
+    named = before["name"] != file.replace("\\", "/").rsplit("/", 1)[-1]
+    return (
+        before["reads"] != after["reads"]
+        or before["properties"] != after["properties"]
+        or not before["metadata"] <= after["metadata"]
+        or (named and before["name"] != after["name"])
+    )
+
+
+def why_not_replaced(clip, source, target):
+    """What a clip that must be left alone is, None for one that can be replaced."""
+    path = None if clip is None else clip_path(clip)
+    if same_path(path, target):
+        return "already"
+    if path != source:
+        return "changed"
+    if call(clip, "GetClipProperty", "Proxy Media Path") or linked_audio(clip):
+        return "attached"
+    if not (os.path.isfile(source) and os.path.isfile(target)):
+        return "file_missing"
+    return None
+
+
+def replace_clip(project, clip, order, is_open, before):
+    """Gives a clip another file, and its own again if anything moved.
+
+    `before` is where all the clips of the request sit.
+    """
+    source, target = order["from"], order["to"]
+    why_not = why_not_replaced(clip, source, target)
+    if why_not is not None:
+        return why_not
+    given = given_to(clip)
+
+    def is_as_before(wanted):
+        try:
+            return (
+                same_path(clip_path(clip), wanted)
+                and uses_of(project, before["clips"]) == before["uses"]
+                and not has_lost(given, given_to(clip), source)
+            )
+        except Exception:
+            # What cannot be compared is not as before.
+            return False
+
+    if not is_open():
+        return "changed"
+    call(clip, "ReplaceClip", target)
+    # What Resolve answers is not enough: everything is read again.
+    if is_open():
+        if is_as_before(target):
+            return "replaced"
+        if is_as_before(source):
+            return "refused"
+        if is_open():
+            call(clip, "ReplaceClip", source)
+            if is_open():
+                return "undone" if is_as_before(source) else "not_undone"
+    return "unchecked"
+
+
+def replace_clips(resolve, request):
+    """Points clips of the open project at other files. Saves nothing."""
+    manager = need(resolve, "GetProjectManager")
+    library = Library(manager, request["library"])
+    if not library.is_open():
+        return {"state": "other_library"}
+
+    def is_open():
+        return library.is_open() and library.open_id() == request["project"]
+
+    if not is_open():
+        return {"state": "other_project"}
+    project = need(manager, "GetCurrentProject")
+    deadline = time.monotonic() + request["seconds"]
+    wanted = {order["id"] for order in request["clips"]}
+    clips = {}
+    for clip in pool_clips(project):
+        identifier = need(clip, "GetMediaId")
+        if identifier in wanted:
+            clips[identifier] = clip
+    before = {"clips": wanted, "uses": uses_of(project, wanted)}
+    outcomes = []
+    for order in request["clips"]:
+        if outcomes and time.monotonic() > deadline:
+            break
+        outcomes.append(replace_clip(project, clips.get(order["id"]), order, is_open, before))
+        if outcomes[-1] in ("undone", "not_undone", "unchecked"):
+            break
+    return {"state": "tried", "outcomes": outcomes}
+
+
 def probe():
     """Whether this Python loads Resolve's module. Does not talk to Resolve."""
     load_module()
@@ -701,6 +855,7 @@ COMMANDS = {
     "export": export_project,
     "import": import_project,
     "sources": sources,
+    "replace": replace_clips,
 }
 
 

@@ -15,6 +15,7 @@ pub trait Bridge: Send {
     fn export(&mut self, export: &Export) -> Result<Exported, BridgeError>;
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
+    fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
 }
 ```
 
@@ -121,6 +122,25 @@ A timeline nested in another is followed: Resolve links a timeline to its clip o
 
 Video and audio tracks count, disabled ones included. Subtitle tracks have no file. The time limit is three minutes.
 
+### Replacing the file of a clip
+
+`replace` points clips at other files with the same content (`MediaPoolItem.ReplaceClip`). [Consolidation](projects.md#files-imported-from-elsewhere) is the only caller. It checks the library and the project before and after each clip, since the person may switch meanwhile, and never saves the project.
+
+For each clip it reads every timeline of the project, and keeps the items that use the clip: track, start, end, source range. It also keeps what a person gave to the clip and Resolve can tell: name, color, flags, markers, metadata, in and out points, frame rate, color space, LUT. After the change, all of it must be the same. Otherwise the clip goes back to its first file, the comparison is made again, and the clips after it are not tried.
+
+| `Swap` | Meaning |
+|---|---|
+| `Replaced` | the clip has the new file, and all is as before |
+| `Already` | it had it before the call. Nothing was compared |
+| `Changed` | the clip is gone, or has another file than the one expected |
+| `Attached` | it has a proxy or synchronized sound: not touched |
+| `FileMissing` | one of the two files is not here, so there would be no way back: not touched |
+| `Refused` | Resolve did not do it |
+| `Undone`, `NotUndone` | something moved, and is as before again, or is not |
+| `Unchecked` | the project closed before the comparison |
+
+The outcomes can be fewer than the clips: after 60 seconds, or a difference, the others were not tried. `replace_command` in the self-test tells how a real Resolve behaves.
+
 ### Errors
 
 | `BridgeError` | Meaning | How it is known |
@@ -129,7 +149,7 @@ Video and audio tracks count, disabled ones included. Subtitle tracks have no fi
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
-| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import` and `sources` |
+| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources` and `replace` |
 | `Failed` | a bug or a damaged installation | anything else |
 
 Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
@@ -143,7 +163,7 @@ Resolve gives the same silence when scripting is off, while it starts, and in th
 
 ### The background observation
 
-`banc_session::presence` holds the only one, and [the versions](projects.md#versions) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
+`banc_session::presence` holds the only one, and [the versions](projects.md#versions) and [consolidation](projects.md#files-imported-from-elsewhere) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
 
 ## One call
 

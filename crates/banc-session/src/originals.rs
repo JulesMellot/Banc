@@ -104,41 +104,57 @@ impl<B: Bridge> Desk for Workstation<B> {
     }
 
     fn plan(&mut self, volume: &Path, name: &str, paths: &[String]) -> Result<Value, String> {
-        let mut command = Command::new(&self.agent);
-        command
-            .arg("--socket")
-            .arg(&self.socket)
-            .args(["project", "originals", "--volume"])
-            .arg(volume)
-            .args(["--", name])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        banc_platform::process::without_console(&mut command);
-        let mut child = command.spawn().map_err(|_| "agent_missing".to_owned())?;
-        // On the standard input: a timeline can use thousands of clips. The
-        // program reads all of it before it writes.
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(serde_json::json!(paths).to_string().as_bytes());
-        }
-        let mut output = Vec::new();
-        if let Some(mut stdout) = child.stdout.take() {
-            let _ = stdout.read_to_end(&mut output);
-        }
-        let _ = child.wait();
-        read(&output)
+        let input = serde_json::json!(paths);
+        let (agent, socket) = (&self.agent, &self.socket);
+        run_listed(agent, socket, "originals", volume, name, &input, "plan")
     }
 }
 
-fn read(output: &[u8]) -> Result<Value, String> {
+/// Runs `banc-agent project <command>`, which reads a list and gives its
+/// answer in the field `wanted`. The error is a code of the interface text.
+pub(crate) fn run_listed(
+    agent: &Path,
+    socket: &Path,
+    command: &str,
+    volume: &Path,
+    name: &str,
+    input: &Value,
+    wanted: &str,
+) -> Result<Value, String> {
+    let mut program = Command::new(agent);
+    program
+        .arg("--socket")
+        .arg(socket)
+        .args(["project", command, "--volume"])
+        .arg(volume)
+        .args(["--", name])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    banc_platform::process::without_console(&mut program);
+    let mut child = program.spawn().map_err(|_| "agent_missing".to_owned())?;
+    // On the standard input: a timeline can use thousands of clips. The
+    // program reads all of it before it writes.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.to_string().as_bytes());
+    }
+    let mut output = Vec::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_end(&mut output);
+    }
+    let _ = child.wait();
+    read(&output, wanted)
+}
+
+fn read(output: &[u8], wanted: &str) -> Result<Value, String> {
     let mut answer: Value =
         serde_json::from_slice(output).map_err(|_| "agent_unreachable".to_owned())?;
     if let Some(code) = answer["code"].as_str() {
         return Err(code.to_owned());
     }
-    match answer["plan"].take() {
+    match answer[wanted].take() {
         Value::Null => Err("bad_request".to_owned()),
-        plan => Ok(plan),
+        found => Ok(found),
     }
 }
 
@@ -281,10 +297,13 @@ mod tests {
         assert_eq!(fake.answer("Film"), expected);
 
         let error = br#"{"type":"error","code":"volume_missing","message":"x"}"#;
-        assert_eq!(read(error).unwrap_err(), "volume_missing");
-        assert_eq!(read(b"").unwrap_err(), "agent_unreachable");
-        assert_eq!(read(br#"{"type":"new"}"#).unwrap_err(), "bad_request");
+        assert_eq!(read(error, "plan").unwrap_err(), "volume_missing");
+        assert_eq!(read(b"", "plan").unwrap_err(), "agent_unreachable");
+        assert_eq!(
+            read(br#"{"type":"new"}"#, "plan").unwrap_err(),
+            "bad_request"
+        );
         let plan = br#"{"type":"originals","plan":{"bytes":1}}"#;
-        assert_eq!(read(plan).unwrap(), json!({ "bytes": 1 }));
+        assert_eq!(read(plan, "plan").unwrap(), json!({ "bytes": 1 }));
     }
 }

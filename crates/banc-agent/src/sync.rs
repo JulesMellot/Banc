@@ -584,6 +584,7 @@ mod tests {
             version,
             resolve: None,
             packages: Vec::new(),
+            limits: banc_proto::manifest::Limits::default(),
         };
         SignedManifest::sign(&key(seed), &manifest).unwrap()
     }

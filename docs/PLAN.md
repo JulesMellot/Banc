@@ -308,7 +308,7 @@ Someone who copies rushes by hand into the Banc volume, or imports them from an 
 
 It catches any file that entered the project by another route, for example music dragged from Downloads into the timeline.
 
-1. **When.** Only while Resolve is open on a Banc project. Triggers: change in the project's clip count, publication, project close. Safety net every 5 minutes.
+1. **When.** Only while Resolve is open on a Banc project. New clips come with the one observation of Resolve a minute (decided 2026-12-23, instead of a trigger on the clip count and a pass every 5 minutes).
 2. **What.** The session helper reads the path of the clips added since the last pass (`GetClipProperty("File Path")`). It never walks the whole project again; it keeps an index of clips already seen.
 3. **Copy.** A clip outside the Banc volume is copied into the project: `Audio/` for sound, `Graphics/` for images, `Media/` for videos.
 4. **Replacement.** Banc points the clip at the copy (`MediaPoolItem.ReplaceClip`). The timeline does not move.
@@ -320,7 +320,9 @@ Safeguards:
 - If the replacement fails (locked bin), Banc retries later and the file is published anyway.
 - Above a threshold (5 GB by default), Banc asks before copying.
 - Two different files with the same name: the second is renamed.
-- A file already in the Banc volume is published without a copy.
+- A file already in the folder of this project is published without a copy. One in the folder of another project is copied: a colleague may not have that project.
+- A camera format, an image sequence, a file of an unknown type and a clip with a proxy or synchronized sound are left where they are, and listed.
+- After one replacement that changed a timeline, Banc puts the clip back and stops replacing on this version of Resolve. The files are still published.
 
 ## 7. Shared projects in Resolve
 

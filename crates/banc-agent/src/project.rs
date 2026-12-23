@@ -32,6 +32,7 @@ use banc_proto::template::NamedTemplate;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+pub mod consolidate;
 pub mod free;
 pub mod ingest;
 pub mod originals;
@@ -1044,9 +1045,13 @@ impl Run<'_> {
                 files.insert(path, local);
                 continue;
             }
-            // Copied from a card, and read back then. The service still
-            // reads it before it goes to the team.
-            let copied = copied.get_or_insert_with(|| ingest::copied(&self.root));
+            // Copied by Banc, and read back then. The service still reads it
+            // before it goes to the team.
+            let copied = copied.get_or_insert_with(|| {
+                let mut copied = ingest::copied(&self.root);
+                copied.extend(consolidate::copied(&self.root));
+                copied
+            });
             if let Some((_, hash)) = copied.get(&path).filter(|(then, _)| *then == stamp) {
                 files.insert(path, Local { stamp, hash: *hash });
                 continue;

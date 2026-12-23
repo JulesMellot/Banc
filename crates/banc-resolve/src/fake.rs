@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::bridge::{
     self, Bridge, BridgeError, Clip, Database, DatabaseKind, Export, Exported, Import, Imported,
-    Join, Joining, Leave, Observation, Opening, Order, ResolveInfo, SettingOutcome, SettingResult,
-    Settled, Setup, Sourced, Sources, Target, TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
+    Join, Joining, Leave, Observation, Opening, Order, Replace, Replacement, Replacing,
+    ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Sourced, Sources, Swap, Target,
+    TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
 };
 use crate::settings::{self, Key, Setting};
 
@@ -43,6 +44,22 @@ pub struct World {
     /// Resolve does not write, or does not read, `.drp` files.
     pub no_export: bool,
     pub no_import: bool,
+    /// What goes wrong when a clip gets another file.
+    #[serde(default)]
+    pub replace_fault: Option<ReplaceFault>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplaceFault {
+    /// Resolve does nothing.
+    Refuses,
+    /// The items of the clip get longer, until it is back on its file.
+    Moves,
+    /// They get longer each time.
+    MovesForGood,
+    /// The clip loses the color that a person gave to it.
+    LosesColor,
 }
 
 /// Why this Resolve does not answer.
@@ -94,6 +111,10 @@ pub struct PoolClip {
     /// this nor a path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +157,7 @@ impl Default for World {
             fixed_settings: Vec::new(),
             no_export: false,
             no_import: false,
+            replace_fault: None,
         }
     }
 }
@@ -251,6 +273,11 @@ impl Bin {
         });
     }
 
+    fn find_mut(&mut self, id: &str) -> Option<&mut PoolClip> {
+        let here = self.clips.iter_mut().find(|clip| clip.id == id);
+        here.or_else(|| self.bins.iter_mut().find_map(|bin| bin.find_mut(id)))
+    }
+
     /// Every clip of this bin and of those it contains.
     fn all_clips(&self) -> Vec<&PoolClip> {
         let mut clips: Vec<_> = self.clips.iter().collect();
@@ -361,6 +388,48 @@ impl Project {
             }
         }
         Some(found)
+    }
+
+    fn replace(&mut self, order: &Replacement, fault: Option<ReplaceFault>) -> Swap {
+        let is_file = |path: &str| std::path::Path::new(path).is_file();
+        let Some(clip) = self.root.find_mut(&order.id) else {
+            return Swap::Changed;
+        };
+        if clip.path.as_ref() == Some(&order.to) {
+            return Swap::Already;
+        }
+        if clip.path.as_ref() != Some(&order.from) {
+            return Swap::Changed;
+        }
+        if clip.proxy.is_some() || !clip.linked_audio.is_empty() {
+            return Swap::Attached;
+        }
+        if !is_file(&order.from) || !is_file(&order.to) {
+            return Swap::FileMissing;
+        }
+        let used = self.timelines.iter_mut().flat_map(|one| &mut one.items);
+        let mut used = used.filter(|item| item.clip.as_ref() == Some(&order.id));
+        match fault {
+            Some(ReplaceFault::Refuses) => return Swap::Refused,
+            Some(ReplaceFault::Moves) if used.next().is_some() => return Swap::Undone,
+            Some(ReplaceFault::MovesForGood) => {
+                let mut moved = false;
+                for item in used {
+                    // Once each way.
+                    item.end += 2;
+                    moved = true;
+                }
+                if moved {
+                    return Swap::NotUndone;
+                }
+            }
+            Some(ReplaceFault::LosesColor) if clip.color.take().is_some() => {
+                return Swap::NotUndone;
+            }
+            _ => {}
+        }
+        clip.path = Some(order.to.clone());
+        Swap::Replaced
     }
 
     fn open_timeline(&self) -> Option<bridge::Timeline> {
@@ -612,5 +681,29 @@ impl Bridge for FakeBridge {
                 .map_or(Sourced::NoTimeline, Sourced::Timeline),
             _ => Sourced::OtherProject,
         })
+    }
+
+    fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError> {
+        self.calls += 1;
+        let world = &mut self.world;
+        world.answers()?;
+        if !world.database.is(&order.library) {
+            return Ok(Replacing::OtherLibrary);
+        }
+        let fault = world.replace_fault;
+        let open = world.current_project.as_ref() == Some(&order.project);
+        let mut projects = world.projects.iter_mut();
+        let Some(project) = projects.find(|one| open && one.id == order.project) else {
+            return Ok(Replacing::OtherProject);
+        };
+        let mut outcomes = Vec::new();
+        for clip in &order.clips {
+            let outcome = project.replace(clip, fault);
+            outcomes.push(outcome);
+            if matches!(outcome, Swap::Undone | Swap::NotUndone) {
+                break;
+            }
+        }
+        Ok(Replacing::Tried { outcomes })
     }
 }

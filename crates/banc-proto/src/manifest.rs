@@ -283,6 +283,32 @@ pub struct Manifest {
     #[serde(default)]
     pub resolve: Option<RequiredResolve>,
     pub packages: Vec<Package>,
+    #[serde(default, skip_serializing_if = "Limits::is_default")]
+    pub limits: Limits,
+}
+
+/// What Banc does by itself, and from where on it asks. An older agent does
+/// not read them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    /// Files brought into a project by consolidation, in GB. `None`:
+    /// [`Limits::CONSOLIDATION_GB`]. With 0, it always asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consolidation_ask_above_gb: Option<u32>,
+}
+
+impl Limits {
+    pub const CONSOLIDATION_GB: u32 = 5;
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// In bytes.
+    pub fn consolidation_ask_above(&self) -> u64 {
+        let gb = self.consolidation_ask_above_gb;
+        u64::from(gb.unwrap_or(Self::CONSOLIDATION_GB)) * 1_000_000_000
+    }
 }
 
 impl Manifest {
@@ -444,6 +470,7 @@ mod tests {
                 version: "21.1".to_owned(),
             }),
             packages,
+            limits: Limits::default(),
         }
     }
 
@@ -468,6 +495,19 @@ mod tests {
         let json = serde_json::to_string(&signed).unwrap();
         let read: SignedManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(read.open(&key(1).public(), None).unwrap(), manifest);
+    }
+
+    #[test]
+    fn limits_that_nobody_set_are_not_written() {
+        let mut manifest = manifest(Vec::new());
+        assert_eq!(manifest.limits.consolidation_ask_above(), 5_000_000_000);
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(!json.contains("limits"), "as before they existed");
+        assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), manifest);
+        manifest.limits.consolidation_ask_above_gb = Some(0);
+        let json = serde_json::to_string(&manifest).unwrap();
+        let read: Manifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.limits.consolidation_ask_above(), 0);
     }
 
     #[test]

@@ -275,6 +275,7 @@ pub fn report(
         refused: None,
         resolve_mismatch: planned.resolve_mismatch,
         resolve_required: manifest.resolve.as_ref().map(|r| r.version.clone()),
+        consolidation_ask_above: Some(manifest.limits.consolidation_ask_above()),
         packages,
     }
 }
@@ -356,6 +357,7 @@ mod tests {
             version: 1,
             resolve: None,
             packages,
+            limits: banc_proto::manifest::Limits::default(),
         }
     }
 

@@ -32,6 +32,9 @@ pub const OPENED: &str = "opened";
 pub const INGESTS: &str = "ingest";
 /// In [`LOCAL_DIR`], the project of Resolve that goes with this one.
 pub const RESOLVE_PROJECT: &str = "resolve.json";
+/// In [`LOCAL_DIR`], the files brought in by consolidation, and what is left
+/// to do.
+pub const CONSOLIDATION: &str = "consolidation";
 /// In [`LOCAL_DIR`], the exported versions that wait to be published.
 pub const VERSIONS: &str = "versions";
 /// Longest identifier and name of a project of Resolve, in bytes.

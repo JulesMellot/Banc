@@ -177,6 +177,7 @@ Phase 4 decisions:
 - **Opening in Resolve** (`banc-session open`): the server keeps Resolve's identifier of each project and lets one machine at a time create it. A project of Resolve is recognized by its identifier, never by its name. See [projects](docs/projects.md#opening-in-resolve).
 - **Versions on the workstation** (`banc_session::versions`): follow from the one observation a minute, never from a new look at Resolve. In doubt a version is made, never skipped; an automatic one waits 15 minutes after the last. Restoring always makes a new project, linked to nothing. See [projects](docs/projects.md#versions).
 - **Originals of a timeline** (`Bridge::sources`, `banc_agent::project::originals`): looking and fetching are two commands, and the second fetches what the first showed. Paths of Resolve go through `originals::inside`, which knows the forms of every system. Long lists go through standard input. See [projects](docs/projects.md#originals-of-a-timeline).
+- **Consolidation** (`banc_session::consolidation`, `banc_agent::project::consolidate`): a copy is published before its clip is replaced, and the bridge compares every timeline before and after. One difference, or an end nobody saw, stops all replacements on this version of Resolve until a person resumes. Never replace the file of a clip another way than `Bridge::replace`. See [projects](docs/projects.md#files-imported-from-elsewhere).
 
 Phase 5 decisions:
 

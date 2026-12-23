@@ -9,6 +9,7 @@
 
 mod admin;
 mod agent;
+mod consolidation;
 mod error;
 mod history;
 mod ingest;
@@ -75,6 +76,10 @@ fn main() {
             ingest::ingest_choose,
             ingest::ingest_copy,
             ingest::ingest_check,
+            consolidation::consolidation,
+            consolidation::consolidation_answer,
+            consolidation::consolidation_replace,
+            consolidation::consolidation_resume,
             library::library_step,
             library::library_values,
             links::pending_link,

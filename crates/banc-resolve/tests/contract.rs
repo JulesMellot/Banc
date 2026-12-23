@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use banc_resolve::bridge::{
     Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Export, Exported, Import, Imported,
-    Join, Joining, Leave, Observation, Opening, Order, SettingOutcome, Settled, Setup, Sourced,
-    Sources, Target, TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
+    Join, Joining, Leave, Observation, Opening, Order, Replace, Replacement, Replacing,
+    SettingOutcome, Settled, Setup, Sourced, Sources, Swap, Target, TimelineSources, TrackKind,
+    Watch, CLIPS_PER_CALL,
 };
-use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Timeline, World};
+use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, ReplaceFault, Timeline, World};
 use banc_resolve::script::{ScriptBridge, Settings};
 use banc_resolve::settings::{Key, Setting};
 use serde_json::Value;
@@ -181,6 +182,13 @@ contract!(
     settings_are_for_the_open_project_only,
     the_files_of_a_timeline_and_of_those_inside,
     only_the_timeline_of_the_right_project_is_read,
+    a_timeline_that_moves_brings_the_clip_back,
+    what_does_not_come_back_is_said,
+    a_refused_replacement_changes_nothing,
+    a_clip_that_would_lose_something_is_left_alone,
+    a_clip_that_is_not_the_expected_one_is_left_alone,
+    clips_are_replaced_in_the_right_project_only,
+    a_clip_is_replaced_and_every_timeline_stays,
     errors_are_told_apart,
 );
 
@@ -493,6 +501,186 @@ fn only_the_timeline_of_the_right_project_is_read(case: &mut dyn Case) {
         world.database = local();
     });
     assert_eq!(sources(case, "p1"), Sourced::OtherLibrary);
+}
+
+/// Two files outside the project and their copies.
+struct Media {
+    dir: tempfile::TempDir,
+}
+
+impl Media {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.wav", "b.wav", "copy-a.wav", "copy-b.wav"] {
+            std::fs::write(dir.path().join(name), b"sound").unwrap();
+        }
+        Self { dir }
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.dir.path().join(name).to_str().unwrap().to_owned()
+    }
+
+    fn swap(&self, id: &str, name: &str) -> Replacement {
+        Replacement {
+            id: id.to_owned(),
+            from: self.path(name),
+            to: self.path(&format!("copy-{name}")),
+        }
+    }
+
+    /// Clips `a` and `b`, each in a timeline that is not shown.
+    fn edited(&self, case: &mut dyn Case) {
+        case.change(&|world| {
+            let project = world.open_new("p1", "Film");
+            for (id, name) in [("a", "a.wav"), ("b", "b.wav")] {
+                let path = self.path(name);
+                project.root.add_clip(id, name, Some(&path));
+                let timeline = showing(&format!("t-{id}"), id, &[Some(id), None, Some(id)]);
+                project.timelines.push(timeline);
+            }
+            project.root.clips[0].color = Some("Orange".to_owned());
+        });
+    }
+}
+
+fn replace(case: &mut dyn Case, project: &str, clips: &[Replacement]) -> Replacing {
+    let order = Replace {
+        library: ours(),
+        project: project.to_owned(),
+        clips: clips.to_vec(),
+    };
+    case.bridge().replace(&order).unwrap()
+}
+
+fn tried(outcomes: &[Swap]) -> Replacing {
+    Replacing::Tried {
+        outcomes: outcomes.to_vec(),
+    }
+}
+
+fn path_of(case: &dyn Case, clip: usize) -> String {
+    let clip = &case.world().projects[0].root.clips[clip];
+    clip.path.clone().unwrap()
+}
+
+fn a_timeline_that_moves_brings_the_clip_back(case: &mut dyn Case) {
+    let media = Media::new();
+    media.edited(case);
+    let before = case.world().projects;
+    case.change(&|world| world.replace_fault = Some(ReplaceFault::Moves));
+    // The second one is not even tried.
+    let both = [media.swap("a", "a.wav"), media.swap("b", "b.wav")];
+    assert_eq!(replace(case, "p1", &both), tried(&[Swap::Undone]));
+    assert_eq!(case.world().projects, before);
+}
+
+fn what_does_not_come_back_is_said(case: &mut dyn Case) {
+    for fault in [ReplaceFault::MovesForGood, ReplaceFault::LosesColor] {
+        let media = Media::new();
+        case.change(&|world| *world = World::default());
+        media.edited(case);
+        case.change(&|world| world.replace_fault = Some(fault));
+        let both = [media.swap("a", "a.wav"), media.swap("b", "b.wav")];
+        assert_eq!(replace(case, "p1", &both), tried(&[Swap::NotUndone]));
+        assert_eq!(path_of(case, 0), media.path("a.wav"));
+        assert_eq!(path_of(case, 1), media.path("b.wav"));
+    }
+}
+
+/// As in a bin that a colleague holds.
+fn a_refused_replacement_changes_nothing(case: &mut dyn Case) {
+    let media = Media::new();
+    media.edited(case);
+    let before = case.world().projects;
+    case.change(&|world| world.replace_fault = Some(ReplaceFault::Refuses));
+    let both = [media.swap("a", "a.wav"), media.swap("b", "b.wav")];
+    let refused = tried(&[Swap::Refused, Swap::Refused]);
+    assert_eq!(replace(case, "p1", &both), refused);
+    assert_eq!(case.world().projects, before);
+}
+
+fn a_clip_that_would_lose_something_is_left_alone(case: &mut dyn Case) {
+    let media = Media::new();
+    media.edited(case);
+    case.change(&|world| {
+        let clips = &mut world.projects[0].root.clips;
+        clips[0].proxy = Some("/p/a.mov".to_owned());
+        clips[1].linked_audio = vec!["/s/b.wav".to_owned()];
+    });
+    let before = case.world();
+    let both = [media.swap("a", "a.wav"), media.swap("b", "b.wav")];
+    let attached = tried(&[Swap::Attached, Swap::Attached]);
+    assert_eq!(replace(case, "p1", &both), attached);
+    // Without the original, nothing could bring the clip back.
+    case.change(&|world| {
+        let clips = &mut world.projects[0].root.clips;
+        clips[0].proxy = None;
+        clips[1].linked_audio.clear();
+    });
+    std::fs::remove_file(media.path("a.wav")).unwrap();
+    std::fs::remove_file(media.path("copy-b.wav")).unwrap();
+    let missing = tried(&[Swap::FileMissing, Swap::FileMissing]);
+    assert_eq!(replace(case, "p1", &both), missing);
+    assert_eq!(
+        case.world().projects[0].timelines,
+        before.projects[0].timelines
+    );
+    assert_eq!(path_of(case, 0), media.path("a.wav"));
+}
+
+fn a_clip_that_is_not_the_expected_one_is_left_alone(case: &mut dyn Case) {
+    let media = Media::new();
+    media.edited(case);
+    let before = case.world().projects;
+    // Deleted, pointed elsewhere by the person, already on the copy.
+    let mut done = media.swap("b", "b.wav");
+    std::mem::swap(&mut done.from, &mut done.to);
+    let clips = [media.swap("gone", "a.wav"), media.swap("a", "b.wav"), done];
+    let expected = tried(&[Swap::Changed, Swap::Changed, Swap::Already]);
+    assert_eq!(replace(case, "p1", &clips), expected);
+    assert_eq!(case.world().projects, before);
+}
+
+fn clips_are_replaced_in_the_right_project_only(case: &mut dyn Case) {
+    let media = Media::new();
+    media.edited(case);
+    let swap = [media.swap("a", "a.wav")];
+    // A copy of the project: same name, same clips.
+    case.change(&|world| {
+        let mut copy = world.projects[0].clone();
+        copy.id = "p2".to_owned();
+        world.projects.push(copy);
+        world.current_project = Some("p2".to_owned());
+    });
+    let before = case.world().projects;
+    assert_eq!(replace(case, "p1", &swap), Replacing::OtherProject);
+    case.change(&|world| world.current_project = None);
+    assert_eq!(replace(case, "p1", &swap), Replacing::OtherProject);
+    for database in [local(), library("autre", Some("127.0.0.2"))] {
+        case.change(&|world| {
+            world.current_project = Some("p1".to_owned());
+            world.database = database.clone();
+        });
+        assert_eq!(replace(case, "p1", &swap), Replacing::OtherLibrary);
+    }
+    assert_eq!(case.world().projects, before);
+}
+
+fn a_clip_is_replaced_and_every_timeline_stays(case: &mut dyn Case) {
+    let media = Media::new();
+    media.edited(case);
+    let before = case.world().projects;
+    let both = [media.swap("a", "a.wav"), media.swap("b", "b.wav")];
+    let replaced = tried(&[Swap::Replaced, Swap::Replaced]);
+    assert_eq!(replace(case, "p1", &both), replaced);
+    assert_eq!(path_of(case, 0), media.path("copy-a.wav"));
+    assert_eq!(path_of(case, 1), media.path("copy-b.wav"));
+    let after = case.world().projects;
+    assert_eq!(after[0].timelines, before[0].timelines);
+    assert_eq!(after[0].root.clips[0].color.as_deref(), Some("Orange"));
+    let again = tried(&[Swap::Already, Swap::Already]);
+    assert_eq!(replace(case, "p1", &both), again);
 }
 
 fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
@@ -1377,6 +1565,29 @@ fn reading_the_files_of_a_timeline_changes_nothing() {
     let mut case = Simulated::new();
     the_files_of_a_timeline_and_of_those_inside(&mut case);
     assert!(case.calls().is_empty(), "{:?}", case.calls());
+}
+
+#[test]
+fn a_project_closed_during_a_replacement_is_told_as_unknown() {
+    let media = Media::new();
+    let mut case = simulated("project_leaves");
+    media.edited(&mut case);
+    let both = [media.swap("a", "a.wav"), media.swap("b", "b.wav")];
+    assert_eq!(replace(&mut case, "p1", &both), tried(&[Swap::Unchecked]));
+    assert_eq!(
+        case.calls(),
+        ["ReplaceClip"],
+        "nothing more in another project"
+    );
+}
+
+#[test]
+fn a_replacement_only_calls_replace_clip() {
+    let media = Media::new();
+    let mut case = Simulated::new();
+    media.edited(&mut case);
+    replace(&mut case, "p1", &[media.swap("a", "a.wav")]);
+    assert_eq!(case.calls(), ["ReplaceClip"], "nor saves, nor opens");
 }
 
 #[test]

@@ -130,7 +130,7 @@ fn sort(
 
 /// How two spellings of a path compare: macOS and Windows ignore case, and
 /// macOS writes an accent as one character or two.
-fn same(path: &str) -> String {
+pub(super) fn same(path: &str) -> String {
     ComposingNormalizerBorrowed::new_nfc()
         .normalize(&path.to_lowercase())
         .into_owned()
@@ -139,7 +139,7 @@ fn same(path: &str) -> String {
 /// The path inside the project, with `/`, of a path given by Resolve. The
 /// volume has two forms, that of macOS and Linux and that of Windows, and a
 /// project holds both. `None` for a file elsewhere.
-fn inside(raw: &str, volumes: &[&str], project: &str) -> Option<String> {
+pub(super) fn inside(raw: &str, volumes: &[&str], project: &str) -> Option<String> {
     let slashes = |path: &str| {
         // A Unix name may hold a backslash.
         let windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with(r"\\");
@@ -218,7 +218,7 @@ fn companions(folded: &str) -> Option<String> {
 }
 
 /// An image sequence as Resolve writes it, `name.[0001-0240].dpx`.
-struct Sequence<'a> {
+pub(super) struct Sequence<'a> {
     start: &'a str,
     end: &'a str,
     first: u64,
@@ -228,7 +228,7 @@ struct Sequence<'a> {
 }
 
 impl<'a> Sequence<'a> {
-    fn of(path: &'a str) -> Option<Self> {
+    pub(super) fn of(path: &'a str) -> Option<Self> {
         let (start, rest) = path.rsplit_once('[')?;
         let (range, end) = rest.split_once(']')?;
         let (first, last) = range.split_once('-')?;
@@ -240,6 +240,17 @@ impl<'a> Sequence<'a> {
             digits: first.len(),
         };
         (sequence.first <= sequence.last && !end.contains('/')).then_some(sequence)
+    }
+
+    pub(super) fn first_image(&self) -> String {
+        let Self {
+            start,
+            end,
+            first,
+            digits,
+            ..
+        } = self;
+        format!("{start}{first:0digits$}{end}")
     }
 
     fn length(&self) -> u64 {

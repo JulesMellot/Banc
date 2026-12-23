@@ -166,6 +166,7 @@ fn manifest(version: u64, packages: Vec<Package>) -> Manifest {
         version,
         resolve: None,
         packages,
+        limits: banc_proto::manifest::Limits::default(),
     }
 }
 

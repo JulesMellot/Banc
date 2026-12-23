@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use crate::bridge::{
     Bridge, BridgeError, Database, Export, Exported, Import, Imported, Join, Joining, Observation,
-    Opening, Order, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
+    Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
 };
 
 /// Time given to one observation, everything included.
@@ -29,6 +29,8 @@ const OBSERVE_LIMIT: Duration = Duration::from_secs(60);
 /// which stops by itself after [`SEARCH_LIMIT`].
 const OPEN_LIMIT: Duration = Duration::from_secs(180);
 const SEARCH_LIMIT: Duration = Duration::from_secs(90);
+/// After this long, no other clip is replaced in the same call.
+const REPLACE_LIMIT: Duration = Duration::from_secs(60);
 /// The self-test stops by itself before, to clean up.
 const CHECK_LIMIT: Duration = Duration::from_secs(360);
 /// Time given to one Python to load Resolve's module.
@@ -69,8 +71,8 @@ pub struct Settings {
     pub lock: PathBuf,
     /// Time given to one observation.
     pub limit: Duration,
-    /// Time given to open, export or import a project, and to read the files
-    /// of a timeline, which may hold thousands of clips.
+    /// Time given to open, export or import a project, and to go
+    /// through its timelines, which may hold thousands of clips.
     pub open_limit: Duration,
 }
 
@@ -376,6 +378,13 @@ impl Bridge for ScriptBridge {
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError> {
         let mut request = json!(wanted);
         request["command"] = json!("sources");
+        self.ask_within(&request, self.settings.open_limit)
+    }
+
+    fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!("replace");
+        request["seconds"] = json!(REPLACE_LIMIT.as_secs());
         self.ask_within(&request, self.settings.open_limit)
     }
 }

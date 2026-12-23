@@ -127,6 +127,9 @@ pub struct WorkstationReport {
     /// The version the team requires.
     #[serde(default)]
     pub resolve_required: Option<String>,
+    /// Above this many bytes, consolidation asks before it copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consolidation_ask_above: Option<u64>,
     pub packages: Vec<PackageReport>,
 }
 
@@ -245,6 +248,7 @@ mod tests {
             refused: Some("x".repeat(MAX_ERROR)),
             resolve_mismatch: true,
             resolve_required: Some("21.1.0".to_owned()),
+            consolidation_ask_above: Some(5_000_000_000),
             packages,
         };
         let mut buffer = Vec::new();

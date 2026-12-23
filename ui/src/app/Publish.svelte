@@ -86,6 +86,9 @@
         ? t('publish.resolve', { version: manifest.resolve.version })
         : t('publish.resolve_none')}
     </p>
+    {#if manifest.limits?.consolidation_ask_above_gb != null}
+      <p>{t('publish.ask_above', { size: manifest.limits.consolidation_ask_above_gb })}</p>
+    {/if}
     {#if manifest.packages.length === 0}<p role="alert">{t('publish.no_packages')}</p>{/if}
     <ul>
       {#each manifest.packages as item (item.id)}

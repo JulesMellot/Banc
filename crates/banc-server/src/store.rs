@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::{Inventory, MachineRole, Os, PersonRole, ResolveInstall};
-use banc_proto::manifest::{Manifest, Package, RequiredResolve, SignedManifest};
+use banc_proto::manifest::{Limits, Manifest, Package, RequiredResolve, SignedManifest};
 use banc_proto::packages::WorkstationReport;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -939,6 +939,8 @@ pub struct ManifestDraft {
     pub resolve: Option<RequiredResolve>,
     #[serde(default)]
     pub packages: Vec<Package>,
+    #[serde(default)]
+    pub limits: Limits,
 }
 
 impl ManifestDraft {
@@ -947,6 +949,7 @@ impl ManifestDraft {
             version,
             resolve: self.resolve,
             packages: self.packages,
+            limits: self.limits,
         }
     }
 }
@@ -956,6 +959,7 @@ impl From<Manifest> for ManifestDraft {
         Self {
             resolve: manifest.resolve,
             packages: manifest.packages,
+            limits: manifest.limits,
         }
     }
 }
