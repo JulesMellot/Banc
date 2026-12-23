@@ -39,7 +39,7 @@ impl Desk for Fake {
             let outcome = said.unwrap_or_else(|| {
                 let file_name = Path::new(&item.path).file_name().unwrap();
                 let target = format!("Audio/{}", file_name.to_str().unwrap());
-                let file = volume.join(name).join(&target);
+                let file = volume.join(name).join("Audio").join(file_name);
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::copy(&item.path, &file).unwrap();
                 let file = file.to_str().unwrap().to_owned();
@@ -128,7 +128,7 @@ impl Fake {
     }
 
     fn target(&self, name: &str) -> String {
-        let file = self.volume().join("Film/Audio").join(name);
+        let file = self.volume().join("Film").join("Audio").join(name);
         file.to_str().unwrap().to_owned()
     }
 
