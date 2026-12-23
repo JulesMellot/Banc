@@ -4,17 +4,21 @@
 
   import {
     asksForDisk,
+    isLow,
+    isOld,
     openBlock,
     openNotes,
     openProgress,
     whoIsIn,
     type Commands,
     type DiskList,
+    type FreedChoice,
     type OpenProgress,
     type OpenResult,
     type Presence,
     type SyncProgress,
     type SyncState,
+    type VolumeSpace,
     type VolumeState,
   } from '../lib/agent';
   import type { Project, ProjectTemplate } from '../lib/api';
@@ -22,6 +26,7 @@
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import DiskChoice from './DiskChoice.svelte';
+  import Space from './Space.svelte';
   import Files, { type FileActions } from '../lib/Files.svelte';
   import Ingest from './Ingest.svelte';
   import Originals from './Originals.svelte';
@@ -63,12 +68,19 @@
   let opened = $state<{ project: number; result: OpenResult } | null>(null);
   /** The question about the disk, and what waits for its answer. */
   let choice = $state<{ list: DiskList; then: () => void } | null>(null);
+  /** What was said about the freed files, for the questions that follow. */
+  let freedChoice = $state<FreedChoice | null>(null);
   let looking = $state(false);
   /** The state in `volume` comes every few seconds. */
   let chosen = $state(false);
-  const busy = $derived(syncing !== null || opening !== null || looking || choice !== null);
+  /** Files are being deleted here, or looked at. */
+  let freeing = $state(false);
+  const busy = $derived(
+    syncing !== null || opening !== null || looking || choice !== null || freeing,
+  );
   let states = $state<Record<string, SyncState>>({});
   let present = $state<Presence[]>([]);
+  let space = $state<VolumeSpace | null>(null);
   let now = $state(nowSeconds());
 
   async function load() {
@@ -83,7 +95,14 @@
     if (!templates.some((one) => one.id === template)) {
       template = templates[0]?.id ?? null;
     }
-    await Promise.all([look(), lookForPeople()]);
+    await Promise.all([look(), lookForPeople(), measure()]);
+  }
+
+  /** Only when the window opens and after some work: nothing at rest. */
+  async function measure() {
+    space = await banc
+      .volumeSpace((projects ?? []).map((project) => project.name))
+      .catch(() => null);
   }
 
   async function lookForPeople() {
@@ -191,13 +210,14 @@
     };
   }
 
-  async function open(project: Project, closeProject: boolean) {
+  async function open(project: Project, closeProject: boolean, freed: FreedChoice | null = null) {
+    freedChoice = freed;
     opening = project.id;
     openingState = null;
     opened = null;
     error = '';
     try {
-      const result = await banc.openProject(project.name, closeProject);
+      const result = await banc.openProject(project.name, closeProject, freed);
       opened = { project: project.id, result };
     } catch (e) {
       error = errorMessage(e);
@@ -246,6 +266,11 @@
   {#if choice}
     <DiskChoice {banc} list={choice.list} onReady={onDisk} onCancel={() => (choice = null)} />
   {/if}
+  {#if isLow(space) && space}
+    <p role="alert">
+      {t('free.low', { free: fileSize(space.available), total: fileSize(space.total) })}
+    </p>
+  {/if}
   {#if projects?.length === 0}<p>{t('projects.empty')}</p>{/if}
   <ul>
     {#each projects ?? [] as project (project.id)}
@@ -289,8 +314,16 @@
           {:else}
             {@const why = openBlock(result)}
             <p role="alert">{t(why.key, why.values)}</p>
+            {#if result.reason === 'files_freed'}
+              <button onclick={() => open(project, false, 'fetch')} disabled={busy}>
+                {t('open.fetch_freed')}
+              </button>
+              <button class="ghost" onclick={() => open(project, false, 'leave')} disabled={busy}>
+                {t('open.leave_freed')}
+              </button>
+            {/if}
             {#if result.reason === 'project_open'}
-              <button onclick={() => open(project, true)} disabled={busy}>
+              <button onclick={() => open(project, true, freedChoice)} disabled={busy}>
                 {t('open.close_project')}
               </button>
             {/if}
@@ -349,6 +382,19 @@
           actions={fileActions(project)}
           {now}
           disabled={busy || volume === 'missing'}
+        />
+        <Space
+          {banc}
+          project={project.name}
+          {now}
+          old={isOld(space, project.name, now)}
+          progress={freeing ? progress : null}
+          disabled={(busy && !freeing) || volume !== 'ready'}
+          onBusy={(value) => {
+            progress = null;
+            freeing = value;
+          }}
+          onFreed={load}
         />
         <Versions {banc} project={project.name} {now} disabled={busy} />
       </li>

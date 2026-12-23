@@ -125,22 +125,22 @@ pub(super) fn plain_path(path: PathBuf) -> PathBuf {
     }
 }
 
-pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
+pub(super) fn disk_space(path: &Path) -> std::io::Result<super::Space> {
     let name = wide_long(path)?;
-    let mut available = 0;
-    // SAFETY: `name` ends with a zero, and the totals may be left out.
+    let (mut available, mut total) = (0, 0);
+    // SAFETY: `name` ends with a zero, and the last total may be left out.
     let known = unsafe {
         GetDiskFreeSpaceExW(
             name.as_ptr(),
             &mut available,
-            std::ptr::null_mut(),
+            &mut total,
             std::ptr::null_mut(),
         )
     };
     if known == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(available)
+    Ok(super::Space { available, total })
 }
 
 /// Without `MOVEFILE_REPLACE_EXISTING`, a file already there is an error.

@@ -2,8 +2,9 @@
 //!
 //! Runs as the user, never in the service: it reads and writes the files of
 //! the Banc volume, and asks the service, through its local endpoint, for
-//! the transfers and the list. It never deletes a file. A content it
-//! replaces is one the team already has.
+//! the transfers and the list. A synchronization never deletes a file, and
+//! a content it replaces is one the team already has. Only [`free`] deletes,
+//! when a person asks.
 //!
 //! The service holds the files where they are. It opens them itself, from
 //! the names given here; a file it refuses (a hard link, a folder other than
@@ -25,12 +26,13 @@ use banc_proto::local::{
 };
 use banc_proto::project::{
     self, valid_name, valid_path, Class, Project, Refusal, Reply, FOLDERS, INDEX, LAST_SYNC,
-    LOCAL_DIR,
+    LOCAL_DIR, OPENED,
 };
 use banc_proto::template::NamedTemplate;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
+pub mod free;
 pub mod ingest;
 pub mod originals;
 
@@ -364,6 +366,12 @@ struct Index {
     change: i64,
     team: BTreeMap<String, Remote>,
     here: BTreeMap<String, Known>,
+    /// Deleted here by [`free`], with the revision they had: absent on
+    /// purpose. Marked before the deletion, and a file that is there after
+    /// all loses its mark. An older version of Banc forgets them, and
+    /// fetches the automatic ones again.
+    #[serde(default)]
+    freed: BTreeMap<String, Version>,
 }
 
 impl Index {
@@ -518,6 +526,8 @@ pub struct Options {
     /// Among those, the paths to fetch all the same. The synchronization then
     /// refuses to start if the disk is too small for what it would fetch.
     pub listed: BTreeSet<String>,
+    /// Also fetch the automatic files that were freed here.
+    pub freed: bool,
     /// Time between two looks at a new file, see [`SETTLE`].
     pub settle: Duration,
     /// For the files that never change once published, see [`QUIET`].
@@ -547,6 +557,7 @@ impl Default for Options {
         Self {
             originals: false,
             listed: BTreeSet::new(),
+            freed: false,
             settle: SETTLE,
             quiet: SETTLE,
         }
@@ -587,6 +598,9 @@ pub struct Report {
     pub received: usize,
     pub on_demand: usize,
     pub on_demand_bytes: u64,
+    /// Among those on demand, the ones that Resolve expects to find: proxies
+    /// and media freed on this workstation.
+    pub freed: usize,
     pub conflicts: Vec<Conflict>,
     pub issues: Vec<Issue>,
 }
@@ -613,6 +627,20 @@ fn folder_of(volume: &Path, name: &str) -> Result<PathBuf> {
     Ok(volume.join(name))
 }
 
+/// Held for as long as something changes the files of a project here: a
+/// synchronization, or [`free`].
+fn lock(private: &Path) -> Result<fs::File> {
+    let lock = fs::File::create(private.join("lock")).context("locking the project")?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(fs::TryLockError::WouldBlock) => Err(ProjectError::new(
+            "project_syncing",
+            "this project is already being synchronized",
+        )),
+        Err(fs::TryLockError::Error(error)) => Err(anyhow::Error::from(error).into()),
+    }
+}
+
 /// Publishes what is new here and fetches what is new elsewhere, once.
 pub async fn sync(
     socket: &Path,
@@ -624,20 +652,13 @@ pub async fn sync(
     let root = folder_of(volume, &project.name)?;
     let private = root.join(LOCAL_DIR);
     fs::create_dir_all(&private).context("creating the project folder")?;
-    let lock = fs::File::create(private.join("lock")).context("locking the project")?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(fs::TryLockError::WouldBlock) => {
-            return Err(ProjectError::new(
-                "project_syncing",
-                "this project is already being synchronized",
-            ));
-        }
-        Err(fs::TryLockError::Error(error)) => {
-            return Err(anyhow::Error::from(error).into());
-        }
-    }
+    let _lock = lock(&private)?;
     let index = Index::of(project, &root)?;
+    // Nobody knows when it was last opened: it counts from now.
+    let opened = private.join(OPENED);
+    if !opened.exists() {
+        let _ = fs::write(opened, b"1");
+    }
     for folder in FOLDERS {
         fs::create_dir_all(root.join(folder)).context("creating the project folders")?;
     }
@@ -843,6 +864,10 @@ impl Run<'_> {
         let mut wanted = Wanted::new();
         let mut settled = Vec::new();
         (self.report.on_demand, self.report.on_demand_bytes) = (0, 0);
+        self.report.freed = 0;
+        // Back, or never deleted: the work was cut before.
+        let gone = |path: &String| !files.contains_key(path) && !busy.contains(path);
+        self.index.freed.retain(|path, _| gone(path));
         for path in paths {
             // Present but unreadable for now: neither missing nor known.
             if busy.contains(&path) {
@@ -853,16 +878,21 @@ impl Run<'_> {
             let known = self.index.here.get(&path).map(|known| known.version);
             let class = Class::of(&path);
             let content = here.map(|file| file.hash);
+            let asked = self.options.originals || self.options.listed.contains(&path);
+            let freed = self.index.freed.contains_key(&path);
             let decision = match team {
                 Some(remote) if remote.retired => {
                     decide_retired(content, known, remote.version, class)
+                }
+                Some(_) if freed && !asked && !(self.options.freed && class.is_automatic()) => {
+                    Decision::OnDemand
                 }
                 _ => decide(
                     content,
                     known,
                     team.map(|remote| remote.version),
                     class,
-                    self.options.originals || self.options.listed.contains(&path),
+                    asked,
                 ),
             };
             if let (Decision::Record | Decision::Replace, Some(file)) = (&decision, here) {
@@ -886,6 +916,7 @@ impl Run<'_> {
                 (Decision::OnDemand, _, Some(team)) => {
                     self.report.on_demand += 1;
                     self.report.on_demand_bytes += team.size;
+                    self.report.freed += usize::from(freed && class.is_automatic());
                 }
                 (Decision::Damaged, ..) => self.issue(
                     &path,
@@ -1299,6 +1330,7 @@ impl Run<'_> {
                         self.index
                             .here
                             .insert(path.clone(), Known { version, stamp });
+                        self.index.freed.remove(&path);
                         self.report.received += 1;
                         // Received is what counts. Otherwise the service
                         // keeps its copy, and the next synchronization

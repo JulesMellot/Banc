@@ -108,6 +108,60 @@ pub enum Request {
     },
     /// The disks where the Banc volume can be created. None once it exists.
     Disks,
+    /// Whether this machine could delete these files and leave enough copies
+    /// elsewhere. Each copy is asked for a proof. [`RELEASE_PAGE`] files at
+    /// most. Only looks: [`Request::Release`] asks again.
+    CanRelease {
+        files: Vec<ReleaseCheck>,
+        wait_ms: u64,
+    },
+    /// The caller is about to delete this file of the volume. If other
+    /// machines prove at this moment that they hold enough copies, the
+    /// service stops serving it, drops any private copy of this content, and
+    /// has the server withdraw it. It deletes nothing from the volume.
+    /// Answered with one [`Standing`]: anything but [`Standing::Safe`] means
+    /// that the file must stay.
+    Release {
+        file: PlacedFile,
+        size: u64,
+        /// The project's number, and the current revision of the path.
+        project: i64,
+        revision: u32,
+    },
+}
+
+/// Most files in a [`Request::CanRelease`].
+pub const RELEASE_PAGE: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseCheck {
+    pub content: Content,
+    /// An original needs another copy besides that of a depot.
+    pub original: bool,
+}
+
+/// What the other copies of a file are worth at this moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Standing {
+    /// Enough machines proved that they hold it.
+    Safe,
+    /// No depot has it.
+    NoDepot,
+    /// This depot should have it, and does not answer.
+    DepotSilent { machine: String },
+    /// An original that no machine has besides one depot and this one.
+    OnlyCopy,
+    /// The other machine that should have this original does not answer.
+    OtherSilent { machine: String },
+    /// The proofs were good, but the server refused: another machine gave up
+    /// its copy, or the file changed for the team.
+    Contested,
+    /// Nobody could tell: no connection, not enough time, or an older
+    /// server. Never a reason to delete.
+    #[default]
+    #[serde(other)]
+    Unknown,
 }
 
 /// When a [`Request::PrepareVolume`] without a disk may create the volume.
@@ -268,6 +322,10 @@ pub enum Response {
         disks: Vec<Disk>,
         /// [`Disk::id`] of the one Banc would take.
         preferred: Option<String>,
+    },
+    /// In the order of the request.
+    Standings {
+        standings: Vec<Standing>,
     },
 }
 

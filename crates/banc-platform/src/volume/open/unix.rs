@@ -3,50 +3,68 @@ use std::io::Result;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use rustix::fs::{openat, statat, AtFlags, FileType, Mode, OFlags, CWD};
+use rustix::fd::OwnedFd;
+use rustix::fs::{openat, statat, unlinkat, AtFlags, FileType, Mode, OFlags, CWD};
 use rustix::io::Errno;
 
-use super::refused;
+use super::{refused, Seen};
 
+/// The open folder that holds the last name of `path`, and that name.
 /// `path` is already checked: names separated by `/`, none of them `..`.
-pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
+fn walk<'a>(volume: &Path, path: &'a str) -> Result<(OwnedFd, &'a str)> {
     let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let mut at = openat(CWD, volume, folder, Mode::empty())?;
-    let mut names = path.split('/').peekable();
-    while let Some(name) = names.next() {
-        if names.peek().is_some() {
-            at = match openat(&at, name, folder | OFlags::NOFOLLOW, Mode::empty()) {
-                // The two answers to a link, depending on the system.
-                Err(Errno::LOOP | Errno::NOTDIR) => {
-                    return Err(refused("a folder of this path is a link or a file"))
-                }
-                opened => opened?,
-            };
-            continue;
-        }
-        // Looked at before it is opened: opening a device can act on it.
-        let found = statat(&at, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if FileType::from_raw_mode(found.st_mode) != FileType::RegularFile {
-            return Err(refused("not a regular file"));
-        }
-        // It may have been swapped since. NONBLOCK: a pipe would wait for a
-        // writer forever.
-        let flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-        let file = match openat(&at, name, flags, Mode::empty()) {
-            Err(Errno::LOOP) => return Err(refused("not a regular file")),
-            opened => File::from(opened?),
+    let (folders, last) = path.rsplit_once('/').unwrap_or(("", path));
+    for name in folders.split('/').filter(|name| !name.is_empty()) {
+        at = match openat(&at, name, folder | OFlags::NOFOLLOW, Mode::empty()) {
+            // The two answers to a link, depending on the system.
+            Err(Errno::LOOP | Errno::NOTDIR) => {
+                return Err(refused("a folder of this path is a link or a file"))
+            }
+            opened => opened?,
         };
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(refused("not a regular file"));
-        }
-        if metadata.nlink() != 1 {
-            return Err(refused("this file has another hard link"));
-        }
-        return Ok(file);
     }
-    Err(refused("empty path"))
+    Ok((at, last))
+}
+
+fn open_at(at: &OwnedFd, name: &str) -> Result<File> {
+    // Looked at before it is opened: opening a device can act on it.
+    let found = statat(at, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if FileType::from_raw_mode(found.st_mode) != FileType::RegularFile {
+        return Err(refused("not a regular file"));
+    }
+    // It may have been swapped since. NONBLOCK: a pipe would wait for a
+    // writer forever.
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = match openat(at, name, flags, Mode::empty()) {
+        Err(Errno::LOOP) => return Err(refused("not a regular file")),
+        opened => File::from(opened?),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(refused("not a regular file"));
+    }
+    if metadata.nlink() != 1 {
+        return Err(refused("this file has another hard link"));
+    }
+    Ok(file)
+}
+
+pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
+    let (at, name) = walk(volume, path)?;
+    open_at(&at, name)
+}
+
+pub(super) fn remove(volume: &Path, path: &str, file: &File, seen: Seen) -> Result<()> {
+    let (at, name) = walk(volume, path)?;
+    let there = open_at(&at, name)?.metadata()?;
+    let ours = file.metadata()?;
+    if (there.dev(), there.ino()) != (ours.dev(), ours.ino()) || !seen.matches(&there) {
+        return Err(refused("not the file that was read"));
+    }
+    // In the folder that is open, whatever its path leads to now.
+    Ok(unlinkat(&at, name, AtFlags::empty())?)
 }
 
 #[cfg(test)]
@@ -80,6 +98,28 @@ mod tests {
         ] {
             assert_refused(&volume, path);
         }
+    }
+
+    #[test]
+    fn nothing_is_deleted_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (volume, private) = (dir.path().join("volume"), dir.path().join("private"));
+        fs::create_dir_all(volume.join("Film/Audio")).unwrap();
+        fs::create_dir_all(&private).unwrap();
+        fs::write(private.join("a.wav"), b"kept").unwrap();
+        fs::write(volume.join("Film/Audio/a.wav"), b"x").unwrap();
+        let file = super::super::open_file(&volume, "Film/Audio/a.wav").unwrap();
+        let seen = super::super::Seen::of(&file.metadata().unwrap());
+        // The folder is swapped for a link after the file was read.
+        fs::rename(volume.join("Film/Audio"), volume.join("Film/Old")).unwrap();
+        symlink(&private, volume.join("Film/Audio")).unwrap();
+        super::super::remove_file(&volume, "Film/Audio/a.wav", &file, seen).unwrap_err();
+        assert!(private.join("a.wav").exists());
+        assert!(volume.join("Film/Old/a.wav").exists());
+        // So is the file itself.
+        symlink(private.join("a.wav"), volume.join("Film/a.wav")).unwrap();
+        super::super::remove_file(&volume, "Film/a.wav", &file, seen).unwrap_err();
+        assert!(private.join("a.wav").exists());
     }
 
     #[test]

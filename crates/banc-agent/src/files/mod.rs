@@ -4,6 +4,7 @@
 mod depot;
 mod in_place;
 mod local;
+mod release;
 
 use std::path::Path;
 use std::sync::Arc;

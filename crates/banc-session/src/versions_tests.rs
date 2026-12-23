@@ -211,6 +211,31 @@ fn desk() -> Fake {
 const LONG: i64 = 3600;
 
 #[test]
+fn the_day_a_project_was_last_open_is_kept() {
+    let (mut here, mut keeper) = (desk(), Keeper::default());
+    let file = here.folder().join(LOCAL_DIR).join(OPENED);
+    let set = |days: u64| {
+        let date = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
+        fs::write(&file, b"1").unwrap();
+        let open = fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(date).unwrap();
+        fs::metadata(&file).unwrap().modified().unwrap()
+    };
+    let date = || fs::metadata(&file).unwrap().modified().unwrap();
+    let old = set(40);
+    here.opens(None);
+    here.look(&mut keeper);
+    assert_eq!(date(), old, "not this project");
+    here.opens(Some("film"));
+    here.look(&mut keeper);
+    assert!(date() > old);
+    // At most once a day: the observation comes every minute.
+    let today = date();
+    here.look(&mut keeper);
+    assert_eq!(date(), today);
+}
+
+#[test]
 fn closing_a_project_makes_a_version_if_something_changed() {
     let (mut desk, mut keeper) = (desk(), Keeper::default());
     desk.opens(Some("film"));

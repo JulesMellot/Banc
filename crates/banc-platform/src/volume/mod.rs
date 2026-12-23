@@ -21,7 +21,7 @@ mod apfs;
 mod disks;
 mod open;
 pub use disks::preferred;
-pub use open::open_file;
+pub use open::{open_file, remove_file, Seen};
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -20,6 +20,7 @@ pub mod projects;
 pub mod recovery;
 pub mod relay;
 pub mod relay_proxy;
+pub mod release;
 pub mod resolve_link;
 pub mod server;
 pub mod sign_in;

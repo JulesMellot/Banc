@@ -10,6 +10,10 @@ import {
   libraryOffered,
   needsPerson,
   nextLibraryStep,
+  classOf,
+  isLow,
+  isOld,
+  keptGroups,
   openBlock,
   linkWarnings,
   openNotes,
@@ -28,6 +32,7 @@ import {
   silence,
   UPDATE_MS,
 } from './agent';
+import { hasMessage } from './i18n';
 
 describe('commands', () => {
   it('passes the arguments with the names the Rust side expects', async () => {
@@ -79,7 +84,7 @@ describe('commands', () => {
       ['project_sync', { name: 'Film', originals: true }],
       ['project_states', { names: ['Film'] }],
       ['project_create', { name: 'Film', template: 3 }],
-      ['project_open', { name: 'Film', closeProject: true }],
+      ['project_open', { name: 'Film', closeProject: true, freed: null }],
       ['project_files', { project: 7, search: 'logo', retired: true, before: null }],
       ['project_history', { project: 7, path: 'logo.png', before: 4 }],
       ['project_retire', { project: 7, path: 'logo.png', revision: 4, retired: true }],
@@ -380,5 +385,70 @@ describe('several people in a project', () => {
     expect(warnings('database_unreachable', 90)).toEqual(['team.library_lost']);
     expect(warnings('open', null, 'connecting')).toEqual(['team.library_lost']);
     expect(warnings('waiting_for_resolve', null, 'connecting')).toEqual([]);
+  });
+});
+
+describe('freeing space', () => {
+  it('sorts the files as the agent does', () => {
+    expect(classOf('Rushes/D01/CamA/A001.mov')).toBe('original');
+    expect(classOf('rushes/D01/CamA/proxy/A001.mov')).toBe('proxy');
+    expect(classOf('Rushes/Proxy.mov')).toBe('original');
+    expect(classOf('Exports/v1.mov')).toBe('export');
+    expect(classOf('Audio/a.wav')).toBe('media');
+    expect(classOf('a.wav')).toBe('media');
+  });
+
+  it('says why files stay and which machine to switch on', () => {
+    const kept = (path: string, reason: string, machine: string | null = null) => ({
+      path,
+      size: 1,
+      reason,
+      machine,
+    });
+    const groups = keptGroups([
+      kept('a', 'other_silent', 'Station de Léa'),
+      kept('b', 'other_silent', 'Rendu'),
+      kept('c', 'other_silent', 'Station de Léa'),
+      kept('d', 'invented_later'),
+    ]);
+    expect(groups.map((one) => [one.key, one.values?.n, one.values?.machine])).toEqual([
+      ['free.kept.other_silent', 2, 'Station de Léa'],
+      ['free.kept.other_silent', 1, 'Rendu'],
+      ['free.kept.unknown', 1, ''],
+    ]);
+  });
+
+  it('has words for every reason of the agent', () => {
+    for (const reason of [
+      'not_published',
+      'changed',
+      'busy',
+      'retired',
+      'link',
+      'no_depot',
+      'depot_silent',
+      'only_copy',
+      'other_silent',
+      'contested',
+      'unknown',
+      'in_use',
+      'failed',
+    ]) {
+      expect(hasMessage(`free.kept.${reason}`), reason).toBe(true);
+    }
+  });
+
+  it('warns under a tenth of the disk and offers after thirty days', () => {
+    const space = (available: number, opened: Record<string, number> = {}) => ({
+      available,
+      total: 100,
+      opened,
+    });
+    expect([isLow(null), isLow(space(10)), isLow(space(9))]).toEqual([false, false, true]);
+    const day = 24 * 3600;
+    const now = 100 * day;
+    expect(isOld(space(9, { Film: now - 30 * day }), 'Film', now)).toBe(true);
+    expect(isOld(space(9, { Film: now - 29 * day }), 'Film', now)).toBe(false);
+    expect(isOld(space(9), 'Film', now)).toBe(false);
   });
 });

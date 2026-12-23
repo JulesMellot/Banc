@@ -15,18 +15,63 @@ use windows_sys::Win32::Foundation::{
     UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileInformationByHandle, GetFileType, BY_HANDLE_FILE_INFORMATION,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
-    FILE_TYPE_DISK, SYNCHRONIZE,
+    FileDispositionInfo, GetFileInformationByHandle, GetFileType, SetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-use super::refused;
+use super::{refused, Seen};
+
+/// What a file is opened for.
+#[derive(Clone, Copy)]
+enum Use {
+    Folder,
+    Read,
+    /// Refused while another program could write to it.
+    Delete,
+}
 
 /// `path` is already checked: names separated by `/`, none of them `..`,
 /// no `\` and no `:`.
 pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
+    open_for(volume, path, Use::Read)
+}
+
+pub(super) fn remove(volume: &Path, path: &str, file: &File, seen: Seen) -> Result<()> {
+    let there = open_for(volume, path, Use::Delete)?;
+    let identity = |file: &File| {
+        information(file).map(|found| {
+            (
+                found.dwVolumeSerialNumber,
+                found.nFileIndexHigh,
+                found.nFileIndexLow,
+            )
+        })
+    };
+    if identity(&there)? != identity(file)? || !seen.matches(&there.metadata()?) {
+        return Err(refused("not the file that was read"));
+    }
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: the handle is open, and the structure outlives the call with
+    // the size given.
+    let deleted = unsafe {
+        SetFileInformationByHandle(
+            there.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if deleted == 0 {
+        return Err(Error::last_os_error());
+    }
+    // Gone when the last handle closes.
+    Ok(())
+}
+
+fn open_for(volume: &Path, path: &str, wanted: Use) -> Result<File> {
     // A folder opens only with this flag.
     let mut at = OpenOptions::new()
         .read(true)
@@ -35,7 +80,7 @@ pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
     let mut names = path.split('/').peekable();
     while let Some(name) = names.next() {
         let is_folder = names.peek().is_some();
-        at = open_in(&at, name, is_folder)?;
+        at = open_in(&at, name, if is_folder { Use::Folder } else { wanted })?;
         let information = information(&at)?;
         // A junction, a symbolic link, or a placeholder of another program.
         if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -58,7 +103,7 @@ pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
 
 /// Opens one name inside an open folder. Win32 has no equivalent: it only
 /// takes whole paths, whose folders can change between two calls.
-fn open_in(folder: &File, name: &str, is_folder: bool) -> Result<File> {
+fn open_in(folder: &File, name: &str, wanted: Use) -> Result<File> {
     let mut wide: Vec<u16> = name.encode_utf16().collect();
     let length = u16::try_from(wide.len() * 2).map_err(|_| refused("name too long"))?;
     let name = UNICODE_STRING {
@@ -74,14 +119,22 @@ fn open_in(folder: &File, name: &str, is_folder: bool) -> Result<File> {
         SecurityDescriptor: std::ptr::null(),
         SecurityQualityOfService: std::ptr::null(),
     };
-    let (access, kind) = if is_folder {
-        (
+    let (access, kind) = match wanted {
+        Use::Folder => (
             FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             FILE_DIRECTORY_FILE,
-        )
-    } else {
-        (FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE)
+        ),
+        Use::Read => (FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE),
+        Use::Delete => (
+            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_NON_DIRECTORY_FILE,
+        ),
     };
+    // Never in the way of the program that uses the file.
+    let mut share = FILE_SHARE_READ | FILE_SHARE_DELETE;
+    if !matches!(wanted, Use::Delete) {
+        share |= FILE_SHARE_WRITE;
+    }
     let mut handle: HANDLE = std::ptr::null_mut();
     let mut status_block = IO_STATUS_BLOCK::default();
     // SAFETY: `attributes`, the name it points to and the open folder all
@@ -94,8 +147,7 @@ fn open_in(folder: &File, name: &str, is_folder: bool) -> Result<File> {
             &mut status_block,
             std::ptr::null(),
             0,
-            // Never in the way of the program that uses the file.
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            share,
             FILE_OPEN,
             kind | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             std::ptr::null(),

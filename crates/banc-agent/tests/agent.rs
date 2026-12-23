@@ -1045,6 +1045,9 @@ async fn an_unplugged_disk_is_not_an_empty_volume() {
     .unwrap();
 }
 
+#[path = "agent/free.rs"]
+mod free;
+
 /// Two workstations with a volume each, and the depot.
 struct Studio {
     server: Server,
@@ -1566,7 +1569,7 @@ async fn a_version_goes_from_a_workstation_to_the_other() {
 async fn project_with_list(
     studio: &Studio,
     args: &[&str],
-    list: &[String],
+    list: &[impl serde::Serialize],
 ) -> Vec<serde_json::Value> {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_banc-agent"));
     command

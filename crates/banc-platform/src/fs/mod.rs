@@ -100,7 +100,19 @@ pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
 
 /// Bytes that this user can still write on the disk that holds `path`.
 pub fn available_space(path: &Path) -> std::io::Result<u64> {
-    os::available_space(path)
+    Ok(disk_space(path)?.available)
+}
+
+/// The disk that holds a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// What this user can still write.
+    pub available: u64,
+    pub total: u64,
+}
+
+pub fn disk_space(path: &Path) -> std::io::Result<Space> {
+    os::disk_space(path)
 }
 
 /// Gives a file its final name in a single step, on the same disk. Unlike

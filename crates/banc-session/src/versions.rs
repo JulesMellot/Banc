@@ -18,7 +18,7 @@ use banc_proto::hash::Hash;
 use banc_proto::local::{Request, Response, VolumeState};
 use banc_proto::project::{
     self, is_restored, restored_name, valid_comment, valid_name, Reply, ResolveProject, Version,
-    INDEX, LOCAL_DIR, RESOLVE_PROJECT, VERSIONS, VERSIONS_PAGE,
+    INDEX, LOCAL_DIR, OPENED, RESOLVE_PROJECT, VERSIONS, VERSIONS_PAGE,
 };
 use banc_resolve::bridge::{
     Bridge, BridgeError, Export, Exported, Import, Imported, Project, Watch,
@@ -377,6 +377,9 @@ impl Keeper {
             if open.is_some_and(|open| is_restored(&shelf.name, &open.name)) {
                 continue;
             }
+            if open.is_some() {
+                seen_open(&folder);
+            }
             let state = shelf.load();
             let settled = match open {
                 Some(open) => state.due && state.name.as_ref() == Some(&open.name),
@@ -515,9 +518,27 @@ impl Keeper {
     }
 }
 
+/// The date of a file is enough to know, to the day, when the project was last
+/// open here: the window then offers to free the space of an old one.
+fn seen_open(folder: &Path) {
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    let file = folder.join(LOCAL_DIR).join(OPENED);
+    let date = fs::metadata(&file).and_then(|metadata| metadata.modified());
+    // A date in the future is wrong too.
+    let recent = date.is_ok_and(|date| {
+        SystemTime::now()
+            .duration_since(date)
+            .is_ok_and(|age| age < DAY)
+    });
+    if !recent {
+        let _ = fs::write(file, b"1");
+    }
+}
+
 /// Banc has just opened the project in Resolve: a version is due, even if it
 /// closes before the next observation.
 pub fn opened(folder: &Path, name: &str) {
+    seen_open(folder);
     let Some(shelf) = Shelf::of(folder) else {
         return;
     };

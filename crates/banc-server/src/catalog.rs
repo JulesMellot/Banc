@@ -239,6 +239,28 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             }
             return Ok(Reply::Project { reply });
         }
+        Request::Holders { hash } => {
+            let connected = |key: &PublicKey| state.connections.addresses(key);
+            return crate::release::holders(&db, &machine, &hash, connected);
+        }
+        Request::Release {
+            project,
+            path,
+            revision,
+            hash,
+            witnesses,
+        } => {
+            let asked = crate::release::Asked {
+                project,
+                path: &path,
+                revision,
+                hash: &hash,
+                witnesses: &witnesses,
+            };
+            if !crate::release::release(&mut db, &machine, &asked)? {
+                return Ok(Reply::Refused);
+            }
+        }
         Request::LibraryPassword => {
             // Released first: this reads a file.
             drop(db);

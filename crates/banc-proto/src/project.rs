@@ -24,6 +24,9 @@ pub const LAST_SYNC: &str = "last.json";
 /// In [`LOCAL_DIR`], what the workstation knows of the project. A project
 /// folder without it was never synchronized here.
 pub const INDEX: &str = "index.json";
+/// In [`LOCAL_DIR`], a file whose date is the last time the project was seen
+/// open in Resolve here, to the day. The first synchronization creates it.
+pub const OPENED: &str = "opened";
 /// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
 /// being copied.
 pub const INGESTS: &str = "ingest";
