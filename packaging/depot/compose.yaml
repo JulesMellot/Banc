@@ -1,0 +1,32 @@
+# The Banc depot on a NAS. The steps are in README.md.
+# Nothing is exposed: the depot only connects outwards.
+name: banc-depot
+
+services:
+  depot:
+    image: ghcr.io/julesmellot/banc-server:latest-depot
+    # Creating the container again is what updates the depot.
+    pull_policy: always
+    restart: unless-stopped
+    hostname: banc-depot
+    environment:
+      # The link of a "Dépôt" invitation, between the quotes. Used once.
+      BANC_INVITE: ""
+    volumes:
+      # The depot's identity and every file of the team. Never delete it.
+      - depot-data:/var/lib/banc
+    tmpfs:
+      - /run/banc:mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  depot-data:

@@ -1,0 +1,64 @@
+# The depot on a NAS
+
+The depot keeps a copy of everything the team publishes. On a Synology or QNAP NAS it is one Docker image, `ghcr.io/julesmellot/banc-server:latest-depot`, for amd64 and arm64. A NAS with a 32-bit processor cannot run it.
+
+It opens no port and needs nothing on the router: it connects outwards to the Banc server. It runs as a normal user, not as root.
+
+These steps have not been tried on a real NAS yet. The names of the menus may differ a little from one version to another.
+
+## Before you start
+
+- The Banc server runs, and the admin key exists.
+- In the web admin, create an invitation with the machine type **Dépôt (NAS)** and copy its link. It works once, for 7 days.
+- The NAS has room for the whole catalog: the depot never deletes a file, and there is no quota.
+
+## On Synology (DSM 7.2 or later)
+
+1. Install **Container Manager** from the Package Center.
+2. In Container Manager, open **Project**, then **Create**. Name it `banc-depot` and choose an empty folder for it.
+3. As the source, choose to create a `docker-compose.yml`, and paste the content of [`compose.yaml`](compose.yaml).
+4. Paste the invitation link between the quotes of `BANC_INVITE`.
+5. Finish without a web portal. The project starts.
+
+## On QNAP (Container Station 3)
+
+1. Install **Container Station** from the App Center.
+2. Open **Applications**, then **Create**. Name it `banc-depot`.
+3. Paste the content of [`compose.yaml`](compose.yaml), with the invitation link between the quotes of `BANC_INVITE`.
+4. **Validate**, then **Create**.
+
+## On any machine with Docker
+
+Put the link in `compose.yaml`, then run `docker compose up -d` next to it.
+
+## Check that it works
+
+The container's log says `joined the team`, and the web admin shows the machine online with the type **Dépôt (NAS)**. The depot then fetches by itself what the team has already published.
+
+The log says `invitation refused` when the link is wrong, already used or expired: create another invitation. If it says `NOT as a depot`, the invitation was for another type of machine: follow what the log says.
+
+**Remove the link afterwards** by putting `BANC_INVITE` back to `""` the next time you edit the project. This is tidiness, not a required step: the link is single-use, and a depot that has joined ignores it at every restart.
+
+To join without writing the link in the project, leave `BANC_INVITE` empty and run this in the container's terminal (add `--name <name>` to choose the name):
+
+```sh
+banc-agent enroll 'banc://join?...'
+```
+
+`banc-agent status` in the same terminal shows the team and the connection.
+
+## Where the files are
+
+Everything is in one volume, `depot-data`: the depot's identity (`secrets/machine-key`), its enrollment, its logs and the files, stored by hash. The volume survives a new container. **Deleting it deletes the depot's copies and its identity.** Snapshots or a backup of the NAS should include it, and the machine key in it must stay private.
+
+To use a shared folder instead, replace `depot-data` in the service's `volumes` with its path, for example `/volume1/banc-depot:/var/lib/banc`, and add a line `user: "1026:100"` to the service with the numbers of the account that owns the folder (`id <account>` over SSH). Decide this before the first start.
+
+## Updating
+
+The container has no update of its own, unlike the workstations: a new version is a new image, and someone has to ask for it. Update the depot when you update the server. The volume is kept.
+
+- **Synology**: in **Project**, stop `banc-depot`, then **Action**, **Build**.
+- **QNAP**: in **Applications**, select `banc-depot`, **Edit**, then **Recreate** and **Update**.
+- **Over SSH**, or on another machine: `docker compose pull && docker compose up -d` in the project's folder.
+
+`pull_policy: always` in the file makes the NAS download the latest image instead of reusing the one it has. The web admin shows `0.0.0` as the version of a depot in Docker.

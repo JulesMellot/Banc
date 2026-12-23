@@ -1,6 +1,6 @@
 # Peer files and the depot
 
-The agent can publish and fetch individual files. An agent enrolled with the **depot** machine role automatically follows the team catalog. This works independently of Resolve.
+The agent can publish and fetch individual files. An agent enrolled with the **depot** machine role automatically follows the team catalog. On a NAS it runs in Docker: see [the depot on a NAS](../packaging/depot/README.md). This works independently of Resolve.
 
 ## Using it
 
@@ -47,4 +47,4 @@ Steps 1 to 3 are done again each time the file is served. A file whose size or d
 
 A file the service refuses is still shared, through a private copy, as with `publish`. This covers files with another hard link, and a synchronization with `--volume` on another folder than the Banc volume.
 
-Resolve integration, project permissions, concurrent ranges from several peers, cache management and a packaged NAS image remain future work.
+Resolve integration, project permissions, concurrent ranges from several peers, and cache management remain future work.
