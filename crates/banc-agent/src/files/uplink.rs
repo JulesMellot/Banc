@@ -1,0 +1,379 @@
+//! How fast this machine sends files outside its local network.
+//!
+//! The person at the workstation shares its Internet connection with Banc:
+//! what leaves the local network is held to half of what the line can send,
+//! relayed or not, for the whole machine and not for each receiver.
+//!
+//! The line is measured on the files being sent, never with a test of its
+//! own: an upload starts without a limit, and after [`RAMP`] the machine
+//! counts what really leaves for [`MEASURE`]. This happens again every
+//! [`AGAIN`] of sending, since a laptop changes networks. A receiver slower
+//! than the line gives too low a figure, hence [`FLOOR`]. Nothing runs when
+//! nothing is sent.
+//!
+//! No pause during a render yet: lot 6.1 will know when Resolve renders.
+//! It has to refuse the requests, before `transfer::serve_request`, rather
+//! than hold them here: a receiver finds another source only when it is told.
+
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::task::{ready, Context, Poll};
+use std::time::Duration;
+
+use banc_blobs::shares::Reach;
+use iroh::endpoint::{Connection, SendStream};
+use tokio::io::AsyncWrite;
+use tokio::time::{Instant, Sleep};
+
+use super::sources::reach;
+use crate::{lock, Mutex};
+
+/// A connection needs this long to reach its speed.
+const RAMP: Duration = Duration::from_secs(1);
+const MEASURE: Duration = Duration::from_secs(3);
+const AGAIN: Duration = Duration::from_secs(300);
+/// A measure goes on from one file to the next within this time.
+const IDLE: Duration = Duration::from_secs(2);
+/// Never held under this, in bytes per second: 256 KiB/s.
+const FLOOR: f64 = 256.0 * 1024.0;
+/// Sent between two looks at the pace.
+const STEP: usize = 64 * 1024;
+/// How much a late write may catch up.
+const SLACK: Duration = Duration::from_millis(50);
+
+#[derive(Debug)]
+enum Phase {
+    /// Since when, from when the bytes count, and how many left since.
+    Measuring {
+        since: Option<Instant>,
+        counted: Option<Instant>,
+        sent: u64,
+    },
+    /// In bytes per second.
+    Capped { rate: f64, until: Instant },
+}
+
+const UNKNOWN: Phase = Phase::Measuring {
+    since: None,
+    counted: None,
+    sent: 0,
+};
+
+#[derive(Debug)]
+struct Pace {
+    phase: Phase,
+    /// When the next bytes may leave.
+    slot: Option<Instant>,
+    /// Uploads outside the local network, and when the last one ended.
+    active: usize,
+    idle: Option<Instant>,
+}
+
+impl Pace {
+    fn start(&mut self, now: Instant) {
+        let paused = self.idle.take().is_some_and(|idle| now - idle > IDLE);
+        if paused && matches!(self.phase, Phase::Measuring { .. }) {
+            self.phase = UNKNOWN;
+        }
+        self.active += 1;
+    }
+
+    fn stop(&mut self, now: Instant) {
+        self.active = self.active.saturating_sub(1);
+        if self.active == 0 {
+            self.idle = Some(now);
+        }
+    }
+
+    /// `asked` bytes were given to a connection, and `left` really went out
+    /// since the last look. Returns when to go on.
+    fn charge(&mut self, now: Instant, asked: usize, left: u64) -> Option<Instant> {
+        if matches!(self.phase, Phase::Capped { until, .. } if now >= until) {
+            self.phase = UNKNOWN;
+        }
+        match &mut self.phase {
+            Phase::Measuring {
+                since,
+                counted,
+                sent,
+            } => {
+                let since = *since.get_or_insert(now);
+                match *counted {
+                    None if now - since >= RAMP => *counted = Some(now),
+                    None => {}
+                    Some(from) => {
+                        *sent += left;
+                        let elapsed = now - from;
+                        if elapsed >= MEASURE {
+                            let line = *sent as f64 / elapsed.as_secs_f64();
+                            self.phase = Phase::Capped {
+                                rate: (line / 2.0).max(FLOOR),
+                                until: now + AGAIN,
+                            };
+                            self.slot = None;
+                            tracing::debug!(line = line as u64, "measured the outbound rate");
+                        }
+                    }
+                }
+                None
+            }
+            Phase::Capped { rate, .. } => {
+                let from = self.slot.map_or(now, |slot| slot.max(now - SLACK));
+                let slot = from + Duration::from_secs_f64(asked as f64 / *rate);
+                self.slot = Some(slot);
+                (slot > now).then_some(slot)
+            }
+        }
+    }
+}
+
+/// The pace of the whole machine.
+pub(super) struct Uplink {
+    /// Not on a depot: nobody works on it, and it serves the whole team.
+    limited: bool,
+    pace: Mutex<Pace>,
+}
+
+impl Uplink {
+    pub fn new(limited: bool) -> Self {
+        Self {
+            limited,
+            pace: Mutex::new(Pace {
+                phase: UNKNOWN,
+                slot: None,
+                active: 0,
+                idle: None,
+            }),
+        }
+    }
+
+    pub fn paced<'a>(
+        &'a self,
+        connection: &'a Connection,
+        counter: Arc<Counter>,
+        send: &'a mut SendStream,
+    ) -> Paced<'a> {
+        Paced {
+            uplink: self,
+            connection,
+            counter,
+            send,
+            pending: 0,
+            far: false,
+            looked: None,
+            wait: None,
+        }
+    }
+}
+
+/// What a connection had sent at the last look, shared by its streams.
+#[derive(Default)]
+pub(super) struct Counter(AtomicU64);
+
+impl Counter {
+    fn advance(&self, connection: &Connection) -> u64 {
+        let sent = connection.stats().udp_tx.bytes;
+        sent.saturating_sub(self.0.swap(sent, Ordering::Relaxed))
+    }
+}
+
+/// A stream that sends at the pace of the machine, or freely on the local
+/// network. The path is looked at every second: iroh may change it.
+pub(super) struct Paced<'a> {
+    uplink: &'a Uplink,
+    connection: &'a Connection,
+    counter: Arc<Counter>,
+    send: &'a mut SendStream,
+    /// Given to the connection, and not charged yet.
+    pending: usize,
+    far: bool,
+    looked: Option<Instant>,
+    wait: Option<Pin<Box<Sleep>>>,
+}
+
+impl Paced<'_> {
+    fn charge(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        if self
+            .looked
+            .is_none_or(|looked| now - looked >= Duration::from_secs(1))
+        {
+            self.looked = Some(now);
+            let far = self.uplink.limited && reach(self.connection) != Some(Reach::Near);
+            if far != self.far {
+                self.far = far;
+                let mut pace = lock(&self.uplink.pace);
+                if far {
+                    pace.start(now);
+                    // What went to the local network does not count.
+                    self.counter.advance(self.connection);
+                } else {
+                    pace.stop(now);
+                }
+            }
+        }
+        let asked = std::mem::take(&mut self.pending);
+        if !self.far {
+            return None;
+        }
+        let left = self.counter.advance(self.connection);
+        lock(&self.uplink.pace).charge(now, asked, left)
+    }
+}
+
+impl Drop for Paced<'_> {
+    fn drop(&mut self) {
+        if self.pending > 0 {
+            self.charge();
+        }
+        if self.far {
+            lock(&self.uplink.pace).stop(Instant::now());
+        }
+    }
+}
+
+impl AsyncWrite for Paced<'_> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        if let Some(wait) = &mut this.wait {
+            ready!(wait.as_mut().poll(cx));
+            this.wait = None;
+        }
+        let some = &bytes[..bytes.len().min(STEP)];
+        let written = ready!(AsyncWrite::poll_write(Pin::new(&mut *this.send), cx, some))?;
+        this.pending += written;
+        if this.pending >= STEP {
+            this.wait = this
+                .charge()
+                .map(|slot| Box::pin(tokio::time::sleep_until(slot)));
+        }
+        Poll::Ready(Ok(written))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        AsyncWrite::poll_flush(Pin::new(&mut *self.get_mut().send), cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        AsyncWrite::poll_shutdown(Pin::new(&mut *self.get_mut().send), cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MB: u64 = 1_000_000;
+
+    /// A line of a given speed, and what the pace lets through.
+    struct Line {
+        pace: Pace,
+        now: Instant,
+        speed: f64,
+    }
+
+    impl Line {
+        fn new(speed: u64) -> Self {
+            let uplink = Uplink::new(true);
+            let mut pace = uplink.pace.into_inner().unwrap();
+            let now = Instant::now();
+            pace.start(now);
+            Self {
+                pace,
+                now,
+                speed: speed as f64,
+            }
+        }
+
+        /// Sends for this long, and gives the average rate.
+        fn send(&mut self, time: Duration) -> f64 {
+            let (start, mut sent) = (self.now, 0u64);
+            while self.now - start < time {
+                self.now += Duration::from_secs_f64(STEP as f64 / self.speed);
+                sent += STEP as u64;
+                if let Some(slot) = self.pace.charge(self.now, STEP, STEP as u64) {
+                    self.now = self.now.max(slot);
+                }
+            }
+            sent as f64 / (self.now - start).as_secs_f64()
+        }
+    }
+
+    fn close(rate: f64, expected: u64) -> bool {
+        (rate / expected as f64 - 1.0).abs() < 0.05
+    }
+
+    #[test]
+    fn half_of_the_line_once_it_is_measured() {
+        let mut line = Line::new(10 * MB);
+        assert!(close(line.send(RAMP + MEASURE), 10 * MB));
+        line.send(Duration::from_millis(100));
+        assert!(close(line.send(Duration::from_secs(60)), 5 * MB));
+    }
+
+    #[test]
+    fn measured_again_when_the_network_changes() {
+        let mut line = Line::new(10 * MB);
+        line.send(Duration::from_secs(10));
+        line.speed = 40.0 * MB as f64;
+        line.send(AGAIN);
+        assert!(close(line.send(Duration::from_secs(30)), 20 * MB));
+    }
+
+    #[test]
+    fn a_poor_measure_never_stops_a_transfer() {
+        let mut line = Line::new(20_000);
+        line.send(Duration::from_secs(20));
+        line.speed = 10.0 * MB as f64;
+        assert!(close(line.send(Duration::from_secs(60)), FLOOR as u64));
+    }
+
+    #[test]
+    fn a_measure_follows_small_files_but_not_a_pause() {
+        let mut line = Line::new(10 * MB);
+        for _ in 0..10 {
+            line.send(Duration::from_millis(500));
+            line.pace.stop(line.now);
+            line.now += Duration::from_millis(50);
+            line.pace.start(line.now);
+        }
+        assert!(matches!(line.pace.phase, Phase::Capped { .. }));
+
+        let mut line = Line::new(10 * MB);
+        line.send(Duration::from_secs(2));
+        line.pace.stop(line.now);
+        line.now += Duration::from_secs(60);
+        line.pace.start(line.now);
+        line.send(Duration::from_secs(2));
+        assert!(matches!(line.pace.phase, Phase::Measuring { .. }));
+    }
+
+    #[test]
+    fn two_receivers_share_the_same_limit() {
+        let mut line = Line::new(10 * MB);
+        line.send(Duration::from_secs(5));
+        let start = line.now;
+        // Both ask at the same moment, over and over.
+        let mut slots = [start; 2];
+        let mut sent = 0;
+        while slots[0] < start + Duration::from_secs(10) {
+            for slot in &mut slots {
+                sent += STEP as u64;
+                if let Some(next) = line.pace.charge(*slot, STEP, STEP as u64) {
+                    *slot = next;
+                }
+            }
+        }
+        assert!(close(
+            sent as f64 / (slots[0] - start).as_secs_f64(),
+            5 * MB
+        ));
+    }
+}

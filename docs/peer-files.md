@@ -27,9 +27,42 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 - For `publish` and `fetch`, the CLI opens paths as the current user. The system service receives only a hash, size and verified bytes. It stores a private copy under its state directory in `identities/<machine-key>/store`. A new enrollment gets a separate store.
 - The files of a [project](projects.md) are held in place instead, see below. The depot keeps its own copy of everything.
 - Allow space for a full copy of each file given to `publish` or `fetch`, plus temporary data and verification metadata. A [retired file](projects.md#retired-files) stays in the depot. There is no automatic eviction, disk quota or unpublish command. A person can [free the space](projects.md#freeing-space) of project files. Each file is limited to 16 TiB. The depot needs room for the whole catalog.
-- The VPS stores content hashes, sizes and reported locations. A source must be online and must check the requesting machine and hash with the VPS before sending. Direct addresses are kept for the session. The agent tries direct connections first, then the team's relay if configured. The VPS has no media cache in this version.
-- Transfer uses `banc/blobs/1` and verified 16 KiB groups. Checkpoints keep verified ranges on the agent so a retry can continue from another source. Rerun a failed command with the same hash or unchanged source. User-facing output appears only after verification. A source detecting corruption invalidates its record and attempts to withdraw its announcement.
+- The VPS stores content hashes, sizes and reported locations. A source must be online and must check the requesting machine and hash with the VPS before sending. Direct addresses are kept for the session. See [several sources](#several-sources) for the order. The VPS has no media cache in this version.
+- Transfer uses `banc/blobs/1` and verified 16 KiB groups. Checkpoints keep verified ranges on the agent so a retry can continue from other sources. Rerun a failed command with the same hash or unchanged source. User-facing output appears only after verification. A source detecting corruption invalidates its record and attempts to withdraw its announcement.
 - The depot checks missing hashes on connection and on catalog notices, and retries unfinished work after five minutes. It skips workstation package installation. Use [Diagnostics](diagnostics.md) to check transfers and reported copies. A successful publish confirms a catalog entry. It does **not** confirm another copy. Counts include offline machines and can become stale. Keep the originals and a separate backup. For the files of a card, the workstation [asks the depot for a proof](ingest.md#two-verified-copies).
+
+## Several sources
+
+`banc_blobs::shares` decides who gives what, as pure rules. `banc_agent::files::sources` connects to the machines.
+
+**Order.** The path that iroh reports decides, not a guess, and it is read again twice a second:
+
+1. The same local network. The remote address is private (RFC 1918, link-local, IPv6 `fc00::/7`), or it is in the same IPv6 `/64` as the local address of the path. A company VPN with private addresses therefore counts as local.
+2. Another direct path. These machines join only when no local one is there, or when the local ones give less than 1 MiB/s together.
+3. The relay, one machine at a time, and only when no direct one works. While a file comes through it, the agent looks for a direct path every 30 seconds, asks the server again who has the file, and stops the relayed transfer as soon as it finds one.
+
+**Ranges.** A file under 16 MiB comes from one source at a time. A larger one comes from up to 4.
+
+- The first source is asked everything that is missing, in one request. A file with a single source costs what it did before.
+- A source with nothing to do takes the end of the range that would finish last, in proportion to the two speeds, on a group of 16 KiB. The first one is stopped when it reaches the cut.
+- A source silent for 2 seconds loses its whole range to the next one free. So does one that is late on the last 2 MiB.
+- A group leaves the table right before it is written. It belongs to one source at a time, and what still arrives from the previous one is dropped.
+- A source that fails gives its range back. It is called again only if it had given something. One that sends wrong data is reported (`hash_mismatch`) and not asked again for this file until the agent restarts.
+
+All of them write to the same partial file, so the memory does not depend on the size, and a stop resumes as before. The protocol did not change: older agents work on both sides.
+
+## Upload limit
+
+What a workstation sends outside its local network is held to half of what its line can send, for the whole machine and not for each receiver, relayed or not. There is no limit on the local network. A depot has none: nobody works on it, and it serves the team.
+
+There is no speed test. The files being sent are the measure (`banc_agent::files::uplink`):
+
+- An upload starts without a limit. After one second, the agent counts for 3 seconds what really leaves on its connections. Half of it becomes the limit.
+- It measures again after 5 minutes, during the next transfer: a laptop changes networks. This means about 4 seconds at full speed every 5 minutes of sending.
+- A receiver slower than the line gives too low a figure, until the next measure. The limit is never under 256 KiB/s, so a transfer always ends.
+- Nothing runs when nothing is sent.
+
+Not there yet: the pause during a render, which comes with lot 6.1, and the setting for the admin.
 
 ## Files held in place
 
@@ -49,4 +82,4 @@ Steps 1 to 3 are done again each time the file is served. A file whose size or d
 
 A file the service refuses is still shared, through a private copy, as with `publish`. This covers files with another hard link, and a synchronization with `--volume` on another folder than the Banc volume.
 
-Resolve integration, project permissions, concurrent ranges from several peers, and cache management remain future work.
+Project permissions and cache management remain future work.

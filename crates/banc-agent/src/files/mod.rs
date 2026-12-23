@@ -5,7 +5,10 @@ mod depot;
 mod in_place;
 mod local;
 mod release;
+mod sources;
+mod uplink;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,6 +18,7 @@ use banc_blobs::transfer::{self, Served, TransferError};
 use banc_blobs::{Entry, Hash, Store};
 use banc_proto::control::read_frame;
 use banc_proto::diagnostics::item_tag;
+use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
 use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
@@ -28,6 +32,8 @@ use crate::control::{relayed, Link};
 use crate::state::Enrolled;
 use crate::volume::Keeper;
 
+use uplink::{Counter, Uplink};
+
 pub(crate) use local::local_request;
 pub use local::{fetch, publish};
 pub(crate) use local::{hold, receive, send};
@@ -35,6 +41,9 @@ pub(crate) use local::{hold, receive, send};
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);
 const PARALLEL: usize = 4;
+/// Connections served at once. A receiver may ask for its files here and
+/// elsewhere at the same time: more than its own [`PARALLEL`].
+const SERVED: usize = 8;
 /// Files asked at once over one connection.
 const STREAMS: usize = 16;
 
@@ -51,6 +60,10 @@ pub(crate) struct Files {
     /// Held from the announcement of a file in place to its record: a peer
     /// that asks in between must not have it withdrawn.
     catalog: Mutex<()>,
+    uplink: Uplink,
+    /// Machines that sent wrong data for a file: not asked again for it
+    /// while this agent runs.
+    liars: crate::Mutex<HashSet<(PublicKey, Hash)>>,
 }
 
 impl Files {
@@ -81,6 +94,8 @@ impl Files {
             volume,
             hashing: Semaphore::new(1),
             catalog: Mutex::new(()),
+            uplink: Uplink::new(team.machine_role != MachineRole::Depot),
+            liars: crate::Mutex::default(),
         })
     }
 
@@ -98,7 +113,7 @@ impl Files {
                 Some(_) = uploads.join_next(), if !uploads.is_empty() => {}
                 incoming = self.endpoint.accept() => {
                     let Some(incoming) = incoming else { return };
-                    if uploads.len() >= PARALLEL {
+                    if uploads.len() >= SERVED {
                         incoming.refuse();
                         continue;
                     }
@@ -131,6 +146,7 @@ impl Files {
             "unexpected file protocol"
         );
         let mut requests = JoinSet::new();
+        let counter = Arc::new(Counter::default());
         let mut open = true;
         while open || !requests.is_empty() {
             tokio::select! {
@@ -142,9 +158,10 @@ impl Files {
                 stream = connection.accept_bi(), if open && requests.len() < STREAMS => {
                     match stream {
                         Ok((send, recv)) => {
-                            let (files, connection) = (self.clone(), connection.clone());
+                            let (files, connection, counter) =
+                                (self.clone(), connection.clone(), counter.clone());
                             requests.spawn(async move {
-                                files.serve_file(&connection, send, recv).await
+                                files.serve_file(&connection, counter, send, recv).await
                             });
                         }
                         // The peer is done. What it asked still ends here: a
@@ -161,6 +178,7 @@ impl Files {
     async fn serve_file(
         &self,
         connection: &iroh::endpoint::Connection,
+        counter: Arc<Counter>,
         mut send: SendStream,
         mut recv: RecvStream,
     ) -> anyhow::Result<()> {
@@ -185,7 +203,10 @@ impl Files {
         if !proof {
             tracing::debug!(name: "upload_started", item, size, "serving a file");
         }
-        let result = transfer::serve_request(&self.store, request, &mut send).await;
+        let result = {
+            let mut paced = self.uplink.paced(connection, counter, &mut send);
+            transfer::serve_request(&self.store, request, &mut paced).await
+        };
         match &result {
             Ok(Served::Sent { .. }) if proof => {}
             Ok(Served::Sent { .. }) => {
@@ -194,6 +215,14 @@ impl Files {
             }
             Err(TransferError::LocalCorrupt(_)) | Ok(Served::NotFound { .. }) => {
                 self.withdraw_if_gone(hash).await?;
+            }
+            // The rest of its range comes from another machine.
+            Err(TransferError::Io(error))
+                if error.kind() == std::io::ErrorKind::ConnectionReset
+                    && connection.close_reason().is_none() =>
+            {
+                tracing::debug!(item, size, "the receiver needs no more of this");
+                return Ok(());
             }
             _ => {}
         }
@@ -253,44 +282,18 @@ impl Files {
             self.announce(entry.hash, entry.size).await?;
             return Ok(entry);
         }
-        let Reply::Sources { size, mut peers } =
-            self.link.request(Request::Sources { hash }).await?
+        let Reply::Sources { size, peers } = self.link.request(Request::Sources { hash }).await?
         else {
             anyhow::bail!("unknown file");
         };
         ensure!(size <= MAX_SIZE && peers.len() <= 32, "invalid source list");
-        let item = item_tag(hash.as_bytes());
-        // Direct candidates first. A failed transfer leaves verified ranges
-        // in the store, so the next peer picks up where the first stopped.
-        peers.sort_by_key(|peer| (peer.addresses.is_empty(), peer.role != MachineRole::Depot));
-        for relay in [false, true] {
-            for source in &peers {
-                if !self.reachable(source, relay) {
-                    continue;
-                }
-                let mut permissions = self.link.permissions.subscribe();
-                let result = tokio::select! {
-                    result = self.download(source, relay, hash, size) => result,
-                    _ = permissions.changed() => anyhow::bail!("access changed"),
-                };
-                match result {
-                    Ok(entry) => {
-                        self.announce(entry.hash, entry.size).await?;
-                        return Ok(entry);
-                    }
-                    Err(error) => {
-                        let fault = match error.downcast_ref::<TransferError>() {
-                            Some(TransferError::Corrupt) => "hash_mismatch",
-                            Some(TransferError::NotFound) => "missing",
-                            Some(TransferError::Store(_)) => "io",
-                            _ => "network",
-                        };
-                        tracing::warn!(name: "download_failed", item, size, fault, "source failed: {error:#}");
-                    }
-                }
-            }
-        }
-        anyhow::bail!("no available source")
+        let mut permissions = self.link.permissions.subscribe();
+        let entry = tokio::select! {
+            entry = self.gather(hash, size, peers) => entry?,
+            _ = permissions.changed() => anyhow::bail!("access changed"),
+        };
+        self.announce(entry.hash, entry.size).await?;
+        Ok(entry)
     }
 
     async fn connect(
@@ -322,27 +325,6 @@ impl Files {
             } else {
                 !source.addresses.is_empty()
             }
-    }
-
-    async fn download(
-        &self,
-        source: &Source,
-        relay: bool,
-        hash: Hash,
-        size: u64,
-    ) -> anyhow::Result<Entry> {
-        let item = item_tag(hash.as_bytes());
-        let started = Instant::now();
-        let connection = self.connect(source, relay).await?;
-        let (mut send, mut recv) = timeout(HANDSHAKE, connection.open_bi()).await??;
-        tracing::debug!(name: "download_started", item, size, relayed = relayed(&connection), "receiving a file");
-        let entry = tokio::select! {
-            entry = transfer::download(&self.store, hash, size, &mut send, &mut recv) => entry?,
-            () = stalled(&connection, true) => anyhow::bail!("stalled download"),
-        };
-        tracing::info!(name: "download_finished", item, size, elapsed_ms = started.elapsed().as_millis() as u64,
-            relayed = relayed(&connection), "verified a file");
-        Ok(entry)
     }
 
     /// Catch up at connection and on notices. Only unfinished work retries.

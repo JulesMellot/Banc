@@ -6,6 +6,9 @@
 //! database the agents open their tunnel, with `relay-only` they get no
 //! direct address (docs/measurements.md).
 //!
+//! `BENCH_ADDRESS` is the address to listen on, 127.0.0.1 by default, and
+//! `BENCH_INVITES` the number of links to print, for `dev/transfer-bench.sh`.
+//!
 //! Development tool, not shipped.
 
 use std::io::{BufRead, Write};
@@ -17,8 +20,8 @@ use banc_proto::machine::{MachineRole, PersonRole};
 use banc_server::config::Config;
 use banc_server::{auth, server, state, store};
 
-fn free_port() -> anyhow::Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+fn free_port(address: &str) -> anyhow::Result<u16> {
+    Ok(std::net::TcpListener::bind((address, 0))?
         .local_addr()?
         .port())
 }
@@ -32,17 +35,19 @@ fn main() -> anyhow::Result<()> {
         format!("[collaboration]\npostgres = \"{postgres}\"\n")
     });
     let relay_only = args.next().is_some_and(|word| word == "relay-only");
-    let (relay, iroh) = (free_port()?, free_port()?);
+    let address = std::env::var("BENCH_ADDRESS").unwrap_or_else(|_| "127.0.0.1".to_owned());
+    let invites: usize = std::env::var("BENCH_INVITES").map_or(Ok(1), |count| count.parse())?;
+    let (relay, iroh) = (free_port(&address)?, free_port(&address)?);
     let public_addrs = if relay_only {
         String::new()
     } else {
-        format!("\"127.0.0.1:{iroh}\"")
+        format!("\"{address}:{iroh}\"")
     };
     let text = format!(
         "data_dir = '{dir}'\npublic_url = \"http://localhost:8080\"\n\
-         [http]\nlisten = \"127.0.0.1:0\"\n\
-         [iroh]\nlisten = \"127.0.0.1:{iroh}\"\npublic_addrs = [{public_addrs}]\n\
-         [relay]\nlisten = \"127.0.0.1:{relay}\"\nurl = \"http://localhost:{relay}\"\n\
+         [http]\nlisten = \"{address}:0\"\n\
+         [iroh]\nlisten = \"{address}:{iroh}\"\npublic_addrs = [{public_addrs}]\n\
+         [relay]\nlisten = \"{address}:{relay}\"\nurl = \"http://localhost:{relay}\"\n\
          {collaboration}"
     );
     let config = Config::parse(&text, std::path::Path::new("."))?;
@@ -54,28 +59,33 @@ fn main() -> anyhow::Result<()> {
         let running = server::start(&config, state::system_clock()).await?;
         let now = running.state.now();
         let admin_key = SecretKey::generate().public();
-        let token = InviteToken::from_bytes(auth::random_bytes()?);
+        let mut links = String::new();
         {
             let mut db = running.state.db();
             let admin = store::create_admin(&db, "bench", "-", now)?.context("admin")?;
             store::set_admin_key(&mut db, &admin_key, admin, now)?;
-            let invite = store::NewInvite {
-                token_hash: &auth::token_hash(token.as_bytes()),
-                user_name: "bench",
-                person_role: PersonRole::Editor,
-                machine_role: MachineRole::Workstation,
-                admin_key: &admin_key,
-                created_by: admin,
-            };
-            store::create_invite(&db, &invite, now)?;
+            for _ in 0..invites {
+                let token = InviteToken::from_bytes(auth::random_bytes()?);
+                let invite = store::NewInvite {
+                    token_hash: &auth::token_hash(token.as_bytes()),
+                    user_name: "bench",
+                    person_role: PersonRole::Editor,
+                    machine_role: MachineRole::Workstation,
+                    admin_key: &admin_key,
+                    created_by: admin,
+                };
+                store::create_invite(&db, &invite, now)?;
+                let invite = Invite {
+                    server: format!("http://{}", running.http_addr),
+                    token,
+                    fingerprint: Fingerprint::of(&admin_key),
+                };
+                links.push_str(&invite.link());
+                links.push('\n');
+            }
         }
-        let invite = Invite {
-            server: format!("http://{}", running.http_addr),
-            token,
-            fingerprint: Fingerprint::of(&admin_key),
-        };
         let mut stdout = std::io::stdout();
-        stdout.write_all(format!("{}\n", invite.link()).as_bytes())?;
+        stdout.write_all(links.as_bytes())?;
         stdout.flush()?;
         // Runs until the caller closes standard input.
         tokio::task::spawn_blocking(|| {

@@ -41,6 +41,8 @@ use tokio::task::JoinHandle;
 
 #[path = "agent/ingest.rs"]
 mod ingest;
+#[path = "agent/sources.rs"]
+mod sources;
 
 const NOW: i64 = 1_800_000_000;
 
