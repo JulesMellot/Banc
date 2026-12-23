@@ -9,6 +9,7 @@
 
 pub mod changes;
 pub mod control;
+pub mod detect;
 mod diagnostics;
 pub mod enroll;
 pub mod files;
@@ -129,6 +130,8 @@ pub struct Shared {
     package_retry: Duration,
     /// Asks the package work to look at the manifest again.
     package_wake: Notify,
+    /// The packages that someone else installed.
+    detect: detect::Watch,
     /// Manual packages a person just confirmed.
     confirmed: Mutex<Vec<String>>,
     report: watch::Sender<Option<WorkstationReport>>,
@@ -175,6 +178,7 @@ impl Shared {
             resolve_open: config.resolve_open.clone(),
             package_retry: config.package_retry,
             package_wake: Notify::new(),
+            detect: detect::Watch::new(config.places.clone()),
             confirmed: Mutex::new(Vec::new()),
             report: watch::Sender::new(None),
             update: config.update.clone(),
@@ -271,6 +275,20 @@ impl Shared {
                 .as_ref()
                 .and_then(|files| files.latency_ms()),
             volume: banc_proto::local::VolumeStatus::default(),
+        }
+    }
+
+    /// Looks again for the packages that someone else installed, on a
+    /// thread of its own, and wakes the package work up if one of them was
+    /// installed, updated or removed.
+    fn detect_again(self: &Arc<Self>) {
+        if !self.detect.is_idle() {
+            let shared = self.clone();
+            tokio::task::spawn_blocking(move || {
+                if shared.detect.changed() {
+                    shared.package_wake.notify_one();
+                }
+            });
         }
     }
 

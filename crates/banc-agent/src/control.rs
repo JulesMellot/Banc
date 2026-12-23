@@ -221,6 +221,7 @@ async fn session(
                 if current.resolve != inventory.resolve { record_resolve(&current); }
                 let message = next_message(&inventory, &current);
                 inventory = current;
+                shared.detect_again();
                 control::write_frame(&mut send, &message).await?;
             }
             changed = reports.changed(), if delivers_packages => {

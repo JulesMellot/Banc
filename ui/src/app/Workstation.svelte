@@ -2,6 +2,7 @@
   import type { AgentStatus, Commands } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { foundKey, stateKey } from '../lib/manifest';
   import Updates from './Updates.svelte';
 
   let {
@@ -72,13 +73,18 @@
       {#if packages.refused}<p role="alert">{t('workstation.packages_refused')}</p>{/if}
       <ul>
         {#each packages.packages as item (item.id)}
+          {@const found = foundKey(item.found)}
           <li>
             <strong>{item.id}</strong>
             {#if item.version}{item.version}{/if}
-            <span class={item.state}>{t(`package_state.${item.state}`)}</span>
+            {#if item.state !== 'unavailable' || !found}
+              <span class={item.state}>{t(stateKey(item.state, item.found))}</span>
+            {/if}
+            {#if found}<br /><small>{t(found)}</small>{/if}
             {#if item.error}<br /><small>{item.error}</small>{/if}
             {#if item.instructions}
               <p>{item.instructions}</p>
+              {#if item.found === 'missing'}<p><small>{t('package_found.missing')}</small></p>{/if}
               <button onclick={() => confirmManual(item.id)}>
                 {t('workstation.manual_done')}
               </button>

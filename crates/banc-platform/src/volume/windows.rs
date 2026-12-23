@@ -225,11 +225,20 @@ pub(super) fn candidates() -> Result<Vec<Candidate>> {
     Ok(letters().filter_map(|root| candidate(&root)).collect())
 }
 
-fn candidate(root: &str) -> Option<Candidate> {
+/// Whether `root`, such as `C:\`, is a disk of this machine.
+pub(crate) fn is_local_drive(root: &str) -> bool {
+    [FIXED, REMOVABLE].contains(&drive_type(root))
+}
+
+fn drive_type(root: &str) -> u32 {
     let wide = wide(root);
     // SAFETY: `wide` ends with a zero.
-    let drive = unsafe { GetDriveTypeW(wide.as_ptr()) };
-    if drive != FIXED && drive != REMOVABLE {
+    unsafe { GetDriveTypeW(wide.as_ptr()) }
+}
+
+fn candidate(root: &str) -> Option<Candidate> {
+    let wide = wide(root);
+    if !is_local_drive(root) {
         return None;
     }
     let id = volume_id(root)?;
@@ -273,7 +282,7 @@ fn candidate(root: &str) -> Option<Candidate> {
             internal: details.bus.is_some_and(|bus| !is_external(bus)),
         },
         place: root.to_owned(),
-        kind: details.kind(drive == REMOVABLE),
+        kind: details.kind(drive_type(root) == REMOVABLE),
         suitable: ["NTFS", "ReFS"].contains(&text(&system).as_str()),
         read_only: flags & READ_ONLY != 0,
     })

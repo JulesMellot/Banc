@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MachinePackages, PackageBuild } from './api';
+import fr from './i18n/fr.json';
 import {
   blankBuild,
   fileSize,
+  foundKey,
   gridCell,
   gridColumns,
   kindsFor,
   packageFromFile,
   packageId,
   parseArgs,
+  stateKey,
   tidyBuild,
 } from './manifest';
 
@@ -126,8 +129,23 @@ describe('machines by packages', () => {
   });
 
   it('shows what the machine reported', () => {
-    expect(gridCell(line, 'font')).toEqual({ state: 'failed', error: 'disk full' });
+    expect(gridCell(line, 'font')).toEqual({
+      state: 'failed',
+      error: 'disk full',
+      found: null,
+    });
     expect(gridCell(line, 'other')).toBeNull();
     expect(gridCell(undefined, 'font')).toBeNull();
+  });
+
+  it('never calls a package installed when it was found otherwise', () => {
+    expect(stateKey('installed', 'right')).toBe('package_found.right');
+    expect(stateKey('installed', undefined)).toBe('package_state.installed');
+    expect(foundKey('right')).toBeNull();
+    expect(foundKey('missing')).toBeNull();
+    for (const found of ['other_version', 'unreadable', 'partial'] as const) {
+      expect(stateKey('pending', found)).toBe('package_state.pending');
+      expect(fr).toHaveProperty([foundKey(found) ?? '']);
+    }
   });
 });

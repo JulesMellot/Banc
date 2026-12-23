@@ -1,6 +1,7 @@
 // Editing the team's manifest. The rules mirror crates/banc-proto/src/manifest.rs:
 // the server and the signing application check them again.
 import type {
+  Found,
   MachinePackages,
   Manifest,
   Os,
@@ -11,6 +12,8 @@ import type {
   PackageState,
   Place,
 } from './api';
+import { rulesFor } from './detect';
+import type { MessageKey as Key } from './i18n';
 
 export const SYSTEMS: Os[] = ['macos', 'windows', 'linux'];
 export const ARCHES = ['x86_64', 'aarch64'];
@@ -122,6 +125,7 @@ export function tidyBuild(build: PackageBuild): PackageBuild {
     place: kind === 'copy' ? (build.place ?? 'ofx') : null,
     args: takesArgs(kind) ? build.args : [],
     instructions: manual ? (build.instructions ?? '') : null,
+    detect: rulesFor(build.os, build.detect),
   };
 }
 
@@ -152,7 +156,21 @@ export function gridColumns(manifest: Manifest | null): string[] {
 export function gridCell(
   line: MachinePackages | undefined,
   id: string,
-): { state: PackageState; error: string | null } | null {
-  const found = line?.report.packages.find((item) => item.id === id);
-  return found ? { state: found.state, error: found.error } : null;
+): { state: PackageState; error: string | null; found: Found | null } | null {
+  const item = line?.report.packages.find((entry) => entry.id === id);
+  return item ? { state: item.state, error: item.error, found: item.found ?? null } : null;
+}
+
+/** The text of a package's state. A package that someone else installed as asked says so. */
+export function stateKey(state: PackageState, found: Found | null | undefined): Key {
+  return state === 'installed' && found === 'right'
+    ? 'package_found.right'
+    : `package_state.${state}`;
+}
+
+/** What to add to the state, for a package that is there but not as asked. */
+export function foundKey(found: Found | null | undefined): Key | null {
+  return found === 'other_version' || found === 'unreadable' || found === 'partial'
+    ? `package_found.${found}`
+    : null;
 }

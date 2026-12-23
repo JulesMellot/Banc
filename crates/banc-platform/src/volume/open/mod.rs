@@ -82,6 +82,18 @@ pub fn remove_file(volume: &Path, path: &str, file: &File, seen: Seen) -> Result
     os::remove(volume, path, file, seen)
 }
 
+/// Opens a regular file below `root`, a folder of the system, with the same
+/// care. `path` is already checked: names separated by `/`, never `..`.
+pub(crate) fn open_below(root: &Path, path: &str) -> Result<File> {
+    os::open(root, path)
+}
+
+/// Succeeds if `path` is a file or a folder below `root`. Reads nothing, and
+/// refuses a link at any level, like [`open_below`].
+pub(crate) fn find_below(root: &Path, path: &str) -> Result<()> {
+    os::find(root, path)
+}
+
 /// Opens the marker of `volume`, with the same care.
 pub(super) fn open_marker(volume: &Path) -> Result<File> {
     os::open(volume, super::MARKER)

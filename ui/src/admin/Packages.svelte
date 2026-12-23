@@ -7,6 +7,7 @@
     type PackageBuild,
     type StoredFile,
   } from '../lib/api';
+  import { followVersion, packagesToFix } from '../lib/detect';
   import { t } from '../lib/i18n';
   import {
     ARCHES,
@@ -21,6 +22,7 @@
     takesArgs,
     tidyBuild,
   } from '../lib/manifest';
+  import DetectRules from './DetectRules.svelte';
 
   let {
     view,
@@ -41,6 +43,7 @@
   let uploading = $state('');
   let saved = $state(false);
   let dirty = $state(false);
+  let toFix = $state(false);
   let dragging = $state(false);
   // Packages shown unfolded, by position. New ones open so they can be filled in.
   let unfolded = $state<number[]>([]);
@@ -54,6 +57,7 @@
   function touched() {
     dirty = true;
     saved = false;
+    toFix = false;
   }
 
   function newPackage() {
@@ -134,6 +138,12 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
+    const wrong = packagesToFix(draft.packages);
+    if (wrong.length > 0) {
+      toFix = true;
+      unfolded = [...new Set([...unfolded, ...wrong])];
+      return;
+    }
     const version = resolveVersion.trim();
     const content: ManifestDraft = {
       resolve: version ? { version } : null,
@@ -228,8 +238,8 @@
               <label>
                 {t('packages.version')}
                 <input
-                  bind:value={item.version}
-                  oninput={touched}
+                  value={item.version}
+                  oninput={(event) => (followVersion(item, event.currentTarget.value), touched())}
                   required
                   maxlength="64"
                   autocomplete="off"
@@ -337,6 +347,12 @@
                       <small>{t('packages.args_hint')}</small>
                     </label>
                   {/if}
+                  <DetectRules
+                    os={build.os}
+                    version={item.version}
+                    rules={build.detect ?? []}
+                    onChange={(detect) => changeBuild(item, index, { detect })}
+                  />
                 </div>
                 <button
                   type="button"
@@ -371,7 +387,9 @@
 
   <div class="publish" class:active={dirty || view.changed}>
     <p aria-live="polite">
-      {#if saved}
+      {#if toFix}
+        <strong>{t('detect.fix')}</strong>
+      {:else if saved}
         {t('packages.saved')}
       {:else if dirty}
         <strong>{t('packages.dirty')}</strong>

@@ -3,6 +3,7 @@
 
   import type { Commands } from '../lib/agent';
   import type { Manifest } from '../lib/api';
+  import { ruleText } from '../lib/detect';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
@@ -104,6 +105,15 @@
                 {/if}
                 {#if build.args.length > 0}<br /><code>{build.args.join(' ')}</code>{/if}
                 {#if build.instructions}<br />{build.instructions}{/if}
+                {#if build.detect && build.detect.length > 0}
+                  <br />{t('publish.detect')}
+                  <ul>
+                    {#each build.detect as rule, at (at)}
+                      {@const text = ruleText(rule)}
+                      <li>{t(text.key, text.values)}</li>
+                    {/each}
+                  </ul>
+                {/if}
               </li>
             {/each}
           </ul>

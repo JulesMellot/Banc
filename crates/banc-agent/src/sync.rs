@@ -23,7 +23,7 @@ use iroh::endpoint::{Connection, Endpoint, RecvStream};
 use serde::{Deserialize, Serialize};
 
 use crate::install::{self, InstallError};
-use crate::packages::{self, Action, LocalPackage, LocalState, Machine};
+use crate::packages::{self, Action, Detections, LocalPackage, LocalState, Machine};
 use crate::state::Enrolled;
 use crate::{control as server, lock, Shared};
 
@@ -164,6 +164,8 @@ pub fn accept(stored: &mut Stored, signed: SignedManifest) -> Result<bool, Strin
 #[derive(Default)]
 struct Attempts {
     failures: HashMap<String, (String, Instant)>,
+    /// What the detection rules found last time.
+    found: Detections,
 }
 
 impl Attempts {
@@ -171,6 +173,14 @@ impl Attempts {
         self.failures
             .get(id)
             .is_some_and(|(_, at)| at.elapsed() < FAILURE_PAUSE)
+    }
+
+    /// Forgets the failure of a package whose place changed since: a person
+    /// may just have removed what was in the way.
+    fn after_look(&mut self, found: &Detections) {
+        let before = std::mem::replace(&mut self.found, found.clone());
+        self.failures
+            .retain(|id, _| found.get(id) == before.get(id));
     }
 
     fn errors(&self) -> HashMap<String, String> {
@@ -203,12 +213,24 @@ pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>)
     }
 }
 
-fn this_machine(resolve: Option<&str>) -> Option<Machine<'_>> {
-    Some(Machine {
-        os: Os::from_str(banc_platform::machine::OS).ok()?,
-        arch: banc_platform::machine::ARCH,
-        resolve,
-    })
+/// Looks for the packages that someone else installed. Without a manifest,
+/// nothing is looked for any more.
+async fn detect(
+    manifest: Option<&Manifest>,
+    os: Os,
+    local: &LocalState,
+    shared: &Arc<Shared>,
+) -> Result<Detections, SyncError> {
+    let wanted = manifest
+        .map(|manifest| packages::to_detect(manifest, os, banc_platform::machine::ARCH, local))
+        .unwrap_or_default();
+    if wanted.is_empty() {
+        return Ok(shared.detect.look(wanted));
+    }
+    let shared = shared.clone();
+    tokio::task::spawn_blocking(move || shared.detect.look(wanted))
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()).into())
 }
 
 /// One look at the manifest. Returns whether work remains.
@@ -250,7 +272,13 @@ async fn pass(
     }
     save(dir, &stored)?;
 
-    let Some(manifest) = stored.applied() else {
+    let Ok(os) = Os::from_str(banc_platform::machine::OS) else {
+        return Ok(false);
+    };
+    let manifest = stored.applied();
+    let found = detect(manifest.as_ref(), os, &stored.local, shared).await?;
+    attempts.after_look(&found);
+    let Some(manifest) = manifest else {
         publish(
             shared,
             WorkstationReport {
@@ -262,8 +290,11 @@ async fn pass(
     };
 
     let resolve = shared.inventory().resolve.map(|install| install.version);
-    let Some(machine) = this_machine(resolve.as_deref()) else {
-        return Ok(false);
+    let machine = Machine {
+        os,
+        arch: banc_platform::machine::ARCH,
+        resolve: resolve.as_deref(),
+        found: &found,
     };
     let report = |stored: &Stored, attempts: &Attempts| {
         let mut report = packages::report(&manifest, machine, &stored.local, &attempts.errors());
@@ -540,6 +571,7 @@ async fn receive(
 #[cfg(test)]
 mod tests {
     use banc_proto::keys::SecretKey;
+    use banc_proto::packages::Found;
 
     use super::*;
 
@@ -626,5 +658,13 @@ mod tests {
             .insert("font".to_owned(), ("broken".to_owned(), Instant::now()));
         assert!(attempts.paused("font"));
         assert_eq!(attempts.errors()["font"], "broken");
+
+        // Until something moves where it goes.
+        let found = |found| Detections::from([("font".to_owned(), found)]);
+        attempts.found = found(Found::OtherVersion);
+        attempts.after_look(&found(Found::OtherVersion));
+        assert!(attempts.paused("font"));
+        attempts.after_look(&found(Found::Missing));
+        assert!(!attempts.paused("font"));
     }
 }

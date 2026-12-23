@@ -56,6 +56,15 @@ pub(super) fn open(volume: &Path, path: &str) -> Result<File> {
     open_at(&at, name)
 }
 
+pub(super) fn find(root: &Path, path: &str) -> Result<()> {
+    let (at, name) = walk(root, path)?;
+    let found = statat(&at, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    match FileType::from_raw_mode(found.st_mode) {
+        FileType::RegularFile | FileType::Directory => Ok(()),
+        _ => Err(refused("neither a file nor a folder")),
+    }
+}
+
 pub(super) fn remove(volume: &Path, path: &str, file: &File, seen: Seen) -> Result<()> {
     let (at, name) = walk(volume, path)?;
     let there = open_at(&at, name)?.metadata()?;

@@ -72,6 +72,14 @@ impl Places {
         }
     }
 
+    /// Where a font installed by anyone can be.
+    pub fn font_folders(&self) -> std::io::Result<Vec<PathBuf>> {
+        match &self.fonts {
+            Fonts::System => banc_platform::fonts::folders(),
+            Fonts::Folder(folder) => Ok(vec![folder.clone()]),
+        }
+    }
+
     fn put_font(&self, source: &Path, name: &str) -> std::io::Result<PathBuf> {
         match &self.fonts {
             Fonts::System => banc_platform::fonts::install(source, name),
@@ -521,6 +529,7 @@ mod tests {
             place,
             args: Vec::new(),
             instructions: None,
+            detect: Vec::new(),
         }
     }
 

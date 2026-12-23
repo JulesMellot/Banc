@@ -46,8 +46,28 @@ pub enum PackageState {
     Failed,
     /// Waiting for a person to follow the instructions.
     Manual,
-    /// Required, but the manifest has no build for this machine.
+    /// Banc will not install it here: the manifest has no build for this
+    /// machine, or it is optional and `found` in another state.
     Unavailable,
+}
+
+/// What the detection rules say of a package that Banc did not install. Next
+/// to the state rather than among its values, so that an older server or
+/// window reads the report without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Found {
+    /// Everything asked for, at the right version.
+    Right,
+    OtherVersion,
+    /// It is there, but its version, or the way to it, cannot be read.
+    Unreadable,
+    /// Some of it is there.
+    Partial,
+    Missing,
+    /// From a later version of Banc.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +86,9 @@ pub struct PackageReport {
     /// The manifest imposes it. Absent from an older agent.
     #[serde(default)]
     pub required: bool,
+    /// `None` without detection rules, and for what Banc installed itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<Found>,
 }
 
 impl PackageReport {
@@ -172,6 +195,7 @@ mod tests {
                 error: None,
                 instructions: None,
                 required,
+                found: None,
             }],
             ..WorkstationReport::default()
         };
@@ -189,6 +213,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_was_found_is_optional_and_open_to_later_values() {
+        let old = r#"{"id":"a","version":null,"state":"pending","error":null,"instructions":null,"required":true}"#;
+        let mut report: PackageReport = serde_json::from_str(old).unwrap();
+        assert_eq!(report.found, None);
+        assert_eq!(serde_json::to_string(&report).unwrap(), old);
+        report.found = Some(Found::OtherVersion);
+        let json = serde_json::to_string(&report).unwrap();
+        assert!(json.contains(r#""found":"other_version""#), "{json}");
+        let later = json.replace("other_version", "later");
+        let read: PackageReport = serde_json::from_str(&later).unwrap();
+        assert_eq!(read.found, Some(Found::Unknown));
+    }
+
     #[tokio::test]
     async fn the_largest_report_fits_in_one_frame() {
         let packages = (0..MAX_PACKAGES)
@@ -199,6 +237,7 @@ mod tests {
                 error: None,
                 instructions: Some("x".repeat(MAX_INSTRUCTIONS)),
                 required: true,
+                found: Some(Found::OtherVersion),
             })
             .collect();
         let report = WorkstationReport {

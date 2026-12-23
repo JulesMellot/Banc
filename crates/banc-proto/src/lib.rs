@@ -6,6 +6,7 @@
 
 pub mod admin_key;
 pub mod control;
+pub mod detect;
 pub mod diagnostics;
 pub mod enroll;
 pub mod hash;
