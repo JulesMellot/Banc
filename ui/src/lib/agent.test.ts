@@ -19,12 +19,14 @@ import {
   openNotes,
   openProgress,
   notReceived,
+  consolidationGroups,
   originalsBlock,
   originalsLeft,
   versionOutcome,
   volumeWarning,
   whoIsIn,
   type ConnectionState,
+  type ConsolidationStage,
   type Disk,
   type Enrollment,
   type TunnelState,
@@ -259,6 +261,38 @@ describe('opening in Resolve', () => {
     expect(why('not_synchronized')).toBe('versions.blocked.not_synchronized');
     expect(why('library_not_selected')).toBe('open.blocked.library_not_selected');
     expect(why('error', 'volume_missing')).toBe('error.volume_missing');
+  });
+
+  it('groups the files imported from elsewhere', () => {
+    const file = (name: string, stage: ConsolidationStage) => ({
+      source: `/Users/lea/${name}`,
+      name,
+      clips: 1,
+      ...stage,
+    });
+    const answer = {
+      state: 'listed' as const,
+      replace: true,
+      stopped: null,
+      files: [
+        file('a.wav', { stage: 'done', target: 'Audio/a.wav', at: 1 }),
+        file('b.wav', { stage: 'waiting', reason: null }),
+        file('c.wav', { stage: 'waiting', reason: 'refused' }),
+        file('d.wav', { stage: 'waiting', reason: 'reason of a newer version' }),
+        file('e.r3d', { stage: 'skipped', reason: 'camera' }),
+        file('f.mov', { stage: 'ask', bytes: 5 }),
+      ],
+      no_file: { count: 0, names: [] },
+      absent: { count: 30, names: ['g.mov'] },
+      error: null,
+    };
+    expect(consolidationGroups(answer)).toEqual([
+      { key: 'consolidation.done', n: 1, names: ['Audio/a.wav'] },
+      { key: 'consolidation.waiting', n: 2, names: ['b.wav', 'd.wav'] },
+      { key: 'consolidation.waiting.refused', n: 1, names: ['c.wav'] },
+      { key: 'consolidation.skipped.camera', n: 1, names: ['e.r3d'] },
+      { key: 'consolidation.absent', n: 30, names: ['g.mov'] },
+    ]);
   });
 
   it('names what is left out of the originals', () => {

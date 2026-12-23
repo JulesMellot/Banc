@@ -534,6 +534,7 @@ impl Server {
                 version: version.to_owned(),
             }),
             packages,
+            limits: banc_proto::manifest::Limits::default(),
         };
         self.send(
             version,
@@ -1209,6 +1210,8 @@ async fn an_unplugged_disk_is_not_an_empty_volume() {
     .unwrap();
 }
 
+#[path = "agent/consolidate.rs"]
+mod consolidate;
 #[path = "agent/free.rs"]
 mod free;
 

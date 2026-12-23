@@ -13,11 +13,12 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `new_clips` | Clips are found by identifier, with their path | to do | to do | to do |
 | `timeline_items` | The items of a timeline lead to their clips and paths | to do | to do | to do |
 | `replace_clip` | `ReplaceClip` leaves the timeline as it was, both ways | to do | to do | to do |
+| `replace_command` | The command of consolidation, on a clip used in two timelines, with a color and a marker: everything stays, both ways | to do | to do | to do |
 | `replace_open_file` | A file used by the open project can be replaced, and `ReplaceClip` with the same path reads it again | to do | to do | to do |
 | `timeline_sources` | The files of a timeline are found, those of a timeline nested in it too. `compound_opened`: whether those of a compound clip are. Banc expects not, and names the clip | to do | to do | to do |
 | `proxy_format` | DNxHR LB in `.mov` can be selected | to do | to do | to do |
 | `render` | A job in individual clips reaches 100%, and the file stops growing | to do | to do | to do |
-| `proxy_link` | A proxy in `Proxy/` is linked by the import, `LinkProxyMedia` links any other | to do | to do | to do |
+| `proxy_link` | A proxy in `Proxy/` is linked by the import, `LinkProxyMedia` links any other. `kept_by_replace_clip`, only recorded: whether the clip keeps its proxy when its file is replaced | to do | to do | to do |
 | `current_database` | Type and address of the current library. Run it once on a shared library too: without an address, Banc would take it for a local one | to do | to do | to do |
 | `select_library` | The current library is found in Resolve's list, described the same way, can be selected, and no project counts as open afterwards. Run it on a shared library too: `address_form` says how Resolve writes the address | to do | to do | to do |
 | `settings_with_a_timeline` | What Resolve answers when the frame rate is changed once a timeline exists. Banc never does it | to do | to do | to do |

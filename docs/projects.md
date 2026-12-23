@@ -204,7 +204,7 @@ Resolve does the sharing and the locking. Banc adds four things around it.
 
 **Files first.** An opening stops if an automatic file is missing, as in step 2 above.
 
-Moving into the project the files that someone imports from elsewhere is consolidation, which does not exist yet (lot 4.6): a file imported from Downloads stays offline for the others.
+A file that someone imports from elsewhere is [moved into the project](#files-imported-from-elsewhere) by itself.
 
 ### A Mac and a PC in one project
 
@@ -218,6 +218,72 @@ Resolve keeps one path for the cache and one for the stills. Whatever it is, it 
 Replacing the stills folder could empty the gallery. The cache is only computed again, and the files of the other system stay on its disk. The window says what was left alone.
 
 **What this does not solve.** The first system to open a project keeps its stills. On the other one, the gallery may show no image, and new stills may be refused. While a Mac and a PC work at the same time, the second one may have no render cache. A folder of the same system that someone chose by hand is replaced by Banc's, as before. Two people who open the project outside Banc change nothing. How Resolve behaves with a folder that does not exist is not confirmed: the `foreign_folder` check only tells whether it keeps the path as written.
+
+## Files imported from elsewhere
+
+Someone drags a file from Downloads into Resolve. For the others, the clip is offline. Consolidation copies the file into the project, publishes it, and points the clip at the copy. Nobody clicks. The first file is only ever read.
+
+### When, and which project
+
+- Only while Resolve is open, on a project of the team's library that Banc linked to a folder of this workstation, by Resolve's identifier. A project of a local library, another project with the same name and a restored version are never looked at.
+- The new clips come with the one observation of Resolve a minute (`banc_session::presence`). A list of the clips already seen stays in memory until Resolve closes, so only new clips are read. The clips follow one observation after the project was first seen open, 1,000 a minute at most.
+- `banc-session` decides (`banc_session::consolidation`). `banc-agent project consolidate` copies and publishes, as the user, with the lock of the synchronization and the one of the card copies. A long copy runs beside the observations, one at a time.
+- A second call to Resolve is made only when a clip is ready to be replaced.
+
+### Which file goes where
+
+| Extension | Folder |
+|---|---|
+| Sound: `wav`, `mp3`, `aif`, `flac`, `m4a`... | `Audio/` |
+| Still images: `png`, `jpg`, `psd`, `tif`, `exr`, `svg`... | `Graphics/` |
+| Video: `mov`, `mp4`, `mxf`, `mkv`, `webm`... | `Media/` |
+| Camera formats (`braw`, `r3d`, `ari`, `dng`...), a video in the folders of a card or with a camera's description beside it | nowhere: listed. "Adding rushes" copies the whole card |
+| Anything else | nowhere: listed |
+
+The full lists are in `banc_agent::project::consolidate`. Also left in place and listed: image sequences, folders and devices, and clips that have a proxy or synchronized sound. Timelines, compound and Fusion clips and generators have no file: they are counted. A clip whose file is not on this workstation is counted too: the person who imported it has the file, and their workstation does the work.
+
+A file in the folder of **another project** of the Banc volume is treated like any file from elsewhere, and copied: a colleague may not have that other project. A file of this project, in the form of any system or through a link, is left alone.
+
+### The copy
+
+1. A file written to less than a minute ago, or that changes, waits.
+2. It is copied under a temporary name in `.banc/consolidation/`, hashed, read back from the disk and compared. If the source changed meanwhile, the copy is dropped.
+3. It gets its name, without ever taking the place of a file. If the project, here or on the server, has the same name with the same content, that file is used. With other content, the new one is called `theme 2.wav`. Names that differ by case or by the way an accent is written are the same name. Characters that one of the three systems refuses become `_`.
+4. A synchronization publishes it. Only then is the clip replaced.
+
+A file is copied without asking up to 5 GB, or the limit that the admin set in the manifest (`limits.consolidation_ask_above_gb`, 0 to always ask). The limit counts everything that arrives in the same minute, smallest files first. Above it, the window asks. The answer goes by the path of the file, and a refusal is remembered.
+
+### The replacement
+
+`Bridge::replace` checks the library and the project again inside the call that replaces, then compares every timeline before and after. See [the bridge](resolve-bridge.md#replacing-the-file-of-a-clip).
+
+| What happens | What Banc does |
+|---|---|
+| All as before | The clip is done |
+| Resolve refuses, as in a bin that a colleague holds, or does not answer | Tries again after 1, 2, 4... minutes, an hour at most. The file is already published, and is not copied again |
+| Something moved | The clip goes back to its first file, and that is checked too. No clip is replaced any more on this workstation until a person says "J'ai vérifié, reprendre", or until Resolve changes version. The window shows which clip |
+| Nobody saw the end of the call | If the clip has its new file afterwards, it was never compared: same stop, and the window asks to look at it |
+
+The checkbox in the window turns replacement off on this workstation, for every project. Copies and publication go on.
+
+Banc does not save the project. If it is closed without being saved, the clip has its first file again at the next opening, and Banc replaces it again, without a new copy. The same happens to a clip that a person pointed back at its first file by hand: turn replacement off to keep it there.
+
+### What a cut leaves
+
+| Cut during | What is left | At the next pass |
+|---|---|---|
+| The copy | A temporary file in `.banc/` | It is written over |
+| Between the name and the record | The copy under its name | Found again by its name and content |
+| The publication | The copy, recorded | Published by any synchronization |
+| Between publication and replacement | The clip on its first file | Replaced, no new copy |
+| The replacement | A clip on one file or the other, and its identifier in `trying` | On the first file: replaced. On the new one: stop, and a person looks |
+
+`.banc/consolidation/` holds `copies.json` (where each source went, written by the agent program), `state.json` (what is left to do, written by the session helper) and `answers.json` (what people answered). A damaged one starts again from nothing: files are recognized by their content. The setting and the stop are in `consolidation.json`, in the user's Banc folder. If it cannot be read, nothing is replaced.
+
+### Not solved
+
+- macOS may ask the person, once, to let Banc read Downloads, Desktop or an external disk. Without that, the file is listed as unreadable.
+- Files that arrive a few at a time each stay under the limit, even if their total does not.
 
 ## Versions
 

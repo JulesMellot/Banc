@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use banc_resolve::bridge::Join;
 
-use banc_session::versions;
+use banc_session::{consolidation, versions};
 
 use crate::library::Step;
 use crate::open::Missing;
@@ -14,6 +14,11 @@ banc-session: Banc session helper
 
 Usage: banc-session [options]
        banc-session bridge-check [options]
+       banc-session consolidation [options] <name>
+       banc-session consolidation --answer <yes|no> --source <path>
+                                  [options] <name>
+       banc-session consolidation --replace <on|off> | --resume
+                                  [options] <name>
        banc-session library [--look | --close-project | --confirm] [options]
        banc-session open [--close-project] [--fetch-freed | --leave-freed]
                          [options] <name>
@@ -27,6 +32,11 @@ bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
 a JSON report. It saves the open project, closes it, works in a temporary
 project that it deletes, then opens the first one again. It takes up to six
 minutes. Do not use Resolve meanwhile.
+
+consolidation lists the files imported from elsewhere into a project, and what
+became of them, as a JSON state. --answer says whether to copy a large file.
+--replace says whether the clips of this workstation may point at the copies,
+in every project. --resume allows it again after a clip was not as before.
 
 library connects DaVinci Resolve to the shared library of the team, once, and
 prints a JSON state. It leaves an open project alone, unless --close-project
@@ -74,6 +84,11 @@ pub struct Options {
 pub enum Command {
     Run(Options),
     BridgeCheck(Options),
+    Consolidation {
+        options: Options,
+        name: String,
+        step: consolidation::Step,
+    },
     Library {
         options: Options,
         step: Step,
@@ -116,6 +131,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut publish = false;
     let mut comment = None;
     let mut restore = None;
+    let mut consolidation = consolidation::Step::Look;
+    let mut agreed_to = None;
+    let mut source = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -147,13 +165,31 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("restore") if command == Some("versions") => {
                 restore = Some(parser.value()?.parse()?);
             }
+            Value(name) if command.is_none() && name == "consolidation" => {
+                command = Some("consolidation");
+            }
+            Long("answer") if command == Some("consolidation") => {
+                agreed_to = Some(choice(&mut parser, "yes", "no")?);
+            }
+            Long("source") if command == Some("consolidation") => {
+                source = Some(parser.value()?.string()?);
+            }
+            Long("replace") if command == Some("consolidation") => {
+                let replace = choice(&mut parser, "on", "off")?;
+                consolidation = consolidation::Step::Replace(replace);
+            }
+            Long("resume") if command == Some("consolidation") => {
+                consolidation = consolidation::Step::Resume;
+            }
             Value(name) if command.is_none() && name == "versions" => command = Some("versions"),
             Value(name) if command.is_none() && name == "originals" => {
                 command = Some("originals");
             }
             Value(name)
-                if matches!(command, Some("open" | "originals" | "versions"))
-                    && project.is_none() =>
+                if matches!(
+                    command,
+                    Some("consolidation" | "open" | "originals" | "versions")
+                ) && project.is_none() =>
             {
                 project = Some(name.into_string()?);
             }
@@ -168,6 +204,17 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
     Ok(match command {
         Some("bridge-check") => Command::BridgeCheck(options),
+        Some("consolidation") => Command::Consolidation {
+            options,
+            name: project.ok_or("consolidation needs the name of a project")?,
+            step: match (agreed_to, source) {
+                (None, None) => consolidation,
+                (Some(agreed), Some(source)) if consolidation == consolidation::Step::Look => {
+                    consolidation::Step::Answer { source, agreed }
+                }
+                _ => return Err("--answer goes with --source, and nothing else".into()),
+            },
+        },
         Some("library") => Command::Library { options, step },
         Some("open") => Command::Open {
             options,
@@ -194,6 +241,16 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         Some(_) => Command::Preferences { options, confirm },
         None => Command::Run(options),
     })
+}
+
+fn choice(parser: &mut lexopt::Parser, yes: &str, no: &str) -> Result<bool, lexopt::Error> {
+    use lexopt::ValueExt;
+
+    let value = parser.value()?.string()?;
+    if value == yes || value == no {
+        return Ok(value == yes);
+    }
+    Err(format!("{yes} or {no} expected, not {value}").into())
 }
 
 #[cfg(test)]
@@ -319,6 +376,69 @@ mod tests {
         assert!(parse_args(&["open"]).is_err());
         assert!(parse_args(&["open", "Film", "Clip"]).is_err());
         assert!(parse_args(&["open", "--confirm", "Film"]).is_err());
+    }
+
+    #[test]
+    fn consolidation() {
+        use consolidation::Step;
+        let answer = |agreed| Step::Answer {
+            source: "--/a b.mov".to_owned(),
+            agreed,
+        };
+        for (args, step) in [
+            (&["consolidation", "Film"][..], Step::Look),
+            (
+                &[
+                    "consolidation",
+                    "--answer=yes",
+                    "--source=--/a b.mov",
+                    "--",
+                    "Film",
+                ],
+                answer(true),
+            ),
+            (
+                &[
+                    "consolidation",
+                    "--answer=no",
+                    "--source=--/a b.mov",
+                    "Film",
+                ],
+                answer(false),
+            ),
+            (
+                &["consolidation", "--replace=on", "Film"],
+                Step::Replace(true),
+            ),
+            (
+                &["consolidation", "--replace=off", "Film"],
+                Step::Replace(false),
+            ),
+            (&["consolidation", "--resume", "Film"], Step::Resume),
+        ] {
+            let expected = Command::Consolidation {
+                options: Options::default(),
+                name: "Film".to_owned(),
+                step,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        for args in [
+            &["consolidation"][..],
+            &["consolidation", "--answer=perhaps", "--source=a", "Film"],
+            &["consolidation", "--answer=yes", "Film"],
+            &["consolidation", "--source=a", "Film"],
+            &[
+                "consolidation",
+                "--answer=no",
+                "--source=a",
+                "--resume",
+                "Film",
+            ],
+            &["versions", "--resume", "Film"],
+        ] {
+            assert!(parse_args(args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

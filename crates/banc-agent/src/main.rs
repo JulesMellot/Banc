@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use banc_agent::project::{self, free, ingest, originals};
+use banc_agent::project::{self, consolidate, free, ingest, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -331,6 +331,11 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|plan| serde_json::json!({ "type": "originals", "plan": plan }))
         }
+        args::ProjectAction::Consolidate { name, volume } => {
+            consolidate_project(socket, &name, volume)
+                .await
+                .map(|files| serde_json::json!({ "type": "consolidated", "files": files }))
+        }
         args::ProjectAction::Restore {
             name,
             path,
@@ -407,6 +412,22 @@ async fn plan_originals(
     let paths: Vec<String> = read_list()?;
     let found = project::find(socket, name).await?;
     originals::plan(socket, volume, &found, &paths).await
+}
+
+async fn consolidate_project(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+) -> Result<Vec<consolidate::Found>, project::ProjectError> {
+    let items: Vec<consolidate::Item> = read_list()?;
+    let found = project::find(socket, name).await?;
+    let volume = match volume {
+        Some(volume) => volume,
+        // Nobody is there to choose a disk.
+        None => project::volume(socket, Creation::Never).await?,
+    };
+    let options = consolidate::Options::of_the_team(socket).await?;
+    consolidate::consolidate(socket, &volume, &found, &items, &options).await
 }
 
 async fn sync_project(

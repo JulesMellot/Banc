@@ -14,6 +14,7 @@ use banc_resolve::bridge::{BridgeError, Database, DatabaseKind, Observation, Pro
 use banc_resolve::script::ScriptBridge;
 use tokio::sync::watch;
 
+use crate::consolidation::Consolidator;
 use crate::sync::ask;
 use crate::versions::{Keeper, Workstation};
 
@@ -37,17 +38,28 @@ trait Station {
     /// Resolve is on the team's library, with this project open. The
     /// versions follow from it.
     async fn keep_versions(&mut self, open: Option<Project>);
+    /// The same, with the clips that this observation brought.
+    async fn consolidate(&mut self, seen: Observation);
     /// Resolve closed: what is exported goes now.
     async fn send_versions(&mut self);
 }
 
 /// Never ends. `open` says whether Resolve is, and nothing happens while it
 /// is not.
-pub async fn run(socket: PathBuf, volume: PathBuf, agent: PathBuf, open: watch::Receiver<bool>) {
+/// `settings` is the file in which this workstation keeps those of the
+/// consolidation.
+pub async fn run(
+    socket: PathBuf,
+    volume: PathBuf,
+    agent: PathBuf,
+    settings: PathBuf,
+    open: watch::Receiver<bool>,
+) {
     let mut here = Here {
         socket,
         volume,
         agent,
+        settings,
         kept: None,
     };
     follow(&mut here, open, PRESENCE_EVERY).await;
@@ -65,16 +77,16 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
             // Resolve is not disturbed for a server that does not listen.
             if here.library_open().await && (listens || here.server_listens().await) {
                 let observed = here.observe().await;
-                let ours = observed.as_ref().ok().filter(|o| is_ours(o));
-                let project = ours.map(|observation| observation.project.clone());
+                let ours = observed.as_ref().ok().filter(|o| is_ours(o)).cloned();
                 let now = seen(told.clone(), observed);
                 if now.is_some() || told.is_some() {
                     listens = here.tell(now.clone()).await;
                     told = now;
                 }
-                if let Some(project) = project {
+                if let Some(seen) = ours {
                     on_library = true;
-                    here.keep_versions(project).await;
+                    here.keep_versions(seen.project.clone()).await;
+                    here.consolidate(seen).await;
                 }
             }
             tokio::select! {
@@ -111,30 +123,41 @@ struct Here {
     volume: PathBuf,
     /// `banc-agent`.
     agent: PathBuf,
+    settings: PathBuf,
     /// Kept from one call to the next: the bridge knows which Python works.
-    kept: Option<(Workstation, Keeper)>,
+    kept: Option<Kept>,
+}
+
+struct Kept {
+    station: Workstation,
+    keeper: Keeper,
+    consolidator: Consolidator,
 }
 
 impl Here {
     /// Resolve and the disk are slow: on another thread.
     async fn work<T: Send + 'static>(
         &mut self,
-        work: impl FnOnce(&mut Workstation, &mut Keeper, &Path) -> T + Send + 'static,
+        work: impl FnOnce(&mut Kept, &Path) -> T + Send + 'static,
     ) -> Result<T, BridgeError> {
         let failed = |error: String| BridgeError::Failed(error);
-        let (mut station, mut keeper) = match self.kept.take() {
+        let mut kept = match self.kept.take() {
             Some(kept) => kept,
             None => {
                 let bridge = ScriptBridge::new().map_err(|error| failed(error.to_string()))?;
                 let (socket, agent) = (self.socket.clone(), self.agent.clone());
                 let station = Workstation::new(socket, agent, Box::new(bridge));
-                (station, Keeper::default())
+                Kept {
+                    station,
+                    keeper: Keeper::default(),
+                    consolidator: Consolidator::new(self.settings.clone()),
+                }
             }
         };
         let volume = self.volume.clone();
         let (kept, done) = tokio::task::spawn_blocking(move || {
-            let done = work(&mut station, &mut keeper, &volume);
-            ((station, keeper), done)
+            let done = work(&mut kept, &volume);
+            (kept, done)
         })
         .await
         .map_err(|error| failed(error.to_string()))?;
@@ -169,19 +192,38 @@ impl Station for Here {
     }
 
     async fn observe(&mut self) -> Result<Observation, BridgeError> {
-        self.work(|station, _, _| station.bridge.observe(&Watch::default()))
-            .await?
+        self.work(|kept, _| {
+            let watch = Watch {
+                clips: kept.consolidator.watched(),
+                ..Watch::default()
+            };
+            kept.station.bridge.observe(&watch)
+        })
+        .await?
     }
 
     async fn keep_versions(&mut self, open: Option<Project>) {
         let _ = self
-            .work(move |station, keeper, volume| keeper.look(station, volume, open.as_ref()))
+            .work(move |kept, volume| {
+                kept.keeper.look(&mut kept.station, volume, open.as_ref());
+            })
+            .await;
+    }
+
+    async fn consolidate(&mut self, seen: Observation) {
+        let _ = self
+            .work(move |kept, volume| {
+                kept.consolidator.look(&mut kept.station, volume, &seen);
+            })
             .await;
     }
 
     async fn send_versions(&mut self) {
         let _ = self
-            .work(|station, keeper, volume| keeper.resolve_closed(station, volume))
+            .work(|kept, volume| {
+                kept.consolidator.resolve_closed();
+                kept.keeper.resolve_closed(&mut kept.station, volume);
+            })
             .await;
     }
 
@@ -207,6 +249,7 @@ mod tests {
         asked: usize,
         /// The open project at each look, and how often Resolve closed.
         looks: Vec<Option<String>>,
+        brought: Vec<Option<String>>,
         closings: usize,
     }
 
@@ -233,6 +276,10 @@ mod tests {
             self.looks.push(open.map(|project| project.id));
         }
 
+        async fn consolidate(&mut self, seen: Observation) {
+            self.brought.push(seen.project.map(|project| project.id));
+        }
+
         async fn send_versions(&mut self) {
             self.closings += 1;
         }
@@ -248,6 +295,7 @@ mod tests {
             told: Vec::new(),
             asked: 0,
             looks: Vec::new(),
+            brought: Vec::new(),
             closings: 0,
         }
     }
@@ -277,6 +325,7 @@ mod tests {
         // The versions add no look at Resolve of their own.
         assert_eq!(here.looks.len(), here.bridge.calls);
         assert!(here.looks.iter().all(|open| *open == film));
+        assert_eq!(here.brought, here.looks);
         assert_eq!(here.closings, 1);
     }
 
@@ -306,7 +355,7 @@ mod tests {
             let open = watch::Sender::new(true);
             for_a_while(&mut here, &open).await;
             assert!(here.bridge.calls > 0);
-            assert!(here.looks.is_empty());
+            assert!(here.looks.is_empty() && here.brought.is_empty());
         }
     }
 

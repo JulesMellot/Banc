@@ -237,6 +237,40 @@ def check_replace_clip(bench):
     return verdict(facts, *facts)
 
 
+def check_replace_command(bench):
+    """The command Banc runs, on a clip that a person gave a color to, in two timelines."""
+    original = bench.path("media", "tone.wav")
+    copy = bench.path("command", "tone 2.wav")
+    shutil.copyfile(original, copy)
+    first = bridge.call(bench.project, "GetCurrentTimeline")
+    bench.timeline("replace", bench.tone)
+    if first is not None:
+        bridge.call(bench.project, "SetCurrentTimeline", first)
+    colored = bool(bridge.call(bench.tone, "SetClipColor", "Orange"))
+    marked = bool(bridge.call(bench.tone, "AddMarker", 1, "Blue", "Banc", "", 1))
+    identifier = bridge.need(bench.tone, "GetMediaId")
+    before = {"clips": {identifier}}
+    before["uses"] = bridge.uses_of(bench.project, before["clips"])
+    own_path = bridge.clip_path(bench.tone)
+
+    def replace(source, target):
+        order = {"from": source, "to": target}
+        return bridge.replace_clip(bench.project, bench.tone, order, lambda: True, before)
+
+    facts = {
+        "color_given": colored,
+        "marker_given": marked,
+        "used_in_two_timelines": len({use[0] for use in before["uses"]}) > 1,
+        "outcome": replace(own_path, copy),
+        "color_kept": bridge.call(bench.tone, "GetClipColor") == "Orange",
+    }
+    facts["replaced"] = facts["outcome"] == "replaced"
+    # Whatever happened, the next checks need the clip on its own file.
+    now = bridge.clip_path(bench.tone)
+    facts["back"] = bridge.same_path(now, original) or replace(now, original) == "replaced"
+    return verdict(facts, "used_in_two_timelines", "replaced", "color_kept", "back")
+
+
 def check_replace_open_file(bench):
     """Replaces on the disk a file the open project uses, then has Resolve read it again."""
     path = bench.path("media", "tone.wav")
@@ -385,7 +419,14 @@ def check_proxy_link(bench):
     }
     linked = bridge.call(other, "GetClipProperty", "Proxy Media Path")
     facts["linked_by_call"] = same_file(linked, elsewhere)
-    return verdict(facts, *facts)
+    needed = list(facts)
+    # Only recorded: Banc leaves a clip with a proxy alone.
+    copy = bench.path("copy", "A002" + suffix)
+    shutil.copyfile(alone, copy)
+    bridge.call(other, "ReplaceClip", copy)
+    linked = bridge.call(other, "GetClipProperty", "Proxy Media Path")
+    facts["kept_by_replace_clip"] = same_file(linked, elsewhere)
+    return verdict(facts, *needed)
 
 
 def check_current_database(bench):
@@ -553,6 +594,7 @@ CHECKS = (
     ("new_clips", check_new_clips),
     ("timeline_items", check_timeline_items),
     ("replace_clip", check_replace_clip),
+    ("replace_command", check_replace_command),
     ("replace_open_file", check_replace_open_file),
     ("timeline_sources", check_timeline_sources),
     ("proxy_format", check_proxy_format),

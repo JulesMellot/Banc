@@ -127,6 +127,8 @@ export interface Package {
 export interface ManifestDraft {
   resolve: { version: string } | null;
   packages: Package[];
+  /** Left out when nobody set any. */
+  limits?: { consolidation_ask_above_gb?: number | null };
 }
 
 export interface Manifest extends ManifestDraft {

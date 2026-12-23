@@ -51,6 +51,70 @@ pub trait Bridge: Send {
     /// nested in it included. Changes nothing in Resolve, and reads nothing
     /// of another project or library than the one in `wanted`.
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
+
+    /// Points clips at other files with the same content, in the open
+    /// project. Compares, before and after each one, what every timeline
+    /// does with the clip and what a person gave to it. On a difference the
+    /// clip goes back to its file, and the clips after it are not tried.
+    /// Does not save the project.
+    fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replace {
+    pub library: Database,
+    /// Identifier of the project, which must be the open one.
+    pub project: String,
+    pub clips: Vec<Replacement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replacement {
+    /// [`Clip::id`].
+    pub id: String,
+    /// The path it has, as Resolve gave it. With another one, it is not
+    /// touched.
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Replacing {
+    /// In the order of the request. The clips at its end that have no
+    /// outcome were not tried: a clip before them moved something, or the
+    /// time was over.
+    Tried {
+        outcomes: Vec<Swap>,
+    },
+    OtherLibrary,
+    /// Another project is open, or none.
+    OtherProject,
+}
+
+/// What became of one clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Swap {
+    /// It has the new path, and nothing moved.
+    Replaced,
+    /// It had the new path before the call. Nothing was compared.
+    Already,
+    /// It is not in the project any more, or has another path.
+    Changed,
+    /// It has a proxy or synchronized sound, which it could lose.
+    Attached,
+    /// One of the two files is not on this workstation: the clip could not go
+    /// back.
+    FileMissing,
+    /// Resolve did not do it, as in a bin that a colleague holds.
+    Refused,
+    /// Something moved. The clip is back on its file, and all is as before.
+    Undone,
+    /// Something moved, and is not as before.
+    NotUndone,
+    /// The project closed before the comparison.
+    Unchecked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

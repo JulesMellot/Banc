@@ -25,6 +25,7 @@
   import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import Consolidation from './Consolidation.svelte';
   import DiskChoice from './DiskChoice.svelte';
   import Space from './Space.svelte';
   import Files, { type FileActions } from '../lib/Files.svelte';
@@ -372,6 +373,7 @@
           disabled={busy}
           onFetch={(files) => fetchFiles(project, files)}
         />
+        {#if last}<Consolidation {banc} project={project.name} {resolveOpen} />{/if}
         <Ingest {banc} project={project.name} {now} {withDisk} onPublished={load} />
         <Files
           source={{

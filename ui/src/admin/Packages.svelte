@@ -40,6 +40,8 @@
   let draft = $state<ManifestDraft>({ resolve: null, packages: [] });
   let loaded = $state(false);
   let resolveVersion = $state('');
+  /** Gigabytes, or nothing for the default. */
+  let askAbove = $state<number | null>(null);
   let uploading = $state('');
   let saved = $state(false);
   let dirty = $state(false);
@@ -80,6 +82,7 @@
     if (!loaded) {
       draft = structuredClone($state.snapshot(view.draft));
       resolveVersion = view.draft.resolve?.version ?? '';
+      askAbove = view.draft.limits?.consolidation_ask_above_gb ?? null;
       loaded = true;
     }
   });
@@ -148,6 +151,7 @@
     const content: ManifestDraft = {
       resolve: version ? { version } : null,
       packages: $state.snapshot(draft.packages),
+      limits: { consolidation_ask_above_gb: askAbove },
     };
     saved = await attempt(() => api.saveManifestDraft(content));
     if (saved) {
@@ -185,6 +189,25 @@
         placeholder="21.1…"
         autocomplete="off"
         spellcheck="false"
+      />
+    </label>
+  </section>
+
+  <section class="settings">
+    <div>
+      <h2>{t('packages.ask_above')}</h2>
+      <small>{t('packages.ask_above_hint')}</small>
+    </div>
+    <label class="resolve">
+      <span class="sr">{t('packages.ask_above')}</span>
+      <input
+        type="number"
+        min="0"
+        max="100000"
+        step="1"
+        bind:value={askAbove}
+        oninput={touched}
+        placeholder="5"
       />
     </label>
   </section>

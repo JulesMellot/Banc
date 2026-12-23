@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use banc_proto::keys::SecretKey;
 use banc_proto::manifest::{
-    DraftRequest, Manifest, Package, RequiredResolve, SignedManifest, DRAFT_PATH, PUBLISH_PATH,
+    DraftRequest, Limits, Manifest, Package, RequiredResolve, SignedManifest, DRAFT_PATH,
+    PUBLISH_PATH,
 };
 use reqwest::header::{COOKIE, SET_COOKIE};
 use serde::Deserialize;
@@ -122,6 +123,8 @@ pub struct Draft {
     pub resolve: Option<RequiredResolve>,
     #[serde(default)]
     pub packages: Vec<Package>,
+    #[serde(default)]
+    pub limits: Limits,
 }
 
 /// The manifest to sign, from what the server proposes. It is only a
@@ -131,6 +134,7 @@ pub fn manifest_to_sign(view: ManifestView) -> CommandResult<Manifest> {
         version: view.next_version,
         resolve: view.draft.resolve,
         packages: view.draft.packages,
+        limits: view.draft.limits,
     };
     manifest
         .check()
