@@ -5,7 +5,7 @@ use banc_proto::detect::MAX_VERSION;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE,
-    KEY_WOW64_64KEY, RRF_RT_REG_SZ,
+    KEY_WOW64_64KEY, RRF_NOEXPAND, RRF_RT_REG_SZ,
 };
 
 use super::Found;
@@ -41,7 +41,8 @@ fn read(root: HKEY, path: &str, value: &str) -> Found {
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Found::Missing,
         _ => return Found::Unreadable,
     }
-    // A longer text is an error, never cut.
+    // A longer text is an error, never cut. Without `RRF_NOEXPAND`, Windows
+    // expands the variables of a text and calls the result a plain one.
     let mut buffer = [0u16; MAX_VERSION + 1];
     let mut size = size_of_val(&buffer) as u32;
     // SAFETY: `value` ends with a zero and `size` is the length of `buffer`
@@ -51,7 +52,7 @@ fn read(root: HKEY, path: &str, value: &str) -> Found {
             key,
             std::ptr::null(),
             value.as_ptr(),
-            RRF_RT_REG_SZ,
+            RRF_NOEXPAND | RRF_RT_REG_SZ,
             std::ptr::null_mut(),
             buffer.as_mut_ptr().cast(),
             &mut size,
