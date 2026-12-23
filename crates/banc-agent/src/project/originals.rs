@@ -28,6 +28,9 @@ pub struct Plan {
     /// In the project's folder for Resolve, but neither here nor published,
     /// or only a part of an image sequence. As Resolve gives them.
     pub unpublished: Vec<String>,
+    /// Not here, and retired from the project: nobody receives them, until
+    /// someone brings them back. As paths of the project.
+    pub retired: Vec<String>,
     /// Outside the project's folder: Banc does not fetch them.
     pub outside: Vec<String>,
     /// Free space on the volume.
@@ -57,9 +60,19 @@ pub async fn plan(
         .iter()
         .map(|(path, remote)| (path.as_str(), remote.size))
         .collect();
+    let is_retired = |path: &&str| index.team[*path].retired;
+    let retired = index.team.keys().map(String::as_str);
+    let retired = retired.filter(is_retired).collect();
     let here = here.files.keys().map(String::as_str).collect();
     let volume_text = volume.to_string_lossy();
-    let mut plan = sort(paths, &[&volume_text], &project.name, &team, &here);
+    let mut plan = sort(
+        paths,
+        &[&volume_text],
+        &project.name,
+        &team,
+        &retired,
+        &here,
+    );
     plan.available = banc_platform::fs::available_space(volume).context("measuring the disk")?;
     let sizes = plan.files.iter().map(|path| team[path.as_str()]).collect();
     plan.fits = fits(on_the_way(sizes), plan.available);
@@ -75,12 +88,14 @@ fn on_the_way(mut sizes: Vec<u64>) -> u64 {
 }
 
 /// Sorts the paths of Resolve. `team` has the published files with their
-/// size, `here` those of the folder.
+/// size, `retired` those of them that are retired, `here` the files of the
+/// folder.
 fn sort(
     paths: &[String],
     volumes: &[&str],
     project: &str,
     team: &BTreeMap<&str, u64>,
+    retired: &BTreeSet<&str>,
     here: &BTreeSet<&str>,
 ) -> Plan {
     let mut known: BTreeMap<String, &str> = BTreeMap::new();
@@ -103,6 +118,8 @@ fn sort(
     for path in found {
         if here.contains(path) {
             plan.here += 1;
+        } else if retired.contains(path) {
+            plan.retired.push(path.to_owned());
         } else if let Some(size) = team.get(path) {
             plan.files.push(path.to_owned());
             plan.bytes += size;
@@ -262,7 +279,14 @@ mod tests {
         let paths: Vec<_> = paths.iter().map(|path| (*path).to_owned()).collect();
         let team = team.iter().copied().collect();
         let here = here.iter().copied().collect();
-        sort(&paths, &["/tmp/volume"], "Film", &team, &here)
+        sort(
+            &paths,
+            &["/tmp/volume"],
+            "Film",
+            &team,
+            &BTreeSet::new(),
+            &here,
+        )
     }
 
     #[test]
@@ -279,6 +303,18 @@ mod tests {
             place(r"b:\film\Rushes\a.mov").as_deref(),
             Some("Rushes/a.mov")
         );
+    }
+
+    #[test]
+    fn a_retired_file_is_named_unless_it_is_here() {
+        let paths = ["a.png", "b.png"].map(|name| format!("/Volumes/Banc/Film/{name}"));
+        let team = BTreeMap::from([("a.png", 1), ("b.png", 2)]);
+        let retired = BTreeSet::from(["a.png", "b.png"]);
+        let here = BTreeSet::from(["b.png"]);
+        let plan = sort(&paths, &[], "Film", &team, &retired, &here);
+        assert_eq!(plan.retired, ["a.png"]);
+        assert_eq!((plan.files.len(), plan.bytes, plan.here), (0, 0, 1));
+        assert!(plan.unpublished.is_empty());
     }
 
     #[test]

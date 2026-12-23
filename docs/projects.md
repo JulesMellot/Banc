@@ -15,6 +15,7 @@ banc-agent project create --template 1 "Clip"
 banc-agent project sync "Film"
 banc-agent project sync --originals "Film"
 banc-session originals "Film"
+banc-agent project restore --revision 2 --base 5 "Film" "Graphics/logo.png"
 banc-agent project list
 ```
 
@@ -90,6 +91,55 @@ Both lists go through standard input as a JSON array: a timeline can use more cl
 **Cut on the way.** What is complete is in place, and a file cut in the middle goes on from the parts already verified. **Reprendre**, or the same button later, only asks for the rest. A file that nobody can give now is named, and the others arrive. While Banc receives these files, the automatic synchronization of the project waits.
 
 Limits: what a cut download already took on the disk is not deducted if the window was closed since, so a nearly full disk may be refused although the rest would fit. The other files of a camera folder (Sony, Canon) are not fetched with the clip.
+
+## History, restoring, retired files
+
+**Fichiers et historique**, under each project of the window, finds a file by a part of its path and lists its revisions: who published each one, from which machine, when, and whether somebody still holds it. The web admin shows the same lists, to read only. Both come from the server by pages of 32.
+
+### Restoring
+
+A restoration is a publication like any other. It makes a new revision with the content of the old one, and changes or removes none.
+
+1. This workstation gets the old content first, from the depot or whoever has it, and verifies it. If nobody can give it, Banc says so and nothing changes.
+2. The server records it with the revision that was the current one when the person clicked. If someone published in between, their revision keeps the path and the restored content goes beside it, as `logo (Paul, 11-11).png`.
+3. The project is synchronized. The other workstations receive the file like any modified one.
+
+With the disk of the Banc volume unplugged, the lists can still be read, but the window neither restores nor retires, and a restoration stops with `volume_missing` before it asks for anything.
+
+The content fetched in step 1 stays in the service's private store if step 2 is refused, until freeing space exists.
+
+### Retired files
+
+**Retirer du projet** stops giving a file to those who do not have it. Its revisions and its content stay, in the depot too, and **Remettre dans le projet** undoes it. Nothing is deleted anywhere: that is for the archiving of a project (lot 8.2).
+
+| On a workstation | What the synchronization does |
+|---|---|
+| The file is not here, or was deleted here | Nothing. It does not arrive, not even with the originals |
+| It is here, as it was when retired | Nothing. It stays, and is still served to who asks for its content |
+| It is here in an older revision: the workstation was away | Nothing. It stays as it is, even if the index was lost |
+| It was changed here since the last revision | Published as a new revision, which brings the file back for everyone |
+| Another file was put under the same path | The same: it becomes the next revision. The previous ones stay in the history |
+| It was changed from a revision that was no longer the last | Published beside it, under a derived name. The file stays retired |
+| A rush, a proxy or an export with another content | Reported, as for any file of these classes |
+| A timeline uses it and it is not here | **Récupérer les originaux** names it, and does not fetch it |
+
+Putting back the very same content does not bring the file back: use the button. A retired file does not count in the size of the project.
+
+**An agent that does not know retired files** goes on as before: it keeps the file, and still receives it if it does not have it. It does not publish it again. Once updated, it reads the list again from the start, once. A newer agent with an older server gets an error in this panel only: update the server first.
+
+### Who may do it
+
+| Action | Who | Event on the server |
+|---|---|---|
+| Restore | everyone who can publish: every machine but the depot | `project_file_restored` |
+| Retire, bring back | admins and editors, on a workstation | `project_file_retired`, `project_file_returned` |
+| Rename a project | the admin, in the web admin | `project_renamed` |
+
+A colorist can restore, which takes nothing away from anyone, but not retire. The server checks each of them. A file that comes back because someone works on it also gives `project_file_returned`.
+
+### Renaming a project
+
+**Renommer**, in the web admin, changes the name that is shown, and nothing else. The folder keeps its name on every workstation, and so does the project in Resolve. Resolve keeps the full path of each clip, with this folder in it: renaming it would put every timeline offline, at a different moment on each workstation. The first name is shown under the new one. The command line only knows the first name, which no other project can take.
 
 ## Opening in Resolve
 
@@ -271,5 +321,5 @@ A disk that goes away can leave an empty folder at `/Volumes/Banc`, or give its 
 
 - The first synchronization of a project on a workstation is started by hand.
 - The Mapped Mount, without which a Mac project shows its clips offline on Windows, is set by Banc on macOS and Windows and by hand on Linux. See [Resolve's preferences](resolve-preferences.md).
-- No way to move the volume to another disk, no freeing of space, no restoring of an old revision, no deletion or renaming of a project. Moving a file publishes it at the new path, and the old path comes back.
+- No way to move the volume to another disk, no freeing of space, no deletion of a project. Renaming one only changes what is shown. Moving a file publishes it at the new path, and the old path comes back.
 - Every member of the team sees every project.

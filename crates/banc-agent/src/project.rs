@@ -73,6 +73,8 @@ impl ProjectError {
             Refusal::NameTaken => "project_name_taken",
             Refusal::Immutable => "project_immutable",
             Refusal::UnknownTemplate => "template_unknown",
+            Refusal::UnknownFile => "project_file_unknown",
+            Refusal::Changed => "project_file_changed",
             Refusal::NotAnnounced | Refusal::NotAllowed | Refusal::BadComment => "bad_request",
         };
         Self::new(code, format!("refused by the server: {reason:?}"))
@@ -164,6 +166,48 @@ pub async fn templates(socket: &Path) -> Result<Vec<NamedTemplate>> {
     }
 }
 
+/// Makes a new revision of a file with the content of an old one. The
+/// content comes to this workstation first: if nobody can give it, nothing
+/// changes. `base` is the revision the person saw as the current one. Returns
+/// where the content went: another path if someone published meanwhile.
+///
+/// The files of the project change at the next synchronization.
+pub async fn restore(
+    socket: &Path,
+    project: &Project,
+    path: &str,
+    revision: u32,
+    base: u32,
+) -> Result<(String, u32)> {
+    // With its disk unplugged, what is here is not known: nothing starts.
+    volume(socket, Creation::OnlyDisk).await?;
+    let request = project::Request::History {
+        project: project.id,
+        path: path.to_owned(),
+        before: revision.checked_add(1),
+    };
+    let Reply::History { revisions } = ask_server(socket, request).await? else {
+        return Err(ProjectError::unexpected());
+    };
+    let old = revisions
+        .first()
+        .filter(|old| old.revision == revision)
+        .ok_or_else(|| ProjectError::refused(Refusal::UnknownFile))?;
+    crate::files::hold(socket, old.hash)
+        .await
+        .map_err(|error| ProjectError::new("project_content_missing", format!("{error:#}")))?;
+    let request = project::Request::Restore {
+        project: project.id,
+        path: path.to_owned(),
+        revision,
+        base,
+    };
+    match ask_server(socket, request).await? {
+        Reply::Committed { path, revision } => Ok((path, revision)),
+        _ => Err(ProjectError::unexpected()),
+    }
+}
+
 /// The Banc volume, created on the way if this workstation never had one and
 /// `create` allows it.
 pub async fn volume(socket: &Path, create: Creation) -> Result<PathBuf> {
@@ -239,6 +283,21 @@ fn decide(
     }
 }
 
+/// The same for a retired file. Nobody receives it, and those who have it
+/// keep it as it is. Only someone's work on it still goes to the team, which
+/// brings the file back.
+fn decide_retired(
+    here: Option<Hash>,
+    known: Option<Version>,
+    team: Version,
+    class: Class,
+) -> Decision {
+    match decide(here, known, Some(team), class, false) {
+        Decision::Fetch | Decision::Replace | Decision::OnDemand => Decision::Nothing,
+        decision => decision,
+    }
+}
+
 // ---------------------------------------------------------------- the folder
 
 /// What tells that a file changed, without reading it.
@@ -286,12 +345,20 @@ struct Remote {
     #[serde(flatten)]
     version: Version,
     size: u64,
+    #[serde(default)]
+    retired: bool,
 }
+
+/// Written in the index. A version of Banc that did not know the retired
+/// files has read past them: the list is then read again from its start.
+const INDEX_FORMAT: u32 = 1;
 
 /// What this workstation remembers of the project, in `.banc/index.json`.
 /// Lost, it is rebuilt by hashing the files again.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Index {
+    #[serde(default)]
+    format: u32,
     uid: String,
     /// Position in the project's history.
     change: i64,
@@ -319,6 +386,13 @@ impl Index {
         }
         Ok(Self {
             uid: project.uid.clone(),
+            // What is known of the team stays until then.
+            change: if index.format < INDEX_FORMAT {
+                0
+            } else {
+                index.change
+            },
+            format: INDEX_FORMAT,
             ..index
         })
     }
@@ -363,6 +437,7 @@ impl Index {
                             revision: file.revision,
                         },
                         size: file.size,
+                        retired: file.retired,
                     },
                 );
             }
@@ -776,13 +851,20 @@ impl Run<'_> {
             let here = files.get(&path);
             let team = self.index.team.get(&path).copied();
             let known = self.index.here.get(&path).map(|known| known.version);
-            let decision = decide(
-                here.map(|file| file.hash),
-                known,
-                team.map(|remote| remote.version),
-                Class::of(&path),
-                self.options.originals || self.options.listed.contains(&path),
-            );
+            let class = Class::of(&path);
+            let content = here.map(|file| file.hash);
+            let decision = match team {
+                Some(remote) if remote.retired => {
+                    decide_retired(content, known, remote.version, class)
+                }
+                _ => decide(
+                    content,
+                    known,
+                    team.map(|remote| remote.version),
+                    class,
+                    self.options.originals || self.options.listed.contains(&path),
+                ),
+            };
             if let (Decision::Record | Decision::Replace, Some(file)) = (&decision, here) {
                 settled.push((path.clone(), file.hash, file.stamp.size));
             }
@@ -849,9 +931,14 @@ impl Run<'_> {
             if !valid_path(path) {
                 return Err(ProjectError::new("bad_request", "invalid path in the list"));
             }
-            let known = files.contains_key(path) || self.index.team.contains_key(path);
-            if !known && !self.report.issues.iter().any(|issue| issue.path == *path) {
-                self.issue(path, IssueKind::Failed, "never published");
+            let missing = match self.index.team.get(path) {
+                _ if files.contains_key(path) => continue,
+                None => "never published",
+                Some(remote) if remote.retired => "retired",
+                Some(_) => continue,
+            };
+            if !self.report.issues.iter().any(|issue| issue.path == *path) {
+                self.issue(path, IssueKind::Failed, missing);
             }
         }
         Ok(())
@@ -1344,6 +1431,62 @@ mod tests {
             media(Some(b"new"), version(b"new", 3), version(b"old", 2)),
             Decision::Publish { base: 2 }
         );
+    }
+
+    #[test]
+    fn a_retired_file_stays_as_it_is_on_each_workstation() {
+        let team = version(b"b", 2).unwrap();
+        let retired = |here: Option<&[u8]>, known, class| {
+            decide_retired(here.map(Hash::of), known, team, class)
+        };
+        let media = |here, known| retired(here, known, Class::Media);
+        assert_eq!(media(None, None), Decision::Nothing, "never received");
+        assert_eq!(media(None, version(b"b", 2)), Decision::Nothing, "deleted");
+        assert_eq!(media(Some(b"b"), version(b"b", 2)), Decision::Record);
+        assert_eq!(media(Some(b"b"), None), Decision::Record, "lost index");
+        assert_eq!(
+            media(Some(b"a"), version(b"a", 1)),
+            Decision::Nothing,
+            "offline since the first revision"
+        );
+        assert_eq!(
+            media(Some(b"c"), version(b"b", 2)),
+            Decision::Publish { base: 2 },
+            "changed here since"
+        );
+        assert_eq!(
+            media(Some(b"c"), None),
+            Decision::Publish { base: 0 },
+            "another file"
+        );
+        for class in [Class::Original, Class::Proxy, Class::Export] {
+            assert_eq!(retired(None, None, class), Decision::Nothing);
+            assert_eq!(retired(Some(b"b"), None, class), Decision::Record);
+            assert_eq!(retired(Some(b"c"), None, class), Decision::Damaged);
+        }
+    }
+
+    #[test]
+    fn an_index_from_before_the_retired_files_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join(LOCAL_DIR);
+        fs::create_dir(&private).unwrap();
+        let hash = Hash::of(b"a");
+        let old = format!(
+            r#"{{"uid":"u","change":7,"here":{{}},
+                "team":{{"a.png":{{"hash":"{hash}","revision":1,"size":1}}}}}}"#
+        );
+        fs::write(private.join(INDEX), old).unwrap();
+        let project: Project = serde_json::from_str(
+            r#"{"id":1,"uid":"u","name":"Film","files":0,"bytes":0,"at_depot":0,"created_at":0}"#,
+        )
+        .unwrap();
+        let mut index = Index::of(&project, dir.path()).unwrap();
+        assert_eq!((index.change, index.team.len()), (0, 1));
+        assert!(!index.team["a.png"].retired);
+        index.change = 8;
+        index.save(&private.join(INDEX)).unwrap();
+        assert_eq!(Index::of(&project, dir.path()).unwrap().change, 8);
     }
 
     #[test]

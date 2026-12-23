@@ -22,6 +22,7 @@
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import DiskChoice from './DiskChoice.svelte';
+  import Files, { type FileActions } from '../lib/Files.svelte';
   import Ingest from './Ingest.svelte';
   import Originals from './Originals.svelte';
   import Versions from './Versions.svelte';
@@ -36,12 +37,14 @@
     banc,
     me,
     volume,
+    mayRetire,
     resolveOpen,
     onSynced,
   }: {
     banc: Commands;
     me: number;
     volume: VolumeState;
+    mayRetire: boolean;
     resolveOpen: boolean;
     onSynced: () => void;
   } = $props();
@@ -171,6 +174,23 @@
     }
   }
 
+  function fileActions(project: Project): FileActions {
+    return {
+      restore: async (path, revision, base) => {
+        const kept = await banc.restoreFile(project.name, path, revision, base);
+        // Its result is shown with the project.
+        await sync(project, false);
+        return kept;
+      },
+      retire: mayRetire
+        ? async (path, revision, retired) => {
+            await banc.retireFile(project.id, path, revision, retired);
+            await load();
+          }
+        : null,
+    };
+  }
+
   async function open(project: Project, closeProject: boolean) {
     opening = project.id;
     openingState = null;
@@ -232,10 +252,13 @@
       {@const last = states[project.name]}
       {@const report = last?.report}
       <li>
-        <strong>{project.name}</strong>
+        <strong>{project.title ?? project.name}</strong>
         <small>
           {t('projects.content', { files: project.files, size: fileSize(project.bytes) })}
         </small>
+        {#if project.title}
+          <br /><small>{t('projects.first_name', { name: project.name })}</small>
+        {/if}
         {#each whoIsIn(present, project.id, me) as who (who.key)}
           <p>{t(who.key, who.values)}</p>
         {/each}
@@ -317,6 +340,16 @@
           onFetch={(files) => fetchFiles(project, files)}
         />
         <Ingest {banc} project={project.name} {now} {withDisk} onPublished={load} />
+        <Files
+          source={{
+            files: (search, retired, before) =>
+              banc.projectFiles(project.id, search, retired, before),
+            history: (path, before) => banc.fileHistory(project.id, path, before),
+          }}
+          actions={fileActions(project)}
+          {now}
+          disabled={busy || volume === 'missing'}
+        />
         <Versions {banc} project={project.name} {now} disabled={busy} />
       </li>
     {/each}

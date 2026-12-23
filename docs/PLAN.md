@@ -104,7 +104,7 @@ SQLite on the VPS. Phase 1 created `admins`, `admin_sessions`, `team` (the admin
 - `packages`, `package_builds`: installable items, one variant per OS and arch.
 - `blobs`: BLAKE3 hash, size.
 - `blob_locations`: who holds which blob (machine, depot, cache), date of last verification.
-- `projects`: name, template, members, state (`active`, `archived`).
+- `projects`: name (also the folder, never changes), title shown once renamed, template, members, state (`active`, `archived`).
 - `project_files`: relative path, class (`original`, `proxy`, `media`, `export`), current hash, revision number, author, date, state (`present`, `retired`).
 - `project_file_revisions`: hash history of a given path.
 - `project_versions`: numbered `.drp` exports, used for renders, restoring and archiving.

@@ -13,13 +13,13 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::presence::Present;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{resolve_link, templates, versions};
+use crate::{history, resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
         SELECT 1 FROM blob_locations l JOIN machines m ON m.id = l.machine_id
-        WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL))
-    FROM projects p LEFT JOIN project_files f ON f.project_id = p.id
+        WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL)), p.title
+    FROM projects p LEFT JOIN project_files f ON f.project_id = p.id AND f.retired_at IS NULL
     LEFT JOIN blobs b ON b.id = f.blob_id";
 
 fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
@@ -31,12 +31,15 @@ fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
         files: row.get::<_, i64>(4)?.unsigned_abs(),
         bytes: row.get::<_, f64>(5)? as u64,
         at_depot: row.get::<_, i64>(6)?.unsigned_abs(),
+        title: row.get(7)?,
     })
 }
 
 /// Every project, by name, for the web admin.
 pub fn all(db: &Connection) -> Result<Vec<Project>> {
-    let mut query = db.prepare(&format!("{PROJECT} GROUP BY p.id ORDER BY p.name_key"))?;
+    let mut query = db.prepare(&format!(
+        "{PROJECT} GROUP BY p.id ORDER BY coalesce(p.title_key, p.name_key)"
+    ))?;
     let rows = query.query_map([], project_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -85,8 +88,38 @@ pub fn answer(
             let Some(blob) = announced(db, machine, &hash)? else {
                 return Ok(refused(Refusal::NotAnnounced));
             };
-            commit(db, machine, project, &path, blob, base, now)
+            let asked = Commit {
+                project,
+                path: &path,
+                blob,
+                base,
+                restored_from: None,
+            };
+            commit(db, machine, &asked, now)
         }
+        Request::Browse {
+            project,
+            search,
+            retired,
+            before,
+        } => history::browse(db, project, &search, retired, before),
+        Request::History {
+            project,
+            path,
+            before,
+        } => history::list(db, project, &path, before),
+        Request::Restore {
+            project,
+            path,
+            revision,
+            base,
+        } => history::restore(db, machine, project, &path, revision, base, now),
+        Request::Retire {
+            project,
+            path,
+            revision,
+            retired,
+        } => history::retire(db, machine, project, &path, revision, retired, now),
         Request::PublishVersion {
             project,
             hash,
@@ -136,6 +169,9 @@ fn create(
         },
         None => None,
     };
+    if history::title_taken(&tx, name, None)? {
+        return Ok(refused(Refusal::NameTaken));
+    }
     let inserted = tx.execute(
         "INSERT INTO projects (uid, name, name_key, created_by, created_at, template)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (name_key) DO NOTHING",
@@ -178,7 +214,8 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
         return Ok(refused(Refusal::UnknownProject));
     };
     let mut query = db.prepare(
-        "SELECT f.path, b.hash, b.size, f.revision, f.change FROM project_files f
+        "SELECT f.path, b.hash, b.size, f.revision, f.change, f.retired_at IS NOT NULL
+         FROM project_files f
          JOIN blobs b ON b.id = f.blob_id WHERE f.project_id = ?1 AND f.change > ?2
          ORDER BY f.change LIMIT ?3",
     )?;
@@ -189,6 +226,7 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
             size: row.get::<_, i64>(2)?.unsigned_abs(),
             revision: row.get(3)?,
             change: row.get(4)?,
+            retired: row.get(5)?,
         })
     })?;
     Ok(Reply::Files {
@@ -197,17 +235,18 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
     })
 }
 
-struct Current {
-    id: i64,
-    path: String,
-    blob: i64,
-    revision: u32,
+pub(crate) struct Current {
+    pub id: i64,
+    pub path: String,
+    pub blob: i64,
+    pub revision: u32,
+    pub retired: bool,
 }
 
-fn current(tx: &Transaction<'_>, project: i64, path: &str) -> Result<Option<Current>> {
-    Ok(tx
+pub(crate) fn current(db: &Connection, project: i64, path: &str) -> Result<Option<Current>> {
+    Ok(db
         .query_row(
-            "SELECT id, path, blob_id, revision FROM project_files
+            "SELECT id, path, blob_id, revision, retired_at IS NOT NULL FROM project_files
              WHERE project_id = ?1 AND path_key = ?2",
             params![project, path.to_lowercase()],
             |row| {
@@ -216,37 +255,72 @@ fn current(tx: &Transaction<'_>, project: i64, path: &str) -> Result<Option<Curr
                     path: row.get(1)?,
                     blob: row.get(2)?,
                     revision: row.get(3)?,
+                    retired: row.get(4)?,
                 })
             },
         )
         .optional()?)
 }
 
-/// The first publication keeps the path. The second one, made without having
-/// seen it, goes next to it under a derived name.
-fn commit(
-    db: &mut Connection,
-    machine: &MachineRow,
-    project: i64,
-    path: &str,
-    blob: i64,
-    base: u32,
-    now: i64,
-) -> Result<Reply> {
-    let tx = db.transaction()?;
-    let next = tx
+/// Moves the project one change further. `None` for an unknown project.
+pub(crate) fn next_change(tx: &Transaction<'_>, project: i64) -> Result<Option<i64>> {
+    Ok(tx
         .query_row(
             "UPDATE projects SET last_change = last_change + 1 WHERE id = ?1
              RETURNING last_change",
             [project],
-            |row| row.get::<_, i64>(0),
+            |row| row.get(0),
         )
-        .optional()?;
-    let Some(next) = next else {
+        .optional()?)
+}
+
+/// The last time a file had this content.
+fn past_revision(tx: &Transaction<'_>, file: i64, blob: i64) -> Result<Option<u32>> {
+    Ok(tx.query_row(
+        "SELECT max(revision) FROM project_file_revisions WHERE file_id = ?1 AND blob_id = ?2",
+        params![file, blob],
+        |row| row.get(0),
+    )?)
+}
+
+/// What is written with a revision.
+pub(crate) struct Commit<'a> {
+    pub project: i64,
+    pub path: &'a str,
+    pub blob: i64,
+    /// The revision its author had seen, 0 for none.
+    pub base: u32,
+    /// The revision whose content comes back.
+    pub restored_from: Option<u32>,
+}
+
+/// The first publication keeps the path. The second one, made without having
+/// seen it, goes next to it under a derived name.
+///
+/// A new content brings a retired file back, since someone works with it.
+/// Its path is also free for another file: nobody receives the old one.
+pub(crate) fn commit(
+    db: &mut Connection,
+    machine: &MachineRow,
+    asked: &Commit<'_>,
+    now: i64,
+) -> Result<Reply> {
+    let Commit {
+        project,
+        path,
+        blob,
+        base,
+        restored_from,
+    } = *asked;
+    let tx = db.transaction()?;
+    let Some(next) = next_change(&tx, project)? else {
         return Ok(refused(Refusal::UnknownProject));
     };
     let mut target = path.to_owned();
     let mut copies = 0;
+    let mut returned = false;
+    // A workstation that has never seen this path.
+    let is_new = base == 0 && restored_from.is_none();
     let (file, revision) = loop {
         match current(&tx, project, &target)? {
             None => {
@@ -269,11 +343,26 @@ fn commit(
             Some(_) if !Class::of(path).is_mutable() => {
                 return Ok(refused(Refusal::Immutable));
             }
-            Some(file) if copies == 0 && file.path == path && file.revision == base => {
+            Some(file)
+                if copies == 0
+                    && file.path == path
+                    && (file.revision == base || (file.retired && is_new)) =>
+            {
+                // A workstation that lost its index and still has an old
+                // content of a retired file. It is not news.
+                if file.retired && is_new {
+                    if let Some(revision) = past_revision(&tx, file.id, blob)? {
+                        return Ok(Reply::Committed {
+                            path: file.path,
+                            revision,
+                        });
+                    }
+                }
+                returned = file.retired;
                 let revision = file.revision + 1;
                 tx.execute(
-                    "UPDATE project_files SET blob_id = ?2, revision = ?3, change = ?4
-                     WHERE id = ?1",
+                    "UPDATE project_files SET blob_id = ?2, revision = ?3, change = ?4,
+                     retired_at = NULL WHERE id = ?1",
                     params![file.id, blob, revision, next],
                 )?;
                 break (file.id, revision);
@@ -289,18 +378,30 @@ fn commit(
     };
     tx.execute(
         "INSERT INTO project_file_revisions
-         (file_id, revision, blob_id, machine_id, published_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![file, revision, blob, machine.id, now],
+         (file_id, revision, blob_id, machine_id, published_at, restored_from)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![file, revision, blob, machine.id, now, restored_from],
     )?;
+    let log = |kind: &str, detail: serde_json::Value| {
+        let actor = Actor::Machine(machine.id);
+        log_event(&tx, now, actor, kind, Some(machine.id), &detail)
+    };
+    if let Some(from) = restored_from {
+        let detail = serde_json::json!({
+            "project": project, "path": path, "from": from, "kept_as": target,
+            "revision": revision,
+        });
+        log("project_file_restored", detail)?;
+        tracing::info!(name: "project_file_restored", machine = machine.id, number = project, "an old revision of a file of project {project} is current again");
+    }
+    if returned {
+        let detail = serde_json::json!({ "project": project, "path": path });
+        log("project_file_returned", detail)?;
+        tracing::info!(name: "project_file_returned", machine = machine.id, number = project, "a retired file of project {project} is used again");
+    }
     if copies > 0 {
-        log_event(
-            &tx,
-            now,
-            Actor::Machine(machine.id),
-            "project_conflict",
-            Some(machine.id),
-            &serde_json::json!({ "project": project, "path": path, "kept_as": target }),
-        )?;
+        let detail = serde_json::json!({ "project": project, "path": path, "kept_as": target });
+        log("project_conflict", detail)?;
     }
     tx.commit()?;
     Ok(Reply::Committed {
@@ -434,7 +535,13 @@ pub(crate) mod tests {
             hash
         }
 
-        fn publish(&mut self, machine: u8, path: &str, content: &[u8], base: u32) -> Reply {
+        pub(crate) fn publish(
+            &mut self,
+            machine: u8,
+            path: &str,
+            content: &[u8],
+            base: u32,
+        ) -> Reply {
             let hash = self.announce(machine, content);
             let project = self.project;
             let path = path.to_owned();
@@ -449,7 +556,7 @@ pub(crate) mod tests {
             )
         }
 
-        fn files(&mut self, after: i64) -> (Vec<(String, u32)>, i64) {
+        pub(crate) fn files(&mut self, after: i64) -> (Vec<(String, u32)>, i64) {
             let project = self.project;
             match self.ask(1, Request::Files { project, after }) {
                 Reply::Files { files, latest } => (
@@ -465,7 +572,7 @@ pub(crate) mod tests {
         SecretKey::from_bytes(&[seed; 32]).public()
     }
 
-    fn committed(path: &str, revision: u32) -> Reply {
+    pub(crate) fn committed(path: &str, revision: u32) -> Reply {
         Reply::Committed {
             path: path.to_owned(),
             revision,

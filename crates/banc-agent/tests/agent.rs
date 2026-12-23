@@ -1737,6 +1737,120 @@ async fn two_concurrent_changes_give_two_files_everywhere() {
     studio.close().await;
 }
 
+/// The acceptance test of lot 3.7, then what happens to a retired file on a
+/// workstation that has it, on one that was away, and in a timeline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_replaced_logo_is_restored_then_retired() {
+    use banc_proto::project::{Reply, Request as Ask};
+    let studio = Studio::open().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"first");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    studio.write(1, logo, b"second");
+    assert_eq!(counts(&studio.sync(1, false).await), (1, 0, 0));
+    studio.wait_depot(2).await;
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 1, 0));
+
+    let film = studio.project.clone();
+    let lea = studio.agents[1].socket.clone();
+    let restored = project::restore(&lea, &film, logo, 1, 2).await.unwrap();
+    assert_eq!(restored, (logo.to_owned(), 3));
+    for who in [1, 0] {
+        assert_eq!(counts(&studio.sync(who, false).await), (0, 1, 0));
+        assert_eq!(studio.read(who, logo), b"first");
+    }
+    let error = project::restore(&lea, &film, logo, 9, 3).await.unwrap_err();
+    assert_eq!(error.code, "project_file_unknown");
+
+    // Her disk is unplugged: nothing starts.
+    let away = studio.dir.path().join("unplugged");
+    std::fs::rename(studio.volume(1), &away).unwrap();
+    let error = project::restore(&lea, &film, logo, 2, 3).await.unwrap_err();
+    assert_eq!(error.code, "volume_missing");
+    std::fs::rename(&away, studio.volume(1)).unwrap();
+
+    // Paul is away: he has the third revision when the fourth is retired.
+    studio.write(1, logo, b"fourth");
+    studio.sync(1, false).await;
+    studio.wait_depot(3).await;
+    let retire = |retired| Request::Project {
+        request: Ask::Retire {
+            project: film.id,
+            path: logo.to_owned(),
+            revision: 4,
+            retired,
+        },
+    };
+    let answer = studio.agents[1].ask(&retire(true)).await;
+    let committed = Response::Project {
+        reply: Reply::Committed {
+            path: logo.to_owned(),
+            revision: 4,
+        },
+    };
+    assert_eq!(answer, committed);
+    for (who, content) in [(0, &b"first"[..]), (1, b"fourth")] {
+        for _ in 0..2 {
+            assert_eq!(counts(&studio.sync(who, false).await), (0, 0, 0));
+            assert_eq!(studio.read(who, logo), content);
+        }
+    }
+    // The same without its index, as after a new installation.
+    std::fs::remove_file(studio.file(0, ".banc/index.json")).unwrap();
+    studio.sync(0, false).await;
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+    assert_eq!(studio.read(0, logo), b"first");
+
+    // Deleted there, it does not come back, and a timeline names it.
+    std::fs::remove_file(studio.file(1, logo)).unwrap();
+    assert_eq!(counts(&studio.sync(1, false).await), (0, 0, 0));
+    assert!(!studio.file(1, logo).exists());
+    let used = [format!("/Volumes/Banc/Film/{logo}")];
+    let lines = project_with_list(&studio, &["originals"], &used).await;
+    let plan = &lines[0]["plan"];
+    assert_eq!(plan["retired"], serde_json::json!([logo]));
+    assert_eq!(plan["files"], serde_json::json!([]));
+
+    // Used again: everyone has the last revision.
+    assert_eq!(studio.agents[1].ask(&retire(false)).await, committed);
+    for who in [0, 1] {
+        assert_eq!(counts(&studio.sync(who, false).await), (0, 1, 0));
+        assert_eq!(studio.read(who, logo), b"fourth");
+    }
+
+    // Changed after it was retired: this is work, and the team gets it.
+    studio.agents[1].ask(&retire(true)).await;
+    studio.write(0, logo, b"fifth");
+    assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+    assert_eq!(counts(&studio.sync(1, false).await), (0, 1, 0));
+    assert_eq!(studio.read(1, logo), b"fifth");
+    studio.close().await;
+}
+
+/// The depot is off and the only workstation that had the content lost it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_content_that_nobody_has_is_not_restored() {
+    let mut studio = Studio::open().await;
+    studio.stop_depot().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"first");
+    studio.sync(0, false).await;
+    studio.write(0, logo, b"second");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    let paul = &studio.agents[0].socket;
+    let restored = project::restore(paul, &studio.project, logo, 1, 2).await;
+    assert_eq!(restored.unwrap_err().code, "project_content_missing");
+    let mine = project::list(paul).await.unwrap();
+    assert_eq!(mine[0].files, 1);
+    for who in [0, 1] {
+        assert_eq!(counts(&studio.sync(who, false).await), (0, 0, 0));
+        assert_eq!(studio.read(who, logo), b"second");
+    }
+    studio.close().await;
+}
+
 /// The session helper of a workstation, with a Resolve that the test opens
 /// and closes.
 struct Helper {

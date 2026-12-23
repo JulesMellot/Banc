@@ -10,6 +10,7 @@
 mod admin;
 mod agent;
 mod error;
+mod history;
 mod ingest;
 mod library;
 mod links;
@@ -80,6 +81,10 @@ fn main() {
             preferences::resolve_settings,
             preferences::resolve_settings_confirm,
             open::project_open,
+            history::project_files,
+            history::project_history,
+            history::project_retire,
+            history::project_restore,
             project::project_list,
             project::project_presence,
             project::project_templates,

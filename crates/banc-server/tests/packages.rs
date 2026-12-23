@@ -372,6 +372,9 @@ async fn the_package_routes_need_a_session() {
         (Method::GET, "/api/v1/admin/manifest"),
         (Method::GET, "/api/v1/admin/projects"),
         (Method::POST, "/api/v1/admin/projects/1/forget-resolve"),
+        (Method::PUT, "/api/v1/admin/projects/1/title"),
+        (Method::GET, "/api/v1/admin/projects/1/files"),
+        (Method::GET, "/api/v1/admin/projects/1/history?path=a.png"),
         (Method::GET, "/api/v1/admin/templates"),
         (Method::POST, "/api/v1/admin/templates"),
         (Method::DELETE, "/api/v1/admin/templates/1"),
@@ -384,6 +387,38 @@ async fn the_package_routes_need_a_session() {
         .json(Method::GET, "/api/v1/admin/projects", None)
         .await;
     assert_eq!((status, projects), (StatusCode::OK, json!([])));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_admin_reads_the_history_and_renames_a_project() {
+    let harness = Harness::start().await;
+    let insert = "INSERT INTO projects (id, uid, name, name_key, created_at)
+        VALUES (1, 'a', 'Film', 'film', 0), (2, 'b', 'Pub', 'pub', 0)";
+    harness.server.state.db().execute(insert, []).unwrap();
+    let title = |title: &str| Some(json!({ "title": title }));
+    const TITLE: &str = "/api/v1/admin/projects/1/title";
+    for (body, expected) in [
+        (title(" Le Film "), StatusCode::NO_CONTENT),
+        (title("PUB"), StatusCode::CONFLICT),
+        (title("a/b"), StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _) = harness.json(Method::PUT, TITLE, body).await;
+        assert_eq!(status, expected);
+    }
+    let (_, projects) = harness
+        .json(Method::GET, "/api/v1/admin/projects", None)
+        .await;
+    assert_eq!(projects[0]["title"], "Le Film");
+    assert_eq!(projects[0]["name"], "Film");
+
+    let files = "/api/v1/admin/projects/1/files?search=logo&retired=true";
+    let (status, files) = harness.json(Method::GET, files, None).await;
+    assert_eq!((status, &files["files"]), (StatusCode::OK, &json!([])));
+    for path in ["1/history?path=a.png", "9/files"] {
+        let path = format!("/api/v1/admin/projects/{path}");
+        let (status, _) = harness.json(Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

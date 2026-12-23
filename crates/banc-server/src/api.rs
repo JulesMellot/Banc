@@ -22,13 +22,13 @@ use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{AdminKeyRegistration, Fingerprint, PublicKey};
 use banc_proto::machine::{MachineRole, PersonRole};
 use banc_proto::manifest::{self, DraftRequest, Manifest, SignedManifest};
-use banc_proto::project::Project;
+use banc_proto::project::{Project, Refusal, Reply};
 use banc_proto::template::{NamedTemplate, Template};
 use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
-use crate::{auth, packages, relay_proxy, resolve_link, sign_in, templates};
+use crate::{auth, history, packages, relay_proxy, resolve_link, sign_in, templates};
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "banc_session";
@@ -61,6 +61,9 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/v1/admin/projects/{id}/forget-resolve",
             post(forget_resolve_project),
         )
+        .route("/api/v1/admin/projects/{id}/title", put(rename_project))
+        .route("/api/v1/admin/projects/{id}/files", get(browse_files))
+        .route("/api/v1/admin/projects/{id}/history", get(file_history))
         .route(
             "/api/v1/admin/templates",
             get(list_templates).post(save_template),
@@ -738,6 +741,82 @@ async fn forget_resolve_project(
     } else {
         Err(ApiError::not_found())
     }
+}
+
+#[derive(Deserialize)]
+struct TitleRequest {
+    title: String,
+}
+
+async fn rename_project(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<i64>,
+    Body(request): Body<TitleRequest>,
+) -> AppResult<StatusCode> {
+    let title = request.title.trim();
+    match history::rename(&mut state.db(), admin.id, id, title, state.now())? {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(reason) => Err(refusal(reason)),
+    }
+}
+
+fn refusal(reason: Refusal) -> ApiError {
+    match reason {
+        Refusal::BadName => ApiError::bad_request("bad_name", "invalid name"),
+        Refusal::NameTaken => ApiError::new(
+            StatusCode::CONFLICT,
+            "project_name_taken",
+            "another project has this name",
+        ),
+        _ => ApiError::not_found(),
+    }
+}
+
+/// The lists the workstations also ask for.
+fn history_reply(reply: Reply) -> AppResult<Json<Reply>> {
+    match reply {
+        Reply::Refused { reason } => Err(refusal(reason)),
+        reply => Ok(Json(reply)),
+    }
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    #[serde(default)]
+    search: String,
+    #[serde(default)]
+    retired: bool,
+    before: Option<i64>,
+}
+
+async fn browse_files(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+    Path(id): Path<i64>,
+    Query(query): Query<BrowseQuery>,
+) -> AppResult<Json<Reply>> {
+    let BrowseQuery {
+        search,
+        retired,
+        before,
+    } = query;
+    history_reply(history::browse(&state.db(), id, &search, retired, before)?)
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    path: String,
+    before: Option<u32>,
+}
+
+async fn file_history(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+    Path(id): Path<i64>,
+    Query(query): Query<HistoryQuery>,
+) -> AppResult<Json<Reply>> {
+    history_reply(history::list(&state.db(), id, &query.path, query.before)?)
 }
 
 async fn list_templates(

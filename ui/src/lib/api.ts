@@ -161,7 +161,10 @@ export interface MachinePackages {
 export interface Project {
   id: number;
   uid: string;
+  /** Also its folder. It never changes. */
   name: string;
+  /** What to show instead, once an admin renamed the project. */
+  title?: string;
   files: number;
   bytes: number;
   at_depot: number;
@@ -172,6 +175,34 @@ export interface Project {
 export interface AdminProject extends Project {
   /** Name of its project in Resolve, once someone opened it. */
   resolve: string | null;
+}
+
+/** Files or revisions per page (`banc_proto::project::HISTORY_PAGE`). */
+export const HISTORY_PAGE = 32;
+
+/** A file of a project and its last revision. */
+export interface FileSummary {
+  path: string;
+  size: number;
+  revision: number;
+  /** Empty if the workstation is forgotten. */
+  user: string;
+  machine: string;
+  published_at: number;
+  retired_at: number | null;
+  change: number;
+}
+
+export interface FileRevision {
+  revision: number;
+  size: number;
+  user: string;
+  machine: string;
+  published_at: number;
+  restored_from: number | null;
+  /** Machines that hold this content, the depot included. */
+  copies: number;
+  at_depot: boolean;
 }
 
 /** The closed lists of `banc_proto::template`. */
@@ -320,6 +351,20 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
     projects: () => request<AdminProject[]>('GET', '/api/v1/admin/projects'),
     forgetResolveProject: (id: number) =>
       request<void>('POST', `/api/v1/admin/projects/${id}/forget-resolve`),
+    renameProject: (id: number, title: string) =>
+      request<void>('PUT', `/api/v1/admin/projects/${id}/title`, { title }),
+    projectFiles: async (id: number, search: string, retired: boolean, before: number | null) => {
+      const query = new URLSearchParams({ search, retired: String(retired) });
+      if (before !== null) query.set('before', String(before));
+      const path = `/api/v1/admin/projects/${id}/files?${query}`;
+      return (await request<{ files: FileSummary[] }>('GET', path)).files;
+    },
+    fileHistory: async (id: number, file: string, before: number | null) => {
+      const query = new URLSearchParams({ path: file });
+      if (before !== null) query.set('before', String(before));
+      const path = `/api/v1/admin/projects/${id}/history?${query}`;
+      return (await request<{ revisions: FileRevision[] }>('GET', path)).revisions;
+    },
     templates: () => request<ProjectTemplate[]>('GET', '/api/v1/admin/templates'),
     saveTemplate: (template: NewTemplate) =>
       request<void>('POST', '/api/v1/admin/templates', template),

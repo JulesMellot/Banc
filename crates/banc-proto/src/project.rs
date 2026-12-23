@@ -39,6 +39,8 @@ pub const MAX_COMMENT: usize = 500;
 /// Versions per page: with the longest comments, a page still fits in a
 /// control frame.
 pub const VERSIONS_PAGE: usize = 16;
+/// Files or revisions per page, for the same reason.
+pub const HISTORY_PAGE: usize = 32;
 
 /// How often a workstation says again which project it has open.
 pub const PRESENCE_EVERY: Duration = Duration::from_secs(60);
@@ -221,7 +223,13 @@ pub struct Project {
     pub id: i64,
     /// Tells apart two projects of the same number on two servers.
     pub uid: String,
+    /// Also its folder on every workstation. It never changes: the paths
+    /// that Resolve keeps contain it.
     pub name: String,
+    /// What to show instead of the name, once an admin renamed the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Without those that are retired.
     pub files: u64,
     pub bytes: u64,
     /// Files the depot holds.
@@ -238,6 +246,41 @@ pub struct ProjectFile {
     pub revision: u32,
     /// Position in the project's history, to ask only for what is new.
     pub change: i64,
+    /// No longer given to those who do not have it. An older workstation
+    /// does not read this, and treats the file as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
+}
+
+/// A file of the project and its last revision, for a person to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSummary {
+    pub path: String,
+    pub size: u64,
+    pub revision: u32,
+    /// Who published it, and from which machine. Empty if it is forgotten.
+    pub user: String,
+    pub machine: String,
+    pub published_at: i64,
+    pub retired_at: Option<i64>,
+    /// The cursor of the next page.
+    pub change: i64,
+}
+
+/// A content that a path has had. It never changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRevision {
+    pub revision: u32,
+    pub hash: Hash,
+    pub size: u64,
+    pub user: String,
+    pub machine: String,
+    pub published_at: i64,
+    /// The revision whose content it brought back.
+    pub restored_from: Option<u32>,
+    /// Machines that say they hold this content, the depot included.
+    pub copies: u32,
+    pub at_depot: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +346,39 @@ pub enum Request {
     },
     /// Who has a project open, this machine included.
     Presence,
+    /// The files whose path contains `search`, last changed first, one page:
+    /// those changed before the position `before`. Either the retired ones
+    /// or the others.
+    Browse {
+        project: i64,
+        search: String,
+        retired: bool,
+        before: Option<i64>,
+    },
+    /// The revisions of a path before this number, newest first, one page.
+    History {
+        project: i64,
+        path: String,
+        before: Option<u32>,
+    },
+    /// Makes a new revision with the content of an old one, which this
+    /// machine has announced. `base` is the current revision, as in
+    /// [`Request::Commit`], and the answer is the same.
+    Restore {
+        project: i64,
+        path: String,
+        revision: u32,
+        base: u32,
+    },
+    /// Retires a file, or brings it back. `revision` is the current one:
+    /// nobody retires a change they have not seen. Answered with
+    /// [`Reply::Committed`].
+    Retire {
+        project: i64,
+        path: String,
+        revision: u32,
+        retired: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +395,10 @@ pub enum Refusal {
     NotAllowed,
     BadComment,
     UnknownTemplate,
+    /// No such path, or no such revision of it.
+    UnknownFile,
+    /// Someone published another revision meanwhile.
+    Changed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,6 +441,12 @@ pub enum Reply {
     /// Those of the project just reported come first.
     Presence {
         present: Vec<Presence>,
+    },
+    Browsed {
+        files: Vec<FileSummary>,
+    },
+    History {
+        revisions: Vec<FileRevision>,
     },
 }
 
@@ -444,6 +530,7 @@ mod tests {
             size: u64::MAX,
             revision: u32::MAX,
             change: i64::MAX,
+            retired: true,
         };
         let reply = Reply::Files {
             files: vec![file; crate::services::PAGE],
@@ -453,6 +540,7 @@ mod tests {
             id: i64::MAX,
             uid: "f".repeat(32),
             name: "é".repeat(MAX_NAME / 2),
+            title: Some("é".repeat(MAX_NAME / 2)),
             files: u64::MAX,
             bytes: u64::MAX,
             at_depot: u64::MAX,
@@ -472,6 +560,33 @@ mod tests {
                 };
                 MAX_PRESENT
             ],
+        };
+        let summary = FileSummary {
+            path: "é".repeat(MAX_PATH / 2),
+            size: u64::MAX,
+            revision: u32::MAX,
+            user: name.clone(),
+            machine: name.clone(),
+            published_at: i64::MAX,
+            retired_at: Some(i64::MAX),
+            change: i64::MAX,
+        };
+        let browsed = Reply::Browsed {
+            files: vec![summary; HISTORY_PAGE],
+        };
+        let revision = FileRevision {
+            revision: u32::MAX,
+            hash: Hash::of(b"x"),
+            size: u64::MAX,
+            user: name.clone(),
+            machine: name.clone(),
+            published_at: i64::MAX,
+            restored_from: Some(u32::MAX),
+            copies: u32::MAX,
+            at_depot: false,
+        };
+        let history = Reply::History {
+            revisions: vec![revision; HISTORY_PAGE],
         };
         let version = Version {
             number: u32::MAX,
@@ -498,7 +613,9 @@ mod tests {
         let templates = Reply::Templates {
             templates: vec![template; crate::template::MAX_TEMPLATES],
         };
-        for reply in [reply, projects, presence, versions, templates] {
+        for reply in [
+            reply, projects, presence, versions, templates, browsed, history,
+        ] {
             let json = serde_json::to_vec(&crate::services::Reply::Project { reply }).unwrap();
             assert!(json.len() < 60 * 1024, "{}", json.len());
         }
@@ -533,10 +650,33 @@ mod tests {
             Request::OpenInResolve { project: 1 },
             Request::Present { resolve: None },
             Request::Presence,
+            Request::Browse {
+                project: 1,
+                search: String::new(),
+                retired: false,
+                before: None,
+            },
+            Request::Restore {
+                project: 1,
+                path: "a.png".to_owned(),
+                revision: 1,
+                base: 2,
+            },
         ] {
             let json = serde_json::to_string(&request).unwrap();
             assert!(serde_json::from_str::<OldRequest>(&json).is_err());
         }
+    }
+
+    #[test]
+    fn a_file_in_use_is_written_as_before() {
+        let json = format!(
+            r#"{{"path":"a.png","hash":"{}","size":1,"revision":2,"change":3}}"#,
+            Hash::of(b"x")
+        );
+        let file: ProjectFile = serde_json::from_str(&json).unwrap();
+        assert!(!file.retired);
+        assert_eq!(serde_json::to_string(&file).unwrap(), json);
     }
 
     #[test]

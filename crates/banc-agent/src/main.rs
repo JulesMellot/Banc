@@ -314,6 +314,12 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|plan| serde_json::json!({ "type": "originals", "plan": plan }))
         }
+        args::ProjectAction::Restore {
+            name,
+            path,
+            revision,
+            base,
+        } => restore_file(socket, &name, &path, revision, base).await,
     };
     let (line, code) = match result {
         Ok(line) => (line, 0),
@@ -324,6 +330,19 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
     };
     print(&format!("{line}\n"))?;
     Ok(code)
+}
+
+async fn restore_file(
+    socket: &Path,
+    name: &str,
+    path: &str,
+    revision: u32,
+    base: u32,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    let (path, revision) = project::restore(socket, &found, path, revision, base).await?;
+    let restored = serde_json::json!({ "path": path, "revision": revision });
+    Ok(serde_json::json!({ "type": "restored", "restored": restored }))
 }
 
 /// A list of paths, on standard input: a timeline uses more clips than a

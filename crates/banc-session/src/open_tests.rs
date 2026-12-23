@@ -172,6 +172,7 @@ impl Station for Fake {
             id: 7,
             uid: "3f2a9c1b0d4e5f60".to_owned(),
             name: "Film".to_owned(),
+            title: None,
             files: 0,
             bytes: 0,
             at_depot: 0,

@@ -152,3 +152,13 @@ pub(crate) async fn receive(socket: &Path, store: &Store, hash: Hash) -> anyhow:
     let (mut recv, mut send) = tokio::io::split(stream);
     Ok(transfer::download(store, hash, size, &mut send, &mut recv).await?)
 }
+
+/// Has the service hold a content, from another machine if needed, and
+/// announce it. Its bytes stay there.
+pub(crate) async fn hold(socket: &Path, hash: Hash) -> anyhow::Result<()> {
+    let mut stream = local::connect(socket).await?;
+    write_frame(&mut stream, &Request::Fetch { hash }).await?;
+    let reply = response(&mut stream).await?;
+    ensure!(matches!(reply, Response::Ready { .. }), "size expected");
+    Ok(())
+}

@@ -11,6 +11,7 @@ pub mod config;
 pub mod control;
 pub mod db;
 pub mod diagnostics;
+pub mod history;
 pub mod library;
 pub mod notices;
 pub mod packages;

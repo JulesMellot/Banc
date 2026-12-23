@@ -218,7 +218,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 .map_err(|error| StoreError::Random(error.to_string()))?;
             let uid = data_encoding::HEXLOWER.encode(&uid);
             let committed = match &request {
-                project::Request::Commit { project, .. } => Some(*project),
+                project::Request::Commit { project, .. }
+                | project::Request::Restore { project, .. }
+                | project::Request::Retire { project, .. } => Some(*project),
                 _ => None,
             };
             let position = |db: &rusqlite::Connection| match committed {
