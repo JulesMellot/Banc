@@ -62,6 +62,7 @@ Details, with the tools to install, are in `docs/development.md`.
 - `cargo xtask check`: the same checks as CI on every PR. Steps: `fmt`, `architecture`, `clippy`, `cross-clippy` (macOS and Windows code, from Linux), `tests`, `migrations`, `frontend`, `app`, `python`, `deny`, `secrets`, `commits`. `cargo xtask check clippy tests` only runs the steps listed. The `app` step builds the Tauri window: on Linux it needs the WebKitGTK packages (`docs/development.md`).
 - `cargo xtask dev-server`, `cargo xtask dev-agent`, `cargo xtask dev-ui`, `cargo xtask dev-app` (the server serves `ui/dist`: run `pnpm build` in `ui/` first, or use `dev-ui`, which proxies `/api` to the server; `dev-app` needs `dev-ui` running)
 - `packaging/server/smoke-test.sh`: checks the server's Docker image and Compose setup locally (ports 80 and 443 free)
+- `packaging/depot/smoke-test.sh`: a server and a depot in containers, a published file found in the depot
 - `cargo xtask bundle-app`: the window with the agent and the session helper beside it, as an installer (ad-hoc signed on macOS). `--version` numbers it, `--payload <dir>` also writes the files of an update
 - `cargo xtask next-version`: the version the commits since the last tag call for
 - `cargo xtask update-e2e --build`, then `--run` with administrator rights: a real update on this machine, through the system service
@@ -160,6 +161,7 @@ Phase 3 decisions:
 - **Banc volume** (`banc_platform::volume`): created by the service at the first synchronization, so no extra step and no administrator prompt. The local endpoint takes no path for it: a local user cannot make the service write somewhere else. macOS turns ownership off so that a standard account can write. Written from P1, not run on real machines yet.
 - **No more prototypes** (2026-12-22): P3 to P12 are dropped. Section 12 of the plan gives the choice made for each unconfirmed Resolve behavior, and its fallback.
 - **PostgreSQL tunnel** (`banc_tunnel`, ALPN `banc/tunnel/1`): the server's `collaboration.postgres` is the only destination and the protocol has no field for one. The agent offers `127.0.0.2:5432` while Resolve runs; it looks for Resolve every 10 s only when the server has a database. See [the workstation](docs/workstation.md#shared-library).
+- **Depot image** (`packaging/depot`): the agent without `--service`, so it never updates itself, as user 10001, with state and files in one volume. It is a tag of the server's package (`latest-depot`) and a target of `packaging/server/Dockerfile`. `BANC_INVITE` is read only while the volume holds no enrollment. No open port. See [the guide](packaging/depot/README.md).
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
 
 Phase 4 decisions:

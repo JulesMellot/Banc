@@ -4,7 +4,7 @@
 
 | File | Trigger | Content |
 |---|---|---|
-| `pr.yml` | every PR and every update | `ci.yml`, the tests on Windows, and, when their files change, the window on Linux and the server and PostgreSQL images. This is what a merge waits for |
+| `pr.yml` | every PR and every update | `ci.yml`, the tests on Windows, and, when their files change, the window on Linux and the server, PostgreSQL and depot images. This is what a merge waits for |
 | `ci.yml` | called by `pr.yml` and `release.yml` | The `cargo xtask check` steps, on Linux, in five parallel jobs |
 | `full.yml` | called by `release.yml`, by a PR labelled `full-ci`, or by hand | `platforms.yml`, the idle measurement, a real update on each OS |
 | `platforms.yml` | called by `full.yml` and `nightly.yml` | Clippy and tests on macOS and Windows, the window on three OSes, the five targets |
@@ -12,6 +12,7 @@
 | `pr-title.yml` | PR opened, updated or retitled | Title convention |
 | `nightly.yml` | every night at 2:17 UTC | `platforms.yml` with Linux, the day's advisories, caches of closed PRs dropped, issue opened on failure |
 | `bundles.yml` | called by `release.yml`, by hand, or by a PR that changes the bundles | Installers and update files for macOS (two architectures) and Windows |
+| `server-image.yml` | every push to `main`, version tags, by hand | The server, PostgreSQL and depot images for amd64 and arm64, tested on each, then published as tags of one ghcr package |
 | `release.yml` | every push to `main` | Computes the version from the commit titles, runs `ci.yml` and `full.yml`, builds, signs `update.json`, publishes the GitHub release |
 
 The jobs call `cargo xtask check <step>`. A check is changed in `crates/xtask`, not in the YAML.
@@ -62,7 +63,7 @@ GitHub only lists a check among the required checks after its first run. Open a 
 
 The plan asks for these checks, but they have nothing to test before the product exists.
 
-- **End-to-end tests** in containers (`pr.yml`), with a server, a depot and two agents. Until the depot exists (phase 3), the end-to-end scenarios run in-process with `cargo nextest`: `crates/banc-server/tests/enrollment.rs` (server, iroh, relay) and `crates/banc-agent/tests/agent.rs` (a real server and a real agent: enrollment through the local endpoint, connection, restart, revocation). The container job arrives with the depot.
+- **End-to-end tests** in containers. `packaging/depot/smoke-test.sh` starts a server, a depot and two other agents: enrollment, a published file found in the depot, then fetched from it alone, and a replaced container. It takes about 15 seconds once the images exist. `pr.yml` runs it only when a file of the images changes, and `server-image.yml` before every publication. The other scenarios of the plan (manifest, `media` revision, tunnel) run in-process with `cargo nextest`: `crates/banc-server/tests/enrollment.rs` (server, iroh, relay) and `crates/banc-agent/tests/agent.rs` (a real server and a real agent: enrollment through the local endpoint, connection, restart, revocation).
 - **Idle measurement on macOS and Windows.** `idle-bench` reads `/proc`. The session helper's tray icon only exists on those OSes: measured by hand until then (`docs/phase1-checklist.md`).
 - **Long tests** in `nightly.yml`, in phase 3.
 - **Signed and notarized installers**, in phase 7.

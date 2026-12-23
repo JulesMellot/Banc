@@ -1,5 +1,8 @@
 # The Banc server and its web admin. Built from the root of the repository:
 #   docker build -f packaging/server/Dockerfile -t banc-server:latest .
+# The NAS depot (packaging/depot) is a target of the same file, so that both
+# programs share the dependencies compiled once:
+#   docker build -f packaging/server/Dockerfile --target depot -t banc-server:depot .
 
 FROM node:22-trixie-slim AS admin
 WORKDIR /src/ui
@@ -17,7 +20,33 @@ COPY .cargo/ .cargo/
 COPY crates/ crates/
 COPY migrations/ migrations/
 ARG BANC_REVISION
+# Optional: fewer jobs on a small machine.
+ARG CARGO_BUILD_JOBS
 RUN cargo build --release --locked -p banc-server --bin banc-server
+
+# Only built for the depot target.
+FROM server AS agent
+COPY resolve-scripts/ resolve-scripts/
+RUN cargo build --release --locked -p banc-agent --bin banc-agent
+
+FROM debian:trixie-slim AS depot
+LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
+# The agent checks the server's certificate against the system's authorities.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# /run/banc is open to every account, like /tmp: on a NAS, `user:` may name the
+# owner of the shared folder that holds the volume.
+RUN groupadd --gid 10001 banc \
+    && useradd --system --uid 10001 --gid banc --no-create-home --shell /usr/sbin/nologin banc \
+    && install -d -o banc -g banc -m 0700 /var/lib/banc \
+    && install -d -m 1777 /run/banc
+COPY --from=agent /src/target/release/banc-agent /usr/local/bin/banc-agent
+COPY --chmod=0755 packaging/depot/entrypoint.sh /usr/local/bin/banc-depot
+USER banc
+VOLUME /var/lib/banc
+# No EXPOSE: the depot only connects outwards.
+ENTRYPOINT ["/usr/local/bin/banc-depot"]
 
 FROM debian:trixie-slim
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"

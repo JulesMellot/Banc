@@ -422,7 +422,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 3.5 Several sources, upload limits
 - [ ] 3.6 Free up space, two-copy rule
 - [ ] 3.7 History, restore, retired files
-- [ ] 3.8 Depot image for a NAS
+- [x] 3.8 Depot image for a NAS
 - [ ] 3.9 VPS cache
 - [x] 4.1 Resolve bridge
 - [x] 4.2 Project versions, server side
@@ -459,6 +459,7 @@ An AI session has no Resolve. These do not block other lots, but a failure found
 |---|---|---|
 | After 0.1 | Mac and PC | Install the release, create a project, synchronize. The Banc volume is created for the first time on real machines. Try a standard account on the Mac. |
 | After 3.3 | Mac and PC | A clip imported on one is online on the other, preferences untouched. |
+| After 3.8 | Synology or QNAP | Follow `packaging/depot/README.md`. Publish a file, then replace the container: the web admin still shows one depot, online. |
 | After 4.1, then after each Resolve lot | Mac, PC, Linux | `banc-session bridge-check`, with Resolve open. Send the JSON to the next session. |
 | After 4.4 | Mac and PC | Open a new project from the window on one, then on the other. Rename it in Resolve and open it again. Press the button on both at the same time. |
 | After 4.6 | Mac and PC | One real day of editing on a copy of a project. |

@@ -539,7 +539,7 @@ Acceptance:
 
 - Signed automatic update, rollback if the new version does not start. Done.
 - Installers: signed and notarized `.pkg`, signed `.msi`, `.deb`, `.rpm`, AppImage.
-- Depot as a Docker image for Synology and QNAP. (The server's Docker Compose setup already exists: `packaging/server/`.)
+- Depot as a Docker image for Synology and QNAP: done, `packaging/depot/`. (The server's Docker Compose setup: `packaging/server/`.)
 - Nightly SQLite backup to the depot.
 
 Acceptance:

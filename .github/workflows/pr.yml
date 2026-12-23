@@ -48,8 +48,8 @@ jobs:
           if grep -E '^(ui/src-tauri|crates/(banc-platform|banc-proto|xtask)|\.cargo|\.github)/|^(Cargo\.toml|rust-toolchain\.toml)$' files; then
             echo "window=true" >> "$GITHUB_OUTPUT"
           fi
-          # server-image.yml checks the image again before publishing it.
-          if grep -E '^packaging/server/|^(\.dockerignore|docker-compose\.yml|rust-toolchain\.toml|\.github/workflows/pr\.yml)$' files; then
+          # server-image.yml checks the images again before publishing them.
+          if grep -E '^packaging/(server|depot)/|^(\.dockerignore|docker-compose\.yml|rust-toolchain\.toml|\.github/workflows/pr\.yml)$' files; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -88,13 +88,16 @@ jobs:
       - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t banc-server:latest .
       - run: docker build -t banc-server:postgres packaging/server/postgres
       - run: packaging/server/smoke-test.sh
+      # The same file: what the server image compiled is not compiled again.
+      - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile --target depot -t banc-server:depot .
+      - run: packaging/depot/smoke-test.sh
 
   full:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     uses: ./.github/workflows/full.yml
 
   # To be wired up once the product exists (see docs/ci.md):
-  # end-to-end integration tests, server + depot + two agents.
+  # the end-to-end scenarios in containers beyond packaging/depot/smoke-test.sh.
 
   ready:
     name: PR ready

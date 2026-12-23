@@ -35,7 +35,7 @@ Mac, Windows and Linux. One small server on a VPS. A NAS as the permanent depot.
 - **`banc-server`** on the VPS: invitations, machines, the team's manifest, the relay, the render queue. One Docker image, deployable on Coolify or Dokploy in a few clicks.
 - **The agent**, a system service on each machine: checks the workstation, installs what is missing, moves files, applies signed updates with automatic rollback.
 - **The tray icon and the window**: what the editor sees. The window only runs while it is open.
-- **The depot** on the NAS: keeps a copy of everything that has been published.
+- **The depot** on the NAS: keeps a copy of everything that has been published. A Docker image for Synology and QNAP: [`packaging/depot/README.md`](packaging/depot/README.md).
 
 Every file is identified by its BLAKE3 hash and verified before it is used. Every package and every update is signed.
 

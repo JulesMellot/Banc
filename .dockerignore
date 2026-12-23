@@ -1,4 +1,4 @@
-# Only what the server image is built from reaches Docker.
+# Only what the server and depot images are built from reaches Docker.
 *
 !Cargo.toml
 !Cargo.lock
@@ -6,9 +6,11 @@
 !.cargo/config.toml
 !crates/**
 !migrations/**
+!resolve-scripts/**
 !ui/**
 !packaging/server/entrypoint.sh
 !packaging/server/reset-password.sh
+!packaging/depot/entrypoint.sh
 ui/node_modules
 ui/dist
 ui/src-tauri
