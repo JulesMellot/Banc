@@ -49,7 +49,7 @@ banc-reset-password
 
 On a plain VPS, run `docker compose exec banc-server banc-reset-password` instead.
 
-The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
+The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin and turns off their two-step sign-in ("Sécurité" page of the web admin), so it also helps after losing the telephone and the recovery codes. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
 
 ## The shared Resolve library
 

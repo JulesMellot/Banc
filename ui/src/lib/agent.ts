@@ -460,8 +460,13 @@ export function commands(call: Invoke = invoke) {
     adminKeyGenerate: () => run<NewKey>('admin_key_generate'),
     adminKeyConfirm: (lastGroup: string) => run<KeyInfo>('admin_key_confirm', { lastGroup }),
     adminKeyRestore: (code: string) => run<KeyInfo>('admin_key_restore', { code }),
-    adminKeyRegister: (server: string, name: string, password: string, replace: boolean) =>
-      run<KeyInfo>('admin_key_register', { server, name, password, replace }),
+    adminKeyRegister: (
+      server: string,
+      name: string,
+      password: string,
+      code: string,
+      replace: boolean,
+    ) => run<KeyInfo>('admin_key_register', { server, name, password, code, replace }),
     manifestPrepare: (server: string) => run<Proposal>('manifest_prepare', { server }),
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),

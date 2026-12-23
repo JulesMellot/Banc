@@ -6,6 +6,8 @@
 # BANC_PUBLIC_IP    optional, public IPv4 address for direct iroh connections;
 #                   without it, agents reach the server through its relay
 # BANC_IROH_PORT    optional, public UDP port that leads to UDP 443 here
+# BANC_TRUSTED_PROXIES  optional, addresses or networks of the proxy in front,
+#                   separated by commas, whose X-Forwarded-For is believed
 # BANC_LOG_LEVEL    optional, error, warn, info, debug or trace
 set -eu
 
@@ -16,6 +18,7 @@ domain=${domain#http://}
 domain=${domain%%/*}
 public_ip=${BANC_PUBLIC_IP:-}
 iroh_port=${BANC_IROH_PORT:-443}
+trusted_proxies=${BANC_TRUSTED_PROXIES:-}
 log_level=${BANC_LOG_LEVEL:-info}
 
 refuse() {
@@ -32,6 +35,9 @@ esac
 case "$iroh_port" in
   '' | *[!0-9]*) refuse "BANC_IROH_PORT is not a port: $iroh_port" ;;
 esac
+case "$trusted_proxies" in
+  *[!0-9A-Fa-f.:/,]*) refuse "BANC_TRUSTED_PROXIES is not a list of networks: $trusted_proxies" ;;
+esac
 case "$log_level" in
   error | warn | info | debug | trace) ;;
   *) refuse "BANC_LOG_LEVEL is not a log level: $log_level" ;;
@@ -40,6 +46,11 @@ esac
 public_addrs=""
 if [ -n "$public_ip" ]; then
   public_addrs="\"$public_ip:$iroh_port\""
+fi
+
+proxies=""
+if [ -n "$trusted_proxies" ]; then
+  proxies="\"$(echo "$trusted_proxies" | sed 's/,/", "/g')\""
 fi
 
 public_url=""
@@ -55,6 +66,7 @@ $public_url
 [http]
 listen = "0.0.0.0:8080"
 admin_ui = "/usr/share/banc/admin"
+trusted_proxies = [$proxies]
 
 [iroh]
 listen = "0.0.0.0:443"

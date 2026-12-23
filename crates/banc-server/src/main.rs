@@ -54,7 +54,7 @@ fn run() -> anyhow::Result<()> {
             return print(&format!(
                 "Admin:        {}\nNew password: {}\n\n\
                  Keep it in a password manager: it is not shown again.\n\
-                 Every open session of this admin is closed.\n",
+                 Every open session of this admin is closed, and two-step sign-in is off.\n",
                 login.name, login.password
             ));
         }

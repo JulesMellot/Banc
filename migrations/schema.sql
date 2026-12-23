@@ -1,6 +1,21 @@
 -- Schema obtained after all migrations.
 -- Written by `cargo xtask schema`, do not edit by hand.
 
+CREATE TABLE admin_browsers (
+    token_hash BLOB PRIMARY KEY,
+    admin_id INTEGER NOT NULL REFERENCES admins (id) ON DELETE CASCADE,
+    used_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX admin_browsers_admin ON admin_browsers (admin_id, used_at);
+
+CREATE TABLE admin_recovery_codes (
+    code_hash BLOB PRIMARY KEY,
+    admin_id INTEGER NOT NULL REFERENCES admins (id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE INDEX admin_recovery_codes_admin ON admin_recovery_codes (admin_id);
+
 CREATE TABLE admin_sessions (
     -- BLAKE3 of the cookie value: a database leak does not give sessions.
     token_hash BLOB PRIMARY KEY,
@@ -11,13 +26,21 @@ CREATE TABLE admin_sessions (
 
 CREATE INDEX admin_sessions_admin ON admin_sessions (admin_id);
 
+CREATE TABLE admin_totp (
+    admin_id INTEGER PRIMARY KEY REFERENCES admins (id) ON DELETE CASCADE,
+    secret BLOB NOT NULL CHECK (length(secret) = 20),
+    -- 30-second step of the last code accepted: it never serves twice.
+    last_step INTEGER NOT NULL DEFAULT 0,
+    enabled_at INTEGER
+);
+
 CREATE TABLE admins (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     -- argon2id, PHC string format.
     password_hash TEXT NOT NULL,
     created_at INTEGER NOT NULL
-);
+, reset_hash BLOB);
 
 CREATE TABLE blob_locations (
     blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,

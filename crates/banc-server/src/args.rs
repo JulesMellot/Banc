@@ -10,7 +10,8 @@ Usage: banc-server --config <file> [options]
 Options:
   --config <file>  TOML configuration file (required)
   --diagnostics    write a shareable JSON report to stdout and exit
-  --reset-password give an admin a new password, print it and exit
+  --reset-password give an admin a new password, turn off their two-step
+                   sign-in, print the password and exit
   --admin <name>   the admin of --reset-password, needed if there are several
   --stderr         also copy the logs to standard error
   --version        print the version

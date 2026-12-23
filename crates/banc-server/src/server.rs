@@ -82,7 +82,8 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         relay_follows_public_url,
         config.http.admin_ui.clone(),
         config.packages_dir(),
-    );
+    )?;
+    state.trusted_proxies = config.http.trusted_proxies.clone();
     state.library = Library::new(&config.collaboration);
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
@@ -135,7 +136,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .with_context(|| format!("listening on {}", config.http.listen))?;
     let http_addr = listener.local_addr()?;
     let (http_stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let app = api::router(state.clone());
+    let app = api::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let http = tokio::spawn(async move {
         axum::serve(listener, app)
             .with_graceful_shutdown(async {

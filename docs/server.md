@@ -103,7 +103,11 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/info` | no | Version, server iroh id, relay URL, direct addresses, `setup_required` |
 | `POST /api/v1/enroll` | no | Enrollment (`banc_proto::enroll`) |
 | `POST /api/v1/admin/setup` | no | First admin, with the `setup-token` file |
-| `POST /api/v1/admin/login` | no | Opens a 12-hour session (cookie `banc_session`, `HttpOnly`, `SameSite=Strict`) |
+| `POST /api/v1/admin/login` | no | Opens a 12-hour session (cookie `banc_session`, `HttpOnly`, `SameSite=Strict`). `code` goes with the name and password once the answer is `code_required` |
+| `GET /api/v1/admin/totp` | yes | Whether the second factor is on, and how many recovery codes are left |
+| `POST /api/v1/admin/totp/start` | yes | Asks for the password. Answers the secret and the `otpauth://` link, once |
+| `POST /api/v1/admin/totp/enable` | yes | Asks for a first code. Answers the recovery codes, once |
+| `POST /api/v1/admin/totp/disable`, `.../recovery-codes` | yes | Ask for the password and a code. Turn it off, or replace the recovery codes |
 | `POST /api/v1/admin/logout` | yes | Ends the session |
 | `GET /api/v1/admin/me` | yes | Current admin |
 | `GET /api/v1/admin/diagnostics` | yes | Latest 100 events. Optional `machine_id`, `level`, `component`, `before` (exclusive event ID). `export=true` downloads all matching events with a technical snapshot. |
@@ -129,6 +133,34 @@ Every change (admin created, admin key set, invitation created or revoked, machi
 
 The full setup on the VPS is step 1 of `docs/phase1-checklist.md`. `packaging/server/smoke-test.sh` starts the same Compose setup locally and checks it, with and without PostgreSQL; PRs run it.
 
+## Admin sign-in
+
+### Second factor
+
+Optional, per admin, in the "Sécurité" page of the web admin: one-time codes of RFC 6238 (SHA-1, 6 digits, 30 seconds). It is on only once the admin has typed a first code back. A code of the previous or the next step is accepted, for clocks that drift, and the last step used is stored, so a code never works twice. Ten recovery codes, each good for one sign-in, replace a lost telephone.
+
+What this protects: someone who learns the password, through a leak elsewhere or over a shoulder, cannot sign in. What it does not: **the server has to read the secret to compute the codes, so the secret is in the database as it is.** Whoever reads the database, a backup of it or the container's volume can make valid codes. Encrypting it with a key kept next to it would change nothing. Passwords (argon2id), recovery codes and session cookies (BLAKE3 of random values) are stored hashed. The second factor does not protect the admin key either, which stays on the admin's workstation: a stolen session still cannot sign a manifest.
+
+Registering the admin key from the Banc window signs in too, so it has a field for the code. A code used in the browser does not work there: wait for the next one.
+
+A wrong password gets the same answer, `bad_credentials`, whether the account exists and whether it has a second factor. `code_required` and `bad_code` only come after the right password.
+
+### Slower after failures
+
+Wrong passwords and wrong codes count alike (`banc_server::throttle`). The first four cost nothing, since anyone mistypes. The fifth starts a delay of 2 seconds, which doubles at each new failure, up to 15 minutes. During the delay the answer is `too_many_attempts` (429, with `Retry-After`), without checking the password. An hour without a failure forgets them. The counts live in memory, in a table of fixed size, and a restart clears them.
+
+- **Per account name**, existing or not, and **per address** (per /64 in IPv6), for browsers the server does not know.
+- **A browser that has already signed in** is recognized by the `banc_browser` cookie, which opens nothing by itself. It has its own count: someone who fails on purpose does not slow the admin down there. The last 20 browsers of each admin are kept, for 400 days.
+- **The password printed by `--reset-password`** skips the delay as long as the second factor is off: its 120 random bits cannot be guessed. Under a constant attack, that is the way in from a new browser.
+
+A password check takes 19 MiB and a processor for some tens of milliseconds. One runs at a time for strangers and one for known browsers, with 8 waiting at most in each line. Past that, the answer is `too_many_attempts` at once.
+
+### Address behind a proxy
+
+`X-Forwarded-For` is only read when the connection comes from an address of `http.trusted_proxies`, from the right, so that a client cannot invent its address. Without that setting, a server behind Coolify's proxy sees the proxy's internal address for everyone. It then has no count per address, because one attacker would slow the whole team down, and the count per account remains. A connection straight from a public address is always counted.
+
+In Docker, `BANC_TRUSTED_PROXIES` fills the setting, separated by commas. `packaging/server/compose.yaml` sets it for its Caddy. On Coolify, `10.0.0.0/8,172.16.0.0/12` covers the usual Docker networks. Only do this if the HTTP port is reachable through the proxy alone.
+
 ## Forgotten admin password
 
-`banc-server --config <file> --reset-password [--admin <name>]` gives an admin a new random password, closes their sessions and writes an `admin_password_reset` event. It works next to a running server. In the Docker image, `banc-reset-password [name]` is the short form (`packaging/server/README.md`). Access to the container is the only proof asked for: it already gives access to the database. Nothing in the HTTP API leads to it.
+`banc-server --config <file> --reset-password [--admin <name>]` gives an admin a new random password, turns off their second factor, closes their sessions, forgets their known browsers and writes an `admin_password_reset` event. It works next to a running server. In the Docker image, `banc-reset-password [name]` is the short form (`packaging/server/README.md`). Access to the container is the only proof asked for: it already gives access to the database. Nothing in the HTTP API leads to it.

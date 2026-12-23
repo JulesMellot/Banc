@@ -17,6 +17,7 @@
   let server = $state('');
   let name = $state('');
   let password = $state('');
+  let code = $state('');
   let replace = $state(false);
   let registered = $state(false);
   let error = $state('');
@@ -68,8 +69,9 @@
   const register = (event: SubmitEvent) => {
     event.preventDefault();
     return act(async () => {
-      await banc.adminKeyRegister(server, name, password, replace);
+      await banc.adminKeyRegister(server, name, password, code, replace);
       password = '';
+      code = '';
       registered = true;
     });
   };
@@ -104,6 +106,10 @@
       <label>
         {t('login.password')}
         <input type="password" bind:value={password} required autocomplete="current-password" />
+      </label>
+      <label>
+        {t('login.code_optional')}
+        <input bind:value={code} autocomplete="one-time-code" maxlength="64" spellcheck="false" />
       </label>
       <label class="inline">
         <input type="checkbox" bind:checked={replace} />

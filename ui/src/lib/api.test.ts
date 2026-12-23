@@ -24,6 +24,20 @@ describe('client', () => {
     expect(JSON.parse(String(seen?.body))).toEqual({ name: 'jules', password: 'secret password' });
   });
 
+  it('sends the one-time code once it is asked for', async () => {
+    let seen: RequestInit | undefined;
+    const fetcher: typeof fetch = async (_input, init) => {
+      seen = init;
+      return new Response(JSON.stringify({ id: 1, name: 'jules' }), { status: 200 });
+    };
+    await client(fetcher).login('jules', 'secret password', '123456');
+    expect(JSON.parse(String(seen?.body))).toEqual({
+      name: 'jules',
+      password: 'secret password',
+      code: '123456',
+    });
+  });
+
   it('returns nothing for 204', async () => {
     await expect(client(respond(204)).revokeMachine(3)).resolves.toBeUndefined();
   });

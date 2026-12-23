@@ -28,6 +28,7 @@ iroh-relay.workspace = true
 banc-platform.workspace = true
 include_dir.workspace = true
 lexopt.workspace = true
+ring.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
 serde.workspace = true

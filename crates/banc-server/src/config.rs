@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use banc_proto::invite::normalize_server;
 
+use crate::client_address::Network;
+
 use serde::Deserialize;
 
 /// Name of the SQLite file in `data_dir`.
@@ -48,6 +50,9 @@ pub struct HttpConfig {
     /// Folder of the built web admin (`ui/dist`). When absent, the server
     /// only serves the API.
     pub admin_ui: Option<PathBuf>,
+    /// Proxies in front of the server, as addresses or networks. Only their
+    /// `X-Forwarded-For` header is believed.
+    pub trusted_proxies: Vec<Network>,
 }
 
 impl Default for HttpConfig {
@@ -55,6 +60,7 @@ impl Default for HttpConfig {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 8080)),
             admin_ui: None,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -312,6 +318,7 @@ mod tests {
             [http]
             listen = "0.0.0.0:9000"
             admin_ui = "admin"
+            trusted_proxies = ["172.16.0.0/12", "10.0.0.2"]
 
             [iroh]
             listen = "0.0.0.0:7842"
@@ -325,6 +332,9 @@ mod tests {
         .unwrap();
         assert_eq!(config.http.listen, "0.0.0.0:9000".parse().unwrap());
         assert_eq!(config.http.admin_ui, Some(PathBuf::from("/etc/banc/admin")));
+        assert_eq!(config.http.trusted_proxies.len(), 2);
+        let open = format!("{MINIMAL}[http]\ntrusted_proxies = [\"0.0.0.0/0\"]\n");
+        assert!(parse(&open).is_err());
         assert_eq!(
             config.iroh.public_addrs,
             ["203.0.113.5:7842".parse().unwrap()]
