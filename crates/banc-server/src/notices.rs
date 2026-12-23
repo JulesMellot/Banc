@@ -112,14 +112,15 @@ mod tests {
         for _ in 0..50 {
             sender.send_modify(|changes| changes.record(7, 1));
         }
-        let soon = Instant::now() + Duration::from_millis(40);
-        let wait = next(&mut receiver, 0, soon);
+        // Far enough that a slow machine does not reach it.
+        let later = Instant::now() + Duration::from_secs(3600);
+        let wait = next(&mut receiver, 0, later);
         assert!(tokio::time::timeout(Duration::from_millis(5), wait)
             .await
             .is_err());
-        let changes = next(&mut receiver, 0, soon).await.unwrap();
+        let changes = next(&mut receiver, 0, Instant::now()).await.unwrap();
         assert_eq!(changes.since(0, 2), [7]);
-        let wait = next(&mut receiver, changes.latest(), soon);
+        let wait = next(&mut receiver, changes.latest(), Instant::now());
         assert!(tokio::time::timeout(Duration::from_millis(5), wait)
             .await
             .is_err());
