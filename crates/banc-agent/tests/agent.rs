@@ -555,6 +555,7 @@ impl Server {
             version,
             resolve: None,
             packages,
+            limits: Default::default(),
         })
         .unwrap();
         manifest["packages"][0]["builds"][0]["detect"] =
