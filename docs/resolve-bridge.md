@@ -14,6 +14,7 @@ pub trait Bridge: Send {
     fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError>;
     fn export(&mut self, export: &Export) -> Result<Exported, BridgeError>;
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
+    fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
 }
 ```
 
@@ -106,6 +107,20 @@ The settings are a closed list (`banc_resolve::settings::Key`). A template of th
 
 Both look through the folders of the project manager, and leave it on the first one. Both answer `OtherLibrary` when Resolve is not on the library asked for.
 
+### The files of a timeline
+
+`sources` lists the files that the current timeline uses. It only reads: the project, the current timeline and the page shown stay as they are. It answers `OtherLibrary` or `OtherProject`, without reading more, if Resolve is not on the library and the project asked for.
+
+| Field | Content |
+|---|---|
+| `paths` | each path once, as Resolve gives it: in the form of any system, `name.[0001-0240].dpx` for an image sequence. The sound files synchronized with a clip (`GetAudioMapping`) are there too |
+| `generated` | number of items without a clip: titles, generators, adjustment clips. A file that a Fusion composition loads by itself is not seen |
+| `unopened` | names of the clips that have no path and that Banc cannot look into |
+
+A timeline nested in another is followed: Resolve links a timeline to its clip of the Media Pool (`GetMediaPoolItem`). It documents nothing to look inside a compound or multicam clip. If it lists one among the timelines, it is followed too. Otherwise it goes in `unopened`, never in silence. `timeline_sources` in the self-test tells.
+
+Video and audio tracks count, disabled ones included. Subtitle tracks have no file. The time limit is three minutes.
+
 ### Errors
 
 | `BridgeError` | Meaning | How it is known |
@@ -114,7 +129,7 @@ Both look through the folders of the project manager, and leave it on the first 
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
-| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export` and `import` |
+| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import` and `sources` |
 | `Failed` | a bug or a damaged installation | anything else |
 
 Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.

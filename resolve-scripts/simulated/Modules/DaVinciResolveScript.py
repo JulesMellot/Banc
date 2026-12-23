@@ -86,6 +86,11 @@ class Clip(Remote):
             "Proxy Media Path": self.data.get("proxy", ""),
         }.get(name, "")
 
+    def GetAudioMapping(self):
+        linked = self.data.get("linked_audio", [])
+        tracks = {str(n): {"channels": 2, "path": path} for n, path in enumerate(linked, 1)}
+        return json.dumps({"embedded_audio_channels": 2, "linked_audio": tracks})
+
     def ReplaceClip(self, path):
         self.data["path"] = path
         self.data["duration"] = duration_of(path)
@@ -135,6 +140,21 @@ class Item(Remote):
 
 
 class Timeline(Remote):
+    def GetMediaPoolItem(self):
+        for folder in bins(self.project["root"]):
+            for clip in folder["clips"]:
+                if clip.get("timeline") == self.data["id"]:
+                    return Clip(clip, self.project)
+        return None
+
+    def CreateCompoundClip(self, items, info):
+        clip = {"id": str(uuid.uuid4()), "name": info["name"], "path": None}
+        self.project["root"]["clips"].append(clip)
+        for item in items:
+            item.data["clip"] = clip["id"]
+        changed("CreateCompoundClip")
+        return items[0]
+
     def of_kind(self, kind):
         return [item for item in self.data["items"] if item["track"] == kind]
 
@@ -173,7 +193,7 @@ class MediaPool(Remote):
         items = []
         start = TIMELINE_START
         for clip in clips:
-            length = max(clip.data["duration"], FRAMES_PER_SECOND)
+            length = max(clip.data.get("duration", 0), FRAMES_PER_SECOND)
             items.append(
                 {
                     "track": "audio" if clip.data["name"].endswith(".wav") else "video",
@@ -189,7 +209,8 @@ class MediaPool(Remote):
         timeline = {"id": str(uuid.uuid4()), "name": name, "items": items}
         self.project["timelines"].append(timeline)
         # A timeline is also a clip of the Media Pool, without a path.
-        self.project["root"]["clips"].append({"id": str(uuid.uuid4()), "name": name, "path": None})
+        clip = {"id": str(uuid.uuid4()), "name": name, "path": None, "timeline": timeline["id"]}
+        self.project["root"]["clips"].append(clip)
         changed("CreateTimelineFromClips")
         return Timeline(timeline, self.project)
 
@@ -199,6 +220,9 @@ class Project(Remote):
 
     def GetTimelineCount(self):
         return len(self.data["timelines"])
+
+    def GetTimelineByIndex(self, index):
+        return Timeline(self.data["timelines"][index - 1], self.data)
 
     def SetName(self, name):
         if any(one["name"] == name for one in WORLD["projects"]):

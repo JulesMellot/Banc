@@ -1050,6 +1050,7 @@ impl Studio {
             originals,
             settle: Duration::from_millis(20),
             quiet: Duration::from_millis(20),
+            ..Options::default()
         };
         let socket = &self.agents[who].socket;
         let volume = self.volume(who);
@@ -1502,6 +1503,117 @@ async fn a_version_goes_from_a_workstation_to_the_other() {
         assert_eq!(timeline.unwrap().name, "Montage");
     };
     tokio::task::spawn_blocking(work).await.unwrap();
+    studio.close().await;
+}
+
+/// Runs `banc-agent project`, with a list of paths on its standard input.
+async fn project_with_list(
+    studio: &Studio,
+    args: &[&str],
+    list: &[String],
+) -> Vec<serde_json::Value> {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_banc-agent"));
+    command
+        .arg("--socket")
+        .arg(&studio.agents[1].socket)
+        .arg("project")
+        .args(args)
+        .arg("--volume")
+        .arg(studio.volume(1))
+        .args(["--", "Film"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let list = serde_json::to_vec(list).unwrap();
+    tokio::task::spawn_blocking(move || {
+        let mut child = command.spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), &list).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let lines = String::from_utf8(output.stdout).unwrap();
+        let lines = lines
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap());
+        lines.collect()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn only_the_originals_of_a_timeline_are_fetched() {
+    let mut studio = Studio::open().await;
+    let rushes = ["A001", "A002", "A003"].map(|name| format!("Rushes/D01/CamA/{name}.mov"));
+    for (rush, size) in rushes.iter().zip([1_000, 2_000, 3_000]) {
+        studio.write(0, rush, &vec![size as u8; size]);
+    }
+    studio.sync(0, false).await;
+    studio.wait_depot(3).await;
+
+    // Imported on a Mac and on a PC, among more clips than a Windows command
+    // line can hold.
+    let mut used = vec![
+        "/Volumes/Banc/Film/Rushes/D01/CamA/A001.mov".to_owned(),
+        r"B:\Film\Rushes\D01\CamA\A002.mov".to_owned(),
+        "/Users/lea/Downloads/logo.mov".to_owned(),
+    ];
+    used.extend((0..2_000).map(|n| format!("/Volumes/Banc/Film/Rushes/D01/never/{n}.mov")));
+    let lines = project_with_list(&studio, &["originals"], &used).await;
+    let plan = &lines[0]["plan"];
+    assert_eq!(plan["files"], serde_json::json!(rushes[..2]), "{lines:?}");
+    assert_eq!((&plan["bytes"], &plan["here"]), (&3_000.into(), &0.into()));
+    assert_eq!(plan["fits"], true);
+    assert_eq!(plan["outside"], serde_json::json!(used[2..3]));
+    assert_eq!(plan["unpublished"], serde_json::json!(used[3..]));
+    assert!(!studio.file(1, "Rushes").exists(), "only looked");
+
+    // Nobody has the second one any more: the first one comes all the same.
+    studio.stop_depot().await;
+    std::fs::remove_file(studio.file(0, &rushes[1])).unwrap();
+    let mut listed = rushes[..2].to_vec();
+    listed.push("Rushes/unknown.mov".to_owned());
+    let lines = project_with_list(&studio, &["sync", "--listed"], &listed).await;
+    let report = &lines.last().unwrap()["report"];
+    assert_eq!(
+        (&report["received"], &report["on_demand"]),
+        (&1.into(), &1.into())
+    );
+    let issues = report["issues"].as_array().unwrap();
+    let mut missing: Vec<_> = issues.iter().map(|issue| &issue["path"]).collect();
+    missing.sort_by_key(|path| path.as_str());
+    assert_eq!(missing, [rushes[1].as_str(), "Rushes/unknown.mov"]);
+    assert_eq!(studio.read(1, &rushes[0]).len(), 1_000);
+    assert!(!studio.file(1, &rushes[2]).exists());
+
+    // What is here is not counted again.
+    let lines = project_with_list(&studio, &["originals"], &used[..2]).await;
+    let plan = &lines[0]["plan"];
+    assert_eq!((&plan["bytes"], &plan["here"]), (&2_000.into(), &1.into()));
+
+    let out = ["../Film/a.mov".to_owned()];
+    let lines = project_with_list(&studio, &["sync", "--listed"], &out).await;
+    assert_eq!(lines[0]["code"], "bad_request", "{lines:?}");
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn originals_too_large_for_the_disk_are_refused_before_the_download() {
+    let studio = Studio::open().await;
+    let rush = "Rushes/D01/CamA/A001.mov".to_owned();
+    studio.write(0, &rush, b"rush");
+    studio.sync(0, false).await;
+    // The size only comes from the list of the server.
+    studio
+        .server
+        .running
+        .state
+        .db()
+        .execute("UPDATE blobs SET size = 1125899906842624", [])
+        .unwrap();
+    let used = ["/Volumes/Banc/Film/Rushes/D01/CamA/A001.mov".to_owned()];
+    let lines = project_with_list(&studio, &["originals"], &used).await;
+    assert_eq!(lines[0]["plan"]["fits"], false, "{lines:?}");
+    let lines = project_with_list(&studio, &["sync", "--listed"], &[rush]).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["code"], "project_no_space");
     studio.close().await;
 }
 

@@ -172,6 +172,7 @@ Phase 4 decisions:
 - **Adding rushes** (`banc_agent::project::ingest`): as the user, a file gets its final name only once verified. "Two verified copies" is worked out at each look, never stored, and needs a live proof from the depot (`Request::AtDepot`), not the server's catalog. See [adding rushes](docs/ingest.md).
 - **Opening in Resolve** (`banc-session open`): the server keeps Resolve's identifier of each project and lets one machine at a time create it. A project of Resolve is recognized by its identifier, never by its name. See [projects](docs/projects.md#opening-in-resolve).
 - **Versions on the workstation** (`banc_session::versions`): follow from the one observation a minute, never from a new look at Resolve. In doubt a version is made, never skipped; an automatic one waits 15 minutes after the last. Restoring always makes a new project, linked to nothing. See [projects](docs/projects.md#versions).
+- **Originals of a timeline** (`Bridge::sources`, `banc_agent::project::originals`): looking and fetching are two commands, and the second fetches what the first showed. Paths of Resolve go through `originals::inside`, which knows the forms of every system. Long lists go through standard input. See [projects](docs/projects.md#originals-of-a-timeline).
 
 Phase 5 decisions:
 

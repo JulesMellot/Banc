@@ -46,6 +46,43 @@ pub trait Bridge: Send {
     /// Adds the project of a `.drp` file to the library, under a name that
     /// no project has. Never replaces one, and does not open it.
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
+
+    /// The files that the current timeline uses, those of the timelines
+    /// nested in it included. Changes nothing in Resolve, and reads nothing
+    /// of another project or library than the one in `wanted`.
+    fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Sources {
+    pub library: Database,
+    /// Identifier of the project, which must be the open one.
+    pub project: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Sourced {
+    Timeline(TimelineSources),
+    /// The project shows no timeline.
+    NoTimeline,
+    OtherLibrary,
+    /// Another project is open, or none.
+    OtherProject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TimelineSources {
+    pub name: String,
+    /// Each one once, as Resolve gives it: in the form of any system, and
+    /// `name.[0001-0240].dpx` for an image sequence. The sound files
+    /// synchronized with a clip are there too.
+    pub paths: Vec<String>,
+    /// Items without a clip: titles, generators, adjustment clips.
+    pub generated: usize,
+    /// Names of the clips without a file that Resolve's interface does not
+    /// open: compound and multicam clips.
+    pub unopened: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

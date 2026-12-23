@@ -2,7 +2,7 @@
 //! service never opens the user's files, and the window holds no logic of
 //! its own. A synchronization goes on when the window closes.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -13,6 +13,7 @@ use tauri::Emitter;
 
 use crate::agent::{agent_binary, ask, endpoint};
 use crate::error::{CommandError, CommandResult};
+use crate::preferences::session_with;
 
 /// Progress of the synchronization, for the page.
 const PROGRESS: &str = "banc-sync";
@@ -69,6 +70,35 @@ pub async fn project_sync(
     .await
 }
 
+/// The files that the timeline shown in Resolve uses, and what fetching them
+/// takes. Only looks.
+#[tauri::command]
+pub async fn project_originals(name: String) -> CommandResult<Value> {
+    session_with(vec!["originals".to_owned(), "--".to_owned(), name]).await
+}
+
+/// Synchronizes, and fetches these files of the project: those that were
+/// shown, whatever the timeline became. The agent checks them again.
+#[tauri::command]
+pub async fn project_fetch(
+    app: tauri::AppHandle,
+    name: String,
+    files: Vec<String>,
+) -> CommandResult<Value> {
+    let args = ["sync", "--listed", "--", &name].map(str::to_owned);
+    let list = serde_json::json!(files).to_string();
+    run_with(
+        "project",
+        args.to_vec(),
+        Some(list),
+        "report",
+        move |mut line| {
+            let _ = app.emit(PROGRESS, line["progress"].take());
+        },
+    )
+    .await
+}
+
 /// How the last synchronization of each project went, by hand or not. A
 /// project that is not on this workstation is left out.
 #[tauri::command]
@@ -98,6 +128,18 @@ pub async fn run(
     wanted: &'static str,
     progress: impl Fn(Value) + Send + 'static,
 ) -> CommandResult<Value> {
+    run_with(subcommand, args, None, wanted, progress).await
+}
+
+/// The same, with something to read on the standard input: a list may be too
+/// long for a Windows command line.
+async fn run_with(
+    subcommand: &'static str,
+    args: Vec<String>,
+    input: Option<String>,
+    wanted: &'static str,
+    progress: impl Fn(Value) + Send + 'static,
+) -> CommandResult<Value> {
     let program = agent_binary()?;
     let work = move || {
         let mut command = Command::new(program);
@@ -106,13 +148,22 @@ pub async fn run(
             .arg(endpoint())
             .arg(subcommand)
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         banc_platform::process::without_console(&mut command);
         let mut child = command
             .spawn()
             .map_err(|e| CommandError::new("agent_missing", e))?;
+        if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+            // The agent reads all of it before it writes. If it ended early,
+            // its answer says why.
+            let _ = stdin.write_all(input.as_bytes());
+        }
         let output = child
             .stdout
             .take()

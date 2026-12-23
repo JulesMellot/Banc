@@ -258,6 +258,49 @@ def check_replace_open_file(bench):
     return verdict(facts, *facts)
 
 
+def check_timeline_sources(bench):
+    """Finds the files of a timeline nested in another, then of a compound clip.
+
+    `compound_opened` false is what Banc expects: it then gives the name of the
+    compound clip instead of its files.
+    """
+    tone = bench.path("media", "tone.wav")
+
+    def look():
+        return bridge.timeline_sources(bench.project, timeline)
+
+    def finds_tone(found):
+        return any(same_file(path, tone) for path in found["paths"])
+
+    timeline = bench.timeline("sources", bench.tone)
+    facts = {"file_found": finds_tone(look())}
+    inside = next(
+        (
+            clip
+            for clip in bridge.pool_clips(bench.project)
+            if bridge.clip_path(clip) is None and bridge.need(clip, "GetName") == "sources"
+        ),
+        None,
+    )
+    facts["timeline_in_pool"] = inside is not None
+    if inside is None:
+        return DIFFERS, facts
+    timeline = bench.timeline("nested", inside)
+    facts["nested_opened"] = finds_tone(look())
+    timeline = bench.timeline("compound", bench.tone)
+    items = [
+        item
+        for kind in ("video", "audio")
+        for item in bridge.call(timeline, "GetItemListInTrack", kind, 1) or []
+    ]
+    made = bridge.call(timeline, "CreateCompoundClip", items, {"name": "inside"})
+    facts["compound_made"] = bool(made)
+    found = look()
+    facts["compound_opened"] = finds_tone(found)
+    facts["compound_told"] = facts["compound_opened"] or bool(found["unopened"])
+    return verdict(facts, "file_found", "nested_opened", "compound_told")
+
+
 def find_proxy_codec(project):
     for description, name in (bridge.call(project, "GetRenderCodecs", "mov") or {}).items():
         if "DNXHRLB" in (description + "|" + name).upper().replace(" ", ""):
@@ -511,6 +554,7 @@ CHECKS = (
     ("timeline_items", check_timeline_items),
     ("replace_clip", check_replace_clip),
     ("replace_open_file", check_replace_open_file),
+    ("timeline_sources", check_timeline_sources),
     ("proxy_format", check_proxy_format),
     ("render", check_render),
     ("proxy_link", check_proxy_link),

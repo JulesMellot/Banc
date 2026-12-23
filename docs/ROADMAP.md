@@ -13,12 +13,12 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40) | Hand test on the three systems |
 | Signed manifest, package installation | Done | Detection rules (2.1), Resolve installer (2.2), hand test |
 | File transfer | Verified transfer, resume, direct then relay, depot replication | Several sources at once, upload limits, VPS cache |
-| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5) | Restore of a file, freeing space |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7) | Restore of a file, freeing space |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57) | Never run with a real card, nor on a Mac or a PC; proxies and import into Resolve (4.8) |
 | Banc volume | Coded for the three systems | Never run on a real Mac or PC; choice of disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Diagnostics | Team journal and JSON export | |
-| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5) | Never run on a real Resolve |
+| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4) | Never run on a real Resolve; collaboration mode is turned on by hand |
 | Rendering | Nothing | Phase 6 |
@@ -430,7 +430,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 4.4 Create and open a project in Resolve
 - [x] 4.5 Project versions on the workstation
 - [ ] 4.6 Consolidation
-- [ ] 4.7 Originals of the current timeline
+- [x] 4.7 Originals of the current timeline
 - [ ] 4.8 Proxies and import into bins
 - [x] 5.1 PostgreSQL and its backups
 - [x] 5.2 PostgreSQL tunnel
@@ -464,6 +464,7 @@ An AI session has no Resolve. These do not block other lots, but a failure found
 | After 4.4 | Mac and PC | Open a new project from the window on one, then on the other. Rename it in Resolve and open it again. Press the button on both at the same time. |
 | After 4.5 | Mac and PC | Close a project in Resolve: a version appears within two minutes. Close it again unchanged: none does. Restore the version on the other machine: timeline, media and proxies are there, and the current project is untouched. |
 | After 4.6 | Mac and PC | One real day of editing on a copy of a project. |
+| After 4.7 | Mac and PC | On a PC that only has the proxies, open a timeline made on a Mac, with a nested timeline, a compound clip and an image sequence. The size matches, only these originals arrive, and the compound clip is named. Unplug the network in the middle, then press **Reprendre**. |
 | After 5.4 | Two homes | Two hours of shared editing, noting the latency shown. |
 
 The remaining boxes of [`phase1-checklist.md`](phase1-checklist.md) and [`phase2-checklist.md`](phase2-checklist.md) can be done in the same sessions.

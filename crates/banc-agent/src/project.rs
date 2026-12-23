@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 pub mod ingest;
+pub mod originals;
 
 /// Files received at the same time.
 const PARALLEL: usize = 4;
@@ -322,6 +323,46 @@ impl Index {
         fs::write(&temporary, serde_json::to_vec(self)?)?;
         fs::rename(&temporary, path).context("writing the project index")
     }
+
+    async fn refresh(&mut self, socket: &Path, project: i64) -> Result<()> {
+        loop {
+            let request = project::Request::Files {
+                project,
+                after: self.change,
+            };
+            let Reply::Files { files, latest } = ask_server(socket, request).await? else {
+                return Err(ProjectError::unexpected());
+            };
+            // A server restored from an older backup: its list replaces ours.
+            if latest < self.change {
+                self.change = 0;
+                self.team.clear();
+                continue;
+            }
+            if files.is_empty() {
+                return Ok(());
+            }
+            for file in files {
+                if file.change <= self.change || !valid_path(&file.path) {
+                    return Err(ProjectError::new(
+                        "bad_request",
+                        "invalid list from the server",
+                    ));
+                }
+                self.change = file.change;
+                self.team.insert(
+                    file.path,
+                    Remote {
+                        version: Version {
+                            hash: file.hash,
+                            revision: file.revision,
+                        },
+                        size: file.size,
+                    },
+                );
+            }
+        }
+    }
 }
 
 /// Files the systems and programs leave behind, of no use to the others.
@@ -394,6 +435,9 @@ fn place(root: &Path, path: &str) -> anyhow::Result<PathBuf> {
 pub struct Options {
     /// Also fetch the files that are only fetched on demand.
     pub originals: bool,
+    /// Among those, the paths to fetch all the same. The synchronization then
+    /// refuses to start if the disk is too small for what it would fetch.
+    pub listed: BTreeSet<String>,
     /// Time between two looks at a new file, see [`SETTLE`].
     pub settle: Duration,
     /// For the files that never change once published, see [`QUIET`].
@@ -422,6 +466,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             originals: false,
+            listed: BTreeSet::new(),
             settle: SETTLE,
             quiet: SETTLE,
         }
@@ -731,7 +776,7 @@ impl Run<'_> {
                 known,
                 team.map(|remote| remote.version),
                 Class::of(&path),
-                self.options.originals,
+                self.options.originals || self.options.listed.contains(&path),
             );
             if let (Decision::Record | Decision::Replace, Some(file)) = (&decision, here) {
                 settled.push((path.clone(), file.hash, file.stamp.size));
@@ -764,6 +809,10 @@ impl Run<'_> {
             }
         }
 
+        if !self.options.listed.is_empty() {
+            self.check_list(&files)?;
+            self.check_space(&wanted)?;
+        }
         let unplaced = self.unplaced(settled).await?;
         let total = unplaced.len() + publish.len() + wanted.values().map(Vec::len).sum::<usize>();
         let mut done = 0;
@@ -788,45 +837,41 @@ impl Run<'_> {
         self.receive(wanted, &mut step).await
     }
 
-    /// The list of files, from where it was left.
-    async fn refresh(&mut self) -> Result<()> {
-        loop {
-            let request = project::Request::Files {
-                project: self.project.id,
-                after: self.index.change,
-            };
-            let Reply::Files { files, latest } = ask_server(self.socket, request).await? else {
-                return Err(ProjectError::unexpected());
-            };
-            // A server restored from an older backup: its list replaces ours.
-            if latest < self.index.change {
-                self.index.change = 0;
-                self.index.team.clear();
-                continue;
+    /// Names the files asked for that neither this folder nor the team has.
+    fn check_list(&mut self, files: &BTreeMap<String, Local>) -> Result<()> {
+        let options = self.options;
+        for path in &options.listed {
+            if !valid_path(path) {
+                return Err(ProjectError::new("bad_request", "invalid path in the list"));
             }
-            if files.is_empty() {
-                return Ok(());
-            }
-            for file in files {
-                if file.change <= self.index.change || !valid_path(&file.path) {
-                    return Err(ProjectError::new(
-                        "bad_request",
-                        "invalid list from the server",
-                    ));
-                }
-                self.index.change = file.change;
-                self.index.team.insert(
-                    file.path,
-                    Remote {
-                        version: Version {
-                            hash: file.hash,
-                            revision: file.revision,
-                        },
-                        size: file.size,
-                    },
-                );
+            let known = files.contains_key(path) || self.index.team.contains_key(path);
+            if !known && !self.report.issues.iter().any(|issue| issue.path == *path) {
+                self.issue(path, IssueKind::Failed, "never published");
             }
         }
+        Ok(())
+    }
+
+    /// Only counts what is left to receive: a download that was cut must be
+    /// able to go on, and [`originals::Plan`] already counted what it takes
+    /// on the way.
+    fn check_space(&self, wanted: &Wanted) -> Result<()> {
+        let size = |path: &String| self.index.team.get(path).map_or(0, |remote| remote.size);
+        let needed = wanted.values().flatten().map(|(path, _)| size(path)).sum();
+        let available =
+            banc_platform::fs::available_space(&self.root).context("measuring the disk")?;
+        if originals::fits(needed, available) {
+            return Ok(());
+        }
+        Err(ProjectError::new(
+            "project_no_space",
+            format!("{needed} bytes to receive, {available} available"),
+        ))
+    }
+
+    /// The list of files, from where it was left.
+    async fn refresh(&mut self) -> Result<()> {
+        self.index.refresh(self.socket, self.project.id).await
     }
 
     /// The files of the folder with their hash. Only reads what changed

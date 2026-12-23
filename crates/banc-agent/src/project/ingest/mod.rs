@@ -13,7 +13,7 @@
 
 mod depot;
 mod journal;
-mod plan;
+pub(super) mod plan;
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};

@@ -144,6 +144,79 @@ def timeline_items(timeline):
     return items
 
 
+def linked_audio(clip):
+    """Sound files recorded apart and synchronized with this clip.
+
+    Resolve documents the text of GetAudioMapping. Another form gives nothing.
+    """
+    if not has(clip, "GetAudioMapping"):
+        return []
+    try:
+        tracks = json.loads(call(clip, "GetAudioMapping") or "{}")["linked_audio"].values()
+        return [track["path"] for track in tracks if track.get("path")]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
+
+
+def timelines_by_clip(project):
+    """The timelines by the identifier of their clip in the Media Pool.
+
+    Empty in a Resolve that does not link the two.
+    """
+    found = {}
+    for index in range(1, int(need(project, "GetTimelineCount")) + 1):
+        timeline = call(project, "GetTimelineByIndex", index)
+        if timeline is None or not has(timeline, "GetMediaPoolItem"):
+            continue
+        clip = call(timeline, "GetMediaPoolItem")
+        if clip is not None:
+            found[need(clip, "GetMediaId")] = timeline
+    return found
+
+
+def timeline_sources(project, timeline):
+    """The files a timeline uses, those of the timelines nested in it included.
+
+    Only reads. The API has no function to look inside a compound or multicam
+    clip, unless Resolve lists it among the timelines: the others are named.
+    """
+    paths = {}  # Keeps the order, without doubles.
+    unopened = []
+    generated = 0
+    nested = None
+    seen = set()
+    waiting = [timeline]
+    while waiting:
+        current = waiting.pop()
+        for kind in ("video", "audio"):
+            for index in range(1, int(need(current, "GetTrackCount", kind)) + 1):
+                for item in call(current, "GetItemListInTrack", kind, index) or []:
+                    clip = call(item, "GetMediaPoolItem")
+                    if clip is None:
+                        generated += 1
+                        continue
+                    identifier = need(clip, "GetMediaId")
+                    if identifier in seen:
+                        continue
+                    seen.add(identifier)
+                    path = clip_path(clip)
+                    paths.update(dict.fromkeys(([path] if path else []) + linked_audio(clip)))
+                    if path:
+                        continue
+                    if nested is None:
+                        nested = timelines_by_clip(project)
+                    if identifier in nested:
+                        waiting.append(nested[identifier])
+                    else:
+                        unopened.append(need(clip, "GetName"))
+    return {
+        "name": need(timeline, "GetName"),
+        "paths": list(paths),
+        "generated": generated,
+        "unopened": unopened,
+    }
+
+
 def describe_timeline(project):
     timeline = call(project, "GetCurrentTimeline")
     if timeline is None:
@@ -595,6 +668,25 @@ def import_project(resolve, request):
     return {"state": "imported", "name": new[0]} if len(new) == 1 else {"state": "not_imported"}
 
 
+def sources(resolve, request):
+    """The files of the current timeline, in one project of the team's library."""
+    manager = need(resolve, "GetProjectManager")
+    library = Library(manager, request["library"])
+    if not library.is_open():
+        return {"state": "other_library"}
+    if library.open_id() != request["project"]:
+        return {"state": "other_project"}
+    project = need(manager, "GetCurrentProject")
+    timeline = call(project, "GetCurrentTimeline")
+    if timeline is None:
+        return {"state": "no_timeline"}
+    found = timeline_sources(project, timeline)
+    # The person may have gone elsewhere during the reading.
+    if not library.is_open() or library.open_id() != request["project"]:
+        return {"state": "other_project"}
+    return dict(found, state="timeline")
+
+
 def probe():
     """Whether this Python loads Resolve's module. Does not talk to Resolve."""
     load_module()
@@ -608,6 +700,7 @@ COMMANDS = {
     "set_up": set_up,
     "export": export_project,
     "import": import_project,
+    "sources": sources,
 }
 
 

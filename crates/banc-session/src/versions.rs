@@ -182,7 +182,7 @@ impl Shelf {
 }
 
 /// The project of Resolve that the team uses for this one.
-fn linked(project: &Path) -> Option<ResolveProject> {
+pub(crate) fn linked(project: &Path) -> Option<ResolveProject> {
     #[derive(Deserialize)]
     struct Record {
         #[serde(flatten)]
@@ -538,7 +538,7 @@ fn folders(volume: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_synchronized(folder: &Path) -> bool {
+pub(crate) fn is_synchronized(folder: &Path) -> bool {
     folder.join(LOCAL_DIR).join(INDEX).is_file()
 }
 
@@ -679,13 +679,18 @@ fn observe(desk: &mut dyn Desk) -> Result<Option<Project>, Answer> {
 }
 
 fn failed(error: BridgeError) -> Answer {
-    blocked(match error {
+    blocked(reason(&error))
+}
+
+/// What a person can do about it, as a key of the interface text.
+pub(crate) fn reason(error: &BridgeError) -> &'static str {
+    match error {
         BridgeError::ResolveClosed => "resolve_needed",
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
-    })
+    }
 }
 
 fn publish(

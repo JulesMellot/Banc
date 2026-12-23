@@ -20,6 +20,7 @@ banc-proto.workspace = true
 banc-resolve.workspace = true
 banc-tunnel.workspace = true
 blake3.workspace = true
+icu_normalizer.workspace = true
 iroh.workspace = true
 lexopt.workspace = true
 reqwest.workspace = true

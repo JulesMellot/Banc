@@ -84,6 +84,8 @@ fn main() {
             project::project_templates,
             project::project_create,
             project::project_sync,
+            project::project_originals,
+            project::project_fetch,
             project::project_states,
             versions::project_versions,
             versions::project_version_publish,

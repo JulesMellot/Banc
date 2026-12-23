@@ -14,6 +14,7 @@ banc-agent project templates
 banc-agent project create --template 1 "Clip"
 banc-agent project sync "Film"
 banc-agent project sync --originals "Film"
+banc-session originals "Film"
 banc-agent project list
 ```
 
@@ -62,6 +63,33 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 - **Rushes and exports of the others** are still fetched on request only.
 
 `.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it (macOS and Windows; Linux has no icon). Only the person whose version was renamed is told.
+
+## Originals of a timeline
+
+**Récupérer les originaux de cette timeline**, under each project of the window, fetches the files that the timeline shown in Resolve uses, and no other rush. The project must be open in Resolve, on the team's library, and have been opened once from Banc on this workstation: that is how Banc knows its identifier.
+
+1. `banc-session originals` asks Resolve for [the files of the timeline](resolve-bridge.md#the-files-of-a-timeline), then `banc-agent project originals` finds them among those of the project. Nothing is fetched yet: the window shows the number of files, their size and the free space.
+2. A second click runs `banc-agent project sync --listed`. It is an ordinary synchronization, as the user, that also fetches the files shown, whatever the timeline became in between.
+
+Both lists go through standard input as a JSON array: a timeline can use more clips than a Windows command line can hold. The service and the server have no new request, so an older one does not matter.
+
+**Which file is it.** Resolve gives a path as it was written on the system that imported the clip. `/Volumes/Banc/Film/…` and `B:\Film\…` lead to the same file. Case does not count, nor the way macOS writes accents, unless two files differ only by that. The path is then looked up among the published files: nothing else is ever asked for.
+
+| In the timeline | What Banc does |
+|---|---|
+| A file already here | Counted as here, neither in the size nor fetched. If its content is not the published one, the synchronization says so |
+| An image sequence, `plan.[0001-0240].dpx` | Fetches the images of that range. If some were never published, it fetches the others and says so |
+| A RED clip in its `.RDC` folder, a `.braw` with its `.sidecar` | Fetches the whole folder, or the sidecar too |
+| A file of the project that nobody published | Named |
+| A file outside the project's folder: Downloads, another project | Named, not fetched |
+| A compound or multicam clip that cannot be opened | Named. Its files are not counted |
+| Titles, generators | Counted |
+
+**Space.** A file being received takes [twice its size](#space-on-the-disk), and four are received at once. The window therefore refuses if the volume cannot hold everything plus the four largest once more. The synchronization checks again that what is left fits, before any download.
+
+**Cut on the way.** What is complete is in place, and a file cut in the middle goes on from the parts already verified. **Reprendre**, or the same button later, only asks for the rest. A file that nobody can give now is named, and the others arrive. While Banc receives these files, the automatic synchronization of the project waits.
+
+Limits: what a cut download already took on the disk is not deducted if the window was closed since, so a nearly full disk may be refused although the rest would fit. The other files of a camera folder (Sony, Canon) are not fetched with the clip.
 
 ## Opening in Resolve
 

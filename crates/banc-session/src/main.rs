@@ -28,6 +28,7 @@ use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
 use banc_resolve::script::ScriptBridge;
+use banc_session::originals;
 use banc_session::presence;
 use banc_session::sync::{self, Conflicts};
 use banc_session::versions::{self, Workstation};
@@ -50,6 +51,7 @@ enum Task {
     BridgeCheck,
     Library(library::Step),
     Open { name: String, agreed: bool },
+    Originals { name: String },
     Preferences { confirm: bool },
     Versions { name: String, step: versions::Step },
 }
@@ -80,6 +82,7 @@ fn run() -> anyhow::Result<ExitCode> {
             name,
             agreed,
         } => (options, Some(Task::Open { name, agreed })),
+        args::Command::Originals { options, name } => (options, Some(Task::Originals { name })),
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
         }
@@ -114,6 +117,18 @@ fn run() -> anyhow::Result<ExitCode> {
         Some(Task::Open { name, agreed }) => {
             open::run(&name, agreed, rx, socket, options.volume)?;
             return Ok(ExitCode::SUCCESS);
+        }
+        Some(Task::Originals { name }) => {
+            let volume = options
+                .volume
+                .unwrap_or_else(|| banc_platform::volume::path().into());
+            let mut desk = originals::Workstation {
+                socket,
+                agent: agent_program(),
+                bridge: ScriptBridge::new()?,
+            };
+            let answer = originals::answer(&mut desk, &volume, &name);
+            return print(&format!("{}\n", serde_json::to_string(&answer)?));
         }
         Some(Task::Preferences { confirm }) => {
             preferences::run(confirm, rx, socket)?;

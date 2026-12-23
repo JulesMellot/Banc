@@ -392,6 +392,62 @@ export function versionOutcome(answer: VersionOutcome): Message {
   }
 }
 
+/** The files of the timeline shown in Resolve (`banc-session originals`). */
+export type OriginalsAnswer =
+  | {
+      state: 'found';
+      timeline: string;
+      /** Titles and generators, which have no file. */
+      generated: number;
+      /** Compound and multicam clips that Banc cannot look into. */
+      unopened: string[];
+      plan: OriginalsPlan;
+    }
+  | { state: 'blocked'; reason: string; detail: string[] };
+
+export interface OriginalsPlan {
+  /** To fetch. */
+  files: string[];
+  bytes: number;
+  here: number;
+  /** Neither here nor published. */
+  unpublished: string[];
+  /** Outside the project's folder. */
+  outside: string[];
+  available: number;
+  fits: boolean;
+}
+
+/** Why the files of the timeline are not known, in words. */
+export function originalsBlock(answer: Extract<OriginalsAnswer, { state: 'blocked' }>): Message {
+  // Those shared with the versions and the opening have the same words.
+  const keys = [`originals.blocked.${answer.reason}`, `versions.blocked.${answer.reason}`];
+  const key = keys.find(hasMessage);
+  return key === undefined ? openBlock(answer) : { key };
+}
+
+/** What Banc will not fetch, and the names to show for each reason. */
+export function originalsLeft(
+  found: Extract<OriginalsAnswer, { state: 'found' }>,
+): (Message & { names: string[] })[] {
+  const { unopened, generated, plan } = found;
+  const left = [
+    { key: 'originals.unpublished' as const, n: plan.unpublished.length, names: plan.unpublished },
+    { key: 'originals.outside' as const, n: plan.outside.length, names: plan.outside },
+    { key: 'originals.unopened' as const, n: unopened.length, names: unopened },
+    { key: 'originals.generated' as const, n: generated, names: [] },
+  ];
+  return left
+    .filter((one) => one.n > 0)
+    .map(({ key, n, names }) => ({ key, values: { n }, names }));
+}
+
+/** The files asked for that did not arrive. */
+export function notReceived(files: string[], report: SyncReport): string[] {
+  const asked = new Set(files);
+  return report.issues.map((issue) => issue.path).filter((path) => asked.has(path));
+}
+
 /** Whether the state of a card may change without anyone here. */
 export function isMoving(ingest: Ingest): boolean {
   return ingest.state === 'copying' || ingest.state === 'waiting';
@@ -479,6 +535,9 @@ export function commands(call: Invoke = invoke) {
       run<OpenResult>('project_open', { name, closeProject }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
+    originals: (name: string) => run<OriginalsAnswer>('project_originals', { name }),
+    fetchFiles: (name: string, files: string[]) =>
+      run<SyncReport>('project_fetch', { name, files }),
     versions: (name: string, before: number | null) =>
       run<VersionAnswer>('project_versions', { name, before }),
     publishVersion: (name: string, comment: string) =>
