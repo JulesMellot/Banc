@@ -45,6 +45,11 @@ pub fn open_file(volume: &Path, path: &str) -> Result<File> {
     os::open(volume, path)
 }
 
+/// Opens the marker of `volume`, with the same care.
+pub(super) fn open_marker(volume: &Path) -> Result<File> {
+    os::open(volume, super::MARKER)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

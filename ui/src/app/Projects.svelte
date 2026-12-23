@@ -3,21 +3,25 @@
   import { onMount } from 'svelte';
 
   import {
+    asksForDisk,
     openBlock,
     openNotes,
     openProgress,
     whoIsIn,
     type Commands,
+    type DiskList,
     type OpenProgress,
     type OpenResult,
     type Presence,
     type SyncProgress,
     type SyncState,
+    type VolumeState,
   } from '../lib/agent';
   import type { Project, ProjectTemplate } from '../lib/api';
   import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import DiskChoice from './DiskChoice.svelte';
   import Ingest from './Ingest.svelte';
   import Originals from './Originals.svelte';
   import Versions from './Versions.svelte';
@@ -31,9 +35,16 @@
   let {
     banc,
     me,
+    volume,
     resolveOpen,
     onSynced,
-  }: { banc: Commands; me: number; resolveOpen: boolean; onSynced: () => void } = $props();
+  }: {
+    banc: Commands;
+    me: number;
+    volume: VolumeState;
+    resolveOpen: boolean;
+    onSynced: () => void;
+  } = $props();
 
   let projects = $state<Project[] | null>(null);
   let name = $state('');
@@ -47,7 +58,12 @@
   let openingState = $state<OpenProgress | null>(null);
   /** How the last opening ended, and of which project. */
   let opened = $state<{ project: number; result: OpenResult } | null>(null);
-  const busy = $derived(syncing !== null || opening !== null);
+  /** The question about the disk, and what waits for its answer. */
+  let choice = $state<{ list: DiskList; then: () => void } | null>(null);
+  let looking = $state(false);
+  /** The state in `volume` comes every few seconds. */
+  let chosen = $state(false);
+  const busy = $derived(syncing !== null || opening !== null || looking || choice !== null);
   let states = $state<Record<string, SyncState>>({});
   let present = $state<Presence[]>([]);
   let now = $state(nowSeconds());
@@ -97,6 +113,35 @@
       error = errorMessage(e);
     }
     creating = false;
+  }
+
+  /** The first files on this workstation need a disk: asked once, here. */
+  async function withDisk(then: () => void) {
+    if (volume !== 'absent' || chosen) {
+      then();
+      return;
+    }
+    looking = true;
+    error = '';
+    try {
+      const list = await banc.volumeDisks();
+      if (asksForDisk(list)) {
+        choice = { list, then };
+      }
+    } catch (e) {
+      error = errorMessage(e);
+    }
+    looking = false;
+    if (choice === null && error === '') {
+      then();
+    }
+  }
+
+  function onDisk() {
+    const then = choice?.then;
+    chosen = true;
+    choice = null;
+    then?.();
   }
 
   async function sync(project: Project, originals: boolean) {
@@ -178,6 +223,9 @@
       <button onclick={load} disabled={busy}>{t('common.retry')}</button>
     </p>
   {/if}
+  {#if choice}
+    <DiskChoice {banc} list={choice.list} onReady={onDisk} onCancel={() => (choice = null)} />
+  {/if}
   {#if projects?.length === 0}<p>{t('projects.empty')}</p>{/if}
   <ul>
     {#each projects ?? [] as project (project.id)}
@@ -191,10 +239,10 @@
         {#each whoIsIn(present, project.id, me) as who (who.key)}
           <p>{t(who.key, who.values)}</p>
         {/each}
-        <button onclick={() => open(project, false)} disabled={busy}>
+        <button onclick={() => withDisk(() => open(project, false))} disabled={busy}>
           {t('open.action')}
         </button>
-        <button class="ghost" onclick={() => sync(project, false)} disabled={busy}>
+        <button class="ghost" onclick={() => withDisk(() => sync(project, false))} disabled={busy}>
           {t('projects.sync')}
         </button>
         {#if opening === project.id}
@@ -268,7 +316,7 @@
           disabled={busy}
           onFetch={(files) => fetchFiles(project, files)}
         />
-        <Ingest {banc} project={project.name} {now} onPublished={load} />
+        <Ingest {banc} project={project.name} {now} {withDisk} onPublished={load} />
         <Versions {banc} project={project.name} {now} disabled={busy} />
       </li>
     {/each}

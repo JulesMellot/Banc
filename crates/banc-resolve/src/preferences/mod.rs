@@ -147,7 +147,8 @@ impl Preferences {
     /// Sets what is missing if Resolve is closed. Blocks: files and one or
     /// two short system commands.
     pub fn check(&self) -> Outcome {
-        if !self.0.volume.is_dir() {
+        // Nor one whose disk is unplugged.
+        if !volume::is_present(&self.0.volume) {
             return Outcome::VolumeMissing;
         }
         if !(self.0.resolve_installed)() {

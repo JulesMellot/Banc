@@ -140,6 +140,7 @@ mod tests {
             update: None,
             tunnel: banc_proto::local::TunnelState::default(),
             latency_ms: None,
+            volume: banc_proto::local::VolumeStatus::default(),
         };
         assert_eq!(
             text.status_line(Some(&status)),

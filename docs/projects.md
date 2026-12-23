@@ -40,7 +40,7 @@ The class follows from the path.
 - **Deleted here**: comes back at the next synchronization, except rushes and exports, which wait for a request. Nobody else loses the file.
 - **Not shared**: hidden files, `Thumbs.db`, `desktop.ini`, symbolic links. Names that do not exist on the three systems (`what?.wav`, `nul.wav`) are reported.
 - **Damaged on the disk**: a file whose content no longer matches its hash is not sent to anyone. The next synchronization reports it.
-- **Unplugged disk**: a missing volume is an error, never an empty project.
+- **Unplugged disk**: a missing volume is an error, never an empty project. See [below](#an-unplugged-disk).
 
 `.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file. `.banc/ingest/` holds the [reports of the cards](ingest.md#the-report).
 
@@ -234,15 +234,42 @@ A project takes its own size plus less than 1%: the service [holds the files in 
 
 | OS | What the service does |
 |---|---|
-| macOS | Adds the APFS volume `Banc` to the container of the internal disk, then turns ownership off so that an account without administrator rights can write. Mounts it if it exists but is unmounted. |
-| Windows | Creates `Banc` on the fixed disk with the most free space and gives it the letter `B:`, at once and at every startup. |
-| Linux | Creates `/Volumes/Banc`. A mount or a link made beforehand is used as is. |
+| macOS | Adds the APFS volume `Banc` to the container of the chosen disk, then turns ownership off so that an account without administrator rights can write. Mounts it if it exists but is unmounted. |
+| Windows | Creates `Banc` at the root of the chosen disk and gives it the letter `B:`, at once and at every startup. |
+| Linux | On the system disk, creates the folder `/Volumes/Banc`. On another disk, creates `Banc` at its root and makes `/Volumes/Banc` a link to it. A mount or a link made beforehand is used as is. |
 
-Something else at that place is reported and left alone. The commands come from prototype P1. **The macOS and Windows code has only been compiled**, never run on a real machine.
+Something else at that place is reported and left alone, and so is a folder `Banc` with files in it at the root of the chosen disk. The commands come from prototype P1. **The macOS and Windows code has only been compiled**, never run on a real machine.
+
+### Choice of the disk
+
+The window asks once, before the first synchronization, the first opening or the first card, and only if several disks are usable. The preferred one is already selected: the internal disk with the most free space. Nothing is formatted, resized or erased, and nothing moves a volume that exists: a workstation set up before is not asked.
+
+The window sends back an identifier that the agent listed, never a path. The agent lists the disks again before using it.
+
+| | Usable | Left out |
+|---|---|---|
+| All | internal and external fixed disks, writable | read-only disks, USB sticks, memory cards, optical discs (made to be taken away), network shares and iSCSI (not local), disk images (a file on another disk), the Banc volume itself |
+| macOS | APFS containers | other formats: they cannot hold an APFS volume without being erased. Time Machine disks, the partitions that start and repair the Mac |
+| Windows | NTFS and ReFS, with a drive letter | exFAT and FAT: no permissions, and easily damaged when unplugged. Recovery and system partitions, locked disks |
+| Linux | mounted ext4, XFS, Btrfs, F2FS | other file systems (ZFS too), partitions mounted under `/boot`, `/var`, `/usr` and the like |
+
+**Without a person**, no disk is chosen: the automatic synchronization never creates the volume, and joining the shared library only does when a single disk is usable. `banc-agent project sync` in a terminal, and an older window, take the preferred disk.
+
+### An unplugged disk
+
+A disk that goes away can leave an empty folder at `/Volumes/Banc`, or give its letter to another disk. So the volume carries an identifier, in the hidden file `.banc-volume` at its root, and the agent keeps that identifier with the disk's own (`volume.json` in its data folder). The disk is known by the UUID of its file system (Linux), of the APFS volume (macOS) or by its volume GUID (Windows), not by a letter, a number or a mount point.
+
+- **Without the right identifier, nothing at this path is the volume.** The agent answers `volume_missing`, creates nothing, and forgets no file it holds. The programs of the user (synchronization, cards, versions, originals of a timeline, Resolve's preferences, the window) check that an identifier is there. They cannot compare it: only the agent does, before each synchronization and each card.
+- **The window names the disk** to connect.
+- **It recovers by itself**: once the disk is back, the session helper sees the projects again within 30 seconds and synchronizes them if Resolve is open. A new drive letter or mount point is followed at the next status request (every minute from the tray icon, every 5 seconds from the window). On macOS, a disk that someone ejected is only mounted again when a person synchronizes.
+- **`.banc-volume` deleted by hand** comes back if the disk is the same.
+- **A volume of an older version** gets its identifier when the new agent starts. If it was unplugged at that moment behind an empty mount point that `/etc/fstab` does not name, the empty folder is taken for it.
+
+**A disk lost for good** has no button yet: the workstation keeps waiting for it. As administrator, stop the agent, delete `volume.json` from its data folder, on Windows also the value `B:` of `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices`, then restart the computer. On Linux, also remove the link `/Volumes/Banc`. The next synchronization asks for a disk again and fetches the published files.
 
 ## Limits
 
 - The first synchronization of a project on a workstation is started by hand.
 - The Mapped Mount, without which a Mac project shows its clips offline on Windows, is set by Banc on macOS and Windows and by hand on Linux. See [Resolve's preferences](resolve-preferences.md).
-- No choice of disk in the window, no freeing of space, no restoring of an old revision, no deletion or renaming of a project. Moving a file publishes it at the new path, and the old path comes back.
+- No way to move the volume to another disk, no freeing of space, no restoring of an old revision, no deletion or renaming of a project. Moving a file publishes it at the new path, and the old path comes back.
 - Every member of the team sees every project.

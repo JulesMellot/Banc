@@ -116,12 +116,13 @@ The window runs `banc-session library` until it says `joined`. The program print
 | `project_open` | Waits for the project to be closed, or offers to save it and open the library |
 | `project_not_saved` | The project could not be saved, so it stayed open |
 | `not_selected` | Resolve did not open the library. Banc asks again only when the person does |
+| `volume_needed` | Asks to synchronize a project first: a person has a disk to choose, and scripting waits for the volume |
 | `unverified` | Banc cannot see what Resolve does: it shows the values, and the person says when it is done |
 
 - **A project is never closed unasked**, whichever library it belongs to. Banc selects the library by itself only when no project is open.
 - **Before Resolve is asked anything**, Banc checks that a PostgreSQL answers at the end of the tunnel, without giving a name or a password. Resolve could freeze on a library that does not answer.
 - **Once.** The answer is kept in `library-joined`, in the user's Banc folder, with the address of the server: another team asks again. Resolve restarting changes nothing.
-- **The Banc volume** is created at this point if it is missing, because Banc only sets [Resolve's preferences](resolve-preferences.md) once it exists.
+- **The Banc volume** is created at this point if there never was one and a single [disk](projects.md#choice-of-the-disk) is usable, because Banc only sets [Resolve's preferences](resolve-preferences.md) once it exists.
 
 **Who can read the password.** Every local user of the workstation, through the local endpoint or in the window. These are the company's machines, the editor has to paste it into Resolve anyway, and Resolve keeps it in its own settings. It opens nothing without the tunnel of an enrolled machine, and revoking the machine closes that. The account is not a superuser. The agent and the window write it nowhere, but the copy button puts it on the clipboard. If it leaks, generate another ([the server](server.md#postgresql-for-the-shared-library)), then paste it on each workstation from "Revoir les réglages".
 

@@ -4,15 +4,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use banc_platform::local::{LocalListener, ServerStream};
-use banc_platform::volume::VolumeError;
+use banc_platform::volume::preferred;
 use banc_proto::control;
 use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::invite::Invite;
-use banc_proto::local::{InviteInput, Request, Response, WAIT_LIMIT};
+use banc_proto::local::{Creation, InviteInput, Request, Response, WAIT_LIMIT};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::enroll::{self, EnrollError};
+use crate::volume::VolumeFault;
 use crate::Shared;
 
 /// How long the requests in progress have to finish when the agent stops.
@@ -123,7 +124,7 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             error("bad_request", "stream required")
         }
         Request::NextChange { .. } => error("not_enrolled", "this machine has not joined a team"),
-        Request::Status => Response::Status(shared.status()),
+        Request::Status => status(shared).await,
         Request::Project { request } => {
             let files = crate::lock(&shared.files).clone();
             let Some(files) = files else {
@@ -134,7 +135,8 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 Err(e) => error("server_unreachable", e.to_string()),
             }
         }
-        Request::PrepareVolume => prepare_volume().await,
+        Request::PrepareVolume { disk, create } => prepare_volume(shared, disk, create).await,
+        Request::Disks => disks(shared).await,
         Request::Register { .. }
         | Request::Held { .. }
         | Request::KeepRevision { .. }
@@ -152,7 +154,7 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
         Request::Enroll { invite, name } => enroll_request(invite, name, shared).await,
         Request::ConfirmManual { id } => {
             shared.confirm_manual(id);
-            Response::Status(shared.status())
+            status(shared).await
         }
         Request::CheckUpdate | Request::InstallUpdate => {
             let asked = if request == Request::InstallUpdate {
@@ -161,7 +163,7 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 shared.check_update()
             };
             if asked {
-                Response::Status(shared.status())
+                status(shared).await
             } else {
                 error("updates_unavailable", "this build does not update itself")
             }
@@ -169,32 +171,58 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
     }
 }
 
-async fn prepare_volume() -> Response {
-    let made = tokio::task::spawn_blocking(|| {
+/// The agent's state, with that of the volume. A disk may be slow to answer.
+async fn status(shared: &Shared) -> Response {
+    let mut status = shared.status();
+    let volume = shared.volume.clone();
+    if let Ok(volume) = tokio::task::spawn_blocking(move || volume.status()).await {
+        status.volume = volume;
+    }
+    Response::Status(status)
+}
+
+async fn disks(shared: &Shared) -> Response {
+    let volume = shared.volume.clone();
+    match tokio::task::spawn_blocking(move || volume.disks()).await {
+        Ok(Ok((volume, disks))) => Response::Disks {
+            volume,
+            preferred: preferred(&disks).map(|disk| disk.id.clone()),
+            disks,
+        },
+        Ok(Err(fault)) => volume_error(&fault),
+        Err(e) => error("volume_failed", e.to_string()),
+    }
+}
+
+async fn prepare_volume(shared: &Shared, disk: Option<String>, create: Creation) -> Response {
+    let volume = shared.volume.clone();
+    let made = tokio::task::spawn_blocking(move || {
         // The project opens without it: Resolve keeps its own folders.
         if let Err(error) = banc_platform::local_media::prepare() {
             tracing::warn!(name: "storage_failed", fault = "io", "creating Resolve's local folder: {error}");
         }
-        let existed = banc_platform::volume::path().is_dir();
-        banc_platform::volume::ensure().map(|path| (path, existed))
+        volume.prepare(disk.as_deref(), create)
     });
     match made.await {
-        Ok(Ok((path, existed))) => {
-            if !existed {
-                tracing::info!(name: "volume_ready", "Banc volume ready at {}", path.display());
-            }
-            Response::Volume { path: path.into() }
-        }
-        Ok(Err(e)) => {
-            tracing::error!(name: "volume_failed", "{e}");
-            let code = match e {
-                VolumeError::Occupied(_) => "volume_occupied",
-                VolumeError::Io(_) => "volume_failed",
-            };
-            error(code, e.to_string())
-        }
+        Ok(Ok(_)) => Response::Volume {
+            path: shared.volume.path().into(),
+        },
+        Ok(Err(fault)) => volume_error(&fault),
         Err(e) => error("volume_failed", e.to_string()),
     }
+}
+
+fn volume_error(fault: &VolumeFault) -> Response {
+    match fault {
+        VolumeFault::Occupied(_) | VolumeFault::NoDisk | VolumeFault::Io(_) => {
+            tracing::error!(name: "volume_failed", "{fault}");
+        }
+        // Asked again every few minutes, and said in the window.
+        VolumeFault::Missing | VolumeFault::Choice | VolumeFault::UnknownDisk => {
+            tracing::debug!(name: "volume_not_there", "{fault}");
+        }
+    }
+    error(fault.code(), fault.to_string())
 }
 
 async fn enroll_request(
@@ -229,7 +257,7 @@ async fn enroll_request(
     .await;
     match result {
         Ok((key, answer)) => match shared.complete_enrollment(&invite.server, &name, key, answer) {
-            Ok(()) => Response::Status(shared.status()),
+            Ok(()) => status(shared).await,
             Err(e) => {
                 tracing::error!(name: "enrollment_save_failed", "saving the enrollment: {e:#}");
                 error("storage", format!("{e:#}"))

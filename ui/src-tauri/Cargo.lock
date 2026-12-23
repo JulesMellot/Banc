@@ -253,6 +253,7 @@ dependencies = [
  "getrandom 0.4.4",
  "keyring-core",
  "rustix",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

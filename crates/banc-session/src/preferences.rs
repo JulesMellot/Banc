@@ -114,6 +114,7 @@ mod tests {
             update: None,
             tunnel: banc_proto::local::TunnelState::default(),
             latency_ms: None,
+            volume: banc_proto::local::VolumeStatus::default(),
         };
         assert!(!wanted(&status));
         for (machine_role, connection, expected) in [

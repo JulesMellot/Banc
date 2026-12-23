@@ -55,9 +55,18 @@ pub enum Request {
     Project {
         request: crate::project::Request,
     },
-    /// Creates the Banc volume if this machine does not have it yet, and
-    /// answers with its path. The caller does not choose the place.
-    PrepareVolume,
+    /// The Banc volume of this machine, created if it never had one. Answers
+    /// with its path. The caller names a disk at most, never a path. A volume
+    /// that exists stays where it is, and one whose disk is unplugged is an
+    /// error, whatever is asked.
+    PrepareVolume {
+        /// [`Disk::id`], from [`Request::Disks`]. Without it, the preferred
+        /// disk.
+        #[serde(default)]
+        disk: Option<String>,
+        #[serde(default)]
+        create: Creation,
+    },
     /// Holds a file of the volume in place, without a copy, and announces it
     /// to the team. The service opens it itself, only under the volume, and
     /// checks that it has this content. Giving the hash proves that the
@@ -97,6 +106,57 @@ pub enum Request {
         files: Vec<Content>,
         wait_ms: u64,
     },
+    /// The disks where the Banc volume can be created. None once it exists.
+    Disks,
+}
+
+/// When a [`Request::PrepareVolume`] without a disk may create the volume.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Creation {
+    /// On the preferred disk. What an older caller asks.
+    #[default]
+    Preferred,
+    /// Only if there is a single disk, so nothing for a person to choose.
+    OnlyDisk,
+    /// Nobody is there to choose.
+    Never,
+}
+
+/// A disk that can hold the Banc volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    /// The same after a restart or on another port. Means nothing outside
+    /// the agent.
+    pub id: String,
+    /// As a person knows it.
+    pub name: String,
+    pub free: u64,
+    pub total: u64,
+    pub internal: bool,
+}
+
+/// Where the Banc volume of this machine stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeState {
+    /// Never created.
+    Absent,
+    Ready,
+    /// Its disk is not connected.
+    Missing,
+    /// From an older or a newer agent.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeStatus {
+    pub state: VolumeState,
+    /// The name of its disk, when Banc knows it.
+    #[serde(default)]
+    pub disk: Option<String>,
 }
 
 /// Most files in a [`Request::AtDepot`]. They fit in one frame.
@@ -203,6 +263,12 @@ pub enum Response {
     AtDepot {
         held: Vec<Option<bool>>,
     },
+    Disks {
+        volume: VolumeState,
+        disks: Vec<Disk>,
+        /// [`Disk::id`] of the one Banc would take.
+        preferred: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +291,8 @@ pub struct AgentStatus {
     /// measures it. `None`: not connected, or an older agent.
     #[serde(default)]
     pub latency_ms: Option<u32>,
+    #[serde(default)]
+    pub volume: VolumeStatus,
 }
 
 /// The tunnel to the team's PostgreSQL.
@@ -364,6 +432,22 @@ mod tests {
         };
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["type"], "error");
+    }
+
+    #[test]
+    fn an_older_window_asks_for_the_volume_without_a_disk() {
+        let old = serde_json::json!({ "type": "prepare_volume" });
+        assert_eq!(
+            serde_json::from_value::<Request>(old).unwrap(),
+            Request::PrepareVolume {
+                disk: None,
+                create: Creation::Preferred,
+            }
+        );
+        assert_eq!(
+            serde_json::from_value::<VolumeState>("invented_later".into()).unwrap(),
+            VolumeState::Unknown
+        );
     }
 
     #[test]

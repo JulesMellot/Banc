@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use banc_proto::local::VolumeState;
 use banc_proto::project::valid_name;
 use banc_resolve::bridge::{Bridge, Sourced, Sources};
 use serde::Serialize;
@@ -43,6 +44,14 @@ pub enum Answer {
 fn blocked(reason: &'static str) -> Answer {
     let detail = Vec::new();
     Answer::Blocked { reason, detail }
+}
+
+/// With its disk unplugged, a project is not one that is not here.
+pub fn unplugged(volume: VolumeState) -> Option<Answer> {
+    (volume == VolumeState::Missing).then(|| Answer::Blocked {
+        reason: "error",
+        detail: vec!["volume_missing".to_owned()],
+    })
 }
 
 pub fn answer(desk: &mut dyn Desk, volume: &Path, name: &str) -> Answer {
@@ -243,6 +252,22 @@ mod tests {
 
         fs::remove_file(fake.dir.path().join("Film/.banc/resolve.json")).unwrap();
         assert_eq!(fake.answer("Film"), blocked("never_opened"));
+    }
+
+    #[test]
+    fn an_unplugged_disk_is_said() {
+        let expected = Answer::Blocked {
+            reason: "error",
+            detail: vec!["volume_missing".to_owned()],
+        };
+        assert_eq!(unplugged(VolumeState::Missing), Some(expected));
+        for other in [
+            VolumeState::Ready,
+            VolumeState::Absent,
+            VolumeState::Unknown,
+        ] {
+            assert_eq!(unplugged(other), None);
+        }
     }
 
     #[test]

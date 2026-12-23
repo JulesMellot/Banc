@@ -21,7 +21,8 @@ use banc_proto::control;
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{
-    Connection, Holding, InviteInput, PlacedFile, Registration, Request, Response,
+    Connection, Creation, Holding, InviteInput, PlacedFile, Registration, Request, Response,
+    VolumeState,
 };
 use banc_proto::machine::{Inventory, MachineRole, Os, PersonRole, ResolveEdition, ResolveInstall};
 use banc_proto::manifest::{
@@ -190,7 +191,7 @@ impl Agent {
             inventory: inventory(),
             places: places(dir),
             resolve_open,
-            volume: dir.join("volume"),
+            volume: Arc::new(banc_agent::volume::Folder(dir.join("volume"))),
             package_retry: Duration::from_millis(200),
             update: None,
             program,
@@ -984,6 +985,61 @@ async fn published_file_survives_its_author_and_the_depot_restarting() {
         reader.stop().await;
         depot.stop().await;
         server.running.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+/// The disk of Paul is pulled out, and its empty mount point stays. Nothing
+/// is forgotten, nothing is created, and everything goes on when it is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unplugged_disk_is_not_an_empty_volume() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let mut studio = Studio::open().await;
+        studio.write(0, "Audio/music.wav", b"music");
+        // As the window does.
+        let find = |create| Request::PrepareVolume { disk: None, create };
+        let prepared = studio.agents[0].ask(&find(Creation::Preferred)).await;
+        assert!(matches!(prepared, Response::Volume { .. }), "{prepared:?}");
+        assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+        studio.wait_depot(1).await;
+        studio.stop_depot().await;
+
+        let (volume, away) = (studio.volume(0), studio.dir.path().join("away"));
+        std::fs::rename(&volume, &away).unwrap();
+        std::fs::create_dir(&volume).unwrap();
+        for create in [Creation::Preferred, Creation::OnlyDisk, Creation::Never] {
+            let answer = studio.agents[0].ask(&find(create)).await;
+            assert!(
+                matches!(&answer, Response::Error { code, .. } if code == "volume_missing"),
+                "{answer:?}"
+            );
+        }
+        let state = |status| match status {
+            Response::Status(status) => status.volume.state,
+            other => panic!("{other:?}"),
+        };
+        let seen = state(studio.agents[0].ask(&Request::Status).await);
+        assert_eq!(seen, VolumeState::Missing);
+        // Léa asks for the file, which only Paul has with the depot off.
+        let hash = banc_blobs::Hash::of(b"music");
+        let wanted = studio.dir.path().join("wanted.wav");
+        let refused = banc_agent::files::fetch(&studio.agents[1].socket, hash, &wanted).await;
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read_dir(&volume).unwrap().count(), 0);
+
+        std::fs::remove_dir(&volume).unwrap();
+        std::fs::rename(&away, &volume).unwrap();
+        let seen = state(studio.agents[0].ask(&Request::Status).await);
+        assert_eq!(seen, VolumeState::Ready);
+        // Without a synchronization: the service never forgot the file.
+        banc_agent::files::fetch(&studio.agents[1].socket, hash, &wanted)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&wanted).unwrap(), b"music");
+        assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+        assert_eq!(studio.read(0, "Audio/music.wav"), b"music");
+        studio.close().await;
     })
     .await
     .unwrap();

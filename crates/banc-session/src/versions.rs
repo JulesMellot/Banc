@@ -13,8 +13,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
+use banc_platform::volume::is_present;
 use banc_proto::hash::Hash;
-use banc_proto::local::{Request, Response};
+use banc_proto::local::{Request, Response, VolumeState};
 use banc_proto::project::{
     self, is_restored, restored_name, valid_comment, valid_name, Reply, ResolveProject, Version,
     INDEX, LOCAL_DIR, RESOLVE_PROJECT, VERSIONS, VERSIONS_PAGE,
@@ -531,6 +532,10 @@ pub fn opened(folder: &Path, name: &str) {
 
 /// The projects synchronized on this workstation.
 fn folders(volume: &Path) -> Vec<PathBuf> {
+    // Another disk at the same place is not this workstation's.
+    if !is_present(volume) {
+        return Vec::new();
+    }
     let entries = fs::read_dir(volume).into_iter().flatten().flatten();
     entries
         .map(|entry| entry.path())
@@ -621,6 +626,12 @@ fn blocked(reason: &'static str) -> Answer {
 fn blocked_by(reason: &'static str, detail: impl Into<String>) -> Answer {
     let detail = vec![detail.into()];
     Answer::Blocked { reason, detail }
+}
+
+/// With its disk unplugged, no project of the volume is known to be here or
+/// not.
+pub fn unplugged(volume: VolumeState) -> Option<Answer> {
+    (volume == VolumeState::Missing).then(|| blocked_by("error", "volume_missing"))
 }
 
 pub fn answer(desk: &mut dyn Desk, volume: &Path, name: &str, step: Step) -> Answer {

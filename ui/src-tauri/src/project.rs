@@ -109,6 +109,9 @@ pub async fn project_states(names: Vec<String>) -> CommandResult<Map<String, Val
 }
 
 fn states(volume: &Path, names: Vec<String>) -> Map<String, Value> {
+    if !banc_platform::volume::is_present(volume) {
+        return Map::new();
+    }
     names
         .into_iter()
         .filter(|name| valid_name(name))

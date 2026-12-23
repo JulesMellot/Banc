@@ -5,7 +5,7 @@ mod depot;
 mod in_place;
 mod local;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ use tokio::time::timeout;
 
 use crate::control::{relayed, Link};
 use crate::state::Enrolled;
+use crate::volume::Keeper;
 
 pub(crate) use local::local_request;
 pub use local::{fetch, publish};
@@ -43,7 +44,7 @@ pub(crate) struct Files {
     link: Arc<Link>,
     depot: bool,
     transfers: Semaphore,
-    volume: PathBuf,
+    volume: Arc<Keeper>,
     /// Hashing a rush reads the whole file: one at a time.
     hashing: Semaphore,
     /// Held from the announcement of a file in place to its record: a peer
@@ -54,14 +55,14 @@ pub(crate) struct Files {
 impl Files {
     pub fn open(
         root: &Path,
-        volume: &Path,
+        volume: Arc<Keeper>,
         endpoint: &Endpoint,
         team: &Enrolled,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
         banc_platform::fs::ensure_private_dir(root)?;
         let opener = {
-            let volume = volume.to_owned();
+            let volume = volume.path().to_owned();
             Arc::new(move |place: &str| banc_platform::volume::open_file(&volume, place))
         };
         Ok(Self {
@@ -76,7 +77,7 @@ impl Files {
             link,
             depot: team.machine_role == MachineRole::Depot,
             transfers: Semaphore::new(PARALLEL),
-            volume: volume.to_owned(),
+            volume,
             hashing: Semaphore::new(1),
             catalog: Mutex::new(()),
         })
@@ -222,8 +223,9 @@ impl Files {
     /// record, the next synchronization checks a file of the volume again,
     /// and announces it if it is back.
     async fn withdraw_if_gone(&self, hash: Hash) -> anyhow::Result<()> {
-        // One on a volume that is not there will be back with it.
-        if self.store.is_in_place(hash)? && !self.volume.is_dir() {
+        // One on a volume that is not there will be back with it. An empty
+        // mount point is not the volume.
+        if self.store.is_in_place(hash)? && !self.volume.is_there() {
             return Ok(());
         }
         let _catalog = self.catalog.lock().await;

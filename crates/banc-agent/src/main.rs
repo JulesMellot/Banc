@@ -19,7 +19,7 @@ use banc_platform::paths::{self, Scope};
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
 use banc_proto::diagnostics::Component;
-use banc_proto::local::{InviteInput, Request, Response};
+use banc_proto::local::{Creation, InviteInput, Request, Response};
 
 const NAME: &str = env!("CARGO_PKG_NAME");
 const VERSION: &str = banc_proto::VERSION;
@@ -146,7 +146,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
         socket: options.socket.unwrap_or_else(paths::agent_socket),
         inventory: banc_agent::system_inventory(),
         places: banc_agent::system_places()?,
-        volume: banc_platform::volume::path().into(),
+        volume: std::sync::Arc::new(banc_agent::volume::System),
         resolve_open: std::sync::Arc::new(banc_platform::machine::resolve_running),
         package_retry: banc_agent::PACKAGE_RETRY,
         update: None,
@@ -367,7 +367,9 @@ async fn sync_project(
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
-        None => project::volume(socket).await?,
+        // Nobody is there to choose a disk.
+        None if automatic => project::volume(socket, Creation::Never).await?,
+        None => project::volume(socket, Creation::Preferred).await?,
     };
     let defaults = if automatic {
         project::Options::automatic()
@@ -462,7 +464,7 @@ async fn ingest_card(
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
-        None => project::volume(socket).await?,
+        None => project::volume(socket, Creation::Preferred).await?,
     };
     let outcome = ingest::copy(&volume, &found, order, |progress| {
         say("copy", serde_json::json!(progress));

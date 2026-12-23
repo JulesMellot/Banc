@@ -124,6 +124,8 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if library.state === 'resolve_closed'}
       <p>{t('library.resolve_closed')}</p>
+    {:else if library.state === 'volume_needed'}
+      <p>{t('library.volume_needed')}</p>
     {:else if library.state === 'blocked'}
       <p role="alert">{t(`library.blocked.${library.reason}`)}</p>
     {:else if library.state === 'project_open'}

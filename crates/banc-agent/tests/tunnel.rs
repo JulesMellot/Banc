@@ -241,7 +241,7 @@ impl Agent {
             places: places(dir.path()),
             resolve_open: Arc::new(|| false),
             package_retry: Duration::from_secs(60),
-            volume: dir.path().join("volume"),
+            volume: Arc::new(banc_agent::volume::Folder(dir.path().join("volume"))),
             update: None,
             program: None,
             tunnel: tunnel::Settings {
