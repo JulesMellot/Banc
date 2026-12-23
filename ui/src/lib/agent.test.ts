@@ -13,6 +13,9 @@ import {
   linkWarnings,
   openNotes,
   openProgress,
+  notReceived,
+  originalsBlock,
+  originalsLeft,
   versionOutcome,
   whoIsIn,
   type ConnectionState,
@@ -206,6 +209,45 @@ describe('opening in Resolve', () => {
     for (const unknown of [blocked('new_reason'), blocked('error', 'x'), blocked('error')]) {
       expect(unknown.key).toBe('error.unknown');
     }
+  });
+
+  it('says why the files of a timeline are not known', () => {
+    const why = (reason: string, ...detail: string[]) =>
+      originalsBlock({ state: 'blocked', reason, detail }).key;
+    expect(why('other_project')).toBe('originals.blocked.other_project');
+    expect(why('no_timeline')).toBe('originals.blocked.no_timeline');
+    expect(why('never_opened')).toBe('versions.blocked.never_opened');
+    expect(why('not_synchronized')).toBe('versions.blocked.not_synchronized');
+    expect(why('library_not_selected')).toBe('open.blocked.library_not_selected');
+    expect(why('error', 'volume_missing')).toBe('error.volume_missing');
+  });
+
+  it('names what is left out of the originals', () => {
+    const plan = {
+      files: ['Rushes/a.mov'],
+      bytes: 5,
+      here: 0,
+      unpublished: [],
+      outside: ['/Users/lea/a.mov'],
+      available: 10,
+      fits: true,
+    };
+    const found = { state: 'found' as const, timeline: 'Film', generated: 2, unopened: [], plan };
+    expect(originalsLeft(found)).toEqual([
+      { key: 'originals.outside', values: { n: 1 }, names: ['/Users/lea/a.mov'] },
+      { key: 'originals.generated', values: { n: 2 }, names: [] },
+    ]);
+    const issue = (path: string) => ({ path, kind: 'failed' as const, detail: '' });
+    const report = {
+      folder: '',
+      published: 0,
+      received: 0,
+      on_demand: 0,
+      on_demand_bytes: 0,
+      conflicts: [],
+      issues: [issue('Rushes/a.mov'), issue('Audio/b.wav')],
+    };
+    expect(notReceived(plan.files, report)).toEqual(['Rushes/a.mov']);
   });
 
   it('says how a version ended', () => {

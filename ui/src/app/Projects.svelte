@@ -19,6 +19,7 @@
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import Ingest from './Ingest.svelte';
+  import Originals from './Originals.svelte';
   import Versions from './Versions.svelte';
 
   /** Synchronizations also run without the window: it looks at their result. */
@@ -110,6 +111,19 @@
     }
     syncing = null;
     onSynced();
+  }
+
+  /** The files of a timeline. A failure is shown beside them. */
+  async function fetchFiles(project: Project, files: string[]) {
+    syncing = project.id;
+    progress = null;
+    try {
+      return await banc.fetchFiles(project.name, files);
+    } finally {
+      await look();
+      syncing = null;
+      onSynced();
+    }
   }
 
   async function open(project: Project, closeProject: boolean) {
@@ -248,6 +262,12 @@
             <p role="alert">{t(`projects.issue.${issue.kind}`, { path: issue.path })}</p>
           {/each}
         {/if}
+        <Originals
+          {banc}
+          project={project.name}
+          disabled={busy}
+          onFetch={(files) => fetchFiles(project, files)}
+        />
         <Ingest {banc} project={project.name} {now} onPublished={load} />
         <Versions {banc} project={project.name} {now} disabled={busy} />
       </li>

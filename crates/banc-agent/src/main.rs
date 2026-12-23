@@ -5,13 +5,14 @@
 
 mod args;
 
-use std::io::Write;
+use std::collections::BTreeSet;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use banc_agent::project::{self, ingest};
+use banc_agent::project::{self, ingest, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -302,9 +303,17 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             volume,
             originals,
             automatic,
-        } => sync_project(socket, &name, volume, originals, automatic)
+            listed,
+        } => sync_project(socket, &name, volume, originals, automatic, listed)
             .await
             .map(|report| serde_json::json!({ "type": "done", "report": report })),
+        args::ProjectAction::Originals { name, volume } => {
+            // Only looks: does not create the volume.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            plan_originals(socket, &name, &volume)
+                .await
+                .map(|plan| serde_json::json!({ "type": "originals", "plan": plan }))
+        }
     };
     let (line, code) = match result {
         Ok(line) => (line, 0),
@@ -317,13 +326,44 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
     Ok(code)
 }
 
+/// A list of paths, on standard input: a timeline uses more clips than a
+/// Windows command line can hold.
+fn read_list() -> Result<Vec<String>, project::ProjectError> {
+    let mut json = Vec::new();
+    std::io::stdin()
+        .take(MAX_LIST)
+        .read_to_end(&mut json)
+        .map_err(anyhow::Error::from)
+        .and_then(|_| Ok(serde_json::from_slice(&json)?))
+        .map_err(|error| project::ProjectError {
+            code: "bad_request".to_owned(),
+            message: format!("reading the list of files: {error:#}"),
+        })
+}
+
+async fn plan_originals(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+) -> Result<originals::Plan, project::ProjectError> {
+    let paths = read_list()?;
+    let found = project::find(socket, name).await?;
+    originals::plan(socket, volume, &found, &paths).await
+}
+
 async fn sync_project(
     socket: &Path,
     name: &str,
     volume: Option<PathBuf>,
     originals: bool,
     automatic: bool,
+    listed: bool,
 ) -> Result<project::Report, project::ProjectError> {
+    let listed: BTreeSet<_> = if listed {
+        read_list()?.into_iter().collect()
+    } else {
+        BTreeSet::new()
+    };
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
@@ -336,18 +376,37 @@ async fn sync_project(
     };
     let options = project::Options {
         originals,
+        listed,
         ..defaults
     };
-    project::sync(socket, &volume, &found, &options, |progress| {
-        // Nobody reading any more is no reason to stop half way.
-        let line = serde_json::json!({ "type": "progress", "progress": progress });
-        let _ = print(&format!("{line}\n"));
-    })
-    .await
+    let start = Instant::now();
+    loop {
+        let result = project::sync(socket, &volume, &found, &options, |progress| {
+            // Nobody reading any more is no reason to stop half way.
+            let line = serde_json::json!({ "type": "progress", "progress": progress });
+            let _ = print(&format!("{line}\n"));
+        })
+        .await;
+        match result {
+            // The session helper does it every few minutes, without the list.
+            Err(error)
+                if error.code == "project_syncing"
+                    && !options.listed.is_empty()
+                    && start.elapsed() < LISTED_WAIT =>
+            {
+                tokio::time::sleep(SYNC_RETRY).await;
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Someone else is synchronizing: they may have looked before the copy ended.
 const SYNC_RETRY: Duration = Duration::from_secs(5);
+/// How long the files of a list wait for that other synchronization.
+const LISTED_WAIT: Duration = Duration::from_secs(120);
+/// Longest list on standard input, in bytes.
+const MAX_LIST: u64 = 64 << 20;
 
 /// Copies a card or looks at the past ones, as the user. The window reads
 /// the lines, but the copy goes on without it.

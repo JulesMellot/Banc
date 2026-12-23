@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use banc_resolve::bridge::{
     Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Export, Exported, Import, Imported,
-    Join, Joining, Leave, Observation, Opening, Order, SettingOutcome, Settled, Setup, Target,
-    TrackKind, Watch, CLIPS_PER_CALL,
+    Join, Joining, Leave, Observation, Opening, Order, SettingOutcome, Settled, Setup, Sourced,
+    Sources, Target, TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
 };
 use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Timeline, World};
 use banc_resolve::script::{ScriptBridge, Settings};
@@ -179,6 +179,8 @@ contract!(
     a_version_comes_back_as_a_new_project,
     nothing_is_imported_over_a_project_or_elsewhere,
     settings_are_for_the_open_project_only,
+    the_files_of_a_timeline_and_of_those_inside,
+    only_the_timeline_of_the_right_project_is_read,
     errors_are_told_apart,
 );
 
@@ -404,6 +406,93 @@ fn items_of_the_current_timeline(case: &mut dyn Case) {
     assert_eq!(timeline.items[1].source_start, Some(12));
     assert_eq!(timeline.items[1].source_end, Some(252));
     assert_eq!(timeline.items[2].source_start, None);
+}
+
+fn sources(case: &mut dyn Case, project: &str) -> Sourced {
+    let wanted = Sources {
+        library: ours(),
+        project: project.to_owned(),
+    };
+    case.bridge().sources(&wanted).unwrap()
+}
+
+/// A timeline that shows these clips, `None` for a title.
+fn showing(id: &str, name: &str, clips: &[Option<&str>]) -> Timeline {
+    let items = clips.iter().zip(0..).map(|(clip, at)| Item {
+        track: TrackKind::Video,
+        track_index: 1,
+        start: at * 24,
+        end: (at + 1) * 24,
+        source_start: None,
+        source_end: None,
+        clip: clip.map(str::to_owned),
+    });
+    Timeline {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        items: items.collect(),
+    }
+}
+
+fn the_files_of_a_timeline_and_of_those_inside(case: &mut dyn Case) {
+    const SEQUENCE: &str = "/Volumes/Banc/Film/Rushes/D01/CamB/plan.[0001-0100].dpx";
+    const SOUND: &str = "/Volumes/Banc/Film/Rushes/D01/Son/T01.wav";
+    with_clips(case);
+    assert_eq!(sources(case, "p1"), Sourced::NoTimeline);
+
+    case.change(&|world| {
+        let project = &mut world.projects[0];
+        let root = &mut project.root;
+        root.clips[0].linked_audio = vec![SOUND.to_owned()];
+        root.add_clip("c4", "plan", Some(SEQUENCE));
+        root.add_clip("c5", "ailleurs.mov", Some("/ailleurs.mov"));
+        // The clips of two timelines, and a compound clip.
+        for (id, timeline) in [("s1", "t1"), ("s2", "t2")] {
+            root.add_clip(id, timeline, None);
+            let last = root.clips.last_mut().unwrap();
+            last.timeline = Some(timeline.to_owned());
+        }
+        project.timelines = vec![
+            // Used twice, and once more in the timeline inside.
+            showing(
+                "t1",
+                "Film",
+                &[Some("c1"), None, Some("c1"), Some("s2"), Some("c3")],
+            ),
+            showing("t2", "Scène", &[Some("c4"), Some("c1"), None, Some("c3")]),
+            showing("t3", "Autre", &[Some("c5")]),
+        ];
+        project.current_timeline = Some("t1".to_owned());
+    });
+    let before = case.world();
+    let found = sources(case, "p1");
+    let wanted = TimelineSources {
+        name: "Film".to_owned(),
+        paths: [RUSH, SOUND, SEQUENCE].map(str::to_owned).to_vec(),
+        generated: 2,
+        unopened: vec!["Montage".to_owned()],
+    };
+    assert_eq!(found, Sourced::Timeline(wanted));
+    assert_eq!(case.world(), before);
+}
+
+fn only_the_timeline_of_the_right_project_is_read(case: &mut dyn Case) {
+    with_clips(case);
+    case.change(&|world| {
+        let project = &mut world.projects[0];
+        project.timelines = vec![showing("t1", "Film", &[Some("c1")])];
+        project.current_timeline = Some("t1".to_owned());
+    });
+    assert!(matches!(sources(case, "p1"), Sourced::Timeline(_)));
+    // Same name, another identifier.
+    assert_eq!(sources(case, "p2"), Sourced::OtherProject);
+    case.change(&|world| world.current_project = None);
+    assert_eq!(sources(case, "p1"), Sourced::OtherProject);
+    case.change(&|world| {
+        world.current_project = Some("p1".to_owned());
+        world.database = local();
+    });
+    assert_eq!(sources(case, "p1"), Sourced::OtherLibrary);
 }
 
 fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
@@ -1284,6 +1373,13 @@ fn simulated(fault: &str) -> Simulated {
 }
 
 #[test]
+fn reading_the_files_of_a_timeline_changes_nothing() {
+    let mut case = Simulated::new();
+    the_files_of_a_timeline_and_of_those_inside(&mut case);
+    assert!(case.calls().is_empty(), "{:?}", case.calls());
+}
+
+#[test]
 fn a_project_created_by_another_at_the_same_time_is_the_one() {
     let mut case = simulated("created_by_another");
     let (_, name, created) = opened(&mut case, new(), Leave::Never);
@@ -1357,6 +1453,9 @@ fn the_self_test_leaves_resolve_as_it_was() {
             );
         }
         assert_eq!(checked(&report, "replace_clip")["status"], "works");
+        let sources = &checked(&report, "timeline_sources")["facts"];
+        assert_eq!(sources["nested_opened"], true);
+        assert_eq!(sources["compound_opened"], false);
         assert_eq!(
             checked(&report, "render")["facts"]["status_text"],
             "Terminer"

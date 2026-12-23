@@ -19,6 +19,13 @@ Usage:
                                            create a project
   banc-agent project sync [--originals] [--automatic] [--volume <dir>] <name>
                                            publish and fetch its files
+  banc-agent project sync --listed [--volume <dir>] <name>
+                                           the same, and fetch the files that a
+                                           JSON list on standard input names
+  banc-agent project originals [--volume <dir>] <name>
+                                           show what fetching the files of a
+                                           timeline takes, from a JSON list of
+                                           their paths on standard input
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            copy a card into its rushes
   banc-agent ingest --check [--volume <dir>] <project>
@@ -69,6 +76,12 @@ pub enum ProjectAction {
         volume: Option<PathBuf>,
         originals: bool,
         automatic: bool,
+        /// Paths of the project come on standard input.
+        listed: bool,
+    },
+    Originals {
+        name: String,
+        volume: Option<PathBuf>,
     },
 }
 
@@ -138,6 +151,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut volume: Option<PathBuf> = None;
     let mut originals = false;
     let mut automatic = false;
+    let mut listed = false;
     let mut day: Option<u16> = None;
     let mut camera = None;
     let mut check = false;
@@ -155,6 +169,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("volume") => volume = Some(parser.value()?.into()),
             Long("originals") => originals = true,
             Long("automatic") => automatic = true,
+            Long("listed") => listed = true,
             Long("day") => day = Some(parser.value()?.parse()?),
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
@@ -175,8 +190,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if (originals || automatic) && !project("sync") {
         return Err("--originals and --automatic go with `project sync`".into());
     }
-    if volume.is_some() && !project("sync") && !ingests {
-        return Err("--volume goes with `project sync` and `ingest`".into());
+    if listed && (originals || automatic || !project("sync")) {
+        return Err("--listed goes with `project sync`, alone".into());
+    }
+    if volume.is_some() && !project("sync") && !project("originals") && !ingests {
+        return Err("--volume goes with `project sync`, `project originals` and `ingest`".into());
     }
     if (day.is_some() || camera.is_some() || check) && !ingests {
         return Err("--day, --camera and --check go with `ingest`".into());
@@ -238,6 +256,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 volume,
                 originals,
                 automatic,
+                listed,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "originals" => Ok(Command::Project {
+            action: ProjectAction::Originals {
+                name: name.clone(),
+                volume,
             },
             socket,
         }),
@@ -429,10 +455,36 @@ mod tests {
                     volume: Some("/v".into()),
                     originals: true,
                     automatic: false,
+                    listed: false,
                 },
                 socket: None
             }
         );
+        assert_eq!(
+            parse_args(&["project", "sync", "--listed", "Film"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::Sync {
+                    name: "Film".to_owned(),
+                    volume: None,
+                    originals: false,
+                    automatic: false,
+                    listed: true,
+                },
+                socket: None
+            }
+        );
+        assert_eq!(
+            parse_args(&["project", "originals", "--volume", "/v", "Film"]).unwrap(),
+            Command::Project {
+                action: ProjectAction::Originals {
+                    name: "Film".to_owned(),
+                    volume: Some("/v".into()),
+                },
+                socket: None
+            }
+        );
+        assert!(parse_args(&["project", "sync", "--listed", "--originals", "Film"]).is_err());
+        assert!(parse_args(&["project", "originals", "--listed", "Film"]).is_err());
         assert!(parse_args(&["project"]).is_err());
         assert!(parse_args(&["project", "sync"]).is_err());
         assert!(parse_args(&["project", "list", "--originals"]).is_err());

@@ -144,7 +144,7 @@ impl Fake {
         self.world().projects[0].root.clips.push(PoolClip {
             id: clip.to_owned(),
             name: clip.to_owned(),
-            path: None,
+            ..PoolClip::default()
         });
     }
 

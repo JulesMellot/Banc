@@ -14,6 +14,7 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `timeline_items` | The items of a timeline lead to their clips and paths | to do | to do | to do |
 | `replace_clip` | `ReplaceClip` leaves the timeline as it was, both ways | to do | to do | to do |
 | `replace_open_file` | A file used by the open project can be replaced, and `ReplaceClip` with the same path reads it again | to do | to do | to do |
+| `timeline_sources` | The files of a timeline are found, those of a timeline nested in it too. `compound_opened`: whether those of a compound clip are. Banc expects not, and names the clip | to do | to do | to do |
 | `proxy_format` | DNxHR LB in `.mov` can be selected | to do | to do | to do |
 | `render` | A job in individual clips reaches 100%, and the file stops growing | to do | to do | to do |
 | `proxy_link` | A proxy in `Proxy/` is linked by the import, `LinkProxyMedia` links any other | to do | to do | to do |

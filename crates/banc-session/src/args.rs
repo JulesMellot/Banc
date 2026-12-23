@@ -15,6 +15,7 @@ Usage: banc-session [options]
        banc-session bridge-check [options]
        banc-session library [--look | --close-project | --confirm] [options]
        banc-session open [--close-project] [options] <name>
+       banc-session originals [options] <name>
        banc-session preferences [--confirm] [options]
        banc-session versions [--before <n>] [options] <name>
        banc-session versions --publish [--comment <text>] [options] <name>
@@ -34,6 +35,10 @@ open synchronizes a project of the team, starts DaVinci Resolve if needed, then
 opens the project in the shared library, or creates it there. It prints one
 JSON state per line, the last one being `opened` or `blocked`. It leaves an
 open project alone, unless --close-project says to save it and close it.
+
+originals lists the files that the timeline shown in DaVinci Resolve uses, and
+prints a JSON state: those to fetch with their size, and those that Banc cannot
+fetch. It changes nothing, in Resolve or on the disk.
 
 preferences sets the Banc volume and local scripting in the preferences of
 DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
@@ -74,6 +79,10 @@ pub enum Command {
         name: String,
         /// The open project may be saved and closed.
         agreed: bool,
+    },
+    Originals {
+        options: Options,
+        name: String,
     },
     Preferences {
         options: Options,
@@ -131,7 +140,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 restore = Some(parser.value()?.parse()?);
             }
             Value(name) if command.is_none() && name == "versions" => command = Some("versions"),
-            Value(name) if matches!(command, Some("open" | "versions")) && project.is_none() => {
+            Value(name) if command.is_none() && name == "originals" => {
+                command = Some("originals");
+            }
+            Value(name)
+                if matches!(command, Some("open" | "originals" | "versions"))
+                    && project.is_none() =>
+            {
                 project = Some(name.into_string()?);
             }
             Value(name) if command.is_none() && name == "bridge-check" => {
@@ -150,6 +165,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             options,
             name: project.ok_or("open needs the name of a project")?,
             agreed,
+        },
+        Some("originals") => Command::Originals {
+            options,
+            name: project.ok_or("originals needs the name of a project")?,
         },
         Some("versions") => Command::Versions {
             options,
@@ -200,6 +219,18 @@ mod tests {
             stderr: true,
         };
         assert_eq!(command, Command::Run(expected));
+    }
+
+    #[test]
+    fn originals_of_a_project() {
+        let name = "--help".to_owned();
+        let options = Options::default();
+        assert_eq!(
+            parse_args(&["originals", "--", "--help"]).unwrap(),
+            Command::Originals { options, name }
+        );
+        assert!(parse_args(&["originals"]).is_err());
+        assert!(parse_args(&["originals", "Film", "Pub"]).is_err());
     }
 
     #[test]

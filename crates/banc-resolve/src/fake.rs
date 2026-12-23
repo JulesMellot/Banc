@@ -4,7 +4,7 @@
 //! (`tests/contract.rs`). A test arranges [`FakeBridge::world`] directly,
 //! as a user would in Resolve.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::bridge::{
     self, Bridge, BridgeError, Clip, Database, DatabaseKind, Export, Exported, Import, Imported,
     Join, Joining, Leave, Observation, Opening, Order, ResolveInfo, SettingOutcome, SettingResult,
-    Settled, Setup, Target, TrackKind, Watch, CLIPS_PER_CALL,
+    Settled, Setup, Sourced, Sources, Target, TimelineSources, TrackKind, Watch, CLIPS_PER_CALL,
 };
 use crate::settings::{self, Key, Setting};
 
@@ -81,11 +81,19 @@ pub struct Bin {
     pub bins: Vec<Bin>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PoolClip {
     pub id: String,
     pub name: String,
     pub path: Option<String>,
+    /// Sound files synchronized with it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub linked_audio: Vec<String>,
+    /// Identifier of the timeline it stands for. A compound clip has neither
+    /// this nor a path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +247,7 @@ impl Bin {
             id: id.to_owned(),
             name: name.to_owned(),
             path: path.map(str::to_owned),
+            ..PoolClip::default()
         });
     }
 
@@ -313,6 +322,45 @@ impl Project {
         let more = clips.len() > CLIPS_PER_CALL;
         clips.truncate(CLIPS_PER_CALL);
         (clips, more)
+    }
+
+    fn sources(&self) -> Option<TimelineSources> {
+        let find = |id: &String| self.timelines.iter().find(|one| one.id == *id);
+        let first = find(self.current_timeline.as_ref()?)?;
+        let clips = self.root.all_clips();
+        let mut found = TimelineSources {
+            name: first.name.clone(),
+            paths: Vec::new(),
+            generated: 0,
+            unopened: Vec::new(),
+        };
+        let mut seen = BTreeSet::new();
+        let mut waiting = vec![first];
+        while let Some(timeline) = waiting.pop() {
+            for item in &timeline.items {
+                let clip = clips
+                    .iter()
+                    .find(|clip| Some(&clip.id) == item.clip.as_ref());
+                let Some(clip) = clip else {
+                    found.generated += 1;
+                    continue;
+                };
+                if !seen.insert(&clip.id) {
+                    continue;
+                }
+                for path in clip.path.iter().chain(&clip.linked_audio) {
+                    if !found.paths.contains(path) {
+                        found.paths.push(path.clone());
+                    }
+                }
+                match clip.timeline.as_ref().and_then(find) {
+                    _ if clip.path.is_some() => {}
+                    Some(nested) => waiting.push(nested),
+                    None => found.unopened.push(clip.name.clone()),
+                }
+            }
+        }
+        Some(found)
     }
 
     fn open_timeline(&self) -> Option<bridge::Timeline> {
@@ -549,5 +597,20 @@ impl Bridge for FakeBridge {
         project.folder = String::new();
         world.projects.push(project);
         Ok(Imported::Imported { name: name.clone() })
+    }
+
+    fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError> {
+        self.calls += 1;
+        let world = &self.world;
+        world.answers()?;
+        if !world.database.is(&wanted.library) {
+            return Ok(Sourced::OtherLibrary);
+        }
+        Ok(match world.open_project() {
+            Some(open) if open.id == wanted.project => open
+                .sources()
+                .map_or(Sourced::NoTimeline, Sourced::Timeline),
+            _ => Sourced::OtherProject,
+        })
     }
 }
