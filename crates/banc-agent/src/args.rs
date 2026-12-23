@@ -39,10 +39,12 @@ Usage:
                                            timeline takes, from a JSON list of
                                            their paths on standard input
   banc-agent project consolidate [--volume <dir>] <name>
-  banc-agent project rushes [--volume <dir>] <name>
                                            copy files from elsewhere into the
                                            project and publish them, from a JSON
                                            list on standard input
+  banc-agent project rushes [--volume <dir>] <name>
+                                           list the copied cards that Resolve can
+                                           import
   banc-agent project restore --revision <n> --base <n> <name> <path>
                                            publish an old revision of a file
                                            again; <base> is the current one
