@@ -366,6 +366,25 @@ class ProjectManager(Remote):
         changed("DeleteProject")
         return True
 
+    def ExportProject(self, name, path, _with_stills_and_luts=True):
+        project = self.by_name(name)
+        if project is None or WORLD["no_export"]:
+            return False
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(project, file)
+        return True
+
+    def ImportProject(self, path, name=None):
+        with open(path, encoding="utf-8") as file:
+            project = json.load(file)
+        name = name or project["name"]
+        if self.by_name(name) or WORLD["no_import"]:
+            return False
+        project.update(id=str(uuid.uuid4()), name=name, folder=ProjectManager.folder)
+        WORLD["projects"].append(project)
+        changed("ImportProject")
+        return True
+
     def GetProjectListInCurrentFolder(self):
         return [project["name"] for project in self.here()]
 

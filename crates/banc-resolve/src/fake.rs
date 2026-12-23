@@ -10,9 +10,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{
-    self, Bridge, BridgeError, Clip, Database, DatabaseKind, Join, Joining, Leave, Observation,
-    Opening, Order, ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Target, TrackKind,
-    Watch, CLIPS_PER_CALL,
+    self, Bridge, BridgeError, Clip, Database, DatabaseKind, Export, Exported, Import, Imported,
+    Join, Joining, Leave, Observation, Opening, Order, ResolveInfo, SettingOutcome, SettingResult,
+    Settled, Setup, Target, TrackKind, Watch, CLIPS_PER_CALL,
 };
 use crate::settings::{self, Key, Setting};
 
@@ -40,6 +40,9 @@ pub struct World {
     pub opened: Vec<String>,
     /// Names of the settings that Resolve does not change.
     pub fixed_settings: Vec<String>,
+    /// Resolve does not write, or does not read, `.drp` files.
+    pub no_export: bool,
+    pub no_import: bool,
 }
 
 /// Why this Resolve does not answer.
@@ -123,6 +126,8 @@ impl Default for World {
             current_project: None,
             opened: Vec::new(),
             fixed_settings: Vec::new(),
+            no_export: false,
+            no_import: false,
         }
     }
 }
@@ -485,5 +490,64 @@ impl Bridge for FakeBridge {
         }
         let name = project.name.clone();
         Ok(Settled::Done { name, settings })
+    }
+
+    /// The file is the project as JSON, as in the simulated module.
+    fn export(&mut self, export: &Export) -> Result<Exported, BridgeError> {
+        self.calls += 1;
+        let world = &self.world;
+        world.answers()?;
+        if !world.database.is(&export.library) {
+            return Ok(Exported::OtherLibrary);
+        }
+        let project = match world.open_project() {
+            Some(open) if open.id == export.project => {
+                if export.save && world.unsaved {
+                    return Ok(Exported::NotSaved);
+                }
+                open
+            }
+            Some(open) if open.name == export.name => return Ok(Exported::NotFound),
+            _ => match world.saved_as(&export.name) {
+                Some(project) => project,
+                None => return Ok(Exported::NotFound),
+            },
+        };
+        let named = |one: &&Project| one.saved && one.name == project.name;
+        if world.projects.iter().filter(named).count() != 1 {
+            return Ok(Exported::NotFound);
+        }
+        let failed = |error: String| BridgeError::Failed(error);
+        if world.no_export {
+            return Ok(Exported::NotExported);
+        }
+        let json = serde_json::to_vec(project).map_err(|e| failed(e.to_string()))?;
+        std::fs::write(&export.file, json).map_err(|e| failed(e.to_string()))?;
+        let name = project.name.clone();
+        Ok(Exported::Exported { name })
+    }
+
+    fn import(&mut self, import: &Import) -> Result<Imported, BridgeError> {
+        self.calls += 1;
+        let world = &mut self.world;
+        world.answers()?;
+        if !world.database.is(&import.library) {
+            return Ok(Imported::OtherLibrary);
+        }
+        let mut names = import.names.iter();
+        let Some(name) = names.find(|name| world.saved_as(name).is_none()) else {
+            return Ok(Imported::NoName);
+        };
+        let project = std::fs::read(&import.file)
+            .ok()
+            .and_then(|json| serde_json::from_slice::<Project>(&json).ok());
+        let Some(mut project) = project.filter(|_| !world.no_import) else {
+            return Ok(Imported::NotImported);
+        };
+        project.id = format!("new-{}", world.projects.len() + 1);
+        project.name.clone_from(name);
+        project.folder = String::new();
+        world.projects.push(project);
+        Ok(Imported::Imported { name: name.clone() })
     }
 }

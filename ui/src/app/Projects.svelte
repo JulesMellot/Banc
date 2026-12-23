@@ -19,6 +19,7 @@
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import Ingest from './Ingest.svelte';
+  import Versions from './Versions.svelte';
 
   /** Synchronizations also run without the window: it looks at their result. */
   const LOOK_EVERY_MS = 5000;
@@ -248,6 +249,7 @@
           {/each}
         {/if}
         <Ingest {banc} project={project.name} {now} onPublished={load} />
+        <Versions {banc} project={project.name} {now} disabled={busy} />
       </li>
     {/each}
   </ul>

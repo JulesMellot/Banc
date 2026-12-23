@@ -345,6 +345,53 @@ export type IngestProgress = { project: string } & (
   | { step: 'publish'; progress: SyncProgress }
 );
 
+/** An exported project, numbered by the server. */
+export interface Version {
+  number: number;
+  size: number;
+  user: string;
+  machine: string;
+  published_at: number;
+  comment: string;
+}
+
+/** What `banc-session versions` answers. */
+export type VersionAnswer =
+  | {
+      state: 'listed';
+      versions: Version[];
+      more: boolean;
+      /** Exported here and not published yet. */
+      waiting: number;
+      /** Opened here since its last version. */
+      due: boolean;
+    }
+  | { state: 'published' | 'unchanged'; number: number }
+  | { state: 'waiting'; reason: string }
+  | { state: 'restored'; name: string }
+  | { state: 'blocked'; reason: string; detail: string[] };
+
+export type VersionOutcome = Exclude<VersionAnswer, { state: 'listed' }>;
+
+/** How the version or its restoration ended, in words. */
+export function versionOutcome(answer: VersionOutcome): Message {
+  switch (answer.state) {
+    case 'published':
+    case 'unchanged':
+      return { key: `versions.${answer.state}`, values: { number: answer.number } };
+    case 'waiting':
+      return { key: 'versions.kept' };
+    case 'restored':
+      return { key: 'versions.restored', values: { name: answer.name } };
+    default: {
+      const key = `versions.blocked.${answer.reason}`;
+      return hasMessage(key)
+        ? { key, values: { detail: answer.detail.join(', ') } }
+        : openBlock(answer);
+    }
+  }
+}
+
 /** Whether the state of a card may change without anyone here. */
 export function isMoving(ingest: Ingest): boolean {
   return ingest.state === 'copying' || ingest.state === 'waiting';
@@ -427,6 +474,12 @@ export function commands(call: Invoke = invoke) {
       run<OpenResult>('project_open', { name, closeProject }),
     syncProject: (name: string, originals: boolean) =>
       run<SyncReport>('project_sync', { name, originals }),
+    versions: (name: string, before: number | null) =>
+      run<VersionAnswer>('project_versions', { name, before }),
+    publishVersion: (name: string, comment: string) =>
+      run<VersionOutcome>('project_version_publish', { name, comment }),
+    restoreVersion: (name: string, number: number) =>
+      run<VersionOutcome>('project_version_restore', { name, number }),
     chooseSource: () => run<string | null>('ingest_choose'),
     copyCard: (project: string, card: Card) =>
       run<IngestAnswer>('ingest_copy', { project, ...card }),

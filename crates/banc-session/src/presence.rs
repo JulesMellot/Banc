@@ -4,17 +4,18 @@
 //!
 //! Only a project of the team's library is told, by Resolve's identifier.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use banc_proto::library;
 use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
 use banc_proto::project::{self, PRESENCE_EVERY};
-use banc_resolve::bridge::{Bridge, BridgeError, Database, DatabaseKind, Observation, Watch};
+use banc_resolve::bridge::{BridgeError, Database, DatabaseKind, Observation, Project, Watch};
 use banc_resolve::script::ScriptBridge;
 use tokio::sync::watch;
 
 use crate::sync::ask;
+use crate::versions::{Keeper, Workstation};
 
 /// The team's library, as Resolve would describe it.
 pub fn team_library() -> Database {
@@ -33,13 +34,23 @@ trait Station {
     async fn server_listens(&mut self) -> bool;
     async fn observe(&mut self) -> Result<Observation, BridgeError>;
     async fn tell(&mut self, resolve: Option<String>) -> bool;
+    /// Resolve is on the team's library, with this project open. The
+    /// versions follow from it.
+    async fn keep_versions(&mut self, open: Option<Project>);
+    /// Resolve closed: what is exported goes now.
+    async fn send_versions(&mut self);
 }
 
 /// Never ends. `open` says whether Resolve is, and nothing happens while it
 /// is not.
-pub async fn run(socket: PathBuf, open: watch::Receiver<bool>) {
-    let bridge = None;
-    follow(&mut Here { socket, bridge }, open, PRESENCE_EVERY).await;
+pub async fn run(socket: PathBuf, volume: PathBuf, agent: PathBuf, open: watch::Receiver<bool>) {
+    let mut here = Here {
+        socket,
+        volume,
+        agent,
+        kept: None,
+    };
+    follow(&mut here, open, PRESENCE_EVERY).await;
 }
 
 async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every: Duration) {
@@ -49,13 +60,21 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
             return std::future::pending().await;
         }
         let mut told = None;
+        let mut on_library = false;
         loop {
             // Resolve is not disturbed for a server that does not listen.
             if here.library_open().await && (listens || here.server_listens().await) {
-                let now = seen(told.clone(), here.observe().await);
+                let observed = here.observe().await;
+                let ours = observed.as_ref().ok().filter(|o| is_ours(o));
+                let project = ours.map(|observation| observation.project.clone());
+                let now = seen(told.clone(), observed);
                 if now.is_some() || told.is_some() {
                     listens = here.tell(now.clone()).await;
                     told = now;
+                }
+                if let Some(project) = project {
+                    on_library = true;
+                    here.keep_versions(project).await;
                 }
             }
             tokio::select! {
@@ -66,15 +85,20 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
         if told.is_some() {
             here.tell(None).await;
         }
+        if on_library {
+            here.send_versions().await;
+        }
     }
+}
+
+fn is_ours(observation: &Observation) -> bool {
+    observation.database.is(&team_library())
 }
 
 /// The team's project that is open, by Resolve's identifier.
 fn seen(before: Option<String>, observed: Result<Observation, BridgeError>) -> Option<String> {
     match observed {
-        Ok(observation) if observation.database.is(&team_library()) => {
-            observation.project.map(|project| project.id)
-        }
+        Ok(observation) if is_ours(&observation) => observation.project.map(|project| project.id),
         Ok(_) | Err(BridgeError::ResolveClosed) => None,
         // Resolve renders, or shows a dialog: the project did not close.
         Err(_) => before,
@@ -84,11 +108,40 @@ fn seen(before: Option<String>, observed: Result<Observation, BridgeError>) -> O
 /// This workstation.
 struct Here {
     socket: PathBuf,
-    /// Kept from one call to the next: it knows which Python works.
-    bridge: Option<ScriptBridge>,
+    volume: PathBuf,
+    /// `banc-agent`.
+    agent: PathBuf,
+    /// Kept from one call to the next: the bridge knows which Python works.
+    kept: Option<(Workstation, Keeper)>,
 }
 
 impl Here {
+    /// Resolve and the disk are slow: on another thread.
+    async fn work<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Workstation, &mut Keeper, &Path) -> T + Send + 'static,
+    ) -> Result<T, BridgeError> {
+        let failed = |error: String| BridgeError::Failed(error);
+        let (mut station, mut keeper) = match self.kept.take() {
+            Some(kept) => kept,
+            None => {
+                let bridge = ScriptBridge::new().map_err(|error| failed(error.to_string()))?;
+                let (socket, agent) = (self.socket.clone(), self.agent.clone());
+                let station = Workstation::new(socket, agent, Box::new(bridge));
+                (station, Keeper::default())
+            }
+        };
+        let volume = self.volume.clone();
+        let (kept, done) = tokio::task::spawn_blocking(move || {
+            let done = work(&mut station, &mut keeper, &volume);
+            ((station, keeper), done)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+        self.kept = Some(kept);
+        Ok(done)
+    }
+
     async fn project(&self, request: project::Request) -> bool {
         let request = Request::Project { request };
         matches!(
@@ -116,19 +169,20 @@ impl Station for Here {
     }
 
     async fn observe(&mut self) -> Result<Observation, BridgeError> {
-        let failed = |error: String| BridgeError::Failed(error);
-        let mut bridge = match self.bridge.take() {
-            Some(bridge) => bridge,
-            None => ScriptBridge::new().map_err(|error| failed(error.to_string()))?,
-        };
-        let (bridge, observed) = tokio::task::spawn_blocking(move || {
-            let observed = bridge.observe(&Watch::default());
-            (bridge, observed)
-        })
-        .await
-        .map_err(|error| failed(error.to_string()))?;
-        self.bridge = Some(bridge);
-        observed
+        self.work(|station, _, _| station.bridge.observe(&Watch::default()))
+            .await?
+    }
+
+    async fn keep_versions(&mut self, open: Option<Project>) {
+        let _ = self
+            .work(move |station, keeper, volume| keeper.look(station, volume, open.as_ref()))
+            .await;
+    }
+
+    async fn send_versions(&mut self) {
+        let _ = self
+            .work(|station, keeper, volume| keeper.resolve_closed(station, volume))
+            .await;
     }
 
     async fn tell(&mut self, resolve: Option<String>) -> bool {
@@ -138,7 +192,8 @@ impl Station for Here {
 
 #[cfg(test)]
 mod tests {
-    use banc_resolve::fake::{FakeBridge, Fault};
+    use banc_resolve::bridge::Bridge;
+    use banc_resolve::fake::{FakeBridge, Fault, World};
 
     use super::*;
 
@@ -150,6 +205,9 @@ mod tests {
         server: bool,
         told: Vec<Option<String>>,
         asked: usize,
+        /// The open project at each look, and how often Resolve closed.
+        looks: Vec<Option<String>>,
+        closings: usize,
     }
 
     impl Station for Fake {
@@ -170,6 +228,14 @@ mod tests {
             self.told.push(resolve);
             self.server
         }
+
+        async fn keep_versions(&mut self, open: Option<Project>) {
+            self.looks.push(open.map(|project| project.id));
+        }
+
+        async fn send_versions(&mut self) {
+            self.closings += 1;
+        }
     }
 
     fn station() -> Fake {
@@ -181,6 +247,8 @@ mod tests {
             server: true,
             told: Vec::new(),
             asked: 0,
+            looks: Vec::new(),
+            closings: 0,
         }
     }
 
@@ -206,6 +274,10 @@ mod tests {
         assert!(here.told.len() > 2, "said again");
         assert_eq!(here.told.pop(), Some(None));
         assert!(here.told.iter().all(|told| *told == film));
+        // The versions add no look at Resolve of their own.
+        assert_eq!(here.looks.len(), here.bridge.calls);
+        assert!(here.looks.iter().all(|open| *open == film));
+        assert_eq!(here.closings, 1);
     }
 
     #[tokio::test]
@@ -221,6 +293,21 @@ mod tests {
         for_a_while(&mut here, &open).await;
         assert_eq!((here.bridge.calls, here.told.len()), (1, 1));
         assert!(here.asked > 1, "it may be updated");
+    }
+
+    #[tokio::test]
+    async fn no_version_from_another_library_or_without_an_answer() {
+        for change in [
+            (|world| world.database.address = Some("192.168.1.10".to_owned())) as fn(&mut World),
+            |world| world.fault = Some(Fault::Hangs),
+        ] {
+            let mut here = station();
+            change(&mut here.bridge.world);
+            let open = watch::Sender::new(true);
+            for_a_while(&mut here, &open).await;
+            assert!(here.bridge.calls > 0);
+            assert!(here.looks.is_empty());
+        }
     }
 
     #[test]

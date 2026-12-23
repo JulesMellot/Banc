@@ -27,8 +27,10 @@ use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
+use banc_resolve::script::ScriptBridge;
 use banc_session::presence;
 use banc_session::sync::{self, Conflicts};
+use banc_session::versions::{self, Workstation};
 
 use crate::text::Text;
 
@@ -38,6 +40,8 @@ const VERSION: &str = banc_proto::VERSION;
 const REFRESH: Duration = Duration::from_secs(60);
 /// How long a new helper waits for the previous one to end.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// Time given to the agent to take the events before this program ends.
+const REPORT_TIME: Duration = Duration::from_secs(2);
 /// The tray icon, 32×32 RGBA.
 static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 
@@ -47,6 +51,7 @@ enum Task {
     Library(library::Step),
     Open { name: String, agreed: bool },
     Preferences { confirm: bool },
+    Versions { name: String, step: versions::Step },
 }
 
 fn main() -> ExitCode {
@@ -78,6 +83,11 @@ fn run() -> anyhow::Result<ExitCode> {
         args::Command::Preferences { options, confirm } => {
             (options, Some(Task::Preferences { confirm }))
         }
+        args::Command::Versions {
+            options,
+            name,
+            step,
+        } => (options, Some(Task::Versions { name, step })),
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -109,6 +119,10 @@ fn run() -> anyhow::Result<ExitCode> {
             preferences::run(confirm, rx, socket)?;
             return Ok(ExitCode::SUCCESS);
         }
+        Some(Task::Versions { name, step }) => {
+            versions(name, step, rx, socket, options.volume)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         None => {}
     }
     let Some(_instance) = single_instance()? else {
@@ -126,6 +140,7 @@ fn run() -> anyhow::Result<ExitCode> {
     );
     let target = socket.clone();
     let (teller, open) = (socket.clone(), synchronization.open.subscribe());
+    let volume = synchronization.volume.clone();
     std::thread::Builder::new()
         .name("background".into())
         .spawn(move || {
@@ -138,7 +153,7 @@ fn run() -> anyhow::Result<ExitCode> {
                     tokio::join!(
                         capture::forward(rx, target),
                         sync::run(synchronization),
-                        presence::run(teller, open),
+                        presence::run(teller, volume, agent_program(), open),
                     )
                 });
             }
@@ -193,6 +208,36 @@ fn run() -> anyhow::Result<ExitCode> {
     }
     tracing::info!(name: "stopped", "session helper stopped");
     Ok(ExitCode::SUCCESS)
+}
+
+/// `banc-session versions`: prints how it ended, as one line of JSON.
+fn versions(
+    name: String,
+    step: versions::Step,
+    events: capture::Receiver,
+    socket: PathBuf,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let bridge = Box::new(ScriptBridge::new()?);
+    let answer = runtime.block_on(async {
+        let mut station = Workstation::new(socket.clone(), agent_program(), bridge);
+        tokio::task::spawn_blocking(move || versions::answer(&mut station, &volume, &name, step))
+            .await
+    })?;
+    let answer = serde_json::to_string(&answer)?;
+    writeln!(std::io::stdout(), "{answer}")?;
+    // `forward` only returns when the program ends.
+    if !events.is_empty() {
+        let _ = runtime.block_on(async {
+            tokio::time::timeout(REPORT_TIME, capture::forward(events, socket)).await
+        });
+    }
+    Ok(())
 }
 
 /// One tray icon per session. `None` if another helper holds the lock. The

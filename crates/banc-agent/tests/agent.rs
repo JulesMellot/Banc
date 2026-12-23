@@ -1438,6 +1438,73 @@ async fn a_revision_replaced_while_the_depot_is_off_still_reaches_it() {
     studio.close().await;
 }
 
+/// A version made on a workstation comes back on the other, through the real
+/// agents and server. Resolve is the fake one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_version_goes_from_a_workstation_to_the_other() {
+    use banc_resolve::bridge::{Leave, Opening, Order, Target, Watch};
+    use banc_resolve::fake::{FakeBridge, Timeline};
+    use banc_session::presence::team_library;
+    use banc_session::versions::{self, Answer, Step, Workstation};
+
+    let studio = Studio::open().await;
+    let mut desks = Vec::new();
+    for who in [0, 1] {
+        studio.sync(who, false).await;
+        let link = br#"{"id":"film","name":"Film","shared":true}"#;
+        studio.write(who, ".banc/resolve.json", link);
+        let mut bridge = FakeBridge::default();
+        let film = bridge.world.open_new("film", "Film");
+        if who == 0 {
+            film.current_timeline = Some("t1".to_owned());
+            film.timelines.push(Timeline {
+                id: "t1".to_owned(),
+                name: "Montage".to_owned(),
+                items: Vec::new(),
+            });
+        }
+        let socket = studio.agents[who].socket.clone();
+        let agent = env!("CARGO_BIN_EXE_banc-agent").into();
+        let desk = Workstation::new(socket, agent, Box::new(bridge));
+        desks.push((desk, studio.volume(who)));
+    }
+    let (mut lea, lea_volume) = desks.pop().unwrap();
+    let (mut paul, paul_volume) = desks.pop().unwrap();
+    let work = move || {
+        let mut ask = |step| versions::answer(&mut paul, &paul_volume, "Film", step);
+        let publish = |comment: &str| Step::Publish {
+            comment: comment.to_owned(),
+        };
+        assert_eq!(ask(publish("Vu")), Answer::Published { number: 1 });
+        assert_eq!(ask(publish("")), Answer::Unchanged { number: 1 });
+
+        let mut ask = |step| versions::answer(&mut lea, &lea_volume, "Film", step);
+        let Answer::Listed { versions, more, .. } = ask(Step::List { before: None }) else {
+            panic!("a list");
+        };
+        assert_eq!((versions.len(), more), (1, false));
+        assert_eq!(versions[0].comment, "Vu");
+        let name = "Film (version 1)".to_owned();
+        let restored = Answer::Restored { name: name.clone() };
+        assert_eq!(ask(Step::Restore { number: 1 }), restored);
+        let order = Order {
+            library: team_library(),
+            target: Target::New { name },
+            leave: Leave::Agreed,
+        };
+        let opened = lea.bridge.open(&order).unwrap();
+        assert!(matches!(opened, Opening::Opened { created: false, .. }));
+        let watch = Watch {
+            timeline: true,
+            ..Watch::default()
+        };
+        let timeline = lea.bridge.observe(&watch).unwrap().timeline;
+        assert_eq!(timeline.unwrap().name, "Montage");
+    };
+    tokio::task::spawn_blocking(work).await.unwrap();
+    studio.close().await;
+}
+
 /// What the window runs, and the lines it reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn the_command_line_answers_in_json_lines() {

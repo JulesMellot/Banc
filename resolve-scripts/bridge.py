@@ -522,24 +522,101 @@ def set_up(resolve, request):
     return {"state": "done", "name": need(project, "GetName"), "settings": results}
 
 
+def places_of(manager, name):
+    """How many projects of the library have this name. Ends in the first folder."""
+    found = [names.count(name) for names in folders(manager)]
+    if has(manager, "GotoRootFolder"):
+        call(manager, "GotoRootFolder")
+    return sum(found)
+
+
+def go_to(manager, name):
+    """Leaves Resolve in the folder of the project manager that has this name."""
+    return name in project_names(manager) or any(name in names for names in folders(manager))
+
+
+def export_project(resolve, request):
+    """Writes a project of the team's library to a file. Opens and closes nothing.
+
+    Resolve exports by name, and gives the identifier of the open project
+    only. A closed one is exported if its name is there once: the caller saw
+    the identifier and the name together while it was open.
+    """
+    manager = need(resolve, "GetProjectManager")
+    library = Library(manager, request["library"])
+    if not library.is_open():
+        return {"state": "other_library"}
+    name = request["name"]
+    current = call(manager, "GetCurrentProject")
+    open_name = None if current is None else need(current, "GetName")
+    if library.open_id() == request["project"]:
+        name = open_name
+        if request["save"] and not library.change("SaveProject"):
+            return {"state": "not_saved"}
+    elif open_name == name:
+        # Another project has this name now.
+        return {"state": "not_found"}
+    if places_of(manager, name) != 1 or not go_to(manager, name):
+        return {"state": "not_found"}
+    path = request["file"]
+    exported = library.change("ExportProject", name, path, True)
+    if has(manager, "GotoRootFolder"):
+        call(manager, "GotoRootFolder")
+    # What Resolve says is not enough: the file must be there.
+    if exported and os.path.isfile(path) and os.path.getsize(path) > 0:
+        return {"state": "exported", "name": name}
+    return {"state": "not_exported"}
+
+
+def import_project(resolve, request):
+    """Adds the project of a file to the team's library, under a name nobody has."""
+    manager = need(resolve, "GetProjectManager")
+    library = Library(manager, request["library"])
+    if not library.is_open():
+        return {"state": "other_library"}
+
+    def all_names():
+        return [name for names in folders(manager) for name in names]
+
+    before = all_names()
+    name = next((name for name in request["names"] if name not in before), None)
+    if name is None:
+        return {"state": "no_name"}
+    if has(manager, "GotoRootFolder"):
+        call(manager, "GotoRootFolder")
+    library.change("ImportProject", request["file"], name)
+    if not library.is_open():
+        return {"state": "other_library"}
+    # Read back, whatever Resolve answered: it may have chosen another name.
+    after = all_names()
+    if name in after:
+        return {"state": "imported", "name": name}
+    new = [one for one in after if one not in before]
+    return {"state": "imported", "name": new[0]} if len(new) == 1 else {"state": "not_imported"}
+
+
 def probe():
     """Whether this Python loads Resolve's module. Does not talk to Resolve."""
     load_module()
     return {"python": platform.python_version()}
 
 
+COMMANDS = {
+    "observe": observe,
+    "join": join,
+    "open": open_project,
+    "set_up": set_up,
+    "export": export_project,
+    "import": import_project,
+}
+
+
 def handle(request):
     command = request.get("command")
     if command == "probe":
         return probe()
-    if command == "observe":
-        return observe(connect(), request)
-    if command == "join":
-        return join(connect(), request)
-    if command == "open":
-        return open_project(connect(), request)
-    if command == "set_up":
-        return set_up(connect(), request)
+    if command in COMMANDS:
+        return COMMANDS[command](connect(), request)
     raise BridgeError(FAILED, f"unknown command: {command}")
 
 

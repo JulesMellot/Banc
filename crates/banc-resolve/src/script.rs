@@ -19,8 +19,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bridge::{
-    Bridge, BridgeError, Database, Join, Joining, Observation, Opening, Order, Settled, Setup,
-    Watch, CLIPS_PER_CALL,
+    Bridge, BridgeError, Database, Export, Exported, Import, Imported, Join, Joining, Observation,
+    Opening, Order, Settled, Setup, Watch, CLIPS_PER_CALL,
 };
 
 /// Time given to one observation, everything included.
@@ -69,7 +69,7 @@ pub struct Settings {
     pub lock: PathBuf,
     /// Time given to one observation.
     pub limit: Duration,
-    /// Time given to open a project.
+    /// Time given to open, export or import a project.
     pub open_limit: Duration,
 }
 
@@ -358,6 +358,18 @@ impl Bridge for ScriptBridge {
         let mut request = json!(setup);
         request["command"] = json!("set_up");
         self.ask(&request)
+    }
+
+    fn export(&mut self, export: &Export) -> Result<Exported, BridgeError> {
+        let mut request = json!(export);
+        request["command"] = json!("export");
+        self.ask_within(&request, self.settings.open_limit)
+    }
+
+    fn import(&mut self, import: &Import) -> Result<Imported, BridgeError> {
+        let mut request = json!(import);
+        request["command"] = json!("import");
+        self.ask_within(&request, self.settings.open_limit)
     }
 }
 

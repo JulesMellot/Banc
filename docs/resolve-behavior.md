@@ -22,7 +22,8 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `settings_with_a_timeline` | What Resolve answers when the frame rate is changed once a timeline exists. Banc never does it | to do | to do | to do |
 | `project_name` | A renamed project keeps its identifier and is listed under its new name, and a second project with that name is refused | to do | to do | to do |
 | `open_project` | A project closed then opened by its name keeps its identifier, and what Resolve shows in between counts as no open project | to do | to do | to do |
+| `versions` | A project is exported open then closed. `same_content_twice`: two exports of the same state hold the same files. Brought back under a new name, it is a new project (`new_id`), with its timelines and media paths, and Resolve does not open it by itself | to do | to do | to do |
 
-Not tried by the self-test yet: starting Resolve to open a project, two people creating the same project at the same time, two people with different cache folders in one project, a bin locked by someone else, starting Resolve for a render, moving from a local library to a shared one, connecting Resolve to an empty library, the latency of collaboration.
+Not tried by the self-test yet: starting Resolve to open a project, two people creating the same project at the same time, two people with different cache folders in one project, exporting a project that a colleague has open, the proxies of a restored version, a bin locked by someone else, starting Resolve for a render, moving from a local library to a shared one, connecting Resolve to an empty library, the latency of collaboration.
 
 For each run, replace "to do" with the status and note below the date, the Resolve version, the Python version and the facts of what differs.

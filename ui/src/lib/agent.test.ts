@@ -13,6 +13,7 @@ import {
   linkWarnings,
   openNotes,
   openProgress,
+  versionOutcome,
   whoIsIn,
   type ConnectionState,
   type Enrollment,
@@ -205,6 +206,21 @@ describe('opening in Resolve', () => {
     for (const unknown of [blocked('new_reason'), blocked('error', 'x'), blocked('error')]) {
       expect(unknown.key).toBe('error.unknown');
     }
+  });
+
+  it('says how a version ended', () => {
+    expect(versionOutcome({ state: 'published', number: 4 })).toEqual({
+      key: 'versions.published',
+      values: { number: 4 },
+    });
+    expect(versionOutcome({ state: 'restored', name: 'Film (version 4)' }).values).toEqual({
+      name: 'Film (version 4)',
+    });
+    const why = (reason: string) => versionOutcome({ state: 'blocked', reason, detail: [] }).key;
+    expect(why('not_exported')).toBe('versions.blocked.not_exported');
+    // In the words of the opening when they are the same.
+    expect(why('library_not_selected')).toBe('open.blocked.library_not_selected');
+    expect(why('new_reason')).toBe('error.unknown');
   });
 
   it('follows the opening', () => {

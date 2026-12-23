@@ -24,13 +24,19 @@ pub async fn resolve_settings_confirm() -> CommandResult<Value> {
 /// may go on after it: `preferences` waits for Resolve to close, even without
 /// the window.
 pub async fn session(args: &'static [&'static str]) -> CommandResult<Value> {
+    session_with(args.iter().map(|&arg| arg.to_owned()).collect()).await
+}
+
+/// The same, with arguments made here. What comes from the page goes after
+/// `--`, or as the value of an option.
+pub async fn session_with(args: Vec<String>) -> CommandResult<Value> {
     let program = session_binary()?;
     let work = move || {
         let mut command = Command::new(program);
         command
-            .args(args)
             .arg("--socket")
             .arg(endpoint())
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
