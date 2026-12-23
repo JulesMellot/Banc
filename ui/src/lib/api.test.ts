@@ -50,6 +50,20 @@ describe('client', () => {
     expect((error as ApiError).code).toBe('invite_used');
   });
 
+  it('writes a path of a project in one piece', async () => {
+    const asked: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      asked.push(String(input));
+      return new Response(JSON.stringify({ files: [], revisions: [] }));
+    };
+    await client(fetcher).projectFiles(3, 'logo & co', true, 12);
+    await client(fetcher).fileHistory(3, 'Audio/Été #1.wav', null);
+    expect(asked).toEqual([
+      '/api/v1/admin/projects/3/files?search=logo+%26+co&retired=true&before=12',
+      '/api/v1/admin/projects/3/history?path=Audio%2F%C3%89t%C3%A9+%231.wav',
+    ]);
+  });
+
   it('reports a server that does not answer', async () => {
     const fetcher: typeof fetch = async () => {
       throw new TypeError('Failed to fetch');

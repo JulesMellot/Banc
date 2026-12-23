@@ -164,6 +164,7 @@ Phase 3 decisions:
 - **PostgreSQL tunnel** (`banc_tunnel`, ALPN `banc/tunnel/1`): the server's `collaboration.postgres` is the only destination and the protocol has no field for one. The agent offers `127.0.0.2:5432` while Resolve runs; it looks for Resolve every 10 s only when the server has a database. See [the workstation](docs/workstation.md#shared-library).
 - **Depot image** (`packaging/depot`): the agent without `--service`, so it never updates itself, as user 10001, with state and files in one volume. It is a tag of the server's package (`latest-depot`) and a target of `packaging/server/Dockerfile`. `BANC_INVITE` is read only while the volume holds no enrollment. No open port. See [the guide](packaging/depot/README.md).
 - **Resume**: a download writes only verified groups, and saves its progress every 64 MB and when it stops, data synced before the record. One request per stream; the receiver says which ranges it lacks.
+- **Retired files and renaming** (`banc_server::history`, `decide_retired`): a retired file keeps its row, revisions and content, and no workstation deletes it. A project's `name` is its folder and never changes, because Resolve's paths contain it: show `title`, use `name` for everything else. See [projects](docs/projects.md#history-restoring-retired-files).
 
 Phase 4 decisions:
 

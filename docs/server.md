@@ -119,6 +119,9 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/machines/{id}/revoke` | yes | Revoke a machine and cut its connection |
 | `GET`, `POST /api/v1/admin/templates` | yes | Project templates. `POST` replaces the one with the same name. |
 | `DELETE /api/v1/admin/templates/{id}` | yes | Delete a template. The projects made from it keep their settings. |
+| `PUT /api/v1/admin/projects/{id}/title` | yes | Change the name shown for a project. Its folder keeps the first one |
+| `GET /api/v1/admin/projects/{id}/files` | yes | Its files, last changed first, 32 at a time (`search`, `retired`, `before`) |
+| `GET /api/v1/admin/projects/{id}/history` | yes | The revisions of a file (`path`, `before`) |
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |
 
 Enrollment refusal codes: `invite_unknown`, `invite_used`, `invite_revoked`, `invite_expired`, `invite_obsolete` (admin key replaced), `machine_key_known`, `bad_signature`.

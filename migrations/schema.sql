@@ -169,7 +169,7 @@ CREATE TABLE project_file_revisions (
     revision INTEGER NOT NULL,
     blob_id INTEGER NOT NULL REFERENCES blobs (id),
     machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
-    published_at INTEGER NOT NULL,
+    published_at INTEGER NOT NULL, restored_from INTEGER,
     PRIMARY KEY (file_id, revision)
 ) WITHOUT ROWID;
 
@@ -181,7 +181,7 @@ CREATE TABLE project_files (
     path_key TEXT NOT NULL,
     blob_id INTEGER NOT NULL REFERENCES blobs (id),
     revision INTEGER NOT NULL,
-    change INTEGER NOT NULL,
+    change INTEGER NOT NULL, retired_at INTEGER,
     UNIQUE (project_id, path_key)
 );
 
@@ -223,7 +223,9 @@ CREATE TABLE projects (
     created_at INTEGER NOT NULL,
     -- Position of the last change, the cursor of the machines.
     last_change INTEGER NOT NULL DEFAULT 0
-, template TEXT);
+, template TEXT, title TEXT, title_key TEXT);
+
+CREATE UNIQUE INDEX projects_title ON projects (title_key);
 
 CREATE TABLE resolve_projects (
     project_id INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { AdminProject } from '../lib/api';
+  import { api, type AdminProject } from '../lib/api';
+  import Files from '../lib/Files.svelte';
   import { relativeTime } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
@@ -8,10 +9,12 @@
     projects,
     now,
     onForget,
+    onRename,
   }: {
     projects: AdminProject[];
     now: number;
     onForget: (project: AdminProject) => void;
+    onRename: (project: AdminProject) => void;
   } = $props();
 </script>
 
@@ -34,7 +37,23 @@
         <tbody>
           {#each projects as project (project.id)}
             <tr>
-              <td><strong>{project.name}</strong></td>
+              <td>
+                <strong>{project.title ?? project.name}</strong>
+                <button class="ghost small" onclick={() => onRename(project)}>
+                  {t('projects.rename')}
+                </button>
+                {#if project.title}
+                  <br /><small>{t('projects.first_name', { name: project.name })}</small>
+                {/if}
+                <Files
+                  source={{
+                    files: (search, retired, before) =>
+                      api.projectFiles(project.id, search, retired, before),
+                    history: (path, before) => api.fileHistory(project.id, path, before),
+                  }}
+                  {now}
+                />
+              </td>
               <td>{project.files}</td>
               <td>{fileSize(project.bytes)}</td>
               <td>

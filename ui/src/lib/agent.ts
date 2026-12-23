@@ -5,6 +5,8 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   Manifest,
   MachineRole,
+  FileRevision,
+  FileSummary,
   PersonRole,
   Project,
   ProjectTemplate,
@@ -458,6 +460,8 @@ export interface OriginalsPlan {
   here: number;
   /** Neither here nor published. */
   unpublished: string[];
+  /** Not here, and retired from the project. */
+  retired: string[];
   /** Outside the project's folder. */
   outside: string[];
   available: number;
@@ -479,6 +483,7 @@ export function originalsLeft(
   const { unopened, generated, plan } = found;
   const left = [
     { key: 'originals.unpublished' as const, n: plan.unpublished.length, names: plan.unpublished },
+    { key: 'originals.retired' as const, n: plan.retired.length, names: plan.retired },
     { key: 'originals.outside' as const, n: plan.outside.length, names: plan.outside },
     { key: 'originals.unopened' as const, n: unopened.length, names: unopened },
     { key: 'originals.generated' as const, n: generated, names: [] },
@@ -592,6 +597,19 @@ export function commands(call: Invoke = invoke) {
       run<VersionOutcome>('project_version_restore', { name, number }),
     volumeDisks: () => run<DiskList>('volume_disks'),
     prepareVolume: (disk: string) => run<void>('volume_prepare', { disk }),
+    projectFiles: (project: number, search: string, retired: boolean, before: number | null) =>
+      run<FileSummary[]>('project_files', { project, search, retired, before }),
+    fileHistory: (project: number, path: string, before: number | null) =>
+      run<FileRevision[]>('project_history', { project, path, before }),
+    retireFile: (project: number, path: string, revision: number, retired: boolean) =>
+      run<void>('project_retire', { project, path, revision, retired }),
+    restoreFile: (name: string, path: string, revision: number, base: number) =>
+      run<{ path: string; revision: number }>('project_restore', {
+        name,
+        path,
+        revision,
+        base,
+      }),
     chooseSource: () => run<string | null>('ingest_choose'),
     copyCard: (project: string, card: Card) =>
       run<IngestAnswer>('ingest_copy', { project, ...card }),

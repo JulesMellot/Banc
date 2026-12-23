@@ -71,11 +71,19 @@ describe('commands', () => {
     await client.projectStates(['Film']);
     await client.createProject('Film', 3);
     await client.openProject('Film', true);
+    await client.projectFiles(7, 'logo', true, null);
+    await client.fileHistory(7, 'logo.png', 4);
+    await client.retireFile(7, 'logo.png', 4, true);
+    await client.restoreFile('Film', 'logo.png', 2, 4);
     expect(calls).toEqual([
       ['project_sync', { name: 'Film', originals: true }],
       ['project_states', { names: ['Film'] }],
       ['project_create', { name: 'Film', template: 3 }],
       ['project_open', { name: 'Film', closeProject: true }],
+      ['project_files', { project: 7, search: 'logo', retired: true, before: null }],
+      ['project_history', { project: 7, path: 'logo.png', before: 4 }],
+      ['project_retire', { project: 7, path: 'logo.png', revision: 4, retired: true }],
+      ['project_restore', { name: 'Film', path: 'logo.png', revision: 2, base: 4 }],
     ]);
   });
 
@@ -254,12 +262,14 @@ describe('opening in Resolve', () => {
       bytes: 5,
       here: 0,
       unpublished: [],
+      retired: ['Graphics/logo.png'],
       outside: ['/Users/lea/a.mov'],
       available: 10,
       fits: true,
     };
     const found = { state: 'found' as const, timeline: 'Film', generated: 2, unopened: [], plan };
     expect(originalsLeft(found)).toEqual([
+      { key: 'originals.retired', values: { n: 1 }, names: ['Graphics/logo.png'] },
       { key: 'originals.outside', values: { n: 1 }, names: ['/Users/lea/a.mov'] },
       { key: 'originals.generated', values: { n: 2 }, names: [] },
     ]);

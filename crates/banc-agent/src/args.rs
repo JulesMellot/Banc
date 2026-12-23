@@ -26,6 +26,9 @@ Usage:
                                            show what fetching the files of a
                                            timeline takes, from a JSON list of
                                            their paths on standard input
+  banc-agent project restore --revision <n> --base <n> <name> <path>
+                                           publish an old revision of a file
+                                           again; <base> is the current one
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            copy a card into its rushes
   banc-agent ingest --check [--volume <dir>] <project>
@@ -82,6 +85,13 @@ pub enum ProjectAction {
     Originals {
         name: String,
         volume: Option<PathBuf>,
+    },
+    Restore {
+        name: String,
+        path: String,
+        revision: u32,
+        /// The current revision, as the person saw it.
+        base: u32,
     },
 }
 
@@ -156,6 +166,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut camera = None;
     let mut check = false;
     let mut template: Option<i64> = None;
+    let mut revision: Option<u32> = None;
+    let mut base: Option<u32> = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -174,6 +186,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
             Long("template") => template = Some(parser.value()?.parse()?),
+            Long("revision") => revision = Some(parser.value()?.parse()?),
+            Long("base") => base = Some(parser.value()?.parse()?),
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             Value(value) if subcommand.is_none() => subcommand = Some(text(value)?),
@@ -201,6 +215,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
     if template.is_some() && !project("create") {
         return Err("--template goes with `project create`".into());
+    }
+    if (revision.is_some() || base.is_some()) && !project("restore") {
+        return Err("--revision and --base go with `project restore`".into());
     }
     match (subcommand.as_deref(), positional.as_slice()) {
         (None, []) => {
@@ -267,6 +284,18 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             },
             socket,
         }),
+        (Some("project"), [action, name, path]) if action == "restore" => match (revision, base) {
+            (Some(revision), Some(base)) => Ok(Command::Project {
+                action: ProjectAction::Restore {
+                    name: name.clone(),
+                    path: path.clone(),
+                    revision,
+                    base,
+                },
+                socket,
+            }),
+            _ => Err("restore needs --revision and --base".into()),
+        },
         (Some("ingest"), [project]) if check && day.is_none() && camera.is_none() => {
             Ok(Command::Ingest {
                 project: project.clone(),
@@ -304,6 +333,36 @@ mod tests {
 
     fn parse_args(args: &[&str]) -> Result<Command, lexopt::Error> {
         parse(lexopt::Parser::from_args(args))
+    }
+
+    #[test]
+    fn restoring_names_both_revisions() {
+        let args = ["project", "restore", "--revision", "2", "--base=5"];
+        let whole = [&args[..], &["--", "Film", "-logo.png"]].concat();
+        let expected = Command::Project {
+            action: ProjectAction::Restore {
+                name: "Film".to_owned(),
+                path: "-logo.png".to_owned(),
+                revision: 2,
+                base: 5,
+            },
+            socket: None,
+        };
+        assert_eq!(parse_args(&whole).unwrap(), expected);
+        for wrong in [
+            &["project", "restore", "--revision", "2", "Film", "a.png"][..],
+            &[
+                "project",
+                "restore",
+                "--revision=-1",
+                "--base=1",
+                "Film",
+                "a",
+            ],
+            &["project", "sync", "--base", "2", "Film"],
+        ] {
+            assert!(parse_args(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

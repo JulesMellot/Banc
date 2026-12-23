@@ -29,7 +29,7 @@ use crate::volume::Keeper;
 
 pub(crate) use local::local_request;
 pub use local::{fetch, publish};
-pub(crate) use local::{receive, send};
+pub(crate) use local::{hold, receive, send};
 
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);

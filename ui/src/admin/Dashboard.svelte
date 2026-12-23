@@ -136,8 +136,16 @@
   }
 
   async function forgetResolveProject(project: AdminProject) {
-    if (window.confirm(t('projects.forget_confirm', { name: project.name }))) {
+    if (window.confirm(t('projects.forget_confirm', { name: project.title ?? project.name }))) {
       await attempt(() => api.forgetResolveProject(project.id));
+      await refresh();
+    }
+  }
+
+  async function renameProject(project: AdminProject) {
+    const title = window.prompt(t('projects.rename_prompt'), project.title ?? project.name);
+    if (title?.trim()) {
+      await attempt(() => api.renameProject(project.id, title.trim()));
       await refresh();
     }
   }
@@ -216,7 +224,7 @@
     {:else if page === 'overview'}
       <Overview {machines} {grid} {manifest} {invites} {items} {now} />
     {:else if page === 'projects'}
-      <Projects {projects} {now} onForget={forgetResolveProject} />
+      <Projects {projects} {now} onForget={forgetResolveProject} onRename={renameProject} />
       <Templates {templates} onSave={saveTemplate} onDelete={deleteTemplate} />
     {:else if page === 'machines'}
       <Machines {machines} {grid} {now} onRevoke={revokeMachine} />

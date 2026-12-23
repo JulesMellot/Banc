@@ -125,6 +125,7 @@
         {banc}
         me={status.enrollment.machine_id}
         volume={status.volume?.state ?? 'unknown'}
+        mayRetire={status.enrollment.person_role !== 'colorist'}
         resolveOpen={(status.tunnel ?? 'off') === 'open'}
         onSynced={() => (synced += 1)}
       />

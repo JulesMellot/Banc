@@ -14,6 +14,7 @@ impl Bench {
                 id: 1,
                 uid: "u".to_owned(),
                 name: "Film".to_owned(),
+                title: None,
                 files: 0,
                 bytes: 0,
                 at_depot: 0,
@@ -221,7 +222,11 @@ fn a_place_that_the_team_gave_to_another_file_stops_the_copy() {
             uid: "u".to_owned(),
             ..Index::default()
         };
-        let remote = super::super::Remote { version, size };
+        let remote = super::super::Remote {
+            version,
+            size,
+            retired: false,
+        };
         index.team.insert(path.to_owned(), remote);
         let private = bench.volume().join("Film").join(LOCAL_DIR);
         fs::create_dir_all(&private).unwrap();
