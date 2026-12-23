@@ -18,6 +18,21 @@ export interface Admin {
   name: string;
 }
 
+export interface SecondFactor {
+  enabled: boolean;
+  recovery_codes_left: number;
+}
+
+/** Shown once: the server does not give the secret again. */
+export interface NewSecondFactor {
+  secret: string;
+  uri: string;
+}
+
+export interface RecoveryCodes {
+  recovery_codes: string[];
+}
+
 export interface AdminKey {
   public_key: string | null;
   fingerprint: string | null;
@@ -283,8 +298,17 @@ export function client(fetcher: Fetch = (input, init) => fetch(input, init)) {
     info: () => request<Info>('GET', '/api/v1/info'),
     setup: (token: string, name: string, password: string) =>
       request<Admin>('POST', '/api/v1/admin/setup', { token, name, password }),
-    login: (name: string, password: string) =>
-      request<Admin>('POST', '/api/v1/admin/login', { name, password }),
+    login: (name: string, password: string, code?: string) =>
+      request<Admin>('POST', '/api/v1/admin/login', { name, password, code }),
+    secondFactor: () => request<SecondFactor>('GET', '/api/v1/admin/totp'),
+    startSecondFactor: (password: string) =>
+      request<NewSecondFactor>('POST', '/api/v1/admin/totp/start', { password }),
+    enableSecondFactor: (code: string) =>
+      request<RecoveryCodes>('POST', '/api/v1/admin/totp/enable', { code }),
+    disableSecondFactor: (password: string, code: string) =>
+      request<void>('POST', '/api/v1/admin/totp/disable', { password, code }),
+    renewRecoveryCodes: (password: string, code: string) =>
+      request<RecoveryCodes>('POST', '/api/v1/admin/totp/recovery-codes', { password, code }),
     logout: () => request<void>('POST', '/api/v1/admin/logout'),
     me: () => request<Admin>('GET', '/api/v1/admin/me'),
     adminKey: () => request<AdminKey>('GET', '/api/v1/admin/admin-key'),

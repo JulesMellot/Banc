@@ -32,8 +32,8 @@ pub struct NewLogin {
     pub password: String,
 }
 
-/// Gives an admin a new random password and closes their sessions. `name`
-/// can be left out when there is only one admin.
+/// Gives an admin a new random password, closes their sessions and removes
+/// their second factor. `name` can be left out when there is only one admin.
 pub fn reset_password(
     database: &Path,
     name: Option<&str>,
@@ -49,7 +49,8 @@ pub fn reset_password(
     let admin = choose(store::admins(&conn)?, name)?;
     let password = random_password()?;
     let hash = auth::hash_password(&password)?;
-    store::reset_admin_password(&mut conn, &admin, &hash, now)?;
+    let reset_hash = auth::token_hash(password.as_bytes());
+    store::reset_admin_password(&mut conn, &admin, &hash, &reset_hash, now)?;
     Ok(NewLogin {
         name: admin.name,
         password,

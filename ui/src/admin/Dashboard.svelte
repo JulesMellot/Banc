@@ -27,6 +27,7 @@
   import PackageGrid from './PackageGrid.svelte';
   import Packages from './Packages.svelte';
   import Projects from './Projects.svelte';
+  import Security from './Security.svelte';
   import Templates from './Templates.svelte';
 
   let {
@@ -35,13 +36,15 @@
     onSessionExpired,
   }: { admin: Admin; onLogout: () => void; onSessionExpired: () => void } = $props();
 
-  type Page = 'overview' | 'projects' | 'machines' | 'packages' | 'invites' | 'diagnostics';
+  type Page =
+    'overview' | 'projects' | 'machines' | 'packages' | 'invites' | 'security' | 'diagnostics';
   const PAGES: { page: Page; hash: string }[] = [
     { page: 'overview', hash: '#/' },
     { page: 'projects', hash: '#/projets' },
     { page: 'machines', hash: '#/postes' },
     { page: 'packages', hash: '#/paquets' },
     { page: 'invites', hash: '#/invitations' },
+    { page: 'security', hash: '#/securite' },
     { page: 'diagnostics', hash: '#/diagnostics' },
   ];
 
@@ -64,6 +67,7 @@
   const items = $derived(attention(machines, grid, manifest, Boolean(adminKey?.fingerprint)));
   const counts = $derived({
     diagnostics: 0,
+    security: 0,
     overview: items.length,
     projects: projects.length,
     machines: activeMachines(machines).length,
@@ -221,6 +225,8 @@
       {#if manifest}
         <Packages view={manifest} {files} {attempt} onChanged={refresh} />
       {/if}
+    {:else if page === 'security'}
+      <Security {attempt} />
     {:else if page === 'diagnostics'}
       <Diagnostics {machines} {onSessionExpired} />
     {:else}

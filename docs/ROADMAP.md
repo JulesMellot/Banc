@@ -444,7 +444,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 7.1 Backups on the depot, monthly check
 - [ ] 7.2 Signed installers for macOS and Windows
 - [ ] 7.3 Linux packages and tray icon
-- [ ] 7.4 Admin sign-in: TOTP, rate limit
+- [x] 7.4 Admin sign-in: TOTP, rate limit
 - [ ] 8.1 Dashboard: copies, space, transfers
 - [ ] 8.2 Archiving a project
 - [ ] 8.3 User and admin guides

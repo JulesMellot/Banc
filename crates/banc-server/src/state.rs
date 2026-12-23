@@ -8,9 +8,12 @@ use banc_proto::enroll::ServerInfo;
 use rusqlite::Connection;
 use tokio::sync::watch;
 
+use crate::auth::AuthError;
+use crate::client_address::Network;
 use crate::control::Registry;
 use crate::library::Library;
 use crate::presence::Present;
+use crate::throttle::Throttle;
 
 /// Current time in Unix seconds. Replaced in tests.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -50,6 +53,10 @@ pub struct AppState {
     pub library: Option<Library>,
     /// Version of the latest manifest: connected agents follow it.
     pub manifest_version: watch::Sender<u64>,
+    /// Failed admin sign-ins.
+    pub throttle: Throttle,
+    /// Proxies whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: Vec<Network>,
 }
 
 struct Public {
@@ -72,12 +79,12 @@ impl AppState {
         relay_follows_public_url: bool,
         admin_ui: Option<PathBuf>,
         packages_dir: PathBuf,
-    ) -> Self {
+    ) -> Result<Self, AuthError> {
         let latest = crate::store::latest_manifest(&db)
             .ok()
             .flatten()
             .map_or(0, |manifest| manifest.version);
-        Self {
+        Ok(Self {
             db: Mutex::new(db),
             clock,
             public: RwLock::new(Public {
@@ -93,7 +100,9 @@ impl AppState {
             packages_dir,
             library: None,
             manifest_version: watch::Sender::new(latest),
-        }
+            throttle: Throttle::new()?,
+            trusted_proxies: Vec::new(),
+        })
     }
 
     /// The server's public address, `None` until it is known.

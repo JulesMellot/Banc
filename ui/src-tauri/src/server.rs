@@ -47,10 +47,16 @@ async fn login(
     server: &str,
     name: &str,
     password: &str,
+    code: &str,
 ) -> CommandResult<String> {
+    let mut body = serde_json::json!({ "name": name, "password": password });
+    // Left out when empty: an older server refuses a field it does not know.
+    if !code.trim().is_empty() {
+        body["code"] = code.into();
+    }
     let response = client
         .post(format!("{server}/api/v1/admin/login"))
-        .json(&serde_json::json!({ "name": name, "password": password }))
+        .json(&body)
         .send()
         .await
         .map_err(unreachable)?;
@@ -79,11 +85,12 @@ pub async fn register_admin_key(
     server: &str,
     name: &str,
     password: &str,
+    code: &str,
     key: &SecretKey,
     replace: bool,
 ) -> CommandResult<()> {
     let client = client()?;
-    let cookie = login(&client, server, name, password).await?;
+    let cookie = login(&client, server, name, password, code).await?;
 
     let response = client
         .put(format!("{server}/api/v1/admin/admin-key"))

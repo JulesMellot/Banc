@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type Admin } from '../lib/api';
+  import { api, ApiError, type Admin } from '../lib/api';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
 
@@ -7,6 +7,9 @@
 
   let name = $state('');
   let password = $state('');
+  let code = $state('');
+  // Only asked for once the password is right.
+  let codeNeeded = $state(false);
   let error = $state('');
   let busy = $state(false);
 
@@ -15,9 +18,13 @@
     busy = true;
     error = '';
     try {
-      onDone(await api.login(name, password));
+      onDone(await api.login(name, password, codeNeeded ? code : undefined));
     } catch (e) {
-      error = errorMessage(e);
+      if (e instanceof ApiError && e.code === 'code_required' && !codeNeeded) {
+        codeNeeded = true;
+      } else {
+        error = errorMessage(e);
+      }
     }
     busy = false;
   }
@@ -34,6 +41,20 @@
       {t('login.password')}
       <input type="password" bind:value={password} required autocomplete="current-password" />
     </label>
+    {#if codeNeeded}
+      <label>
+        {t('login.code')}
+        <input
+          bind:value={code}
+          required
+          autocomplete="one-time-code"
+          maxlength="64"
+          spellcheck="false"
+          {@attach (input: HTMLInputElement) => input.focus()}
+        />
+        <small>{t('login.code_hint')}</small>
+      </label>
+    {/if}
     {#if error}<p role="alert">{error}</p>{/if}
     <button type="submit" disabled={busy}>{t('login.submit')}</button>
   </form>

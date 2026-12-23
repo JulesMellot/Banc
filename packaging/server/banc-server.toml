@@ -20,6 +20,12 @@ listen = "127.0.0.1:8080"
 # Folder of the built web admin. Without it, only the API is served.
 # admin_ui = "/usr/share/banc/admin"
 
+# Proxies in front of the server, addresses or networks. Their
+# X-Forwarded-For header gives the address of whoever fails to sign in. Only
+# list networks from which nobody else reaches the HTTP port. Empty: failures
+# are counted per account, not per address, when a proxy is in front.
+# trusted_proxies = ["172.16.0.0/12"]
+
 [iroh]
 # UDP address of the server's iroh endpoint.
 listen = "0.0.0.0:443"

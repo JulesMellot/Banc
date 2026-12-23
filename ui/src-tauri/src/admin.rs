@@ -158,13 +158,14 @@ pub async fn admin_key_register(
     server: String,
     name: String,
     password: String,
+    code: String,
     replace: bool,
 ) -> CommandResult<KeyInfo> {
     let key = load(&store()?)?
         .ok_or_else(|| CommandError::new("no_admin_key", "create or restore the key first"))?;
     let server = banc_proto::invite::normalize_server(&server)
         .map_err(|e| CommandError::new("bad_server", e))?;
-    crate::server::register_admin_key(&server, &name, &password, &key, replace).await?;
+    crate::server::register_admin_key(&server, &name, &password, &code, &key, replace).await?;
     Ok(info(&key))
 }
 

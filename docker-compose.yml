@@ -10,6 +10,8 @@ services:
       - SERVICE_URL_BANC_8080
       # Optional: the server otherwise learns its address from the first admin.
       - BANC_DOMAIN=${BANC_DOMAIN:-}
+      # Optional, see "Address behind a proxy" in docs/server.md.
+      - BANC_TRUSTED_PROXIES=${BANC_TRUSTED_PROXIES:-}
     expose:
       - "8080"
     volumes:

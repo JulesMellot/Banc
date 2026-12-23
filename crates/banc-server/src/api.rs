@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
-use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
+use axum::http::header::{CONTENT_TYPE, COOKIE, RETRY_AFTER, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
-use crate::{auth, packages, relay_proxy, resolve_link, templates};
+use crate::{auth, packages, relay_proxy, resolve_link, sign_in, templates};
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "banc_session";
@@ -37,14 +37,13 @@ const SESSION_LIFETIME_SECS: i64 = 12 * 3600;
 /// Longest admin or user name.
 const MAX_NAME_LEN: usize = 64;
 
-type AppResult<T> = Result<T, ApiError>;
+pub(crate) type AppResult<T> = Result<T, ApiError>;
 
 pub fn router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route(enroll::INFO_PATH, get(info))
         .route(enroll::ENROLL_PATH, post(enroll_machine))
         .route("/api/v1/admin/setup", post(setup))
-        .route("/api/v1/admin/login", post(login))
         .route("/api/v1/admin/logout", post(logout))
         .route("/api/v1/admin/me", get(me))
         .route(
@@ -89,7 +88,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(relay_proxy::RELAY_PATH, any(relay))
         .route(relay_proxy::PROBE_PATH, any(relay))
         .route(relay_proxy::CAPTIVE_PORTAL_PATH, any(relay));
-    api.fallback(fallback).with_state(state)
+    api.merge(sign_in::routes())
+        .fallback(fallback)
+        .with_state(state)
 }
 
 // ---------------------------------------------------------------- errors
@@ -99,22 +100,39 @@ pub struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    /// Seconds to wait before trying again.
+    retry_after: Option<i64>,
 }
 
 impl ApiError {
-    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             status,
             code,
             message: message.into(),
+            retry_after: None,
         }
+    }
+
+    pub(crate) fn too_many_attempts(wait: i64) -> Self {
+        let mut error = Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many attempts, wait before trying again",
+        );
+        error.retry_after = Some(wait);
+        error
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
     }
 
     fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 
-    fn internal(error: &dyn std::fmt::Display) -> Self {
+    pub(crate) fn internal(error: &dyn std::fmt::Display) -> Self {
         tracing::error!(name: "internal_error", "internal error: {error:#}");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -145,12 +163,15 @@ impl IntoResponse for ApiError {
             error: self.code,
             message: &self.message,
         };
-        (self.status, Json(body)).into_response()
+        let wait = self
+            .retry_after
+            .map(|wait| [(RETRY_AFTER, wait.to_string())]);
+        (self.status, wait, Json(body)).into_response()
     }
 }
 
 /// JSON body, with JSON errors when it does not parse.
-struct Body<T>(T);
+pub(crate) struct Body<T>(pub(crate) T);
 
 impl<S, T> axum::extract::FromRequest<S> for Body<T>
 where
@@ -264,7 +285,7 @@ fn short_ascii(text: &str) -> bool {
 // ---------------------------------------------------------------- sessions
 
 /// The admin behind the request's session cookie.
-pub struct AdminSession(store::Admin);
+pub struct AdminSession(pub(crate) store::Admin);
 
 impl FromRequestParts<Arc<AppState>> for AdminSession {
     type Rejection = ApiError;
@@ -283,29 +304,44 @@ impl FromRequestParts<Arc<AppState>> for AdminSession {
 
 /// The session token of the cookie, decoded.
 fn session_token(headers: &HeaderMap) -> Option<Vec<u8>> {
+    cookie_token(headers, SESSION_COOKIE)
+}
+
+/// The random value of a cookie, decoded.
+pub(crate) fn cookie_token(headers: &HeaderMap, cookie: &str) -> Option<Vec<u8>> {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
+        .find(|(name, _)| *name == cookie)
         .and_then(|(_, value)| data_encoding::BASE64URL_NOPAD.decode(value.as_bytes()).ok())
 }
 
 fn session_cookie(state: &AppState, value: &str, max_age: i64) -> AppResult<HeaderValue> {
+    set_cookie(state, SESSION_COOKIE, value, "/", max_age)
+}
+
+pub(crate) fn set_cookie(
+    state: &AppState,
+    name: &str,
+    value: &str,
+    path: &str,
+    max_age: i64,
+) -> AppResult<HeaderValue> {
     let https = state
         .public_url()
         .is_some_and(|url| url.starts_with("https://"));
     let secure = if https { "; Secure" } else { "" };
     let cookie = format!(
-        "{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
+        "{name}={value}; Path={path}; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
     );
     HeaderValue::from_str(&cookie).map_err(|e| ApiError::internal(&e))
 }
 
 /// Opens a session and returns the cookie that carries it.
-fn open_session(state: &AppState, admin_id: i64) -> AppResult<HeaderValue> {
+pub(crate) fn open_session(state: &AppState, admin_id: i64) -> AppResult<HeaderValue> {
     let token: [u8; 32] = auth::random_bytes().map_err(|e| ApiError::internal(&e))?;
     let now = state.now();
     store::create_session(
@@ -332,7 +368,9 @@ fn clean_admin_name(name: &str) -> AppResult<&str> {
 }
 
 /// Runs password hashing off the async threads.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> AppResult<T> {
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| ApiError::internal(&e))
@@ -356,7 +394,7 @@ fn detect_public_url(headers: &HeaderMap) -> Option<String> {
 
 /// Without a configured address, the server keeps the one the admin used.
 /// Only called once the request has proved it comes from an admin.
-fn remember_public_url(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
+pub(crate) fn remember_public_url(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
     if state.public_url().is_some() {
         return Ok(());
     }
@@ -438,48 +476,7 @@ async fn setup(
     }
     drop(setup);
     tracing::info!(name: "admin_created", admin = id, "first admin created");
-    let cookie = open_session(&state, id)?;
-    let body = Json(store::Admin { id, name });
-    Ok(([(SET_COOKIE, cookie)], body).into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LoginRequest {
-    name: String,
-    password: String,
-}
-
-async fn login(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Body(request): Body<LoginRequest>,
-) -> AppResult<Response> {
-    let found = store::admin_by_name(&state.db(), request.name.trim())?;
-    let password = request.password;
-    let admin = blocking(move || match found {
-        Some((admin, hash)) if auth::verify_password(&hash, &password) => Some(admin),
-        Some(_) => None,
-        None => {
-            auth::waste_a_check(&password);
-            None
-        }
-    })
-    .await?;
-    let Some(admin) = admin else {
-        tracing::info!(name: "login_refused", "admin login refused");
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "bad_credentials",
-            "wrong name or password",
-        ));
-    };
-    tracing::info!(name: "login", admin = admin.id, "admin logged in");
-    if let Err(error) = remember_public_url(&state, &headers) {
-        tracing::warn!(name: "url_learning_failed", "public address not learned at login: {}", error.message);
-    }
-    let cookie = open_session(&state, admin.id)?;
-    Ok(([(SET_COOKIE, cookie)], Json(admin)).into_response())
+    sign_in::signed_in(&state, store::Admin { id, name }, None)
 }
 
 async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> AppResult<Response> {

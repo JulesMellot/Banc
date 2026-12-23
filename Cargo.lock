@@ -434,6 +434,7 @@ dependencies = [
  "iroh",
  "iroh-relay",
  "lexopt",
+ "ring",
  "rusqlite",
  "rusqlite_migration",
  "serde",

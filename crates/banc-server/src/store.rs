@@ -114,18 +114,22 @@ pub fn admins(conn: &Connection) -> Result<Vec<Admin>> {
 }
 
 /// Replaces an admin's password from the server's command line, and closes
-/// their sessions: whoever knew the old password is out.
+/// their sessions: whoever knew the old password is out. The second factor
+/// goes too, since the admin may have lost it.
 pub fn reset_admin_password(
     conn: &mut Connection,
     admin: &Admin,
     password_hash: &str,
+    reset_hash: &[u8; 32],
     now: i64,
 ) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute(
-        "UPDATE admins SET password_hash = ?2 WHERE id = ?1",
-        params![admin.id, password_hash],
+        "UPDATE admins SET password_hash = ?2, reset_hash = ?3 WHERE id = ?1",
+        params![admin.id, password_hash, reset_hash],
     )?;
+    crate::totp::remove(&tx, admin.id)?;
+    tx.execute("DELETE FROM admin_browsers WHERE admin_id = ?1", [admin.id])?;
     tx.execute("DELETE FROM admin_sessions WHERE admin_id = ?1", [admin.id])?;
     log_event(
         &tx,
@@ -156,6 +160,55 @@ pub fn admin_by_name(conn: &Connection, name: &str) -> Result<Option<(Admin, Str
             },
         )
         .optional()?)
+}
+
+/// Whether this is the password `--reset-password` printed, while the account
+/// has no second factor. Its 120 random bits cannot be guessed, but it must
+/// not open the way to guessing codes.
+pub fn is_reset_password(conn: &Connection, admin_id: i64, password: &str) -> Result<bool> {
+    let hash: Option<[u8; 32]> = conn
+        .query_row(
+            "SELECT reset_hash FROM admins WHERE id = ?1 AND NOT EXISTS (
+                 SELECT 1 FROM admin_totp WHERE admin_id = ?1 AND enabled_at IS NOT NULL)",
+            [admin_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    // `blake3::Hash` compares in constant time.
+    Ok(hash.is_some_and(|hash| blake3::hash(password.as_bytes()) == hash))
+}
+
+/// How long a browser that signed in stays known: the longest cookie
+/// browsers accept.
+pub const BROWSER_LIFETIME_SECS: i64 = 400 * 24 * 3600;
+/// Browsers kept per admin, the most recently used.
+const MAX_BROWSERS: i64 = 20;
+
+pub fn knows_browser(conn: &Connection, admin_id: i64, token_hash: &[u8; 32]) -> Result<bool> {
+    let query = "SELECT count(*) FROM admin_browsers WHERE admin_id = ?1 AND token_hash = ?2";
+    let count: i64 = conn.query_row(query, params![admin_id, token_hash], |row| row.get(0))?;
+    Ok(count > 0)
+}
+
+pub fn remember_browser(
+    conn: &Connection,
+    admin_id: i64,
+    token_hash: &[u8; 32],
+    now: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO admin_browsers (token_hash, admin_id, used_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (token_hash) DO UPDATE SET used_at = ?3",
+        params![token_hash, admin_id, now],
+    )?;
+    conn.execute(
+        "DELETE FROM admin_browsers WHERE admin_id = ?1 AND (used_at < ?2 OR token_hash NOT IN (
+             SELECT token_hash FROM admin_browsers WHERE admin_id = ?1
+             ORDER BY used_at DESC LIMIT ?3))",
+        params![admin_id, now - BROWSER_LIFETIME_SECS, MAX_BROWSERS],
+    )?;
+    Ok(())
 }
 
 pub fn create_session(
