@@ -9,9 +9,12 @@ import {
   gridCell,
   gridColumns,
   kindsFor,
+  mayInstallResolve,
   packageFromFile,
   packageId,
   parseArgs,
+  readResolveName,
+  resolveBuild,
   stateKey,
   tidyBuild,
 } from './manifest';
@@ -94,6 +97,35 @@ describe('manifest editing', () => {
     expect(item.builds).toHaveLength(1);
     expect(item.builds[0]?.os).toBe('macos');
     expect(item.builds[0]?.kind).toBe('pkg');
+  });
+
+  it('recognises an installer of Resolve by its name', () => {
+    expect(readResolveName('DaVinci_Resolve_Studio_21.1.2_Windows.zip')).toEqual({
+      os: 'windows',
+      version: '21.1.2',
+    });
+    expect(readResolveName('DaVinci_Resolve_21.1_Mac.dmg')?.os).toBe('macos');
+    expect(readResolveName('DaVinci_Resolve_Studio_20.0b2_Linux.run')).toEqual({
+      os: 'linux',
+      version: '20.0',
+    });
+    for (const other of ['Resolve LUTs 21.1_Mac.zip', 'DaVinci_Resolve_21.1_Linux.exe', 'a.zip']) {
+      expect(readResolveName(other), other).toBeNull();
+    }
+  });
+
+  it('installs Resolve with the installer of each system', () => {
+    const zip = { ...file, name: 'Resolve.zip' };
+    expect(resolveBuild('macos', zip)).toMatchObject({ kind: 'pkg', args: [], place: null });
+    expect(resolveBuild('windows', zip)).toMatchObject({ kind: 'exe', file: zip });
+    expect(resolveBuild('windows', zip).args).toContain('/noreboot');
+    expect(resolveBuild('windows', { ...file, name: 'R.msi' })).toMatchObject({
+      kind: 'msi',
+      args: [],
+    });
+    expect(resolveBuild('linux', zip).kind).toBe('run');
+    expect(mayInstallResolve('linux', 'R.dmg')).toBe(false);
+    expect(mayInstallResolve('macos', 'R.DMG')).toBe(true);
   });
 
   it('writes sizes the French way', () => {

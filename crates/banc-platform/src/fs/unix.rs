@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Mode 0600, set at creation: the file is never readable by others, even
@@ -24,6 +24,21 @@ pub(super) fn set_installed_mode(path: &Path, executable: bool) -> std::io::Resu
 
 pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Whatever the process's umask is.
+pub(super) fn create_protected_dir(path: &Path) -> std::io::Result<()> {
+    create_private_dir(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+pub(super) fn is_protected_dir(path: &Path) -> std::io::Result<bool> {
+    let found = std::fs::symlink_metadata(path)?;
+    Ok(found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o022 == 0)
+}
+
+pub(super) fn open_held(path: &Path) -> std::io::Result<File> {
+    File::open(path)
 }
 
 pub(super) fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {

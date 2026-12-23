@@ -121,6 +121,9 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/invites/{id}/revoke` | yes | Cancel a pending invitation |
 | `GET /api/v1/admin/machines` | yes | Machines, with `online` and the last inventory |
 | `POST /api/v1/admin/machines/{id}/revoke` | yes | Revoke a machine and cut its connection |
+| `POST /api/v1/admin/packages/uploads` | yes | Starts or resumes sending a package file. See [large files](#large-files) |
+| `PUT /api/v1/admin/packages/uploads/{id}?offset=&name=` | yes | One piece of it, 4 MiB from the web admin |
+| `DELETE /api/v1/admin/packages/files/{blake3}` | yes | Delete a file from the server. `package_file_used` while the draft or the published manifest needs it |
 | `GET`, `POST /api/v1/admin/templates` | yes | Project templates. `POST` replaces the one with the same name. |
 | `DELETE /api/v1/admin/templates/{id}` | yes | Delete a template. The projects made from it keep their settings. |
 | `PUT /api/v1/admin/projects/{id}/title` | yes | Change the name shown for a project. Its folder keeps the first one |
@@ -129,6 +132,15 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |
 
 Enrollment refusal codes: `invite_unknown`, `invite_used`, `invite_revoked`, `invite_expired`, `invite_obsolete` (admin key replaced), `machine_key_known`, `bad_signature`.
+
+### Large files
+
+An installer of Resolve weighs several GB. The web admin sends it in pieces, each in its own request, because a proxy may limit the length of a request: Traefik, in front of Coolify and Dokploy, cuts a body after 60 seconds by default. The Caddy of `compose.yaml` has no such limit. No proxy setting to change.
+
+- **Space** is checked before the first piece: the file, plus 1 GiB left for the rest of the server. Otherwise the answer is `server_full`. A file is at most 64 GiB. Files of past versions stay until an admin deletes them.
+- **Resume**: a piece that fails is sent again, from where the server says it is. Choosing the same file again after a reload of the page carries on too. A restart of the server deletes the unfinished files (`*.part`): the upload starts again.
+- **Memory** does not depend on the size: pieces go to the disk as they arrive, and the hash is computed along the way. An unfinished upload is forgotten after 24 hours.
+- **Workstations** fetch two installers of Resolve at the same time at most, in places of their own: the packages of the day never wait behind them. A download that was cut starts again from where it stopped (`from` in `Request::File`). An older server ignores that field and sends the whole file, which the agent accepts.
 
 Every change (admin created, admin key set, invitation created or revoked, machine enrolled or revoked, Resolve version changed) writes a row to the `events` table.
 

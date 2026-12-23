@@ -16,6 +16,8 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::Threading::{
     OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::ResolveFact;
 
@@ -65,6 +67,30 @@ const PROGRAM: &str = r"Blackmagic Design\DaVinci Resolve\Resolve.exe";
 pub(super) fn start_resolve() -> std::io::Result<()> {
     let programs = std::env::var_os("ProgramFiles").ok_or(std::io::ErrorKind::NotFound)?;
     super::start_detached(&PathBuf::from(programs).join(PROGRAM))
+}
+
+/// The verb of a double click: Windows asks for administrator rights if the
+/// program wants them.
+pub(super) fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
+    let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open".as_ref()), wide(path.as_os_str()));
+    // SAFETY: both strings end with a zero, the rest may be left out.
+    let answer = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32 means success, for historical reasons.
+    if answer as isize > 32 {
+        Ok(())
+    } else {
+        Err(Error::last_os_error())
+    }
 }
 
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {

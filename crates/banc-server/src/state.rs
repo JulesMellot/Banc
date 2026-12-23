@@ -52,6 +52,8 @@ pub struct AppState {
     pub relay_addr: OnceLock<SocketAddr>,
     /// Where the content of the package files is kept.
     pub packages_dir: PathBuf,
+    /// Package files on their way.
+    pub uploads: crate::uploads::Uploads,
     /// The shared library. Without it there is no tunnel.
     pub library: Option<Library>,
     /// Version of the latest manifest: connected agents follow it.
@@ -101,6 +103,7 @@ impl AppState {
             renders: Board::default(),
             admin_ui,
             relay_addr: OnceLock::new(),
+            uploads: crate::uploads::Uploads::new(packages_dir.clone()),
             packages_dir,
             library: None,
             manifest_version: watch::Sender::new(latest),

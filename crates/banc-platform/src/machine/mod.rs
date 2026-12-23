@@ -92,6 +92,12 @@ fn start_detached(program: &std::path::Path) -> std::io::Result<()> {
     command.spawn().map(|_| ())
 }
 
+/// Opens an installer in front of the person, who answers the system's
+/// request for administrator rights and follows its windows.
+pub fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
+    os::open_installer(path)
+}
+
 /// The Python 3 interpreters found on this machine, the preferred one first.
 /// None was run: one of them may be broken.
 pub fn python_interpreters() -> Vec<PathBuf> {

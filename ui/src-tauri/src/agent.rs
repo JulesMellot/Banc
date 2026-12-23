@@ -83,6 +83,26 @@ pub async fn install_update() -> CommandResult<AgentStatus> {
     status_of(ask(&Request::InstallUpdate).await?)
 }
 
+/// Installs the version of Resolve that the team requires: a person clicked.
+#[tauri::command]
+pub async fn install_resolve() -> CommandResult<AgentStatus> {
+    status_of(ask(&Request::InstallResolve).await?)
+}
+
+/// Opens the installer of Resolve, which the service has just checked again.
+#[tauri::command]
+pub async fn open_resolve_installer() -> CommandResult<()> {
+    let path = match ask(&Request::ResolveInstaller).await? {
+        Response::ResolveInstaller { path } => path,
+        Response::Error { code, message } => return Err(CommandError { code, message }),
+        _ => return Err(CommandError::new("internal", "unexpected answer")),
+    };
+    tokio::task::spawn_blocking(move || banc_platform::machine::open_installer(&path))
+        .await
+        .map_err(|e| CommandError::new("internal", e))?
+        .map_err(|e| CommandError::new("installer_not_opened", e))
+}
+
 /// Whether the service is registered on this machine, even if it does not
 /// answer right now.
 #[tauri::command]

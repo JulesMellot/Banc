@@ -19,6 +19,7 @@ pub mod local;
 pub mod packages;
 pub mod project;
 mod renders;
+pub mod resolve_install;
 pub mod state;
 pub mod sync;
 pub mod tunnel;
@@ -104,6 +105,8 @@ pub struct Config {
     /// Where packages are installed.
     pub places: Places,
     pub resolve_open: ResolveOpen,
+    /// Starts the installer of Resolve: [`install::launch_resolve`].
+    pub launcher: resolve_install::Launcher,
     /// The Banc volume: the service opens project files under its folder
     /// and nowhere else.
     pub volume: Arc<dyn volume::Station>,
@@ -145,6 +148,7 @@ pub struct Shared {
     tunnel: Mutex<TunnelState>,
     changes: changes::Changes,
     volume: Arc<volume::Keeper>,
+    resolve: resolve_install::Board,
 }
 
 /// Held during an enrollment.
@@ -196,6 +200,7 @@ impl Shared {
                 config.volume.clone(),
                 &config.state_dir,
             )),
+            resolve: resolve_install::Board::new(config.launcher.clone()),
         }
     }
 
@@ -205,6 +210,9 @@ impl Shared {
         let Some((path, started)) = &self.program else {
             return;
         };
+        if self.resolve.is_installing() {
+            return;
+        }
         if modified(path).is_some_and(|now| is_replaced(*started, now, SystemTime::now())) {
             self.replaced.notify_one();
         }
@@ -228,8 +236,14 @@ impl Shared {
         })
     }
 
+    /// Read again at each call. Another version of Resolve since the last
+    /// one wakes the work that depends on it.
     pub fn inventory(&self) -> Inventory {
-        (self.inventory)()
+        let inventory = (self.inventory)();
+        if self.resolve.has_changed(&inventory.resolve) {
+            self.package_wake.notify_one();
+        }
+        inventory
     }
 
     pub fn enrolled(&self) -> Option<Enrolled> {
@@ -269,7 +283,10 @@ impl Shared {
                 connection,
             }),
             inventory: self.inventory(),
-            packages: self.report.borrow().clone().map(Box::new),
+            packages: self.report.borrow().clone().map(|mut report| {
+                report.resolve_installer = self.resolve.detailed();
+                Box::new(report)
+            }),
             update: self.update.as_ref().map(|monitor| monitor.status()),
             tunnel: *lock(&self.tunnel),
             latency_ms: lock(&self.files)
@@ -435,6 +452,10 @@ async fn serve(
         let mut journal = Box::pin(diagnostics::run(&link, &mut rx, &pending, stopped));
         tokio::select! {
             () = sync::run(&bound, &enrolled, &shared), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
+            () = resolve_install::run(&bound, &enrolled, &shared), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
                 // Never ends by itself.
                 break Ok(());
             }

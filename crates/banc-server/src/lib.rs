@@ -31,4 +31,5 @@ pub mod templates;
 pub mod throttle;
 pub mod totp;
 pub mod tunnel;
+pub mod uploads;
 pub mod versions;

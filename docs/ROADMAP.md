@@ -11,7 +11,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Area | On `main` | Missing |
 |---|---|---|
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
-| Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1) | Resolve installer (2.2), hand test |
+| Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1) | Admin setting for the limit, VPS cache (3.9) |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day and camera, and proxies rendered by Resolve, checked and linked (4.8) | Never run with a real card, nor on a Mac or a PC |
@@ -23,7 +23,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4) | Never run on a real Resolve; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); the queue of deferred and delegated renders on the server, with the permission of each machine (6.2), shown nowhere yet | Never run on a real Resolve; renders in several files are only listed; nothing runs a job of the queue yet (6.3); notifications (6.4) |
 
-**Released.** 0.12.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.1, 4.6, 4.8, 6.1 and 6.2, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, and 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue. 26 lots of 34 are done. No lot is in progress.
+**Released.** 0.13.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.2 and 6.2, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 27 lots of 37 are done.
 
 ## 2. Order
 
@@ -335,6 +335,7 @@ Plan: section 8.
 
 - **Build**: a new version and switchover date in the signed manifest, installers downloaded in advance, projects closed, no connection left to the database, a backup confirmed by the depot, then installation. A workstation not updated stays blocked. After the change, the preferences format is checked again (3.3) and the admin is asked to run `bridge-check`.
 - **Rule**: without a confirmed backup, the switchover does not start.
+- **From lot 2.2**: the installer is already downloaded in advance and the installation starts with a click (`Shared::install_resolve`). The date needs its own field in the manifest, beside `resolve`: `resolve` is the version required now, and older agents read it that way.
 - **Done when** the whole sequence passes in a test with fake installers, including a workstation that was off during the switchover.
 
 ### 6.1 Renders made in Resolve
@@ -415,7 +416,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 0.1 Merge the two branches in progress, publish a release
 - [x] 0.2 Unreliable Windows test, dependency updates
 - [x] 2.1 Package detection rules
-- [ ] 2.2 Resolve installer
+- [x] 2.2 Resolve installer
 - [x] 3.1 One copy of each file instead of two
 - [x] 3.2 Automatic synchronization while Resolve is open
 - [x] 3.3 Mapped Mount and scripting preference

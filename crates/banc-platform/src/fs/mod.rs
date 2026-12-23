@@ -76,6 +76,40 @@ pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     os::create_private_dir(path)
 }
 
+/// Makes `path` an empty folder that only the system and administrators can
+/// change, and that everyone can read: a person has to be able to open the
+/// installer it holds.
+pub fn create_protected_dir(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_dir() => std::fs::remove_dir_all(path)?,
+        Ok(_) => std::fs::remove_file(path)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    os::create_protected_dir(path)
+}
+
+/// Whether `path` is a folder made by [`create_protected_dir`], and not one
+/// that a local user prepared under the same name.
+pub fn is_protected_dir(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_dir() => os::is_protected_dir(path),
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Opens a file that is about to be checked, then run. On Windows, nobody
+/// can write to it, replace it or rename a folder above it until the handle
+/// is dropped. Elsewhere, only the rights of the folder protect it.
+pub fn open_held(path: &Path) -> std::io::Result<File> {
+    os::open_held(path)
+}
+
 /// Create a persistent private folder once. Existing contents are never removed.
 pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -245,6 +279,29 @@ mod tests {
         create_private_dir(&dir).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         std::fs::write(dir.join("usable"), b"x").unwrap();
+    }
+
+    #[test]
+    fn a_protected_folder_is_told_from_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state").join("resolve");
+        assert!(!is_protected_dir(&dir).unwrap(), "missing");
+        create_protected_dir(&dir).unwrap();
+        assert!(is_protected_dir(&dir).unwrap());
+        std::fs::write(dir.join("installer"), b"x").unwrap();
+        let mut held = open_held(&dir.join("installer")).unwrap();
+        let mut read = Vec::new();
+        held.read_to_end(&mut read).unwrap();
+        assert_eq!(read, b"x");
+        drop(held);
+
+        create_protected_dir(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let file = tmp.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(!is_protected_dir(&file).unwrap());
+        create_protected_dir(&file).unwrap();
+        assert!(is_protected_dir(&file).unwrap(), "takes its place");
     }
 
     #[test]

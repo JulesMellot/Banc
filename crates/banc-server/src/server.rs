@@ -86,6 +86,10 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     )?;
     state.trusted_proxies = config.http.trusted_proxies.clone();
     state.library = Library::new(&config.collaboration);
+    state
+        .uploads
+        .clean()
+        .context("cleaning the package store")?;
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
 

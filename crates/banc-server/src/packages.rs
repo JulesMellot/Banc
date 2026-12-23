@@ -4,49 +4,32 @@
 //! gets the latest manifest and the files it lists: everything it receives is
 //! checked on the workstation against the admin's signature.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use banc_proto::control;
-use banc_proto::manifest::Manifest;
+use banc_proto::manifest::{Manifest, PackageBuild};
 use banc_proto::packages::{Answer, Request};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Semaphore;
 
 use crate::state::AppState;
 use crate::store;
 
-/// Largest file the store accepts.
-const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
 /// Files sent at the same time: a small VPS has to keep answering.
 const MAX_SENDING: usize = 4;
+/// The installers of Resolve, several GB each, on top of these: they never
+/// hold back the packages.
+const MAX_INSTALLERS: usize = 2;
 /// An agent that asks for nothing during this time is disconnected.
 const IDLE: Duration = Duration::from_secs(60);
 const CHUNK: usize = 64 * 1024;
 
-#[derive(Debug, thiserror::Error)]
-pub enum ReceiveError {
-    #[error("the file is too large")]
-    TooLarge,
-    #[error("the upload was interrupted")]
-    Interrupted,
-    #[error("writing the file")]
-    Io(#[from] std::io::Error),
-}
-
-/// A file now in the store.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Stored {
-    pub blake3: String,
-    pub size: u64,
-}
-
 /// Where the content of a file is kept. `None` for anything but a hash.
-fn file_path(dir: &Path, blake3: &str) -> Option<PathBuf> {
+pub fn file_path(dir: &Path, blake3: &str) -> Option<PathBuf> {
     let valid = blake3.len() == 64
         && blake3
             .bytes()
@@ -54,67 +37,30 @@ fn file_path(dir: &Path, blake3: &str) -> Option<PathBuf> {
     valid.then(|| dir.join(blake3))
 }
 
-/// Writes a stream to the store. A file only appears under its hash once it
-/// has been received whole.
-pub async fn receive<S, E>(dir: &Path, stream: S) -> Result<Stored, ReceiveError>
-where
-    S: futures_util::Stream<Item = Result<axum::body::Bytes, E>>,
-{
-    tokio::fs::create_dir_all(dir).await?;
-    let suffix: [u8; 8] =
-        crate::auth::random_bytes().map_err(|error| std::io::Error::other(error.to_string()))?;
-    let temporary = dir.join(format!(
-        "upload-{}.part",
-        data_encoding::HEXLOWER.encode(&suffix)
-    ));
-    let result = write_to(&temporary, dir, stream).await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&temporary).await;
+/// Whether a manifest lists this file, and if so, as an installer of Resolve
+/// only.
+fn listed(manifest: &Manifest, blake3: &str) -> Option<Lane> {
+    let is_it = |build: &PackageBuild| build.file.as_ref().is_some_and(|f| f.blake3 == blake3);
+    let mut packages = manifest.packages.iter().flat_map(|p| &p.builds);
+    let mut installers = manifest.resolve.iter().flat_map(|r| &r.builds);
+    if packages.any(is_it) {
+        Some(Lane::Packages)
+    } else {
+        installers.any(is_it).then_some(Lane::Installers)
     }
-    result
 }
 
-async fn write_to<S, E>(temporary: &Path, dir: &Path, stream: S) -> Result<Stored, ReceiveError>
-where
-    S: futures_util::Stream<Item = Result<axum::body::Bytes, E>>,
-{
-    use futures_util::StreamExt;
-
-    let mut file = tokio::fs::File::create(temporary).await?;
-    let mut hasher = blake3::Hasher::new();
-    let mut size = 0_u64;
-    let mut stream = std::pin::pin!(stream);
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| ReceiveError::Interrupted)?;
-        size += chunk.len() as u64;
-        if size > MAX_FILE {
-            return Err(ReceiveError::TooLarge);
-        }
-        hasher.update(&chunk);
-        file.write_all(&chunk).await?;
-    }
-    file.sync_all().await?;
-    drop(file);
-    let blake3 = hasher.finalize().to_hex().to_string();
-    tokio::fs::rename(temporary, dir.join(&blake3)).await?;
-    Ok(Stored { blake3, size })
-}
-
-/// The hashes a manifest lists.
-fn listed_files(manifest: &Manifest) -> HashSet<&str> {
-    manifest
-        .packages
-        .iter()
-        .flat_map(|package| &package.builds)
-        .filter_map(|build| build.file.as_ref())
-        .map(|file| file.blake3.as_str())
-        .collect()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    Packages,
+    Installers,
 }
 
 #[derive(Clone)]
 pub struct PackagesProtocol {
     state: Arc<AppState>,
     sending: Arc<Semaphore>,
+    installers: Arc<Semaphore>,
 }
 
 impl PackagesProtocol {
@@ -122,19 +68,18 @@ impl PackagesProtocol {
         Self {
             state,
             sending: Arc::new(Semaphore::new(MAX_SENDING)),
+            installers: Arc::new(Semaphore::new(MAX_INSTALLERS)),
         }
     }
 
     /// The file `blake3`, if the latest manifest lists it.
-    fn deliverable(&self, blake3: &str) -> anyhow::Result<Option<PathBuf>> {
+    fn deliverable(&self, blake3: &str) -> anyhow::Result<Option<(PathBuf, Lane)>> {
         let Some(latest) = store::latest_manifest(&self.state.db())? else {
             return Ok(None);
         };
         let manifest: Manifest = serde_json::from_str(&latest.signed.payload)?;
-        if !listed_files(&manifest).contains(blake3) {
-            return Ok(None);
-        }
-        Ok(file_path(&self.state.packages_dir, blake3))
+        let path = file_path(&self.state.packages_dir, blake3);
+        Ok(path.zip(listed(&manifest, blake3)))
     }
 
     async fn answer(&self, send: &mut SendStream, recv: &mut RecvStream) -> anyhow::Result<()> {
@@ -153,17 +98,22 @@ impl PackagesProtocol {
                 control::write_frame(send, &Answer::Found { size }).await?;
                 send.write_all(&body).await?;
             }
-            Request::File { blake3 } => {
+            Request::File { blake3, from } => {
                 let opened = match self.deliverable(&blake3)? {
-                    Some(path) => tokio::fs::File::open(path).await.ok(),
+                    Some((path, lane)) => tokio::fs::File::open(path).await.ok().zip(Some(lane)),
                     None => None,
                 };
-                let Some(mut file) = opened else {
+                let Some((mut file, lane)) = opened else {
                     control::write_frame(send, &Answer::NotFound).await?;
                     return Ok(());
                 };
-                let _turn = self.sending.acquire().await?;
-                let size = file.metadata().await?.len();
+                let turns = match lane {
+                    Lane::Packages => &self.sending,
+                    Lane::Installers => &self.installers,
+                };
+                let _turn = turns.acquire().await?;
+                let size = file.metadata().await?.len().saturating_sub(from);
+                file.seek(std::io::SeekFrom::Start(from)).await?;
                 control::write_frame(send, &Answer::Found { size }).await?;
                 let mut buffer = vec![0; CHUNK];
                 loop {
@@ -216,44 +166,6 @@ impl ProtocolHandler for PackagesProtocol {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn chunks(
-        parts: &[&'static [u8]],
-    ) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> {
-        let parts: Vec<_> = parts
-            .iter()
-            .map(|part| Ok(axum::body::Bytes::from_static(part)))
-            .collect();
-        futures_util::stream::iter(parts)
-    }
-
-    #[tokio::test]
-    async fn a_file_is_kept_under_its_hash() {
-        let tmp = tempfile::tempdir().unwrap();
-        let stored = receive(tmp.path(), chunks(&[b"hello ", b"world"]))
-            .await
-            .unwrap();
-        assert_eq!(stored.size, 11);
-        assert_eq!(
-            stored.blake3,
-            blake3::hash(b"hello world").to_hex().as_str()
-        );
-        let path = file_path(tmp.path(), &stored.blake3).unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), b"hello world");
-        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
-    }
-
-    #[tokio::test]
-    async fn an_interrupted_upload_leaves_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let parts = vec![
-            Ok(axum::body::Bytes::from_static(b"start")),
-            Err(std::io::Error::other("cut")),
-        ];
-        let result = receive(tmp.path(), futures_util::stream::iter(parts)).await;
-        assert!(matches!(result, Err(ReceiveError::Interrupted)));
-        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
-    }
 
     #[test]
     fn only_a_hash_is_a_path() {

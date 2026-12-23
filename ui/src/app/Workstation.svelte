@@ -65,11 +65,6 @@
     <section>
       <h2>{t('workstation.packages')}</h2>
       {#if error}<p role="alert">{error}</p>{/if}
-      {#if packages.resolve_mismatch}
-        <p role="alert">
-          {t('workstation.resolve_mismatch', { version: packages.resolve_required ?? '' })}
-        </p>
-      {/if}
       {#if packages.refused}<p role="alert">{t('workstation.packages_refused')}</p>{/if}
       <ul>
         {#each packages.packages as item (item.id)}

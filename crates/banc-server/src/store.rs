@@ -920,6 +920,22 @@ pub fn list_package_files(conn: &Connection) -> Result<Vec<PackageFileRow>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Forgets a file. The caller checked that no manifest uses it.
+pub fn delete_package_file(conn: &Connection, blake3: &str, admin_id: i64, now: i64) -> Result<()> {
+    let deleted = conn.execute("DELETE FROM package_files WHERE blake3 = ?1", [blake3])?;
+    if deleted > 0 {
+        log_event(
+            conn,
+            now,
+            Actor::Admin(admin_id),
+            "package_file_deleted",
+            None,
+            &serde_json::json!({ "blake3": blake3 }),
+        )?;
+    }
+    Ok(())
+}
+
 /// The size of a stored file, `None` if the store does not have it.
 pub fn package_file_size(conn: &Connection, blake3: &str) -> Result<Option<u64>> {
     Ok(conn

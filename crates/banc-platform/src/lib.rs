@@ -5,6 +5,7 @@
 //! per-OS variants in `linux`, `macos` and `windows` submodules.
 
 pub mod detect;
+pub mod disk_image;
 pub mod elevate;
 pub mod fonts;
 pub mod fs;

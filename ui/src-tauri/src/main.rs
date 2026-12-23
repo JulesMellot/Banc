@@ -61,6 +61,8 @@ fn main() {
             agent::confirm_manual,
             agent::check_update,
             agent::install_update,
+            agent::install_resolve,
+            agent::open_resolve_installer,
             agent::agent_installed,
             agent::reopen,
             agent::app_version,

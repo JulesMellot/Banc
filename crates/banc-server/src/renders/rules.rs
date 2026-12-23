@@ -110,8 +110,11 @@ fn setup(wanted: &Wanted<'_>, machine: &Candidate) -> Option<Obstacle> {
         }
     }
     let same = wanted.resolve.is_some_and(|version| {
-        let version = version.to_owned();
-        RequiredResolve { version }.accepts(installed)
+        let required = RequiredResolve {
+            version: version.to_owned(),
+            ..RequiredResolve::default()
+        };
+        required.accepts(installed)
     });
     (!team_version && !same).then_some(Obstacle::ResolveVersion)
 }

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
-use crate::{auth, history, packages, relay_proxy, resolve_link, sign_in, templates};
+use crate::{auth, history, packages, relay_proxy, resolve_link, sign_in, templates, uploads};
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "banc_session";
@@ -74,11 +74,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(diagnostics).post(interface_error),
         )
         .route("/api/v1/admin/machines/{id}/revoke", post(revoke_machine))
+        .route("/api/v1/admin/packages/files", get(list_package_files))
         .route(
-            "/api/v1/admin/packages/files",
-            get(list_package_files)
-                .post(upload_package_file)
-                .layer(DefaultBodyLimit::disable()),
+            "/api/v1/admin/packages/files/{blake3}",
+            delete(delete_package_file),
+        )
+        .route("/api/v1/admin/packages/uploads", post(start_upload))
+        .route(
+            "/api/v1/admin/packages/uploads/{id}",
+            put(upload_piece).layer(DefaultBodyLimit::disable()),
         )
         .route("/api/v1/admin/packages/grid", get(packages_grid))
         .route(
@@ -893,19 +897,93 @@ async fn list_package_files(
 }
 
 #[derive(Deserialize)]
-struct UploadQuery {
+struct NewUpload {
+    name: String,
+    size: u64,
+    /// When the file was last changed, to tell it from another one.
+    modified: i64,
+}
+
+#[derive(Serialize)]
+struct UploadView {
+    /// Goes in the address of the next pieces.
+    id: String,
+    received: u64,
+    /// The stored file, once it is whole.
+    file: Option<store::PackageFileRow>,
+}
+
+fn upload_error(error: uploads::UploadError) -> ApiError {
+    use uploads::UploadError as E;
+    let message = error.to_string();
+    let (status, code) = match error {
+        E::Empty => (StatusCode::BAD_REQUEST, "package_empty"),
+        E::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "package_too_large"),
+        E::NoSpace => (StatusCode::INSUFFICIENT_STORAGE, "server_full"),
+        E::Unknown => (StatusCode::NOT_FOUND, "upload_unknown"),
+        E::Elsewhere => (StatusCode::CONFLICT, "upload_elsewhere"),
+        E::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+            (StatusCode::INSUFFICIENT_STORAGE, "server_full")
+        }
+        E::Io(error) => return ApiError::internal(&error),
+    };
+    ApiError::new(status, code, message)
+}
+
+fn upload_view(
+    id: String,
+    progress: uploads::Progress,
+    file: Option<store::PackageFileRow>,
+) -> UploadView {
+    let (uploads::Progress::Partial(received) | uploads::Progress::Whole { size: received, .. }) =
+        progress;
+    UploadView { id, received, file }
+}
+
+/// Announces a file. The same one, announced again, carries on.
+async fn start_upload(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Body(new): Body<NewUpload>,
+) -> AppResult<Json<UploadView>> {
+    if !manifest::is_file_name(&new.name) {
+        return Err(ApiError::bad_request("bad_file_name", "invalid file name"));
+    }
+    let (admin, modified) = (admin.id.to_string(), new.modified.to_string());
+    // The name last: nothing in it can pass for another part.
+    let key = [admin.as_str(), &modified, &new.name];
+    let started = state.uploads.start(&key, new.size, state.now()).await;
+    let (id, progress) = started.map_err(upload_error)?;
+    let uploads::Progress::Whole { blake3, .. } = &progress else {
+        return Ok(Json(upload_view(id, progress, None)));
+    };
+    let files = store::list_package_files(&state.db())?;
+    if let Some(file) = files.into_iter().find(|file| file.blake3 == *blake3) {
+        return Ok(Json(upload_view(id, progress, Some(file))));
+    }
+    // Deleted since.
+    state.uploads.restart(&id);
+    let started = state.uploads.start(&key, new.size, state.now()).await;
+    let (id, progress) = started.map_err(upload_error)?;
+    Ok(Json(upload_view(id, progress, None)))
+}
+
+#[derive(Deserialize)]
+struct PieceQuery {
+    offset: u64,
     name: String,
 }
 
-/// Stores a file. Its raw content is the body: the content type is one a
+/// Receives a piece. Its raw content is the body: the content type is one a
 /// cross-site form cannot send.
-async fn upload_package_file(
+async fn upload_piece(
     State(state): State<Arc<AppState>>,
     AdminSession(admin): AdminSession,
-    Query(query): Query<UploadQuery>,
+    Path(id): Path<String>,
+    Query(query): Query<PieceQuery>,
     headers: HeaderMap,
     body: axum::body::Body,
-) -> AppResult<Json<store::PackageFileRow>> {
+) -> AppResult<Json<UploadView>> {
     let binary = headers
         .get(CONTENT_TYPE)
         .is_some_and(|value| value.as_bytes() == b"application/octet-stream");
@@ -918,28 +996,67 @@ async fn upload_package_file(
     if !manifest::is_file_name(&query.name) {
         return Err(ApiError::bad_request("bad_file_name", "invalid file name"));
     }
-    let stored = packages::receive(&state.packages_dir, body.into_data_stream())
-        .await
-        .map_err(|error| match error {
-            packages::ReceiveError::TooLarge => ApiError::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "package_too_large",
-                "the file is larger than the store accepts",
-            ),
-            packages::ReceiveError::Interrupted => {
-                ApiError::bad_request("upload_interrupted", "the upload was interrupted")
+    // On its own: a browser that leaves must not stop a write halfway.
+    let work = async move {
+        let now = state.now();
+        let piece = body.into_data_stream();
+        let progress = state.uploads.append(&id, query.offset, now, piece).await;
+        let progress = progress.map_err(upload_error)?;
+        let file = match &progress {
+            uploads::Progress::Partial(_) => None,
+            uploads::Progress::Whole { blake3, size } => {
+                let row = store::PackageFileRow {
+                    blake3: blake3.clone(),
+                    name: query.name,
+                    size: *size,
+                    uploaded_at: now,
+                };
+                let row = store::add_package_file(&state.db(), &row, admin.id)?;
+                tracing::info!(name: "package_stored", admin = admin.id, file = %row.name, size = row.size, "package file stored");
+                Some(row)
             }
-            packages::ReceiveError::Io(error) => ApiError::internal(&error),
-        })?;
-    let row = store::PackageFileRow {
-        blake3: stored.blake3,
-        name: query.name,
-        size: stored.size,
-        uploaded_at: state.now(),
+        };
+        Ok(Json(upload_view(id, progress, file)))
     };
-    let row = store::add_package_file(&state.db(), &row, admin.id)?;
-    tracing::info!(name: "package_stored", admin = admin.id, file = %row.name, size = row.size, "package file stored");
-    Ok(Json(row))
+    tokio::spawn(work)
+        .await
+        .map_err(|error| ApiError::internal(&error))?
+}
+
+/// Deletes a file that neither the published manifest nor the draft uses.
+async fn delete_package_file(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(blake3): Path<String>,
+) -> AppResult<StatusCode> {
+    let path = packages::file_path(&state.packages_dir, &blake3)
+        .ok_or_else(|| ApiError::bad_request("bad_request", "not a hash"))?;
+    let published = latest_manifest(&state)?.map(|view| view.manifest);
+    {
+        // The same lock for the look and the deletion.
+        let db = state.db();
+        let draft = store::manifest_draft(&db)?.map(|draft| draft.into_manifest(1));
+        let used = [published, draft]
+            .iter()
+            .flatten()
+            .any(|manifest| manifest.files().any(|file| file.blake3 == blake3));
+        if used {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "package_file_used",
+                "a manifest uses this file",
+            ));
+        }
+        store::delete_package_file(&db, &blake3, admin.id, state.now())?;
+    }
+    match tokio::fs::remove_file(path).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(ApiError::internal(&error));
+        }
+        _ => {}
+    }
+    tracing::warn!(name: "package_file_deleted", admin = admin.id, file = %blake3, "package file deleted");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn packages_grid(
@@ -1034,12 +1151,7 @@ fn manifest_view(state: &AppState) -> AppResult<ManifestView> {
 /// Every file a manifest lists must be in the store, with the same size.
 fn check_files(state: &AppState, manifest: &Manifest) -> AppResult<()> {
     let db = state.db();
-    let files = manifest
-        .packages
-        .iter()
-        .flat_map(|package| &package.builds)
-        .filter_map(|build| build.file.as_ref());
-    for file in files {
+    for file in manifest.files() {
         if store::package_file_size(&db, &file.blake3)? != Some(file.size) {
             return Err(ApiError::bad_request(
                 "package_file_missing",

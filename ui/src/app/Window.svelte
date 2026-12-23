@@ -19,6 +19,7 @@
   import Library from './Library.svelte';
   import Projects from './Projects.svelte';
   import Publish from './Publish.svelte';
+  import ResolveInstaller from './ResolveInstaller.svelte';
   import ResolveSettings from './ResolveSettings.svelte';
   import Silent from './Silent.svelte';
   import UpdateBanner from './UpdateBanner.svelte';
@@ -119,6 +120,7 @@
       {#each linkWarnings(status) as warning (warning.key)}
         <p role="alert">{t(warning.key, warning.values)}</p>
       {/each}
+      <ResolveInstaller {banc} {status} onChanged={(next) => (status = next)} />
     {/if}
     {#if status.enrollment.connection === 'connected' && status.enrollment.machine_role !== 'depot'}
       <Projects

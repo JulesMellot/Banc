@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::diagnostics::Fault;
+
 /// iroh protocol identifier of the package delivery.
 pub const ALPN: &[u8] = b"banc/packages/1";
 
@@ -22,8 +24,14 @@ pub const MAX_ERROR: usize = 160;
 pub enum Request {
     /// The latest published manifest.
     Manifest,
-    /// A file listed in the latest published manifest.
-    File { blake3: String },
+    /// A file listed in the latest published manifest, without its first
+    /// `from` bytes. An older server sends it whole, as the size it answers
+    /// with shows.
+    File {
+        blake3: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        from: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +42,10 @@ pub enum Answer {
         size: u64,
     },
     NotFound,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// Where one package stands on a workstation.
@@ -113,6 +125,59 @@ pub enum Block {
     Packages(Vec<String>),
 }
 
+/// Where the way to the required version of Resolve stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallerPhase {
+    /// The manifest has no installer for this machine.
+    NoInstaller,
+    /// The version installed is newer, and the admin did not ask to go back.
+    Newer,
+    /// Brought in advance, behind the packages.
+    Downloading,
+    /// Verified. A person says when.
+    Ready,
+    WaitingForResolve,
+    Installing,
+    /// A person decides what comes next.
+    Failed,
+    /// Installed. The installer asked for a restart of the computer.
+    RestartNeeded,
+    /// From a later version of Banc.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Says nothing of paths or of what an installer printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveInstaller {
+    pub phase: InstallerPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault: Option<Fault>,
+    /// The code the installer ended with, or that of the system's error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i32>,
+    /// The verified installer can be opened by a person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
+    /// Of the download. Only in the local status: the server does not get a
+    /// report for each step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+}
+
+impl ResolveInstaller {
+    pub fn new(phase: InstallerPhase) -> Self {
+        Self {
+            phase,
+            fault: None,
+            number: None,
+            by_hand: false,
+            percent: None,
+        }
+    }
+}
+
 /// Where a workstation stands against the manifest.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkstationReport {
@@ -130,6 +195,9 @@ pub struct WorkstationReport {
     /// Above this many bytes, consolidation asks before it copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consolidation_ask_above: Option<u64>,
+    /// `None` when the version fits, and from an older agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_installer: Option<ResolveInstaller>,
     pub packages: Vec<PackageReport>,
 }
 
@@ -230,6 +298,33 @@ mod tests {
         assert_eq!(read.found, Some(Found::Unknown));
     }
 
+    #[test]
+    fn older_programs_do_not_see_the_installer() {
+        let old = r#"{"type":"file","blake3":"ab"}"#;
+        let whole: Request = serde_json::from_str(old).unwrap();
+        assert!(matches!(whole, Request::File { from: 0, .. }));
+        assert_eq!(serde_json::to_string(&whole).unwrap(), old);
+
+        let json = serde_json::to_string(&WorkstationReport::default()).unwrap();
+        assert!(!json.contains("resolve_installer"), "{json}");
+        let failed = ResolveInstaller {
+            fault: Some(Fault::Installer),
+            number: Some(1603),
+            ..ResolveInstaller::new(InstallerPhase::Failed)
+        };
+        let json = serde_json::to_string(&failed).unwrap();
+        assert_eq!(
+            json,
+            r#"{"phase":"failed","fault":"installer","number":1603}"#
+        );
+        let later = json
+            .replace("\"failed\"", "\"later\"")
+            .replace("\"installer\"", "\"later\"");
+        let read: ResolveInstaller = serde_json::from_str(&later).unwrap();
+        assert_eq!(read.phase, InstallerPhase::Unknown);
+        assert_eq!(read.fault, Some(Fault::Other));
+    }
+
     #[tokio::test]
     async fn the_largest_report_fits_in_one_frame() {
         let packages = (0..MAX_PACKAGES)
@@ -249,6 +344,13 @@ mod tests {
             resolve_mismatch: true,
             resolve_required: Some("21.1.0".to_owned()),
             consolidation_ask_above: Some(5_000_000_000),
+            resolve_installer: Some(ResolveInstaller {
+                phase: InstallerPhase::WaitingForResolve,
+                fault: Some(Fault::DatabaseUnreachable),
+                number: Some(i32::MIN),
+                by_hand: true,
+                percent: Some(100),
+            }),
             packages,
         };
         let mut buffer = Vec::new();

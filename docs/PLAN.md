@@ -361,7 +361,7 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 
 - The admin sets in the manifest the version every workstation must have.
 - The agent detects the installed version at enrollment, at every connection and every time Resolve starts.
-- A workstation without the right version cannot open a project through Banc. Banc shows why, downloads the right installer from the server and runs it.
+- A workstation without the right version cannot open a project through Banc. Banc shows why, downloads the right installer from the server and runs it. The admin uploads that installer and signs it with its arguments; a person clicks to install it ([the workstation](workstation.md#the-installer-of-resolve), lot 2.2).
 - **Version change**, started by the admin:
   1. The admin publishes a manifest with the new version and a switchover date.
   2. All workstations are notified. Each one downloads the installer in advance.
@@ -394,6 +394,7 @@ A render machine is a bonus. Everything works without one.
 | Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. The server also says which projects changed: the agent only notes it. Nothing else. |
 | Resolve closed, and the server has a database | The same, plus a check every 10 seconds whether Resolve has started, to open the PostgreSQL tunnel. Never on a depot. |
 | Resolve closed, and a project is on the workstation | The same, plus a check every 30 seconds by the session helper whether Resolve has started, to synchronize. |
+| Wrong version of Resolve, and an installer in the manifest | One download, behind the packages. Then a check every 10 seconds whether Resolve is closed, only once a person clicked, until it is. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |

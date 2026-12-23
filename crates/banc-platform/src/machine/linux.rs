@@ -63,6 +63,10 @@ pub(super) fn start_resolve() -> std::io::Result<()> {
     super::start_detached(Path::new(PROGRAM))
 }
 
+pub(super) fn open_installer(path: &Path) -> std::io::Result<()> {
+    super::start_detached(path)
+}
+
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
     Err(std::io::ErrorKind::Unsupported.into())
 }

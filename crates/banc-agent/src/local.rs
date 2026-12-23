@@ -174,6 +174,17 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
             shared.confirm_manual(id);
             status(shared).await
         }
+        Request::InstallResolve => {
+            shared.install_resolve();
+            status(shared).await
+        }
+        Request::ResolveInstaller => match shared.resolve_installer().await {
+            Ok(path) => Response::ResolveInstaller { path },
+            Err(e) => {
+                tracing::error!(name: "resolve_install_failed", "opening the installer of Resolve: {e}");
+                error(e.code(), e.to_string())
+            }
+        },
         Request::CheckUpdate | Request::InstallUpdate => {
             let asked = if request == Request::InstallUpdate {
                 shared.install_update()
