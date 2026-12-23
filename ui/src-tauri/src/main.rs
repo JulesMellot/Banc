@@ -17,6 +17,7 @@ mod open;
 mod preferences;
 mod project;
 mod server;
+mod versions;
 
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -84,6 +85,9 @@ fn main() {
             project::project_create,
             project::project_sync,
             project::project_states,
+            versions::project_versions,
+            versions::project_version_publish,
+            versions::project_version_restore,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

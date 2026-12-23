@@ -12,6 +12,8 @@ pub trait Bridge: Send {
     fn join(&mut self, library: &Database, how: Join) -> Result<Joining, BridgeError>;
     fn open(&mut self, order: &Order) -> Result<Opening, BridgeError>;
     fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError>;
+    fn export(&mut self, export: &Export) -> Result<Exported, BridgeError>;
+    fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
 }
 ```
 
@@ -92,6 +94,18 @@ The empty, never saved project that Resolve starts with does not count as open, 
 
 The settings are a closed list (`banc_resolve::settings::Key`). A template of the server never names a Resolve setting.
 
+### Exporting and importing
+
+`export` writes a project of the library to a `.drp`. It opens, closes and switches nothing.
+
+- Resolve exports by name, and only tells the identifier of the open project. The open one is recognized by its identifier. A closed one goes by the name it had when it was last seen open, and that name must be in the library exactly once: otherwise `NotFound`.
+- `save` saves the project first if it is the open one. `NotSaved` means that nothing was exported.
+- `Exported` means that the file is there and is not empty, whatever Resolve answered.
+
+`import` adds a `.drp` to the library under the first of `names` that no project has, in any folder. It reads the list of projects before and after: `Imported` gives the name that is really there. It never opens the project.
+
+Both look through the folders of the project manager, and leave it on the first one. Both answer `OtherLibrary` when Resolve is not on the library asked for.
+
 ### Errors
 
 | `BridgeError` | Meaning | How it is known |
@@ -100,7 +114,7 @@ The settings are a closed list (`banc_resolve::settings::Key`). A template of th
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
-| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open` |
+| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export` and `import` |
 | `Failed` | a bug or a damaged installation | anything else |
 
 Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
@@ -114,7 +128,7 @@ Resolve gives the same silence when scripting is off, while it starts, and in th
 
 ### The background observation
 
-`banc_session::presence` holds the only one. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
+`banc_session::presence` holds the only one, and [the versions](projects.md#versions) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
 
 ## One call
 

@@ -498,6 +498,7 @@ fn enter(
             let _ = share(here, project.id, &current);
             remember(&file, &current, true);
         }
+        banc_session::versions::opened(folder, &current.name);
         tracing::info!(name: "resolve_project_opened", number = project.id, "project {} opened in Resolve", project.id);
         return Ok(State::Opened {
             name: current.name,

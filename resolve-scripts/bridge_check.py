@@ -17,6 +17,7 @@ import tempfile
 import time
 import uuid
 import wave
+import zipfile
 import zlib
 
 import bridge
@@ -409,6 +410,61 @@ def check_open_project(bench):
     return verdict(facts, *facts)
 
 
+def drp_content(path):
+    """What a .drp holds, without its dates. The whole file if it is not a zip."""
+    if not zipfile.is_zipfile(path):
+        with open(path, "rb") as file:
+            return file.read()
+    with zipfile.ZipFile(path) as archive:
+        return sorted((one.filename, one.file_size, one.CRC) for one in archive.infolist())
+
+
+def check_versions(bench):
+    """Exports the temporary project, closed, twice, and brings it back beside itself.
+
+    `same_content_twice` false means that Banc publishes a version at each
+    closing, changed or not, four an hour at most. `new_id` false means that
+    a restored project passes for the original by its identifier.
+    """
+    manager = bench.manager
+    name = bridge.need(bench.project, "GetName")
+    identifier = bridge.need(bench.project, "GetUniqueId")
+    timelines = int(bridge.need(bench.project, "GetTimelineCount"))
+    if not bridge.call(manager, "SaveProject"):
+        return NOT_TRIED, {"reason": "the temporary project could not be saved"}
+    first, second = bench.path("versions", "1.drp"), bench.path("versions", "2.drp")
+    facts = {"exported_open": bool(bridge.call(manager, "ExportProject", name, first, True))}
+    bridge.call(manager, "CloseProject", bench.project)
+    facts["exported_closed"] = bool(bridge.call(manager, "ExportProject", name, second, True))
+    facts["files_written"] = os.path.isfile(first) and os.path.isfile(second)
+    facts["still_closed"] = bridge.keep_open(manager, False) is None
+    if facts["files_written"]:
+        contents = drp_content(first), drp_content(second)
+        facts["is_zip"] = zipfile.is_zipfile(first)
+        facts["same_content_twice"] = contents[0] == contents[1]
+    restored = name + " restored"
+    facts["imported"] = bool(bridge.call(manager, "ImportProject", second, restored))
+    facts["listed"] = restored in bridge.project_names(manager)
+    facts["not_opened_by_import"] = bridge.keep_open(manager, False) is None
+    copy = bridge.call(manager, "LoadProject", restored)
+    if copy is not None:
+        facts["new_id"] = bridge.need(copy, "GetUniqueId") != identifier
+        facts["timelines_kept"] = int(bridge.need(copy, "GetTimelineCount")) == timelines
+        paths = [bridge.clip_path(clip) for clip in bridge.pool_clips(copy)]
+        facts["media_paths_kept"] = any(
+            same_file(path, bench.path("media", "tone.wav")) for path in paths
+        )
+    project = bridge.call(manager, "LoadProject", name)
+    facts["copy_deleted"] = bool(bridge.call(manager, "DeleteProject", restored))
+    if project is None:
+        return DIFFERS, facts
+    bench.project = project
+    bench.pool = bridge.need(project, "GetMediaPool")
+    # Recorded only: Banc compares a file that is no zip as a whole.
+    needed = [key for key in facts if key != "is_zip"]
+    return (WORKS if copy is not None and all(facts[key] for key in needed) else DIFFERS), facts
+
+
 def address_form(entry):
     """How Resolve writes the address of a library, without the address."""
     address = entry.get("IpAddress")
@@ -462,6 +518,7 @@ CHECKS = (
     ("settings_with_a_timeline", check_settings_with_a_timeline),
     ("project_name", check_project_name),
     ("open_project", check_open_project),
+    ("versions", check_versions),
     ("select_library", check_select_library),
 )
 

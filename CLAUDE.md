@@ -171,6 +171,7 @@ Phase 4 decisions:
 - **Shared database only** (2026-12-22): Banc ignores the projects of a local Resolve database. The bridge withholds them (`Database::is_shared`).
 - **Adding rushes** (`banc_agent::project::ingest`): as the user, a file gets its final name only once verified. "Two verified copies" is worked out at each look, never stored, and needs a live proof from the depot (`Request::AtDepot`), not the server's catalog. See [adding rushes](docs/ingest.md).
 - **Opening in Resolve** (`banc-session open`): the server keeps Resolve's identifier of each project and lets one machine at a time create it. A project of Resolve is recognized by its identifier, never by its name. See [projects](docs/projects.md#opening-in-resolve).
+- **Versions on the workstation** (`banc_session::versions`): follow from the one observation a minute, never from a new look at Resolve. In doubt a version is made, never skipped; an automatic one waits 15 minutes after the last. Restoring always makes a new project, linked to nothing. See [projects](docs/projects.md#versions).
 
 Phase 5 decisions:
 

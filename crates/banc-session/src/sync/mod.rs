@@ -225,7 +225,7 @@ pub(crate) async fn ask(socket: &Path, request: &Request) -> anyhow::Result<Resp
         .context("the agent closed the connection")
 }
 
-async fn projects(socket: &Path) -> anyhow::Result<Vec<(i64, String)>> {
+pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<(i64, String)>> {
     let mut found = Vec::new();
     let mut after = 0;
     loop {

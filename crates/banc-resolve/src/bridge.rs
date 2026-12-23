@@ -3,6 +3,7 @@
 //! The interface and its rules are described in `docs/resolve-bridge.md`.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,63 @@ pub trait Bridge: Send {
     /// name. Each setting is read back. A project that holds media or a
     /// timeline only gets those of [`Setup::always`].
     fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError>;
+
+    /// Writes a project of the library to a `.drp` file. Never opens, closes
+    /// or switches a project.
+    fn export(&mut self, export: &Export) -> Result<Exported, BridgeError>;
+
+    /// Adds the project of a `.drp` file to the library, under a name that
+    /// no project has. Never replaces one, and does not open it.
+    fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Export {
+    pub library: Database,
+    /// Identifier of the project. Resolve only tells that of the open one: a
+    /// closed project goes by its name, which must be there once.
+    pub project: String,
+    /// Its name when it was last seen open.
+    pub name: String,
+    /// If it is the open one, save it first: a person asked for a version.
+    pub save: bool,
+    /// Where to write it. Resolve replaces a file that is there.
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Exported {
+    /// The file is there, and holds something.
+    Exported {
+        name: String,
+    },
+    OtherLibrary,
+    /// No project has this name, or several do.
+    NotFound,
+    NotSaved,
+    NotExported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Import {
+    pub library: Database,
+    pub file: PathBuf,
+    /// The names to try, the preferred one first.
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Imported {
+    /// The library has it, under this name. Read back.
+    Imported {
+        name: String,
+    },
+    OtherLibrary,
+    /// Every name is taken. Nothing was done.
+    NoName,
+    NotImported,
 }
 
 /// The project [`Bridge::open`] has to open.

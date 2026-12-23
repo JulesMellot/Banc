@@ -11,8 +11,9 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use banc_resolve::bridge::{
-    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Join, Joining, Leave, Observation,
-    Opening, Order, SettingOutcome, Settled, Setup, Target, TrackKind, Watch, CLIPS_PER_CALL,
+    Bridge, BridgeError, ClipIndex, Database, DatabaseKind, Export, Exported, Import, Imported,
+    Join, Joining, Leave, Observation, Opening, Order, SettingOutcome, Settled, Setup, Target,
+    TrackKind, Watch, CLIPS_PER_CALL,
 };
 use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Timeline, World};
 use banc_resolve::script::{ScriptBridge, Settings};
@@ -173,6 +174,10 @@ contract!(
     a_folder_already_right_is_not_written,
     a_folder_of_another_system_is_kept_on_request,
     a_project_in_use_stops_the_search,
+    a_project_is_exported_open_or_closed,
+    only_the_right_project_is_exported,
+    a_version_comes_back_as_a_new_project,
+    nothing_is_imported_over_a_project_or_elsewhere,
     settings_are_for_the_open_project_only,
     errors_are_told_apart,
 );
@@ -827,6 +832,116 @@ fn leaving_a_project_takes_an_agreement(case: &mut dyn Case) {
     }
     assert_eq!(opened(case, known("p1", "Film"), only("p2")).0, "p1");
     assert_eq!(opened(case, known("p2", "Pub"), Leave::Agreed).0, "p2");
+}
+
+fn export(case: &mut dyn Case, id: &str, name: &str, file: &Path) -> Exported {
+    let order = Export {
+        library: ours(),
+        project: id.to_owned(),
+        name: name.to_owned(),
+        save: true,
+        file: file.to_owned(),
+    };
+    case.bridge().export(&order).unwrap()
+}
+
+fn import(case: &mut dyn Case, file: &Path, names: &[&str]) -> Imported {
+    let order = Import {
+        library: ours(),
+        file: file.to_owned(),
+        names: names.iter().map(|&name| name.to_owned()).collect(),
+    };
+    case.bridge().import(&order).unwrap()
+}
+
+fn is_exported(name: &str) -> Exported {
+    Exported::Exported {
+        name: name.to_owned(),
+    }
+}
+
+fn a_project_is_exported_open_or_closed(case: &mut dyn Case) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("film.drp");
+    // The second one is in a folder of the project manager.
+    with_projects(case, &[("p1", "Film", ""), ("p2", "Pub", "Clients")]);
+    for open in [Some("p1"), Some("p2"), None] {
+        case.change(&|world| world.current_project = open.map(str::to_owned));
+        for (id, name) in [("p1", "Film"), ("p2", "Pub")] {
+            let _ = std::fs::remove_file(&file);
+            assert_eq!(export(case, id, name, &file), is_exported(name));
+            assert!(file.metadata().unwrap().len() > 0);
+        }
+        assert_eq!(case.world().current_project.as_deref(), open);
+    }
+    // Renamed while open: the identifier is enough.
+    case.change(&|world| world.current_project = Some("p1".to_owned()));
+    assert_eq!(export(case, "p1", "Old name", &file), is_exported("Film"));
+    assert!(case.world().opened.is_empty(), "nothing was opened");
+}
+
+fn only_the_right_project_is_exported(case: &mut dyn Case) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("film.drp");
+    with_projects(case, &[("p1", "Film", ""), ("p2", "Pub", "")]);
+    assert_eq!(export(case, "p3", "Gone", &file), Exported::NotFound);
+    // The open project has the name, not the identifier.
+    case.change(&|world| world.current_project = Some("p2".to_owned()));
+    assert_eq!(export(case, "p1", "Pub", &file), Exported::NotFound);
+    case.change(&|world| world.unsaved = true);
+    assert_eq!(export(case, "p2", "Pub", &file), Exported::NotSaved);
+    case.change(&|world| world.no_export = true);
+    assert_eq!(export(case, "p1", "Film", &file), Exported::NotExported);
+    case.change(&|world| {
+        world.no_export = false;
+        world.projects[1].name = "Film".to_owned();
+        world.projects[1].folder = "Clients".to_owned();
+        world.current_project = None;
+    });
+    assert_eq!(export(case, "p1", "Film", &file), Exported::NotFound);
+    on_local(case, &[ours()]);
+    assert_eq!(export(case, "p1", "Film", &file), Exported::OtherLibrary);
+    assert!(!file.exists());
+}
+
+fn a_version_comes_back_as_a_new_project(case: &mut dyn Case) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("film.drp");
+    with_projects(case, &[("p1", "Film", "")]);
+    case.change(&|world| {
+        let film = &mut world.projects[0];
+        film.timelines.push(timeline());
+        let path = Some("/Volumes/Banc/Film/Rushes/A001.mov");
+        film.root.add_clip("c1", "A001.mov", path);
+        world.current_project = Some("p1".to_owned());
+    });
+    export(case, "p1", "Film", &file);
+    let before = case.world();
+    let restored = Imported::Imported {
+        name: "Film (version 1)".to_owned(),
+    };
+    assert_eq!(import(case, &file, &["Film (version 1)"]), restored);
+    let after = case.world();
+    assert_eq!(after.projects[0], before.projects[0], "left as it was");
+    assert_eq!(after.current_project, before.current_project);
+    assert_ne!(after.projects[1].id, "p1");
+    assert_eq!(after.projects[1].timelines, before.projects[0].timelines);
+    assert_eq!(after.projects[1].root, before.projects[0].root);
+}
+
+fn nothing_is_imported_over_a_project_or_elsewhere(case: &mut dyn Case) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("film.drp");
+    with_projects(case, &[("p1", "Film", ""), ("p2", "Old", "Clients")]);
+    export(case, "p1", "Film", &file);
+    // A name taken in another folder counts too.
+    assert_eq!(import(case, &file, &["Film", "Old"]), Imported::NoName);
+    case.change(&|world| world.no_import = true);
+    assert_eq!(import(case, &file, &["New"]), Imported::NotImported);
+    case.change(&|world| world.no_import = false);
+    on_local(case, &[ours()]);
+    assert_eq!(import(case, &file, &["New"]), Imported::OtherLibrary);
+    assert_eq!(case.world().projects.len(), 2);
 }
 
 fn setting(key: Key, value: &str) -> Setting {

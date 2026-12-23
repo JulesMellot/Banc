@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use banc_resolve::bridge::Join;
 
+use banc_session::versions;
+
 use crate::library::Step;
 
 pub const HELP: &str = "\
@@ -14,6 +16,9 @@ Usage: banc-session [options]
        banc-session library [--look | --close-project | --confirm] [options]
        banc-session open [--close-project] [options] <name>
        banc-session preferences [--confirm] [options]
+       banc-session versions [--before <n>] [options] <name>
+       banc-session versions --publish [--comment <text>] [options] <name>
+       banc-session versions --restore <n> [options] <name>
 
 bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
 a JSON report. It saves the open project, closes it, works in a temporary
@@ -33,6 +38,11 @@ open project alone, unless --close-project says to save it and close it.
 preferences sets the Banc volume and local scripting in the preferences of
 DaVinci Resolve, after a copy, and prints a JSON state. If Resolve is open, it
 waits for it to close. --confirm says that a person made these settings.
+
+versions lists the versions of a project, newest first, and prints a JSON
+state. --publish makes one now, from the project in DaVinci Resolve, which it
+saves if it is open. --restore adds a version to the shared library as a new
+project, and leaves the current one alone.
 
 Options:
   --log-dir <dir>  write the logs to this folder
@@ -69,6 +79,11 @@ pub enum Command {
         options: Options,
         confirm: bool,
     },
+    Versions {
+        options: Options,
+        name: String,
+        step: versions::Step,
+    },
     Help,
     Version,
 }
@@ -82,6 +97,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut agreed = false;
     let mut project = None;
     let mut step = Step::Join(Join::WhenIdle);
+    let mut before = None;
+    let mut publish = false;
+    let mut comment = None;
+    let mut restore = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -101,7 +120,18 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 command = Some("library");
             }
             Value(name) if command.is_none() && name == "open" => command = Some("open"),
-            Value(name) if command == Some("open") && project.is_none() => {
+            Long("before") if command == Some("versions") => {
+                before = Some(parser.value()?.parse()?);
+            }
+            Long("publish") if command == Some("versions") => publish = true,
+            Long("comment") if command == Some("versions") => {
+                comment = Some(parser.value()?.string()?);
+            }
+            Long("restore") if command == Some("versions") => {
+                restore = Some(parser.value()?.parse()?);
+            }
+            Value(name) if command.is_none() && name == "versions" => command = Some("versions"),
+            Value(name) if matches!(command, Some("open" | "versions")) && project.is_none() => {
                 project = Some(name.into_string()?);
             }
             Value(name) if command.is_none() && name == "bridge-check" => {
@@ -120,6 +150,18 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             options,
             name: project.ok_or("open needs the name of a project")?,
             agreed,
+        },
+        Some("versions") => Command::Versions {
+            options,
+            name: project.ok_or("versions needs the name of a project")?,
+            step: match (before, publish, comment, restore) {
+                (before, false, None, None) => versions::Step::List { before },
+                (None, true, comment, None) => versions::Step::Publish {
+                    comment: comment.unwrap_or_default(),
+                },
+                (None, false, None, Some(number)) => versions::Step::Restore { number },
+                _ => return Err("these options of versions do not go together".into()),
+            },
         },
         Some(_) => Command::Preferences { options, confirm },
         None => Command::Run(options),
@@ -228,6 +270,46 @@ mod tests {
         assert!(parse_args(&["open"]).is_err());
         assert!(parse_args(&["open", "Film", "Clip"]).is_err());
         assert!(parse_args(&["open", "--confirm", "Film"]).is_err());
+    }
+
+    #[test]
+    fn versions() {
+        use versions::Step;
+        let comment = |text: &str| Step::Publish {
+            comment: text.to_owned(),
+        };
+        for (args, step) in [
+            (&["versions", "Film"][..], Step::List { before: None }),
+            (
+                &["versions", "--before", "17", "--", "Film"],
+                Step::List { before: Some(17) },
+            ),
+            (&["versions", "--publish", "Film"], comment("")),
+            (
+                &["versions", "--publish", "--comment", "Vu, ok", "Film"],
+                comment("Vu, ok"),
+            ),
+            (
+                &["versions", "--restore", "3", "Film"],
+                Step::Restore { number: 3 },
+            ),
+        ] {
+            let expected = Command::Versions {
+                options: Options::default(),
+                name: "Film".to_owned(),
+                step,
+            };
+            assert_eq!(parse_args(args).unwrap(), expected);
+        }
+        for args in [
+            &["versions"][..],
+            &["versions", "--restore", "x", "Film"],
+            &["versions", "--publish", "--restore", "3", "Film"],
+            &["versions", "--comment", "x", "Film"],
+            &["open", "--restore", "3", "Film"],
+        ] {
+            assert!(parse_args(args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub const INDEX: &str = "index.json";
 pub const INGESTS: &str = "ingest";
 /// In [`LOCAL_DIR`], the project of Resolve that goes with this one.
 pub const RESOLVE_PROJECT: &str = "resolve.json";
+/// In [`LOCAL_DIR`], the exported versions that wait to be published.
+pub const VERSIONS: &str = "versions";
 /// Longest identifier and name of a project of Resolve, in bytes.
 pub const MAX_RESOLVE_ID: usize = 64;
 pub const MAX_RESOLVE_NAME: usize = 512;
@@ -181,6 +183,21 @@ pub struct Presence {
 pub fn provisional_name(name: &str, uid: &str) -> String {
     let short: String = uid.chars().take(8).collect();
     format!("{name} ({short})")
+}
+
+/// The name in Resolve of a version brought back beside the project.
+pub fn restored_name(name: &str, number: u32) -> String {
+    format!("{name} (version {number})")
+}
+
+/// Whether a project of Resolve is, by its name, a version of this one that
+/// was brought back. It is a copy, and none of its versions are ours.
+pub fn is_restored(name: &str, candidate: &str) -> bool {
+    candidate
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix(" (version "))
+        .and_then(|rest| rest.split_once(')'))
+        .is_some_and(|(number, _)| number.parse::<u32>().is_ok())
 }
 
 /// A published `.drp`. It never changes.
@@ -368,6 +385,20 @@ mod tests {
         assert!(Class::Proxy.is_automatic() && !Class::Proxy.is_mutable());
         assert!(!Class::Original.is_automatic() && !Class::Export.is_automatic());
         assert!(Class::Media.is_automatic() && Class::Media.is_mutable());
+    }
+
+    #[test]
+    fn restored_versions_are_told_from_the_project() {
+        assert!(is_restored("Film", &restored_name("Film", 12)));
+        assert!(is_restored("Film", "Film (version 3) 2"));
+        for other in [
+            "Film",
+            "Film (3f2a9c1b)",
+            "Film (version longue)",
+            "Pub (version 3)",
+        ] {
+            assert!(!is_restored("Film", other), "{other}");
+        }
     }
 
     #[test]

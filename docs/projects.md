@@ -142,7 +142,43 @@ Replacing the stills folder could empty the gallery. The cache is only computed 
 
 ## Versions
 
-The server keeps numbered versions of a project: exported `.drp` files, to render, restore or archive it. No command and no window screen uses them yet. The messages are in `banc_proto::project`, the rules in `banc_server::versions`.
+The server keeps numbered versions of a project: exported `.drp` files, to render, restore or archive it. **Versions**, under each project of the window, lists them, makes one, and restores one.
+
+```sh
+banc-session versions "Film"
+banc-session versions --publish --comment "Approved" "Film"
+banc-session versions --restore 3 "Film"
+```
+
+### When one is made
+
+- **A project closes in Resolve.** The session helper notices it at its [observation of the minute](resolve-bridge.md#the-background-observation), exports the project, and leaves alone the one that is open now.
+- **Someone asks in the window.** The project may be open: Resolve saves it first. Resolve must be open, on the team's library.
+- **Resolve closed with the project.** Nothing can be exported any more. `.banc/versions/state.json` remembers it, the window says so, and the export happens the next time Resolve is open on the library.
+
+Only a project opened once with **Ouvrir dans Resolve** on this workstation gets versions from it: that is how Banc knows its identifier. One opened by hand for less than a minute, between two observations, may go unnoticed.
+
+### Nothing changed
+
+Two exports are the same if the files inside the `.drp` have the same names, sizes and checksums. Their dates do not count. If the `.drp` is not a zip, the whole file is compared. Banc compares with the newest version of the team, fetched if this workstation did not make it. If it cannot be had, the project counts as changed.
+
+**Not confirmed**: that Resolve writes the same content twice for a project that did not change. If it does not, there is a version too many, never a change missed. To keep the list short all the same, an automatic version waits until the newest one, whoever made it, is 15 minutes old. It is held, not dropped, then exported again before it goes, so that an old state does not become the newest version. When Resolve closes, what is held goes at once. Two people who close the project together therefore make one version, or two at worst. `bridge-check` tells (`versions`, `same_content_twice`).
+
+A version that someone asks for does not wait. Without a comment, it is not made if nothing changed.
+
+### A cut network
+
+An export stays in `.banc/versions/` until the server has given it a number. The helper tries again every minute while Resolve is open. The number it started from is written down before the first attempt, so the same request goes again and the server does not count it twice.
+
+### Restoring
+
+The `.drp` is fetched, checked against its BLAKE3 hash, then imported in the team's library as `Film (version 3)`, or `Film (version 3) 2` if that name is taken. The result is read back. Banc does nothing if Resolve is on another library, never replaces a project, does not open the restored one, and does not link it to the project of Banc: **Ouvrir dans Resolve** still opens the current one.
+
+**Not confirmed**: that Resolve gives the restored project another identifier. If it kept the first one, Banc still makes no version of a project named like a restored one, but could show it as the team's project (`new_id` in `bridge-check`). Media are found by their paths, the same on every machine through the Mapped Mount. Whether the proxies stay linked has only been assumed.
+
+### On the server
+
+The messages are in `banc_proto::project`, the rules in `banc_server::versions`.
 
 | Request | Answer |
 |---|---|
