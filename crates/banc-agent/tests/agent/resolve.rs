@@ -311,7 +311,16 @@ async fn an_installation_cut_by_a_crash_is_not_started_again() {
     let moved = other.path().join("station");
     std::fs::create_dir(&moved).unwrap();
     // As after a restart of the computer: same state, another socket.
-    std::fs::rename(dir.path().join("state"), moved.join("state")).unwrap();
+    // Windows refuses while the thread of the cut installer, which a real
+    // crash would have ended too, still holds its file.
+    let (from, to) = (dir.path().join("state"), moved.join("state"));
+    for _ in 0..100 {
+        if std::fs::rename(&from, &to).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(to.is_dir(), "the state is still held");
     let agent = station.start(&moved);
     server
         .wait_installer("the interruption", |state| {
