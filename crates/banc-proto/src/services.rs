@@ -82,6 +82,19 @@ pub enum Request {
     Damaged {
         hash: Hash,
     },
+    /// The files of this machine that the cache of the server would take,
+    /// after this position. An older server closes the stream without a
+    /// reply, here and below.
+    ToCache {
+        after: i64,
+    },
+    /// What is left to send before this machine can be turned off.
+    HandOver,
+    /// Bytes received from other machines, [`crate::cache::TRAFFIC_BATCH`]
+    /// files at most.
+    Traffic {
+        entries: Vec<crate::cache::Traffic>,
+    },
 }
 
 /// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
@@ -111,11 +124,44 @@ pub enum Reply {
     Ok,
     Refused,
     Retry,
-    Sources { size: u64, peers: Vec<Source> },
-    Missing { files: Vec<(i64, Hash)> },
-    Project { reply: crate::project::Reply },
-    LibraryPassword { password: crate::library::Password },
-    Holders { size: u64, holders: Vec<Holder> },
-    Render { reply: crate::render::Reply },
-    Backup { reply: crate::backup::Reply },
+    Sources {
+        size: u64,
+        peers: Vec<Source>,
+        /// The server gives this file too, from its cache. Not a machine of
+        /// the team, hence never among the `peers`: nothing may take it for
+        /// a copy.
+        #[serde(default)]
+        cached: bool,
+    },
+    Missing {
+        files: Vec<(i64, Hash)>,
+    },
+    Project {
+        reply: crate::project::Reply,
+    },
+    LibraryPassword {
+        password: crate::library::Password,
+    },
+    Holders {
+        size: u64,
+        holders: Vec<Holder>,
+    },
+    Render {
+        reply: crate::render::Reply,
+    },
+    ToCache {
+        /// Whether the server has a cache.
+        open: bool,
+        files: Vec<(i64, Hash, u64)>,
+        /// Where to go on, `None` at the end.
+        next: Option<i64>,
+        /// The connected depots: one that answers directly needs no cache.
+        depots: Vec<Source>,
+    },
+    HandOver {
+        standing: crate::cache::HandOver,
+    },
+    Backup {
+        reply: crate::backup::Reply,
+    },
 }

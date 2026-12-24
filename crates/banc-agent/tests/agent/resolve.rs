@@ -371,10 +371,15 @@ async fn a_newer_resolve_only_goes_back_if_the_admin_says_so() {
 async fn a_download_carries_on_and_a_damaged_file_never_runs() {
     let (server, dir) = (Server::start().await, tempfile::tempdir().unwrap());
     let station = Station::new(Some("20.3"));
+    // The agent empties this folder once, when it learns that the team asks
+    // for nothing yet: what follows must come after that.
+    let folder = dir.path().join("state").join("resolve");
+    banc_platform::fs::ensure_private_dir(&dir.path().join("state")).unwrap();
+    banc_platform::fs::create_protected_dir(&folder).unwrap();
     let agent = station.joined(&server, dir.path()).await;
+    gone(&folder).await;
     let content: Vec<u8> = (0..300_000_u32).map(|n| (n % 251) as u8).collect();
     let file = server.store_file(installer().1, &content);
-    let folder = dir.path().join("state").join("resolve");
     let own = folder.join(&file.blake3);
     banc_platform::fs::create_protected_dir(&folder).unwrap();
     banc_platform::fs::create_protected_dir(&own).unwrap();

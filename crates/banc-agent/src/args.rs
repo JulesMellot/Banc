@@ -51,6 +51,11 @@ Usage:
   banc-agent project restore --revision <n> --base <n> <name> <path>
                                            publish an old revision of a file
                                            again; <base> is the current one
+  banc-agent project hand-over [--volume <dir>]
+                                           publish every project of this machine
+                                           and send what the others need to the
+                                           cache of the server, before turning
+                                           this machine off
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            copy a card into its rushes
   banc-agent ingest --check [--volume <dir>] <project>
@@ -126,6 +131,9 @@ pub enum ProjectAction {
     },
     Rushes {
         name: String,
+        volume: Option<PathBuf>,
+    },
+    HandOver {
         volume: Option<PathBuf>,
     },
     Restore {
@@ -270,6 +278,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         "consolidate",
         "export",
         "rushes",
+        "hand-over",
     ]
     .into_iter()
     .any(project);
@@ -324,6 +333,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }),
         (Some("project"), [action]) if action == "templates" => Ok(Command::Project {
             action: ProjectAction::Templates,
+            socket,
+        }),
+        (Some("project"), [action]) if action == "hand-over" => Ok(Command::Project {
+            action: ProjectAction::HandOver { volume },
             socket,
         }),
         (Some("project"), [action, name]) if action == "create" => Ok(Command::Project {
@@ -691,6 +704,18 @@ mod tests {
         assert!(parse_args(&["project", "list", "--originals"]).is_err());
         assert!(parse_args(&["project", "list", "--automatic"]).is_err());
         assert!(parse_args(&["--volume", "/v"]).is_err());
+    }
+
+    #[test]
+    fn a_workstation_about_to_stop() {
+        let action = |volume| Command::Project {
+            action: ProjectAction::HandOver { volume },
+            socket: None,
+        };
+        assert_eq!(parse_args(&["project", "hand-over"]).unwrap(), action(None));
+        let args = ["project", "hand-over", "--volume", "/v"];
+        assert_eq!(parse_args(&args).unwrap(), action(Some("/v".into())));
+        assert!(parse_args(&["project", "hand-over", "Film"]).is_err());
     }
 
     #[test]

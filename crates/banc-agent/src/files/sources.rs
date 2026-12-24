@@ -15,7 +15,7 @@ use banc_blobs::{Entry, Hash};
 use banc_proto::diagnostics::item_tag;
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
-use banc_proto::services::{Reply, Request, Source};
+use banc_proto::services::{Reply, Request, Source, MAX_ADDRS};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{Connection, LocalTransportAddr};
 use iroh::TransportAddr;
@@ -148,13 +148,53 @@ impl Drop for Seat<'_> {
     }
 }
 
+/// Counts what arrived, however the download ends.
+struct Tally<'a> {
+    files: &'a Files,
+    hash: Hash,
+    job: &'a Job,
+}
+
+impl Drop for Tally<'_> {
+    fn drop(&mut self) {
+        let received = self.job.download.shares().received();
+        self.files.ledger.note(self.hash, received);
+    }
+}
+
 impl Files {
-    /// Downloads a file, or the rest of it, from these machines.
+    /// The cache of the server, as a source.
+    fn cache(&self) -> Source {
+        let info = &self.team.server_info;
+        Source {
+            key: info.endpoint_id,
+            // It has none: only the order of the calls looks at it.
+            role: MachineRole::Workstation,
+            addresses: info.direct_addrs.iter().copied().take(MAX_ADDRS).collect(),
+        }
+    }
+
+    fn is_cache(&self, source: &Source) -> bool {
+        source.key == self.team.server_info.endpoint_id
+    }
+
+    /// What a source is worth on this connection. The cache is at the same
+    /// place, whatever the way to it.
+    fn reach(&self, source: &Source, connection: &Connection) -> Option<Reach> {
+        if self.is_cache(source) {
+            return Some(Reach::Cache);
+        }
+        reach(connection)
+    }
+
+    /// Downloads a file, or the rest of it, from these machines and, with
+    /// `cached`, from the cache of the server.
     pub(super) async fn gather(
         &self,
         hash: Hash,
         size: u64,
         peers: Vec<Source>,
+        cached: bool,
     ) -> anyhow::Result<Entry> {
         let started = Instant::now();
         let job = Job {
@@ -163,11 +203,16 @@ impl Files {
             wake: Notify::new(),
             relayed: AtomicBool::new(false),
         };
+        let tally = Tally {
+            files: self,
+            hash,
+            job: &job,
+        };
         let wanted = if size < SEVERAL { 1 } else { SOURCES };
         let mut waiting = VecDeque::new();
         // Not to call, now or ever, and those that failed once.
         let (mut called, mut failed) = (HashSet::new(), HashSet::new());
-        self.queue(hash, peers, &called, &mut waiting);
+        self.queue(hash, peers, cached, &called, &mut waiting);
         let mut working = FuturesUnordered::new();
         let mut asking = FuturesUnordered::new();
         let mut gave = false;
@@ -176,18 +221,25 @@ impl Files {
         let mut look = Instant::now() + LOOK_AGAIN;
         tracing::debug!(name: "download_started", item = job.item, size, "receiving a file");
         while !job.download.shares().is_done() {
-            while working.len() < CONNECTED && job.download.shares().direct(Instant::now()) < wanted
-            {
-                let Some(source) = waiting.pop_front() else {
+            loop {
+                let direct = job.download.shares().direct(Instant::now());
+                if working.len() >= CONNECTED || direct >= wanted {
+                    break;
+                }
+                // The server is not even called while a machine answers
+                // directly.
+                let Some(source) =
+                    waiting.pop_front_if(|source| direct == 0 || !self.is_cache(source))
+                else {
                     break;
                 };
                 called.insert(source.key);
                 let id = job.download.shares().join(Instant::now());
                 working.push(self.work(Seat { job: &job, id }, source));
             }
-            let on_relay = job.download.shares().on_relay();
+            let on_vps = job.download.shares().on_vps();
             let again = working.is_empty() && gave;
-            let late = on_relay && waiting.is_empty() && Instant::now() >= look;
+            let late = on_vps && waiting.is_empty() && Instant::now() >= look;
             if asking.is_empty() && (again || late) {
                 // Machines may have come back, or got the file meanwhile.
                 gave = false;
@@ -241,14 +293,15 @@ impl Files {
                     }
                 }
                 Some(reply) = asking.next() => {
-                    if let Ok(Reply::Sources { peers, .. }) = reply {
-                        self.queue(hash, peers, &called, &mut waiting);
+                    if let Ok(Reply::Sources { peers, cached, .. }) = reply {
+                        self.queue(hash, peers, cached, &called, &mut waiting);
                     }
                 }
                 () = job.wait() => {}
             }
         }
         drop(working);
+        drop(tally);
         let relayed = job.relayed.load(Ordering::Relaxed);
         let entry = job.download.finish().await?;
         tracing::info!(name: "download_finished", item = job.item, size, elapsed_ms = started.elapsed().as_millis() as u64,
@@ -256,25 +309,31 @@ impl Files {
         Ok(entry)
     }
 
-    /// Adds the machines worth a call, the best guess first.
+    /// Adds the machines worth a call, the best guess first, and the cache
+    /// last.
     fn queue(
         &self,
         hash: Hash,
         mut peers: Vec<Source>,
+        cached: bool,
         called: &HashSet<PublicKey>,
         waiting: &mut VecDeque<Source>,
     ) {
+        let cache;
         {
             let liars = crate::lock(&self.liars);
-            peers.retain(|peer| {
+            let worth = |peer: &Source| {
                 (self.reachable(peer, false) || self.reachable(peer, true))
                     && !called.contains(&peer.key)
                     && !liars.contains(&(peer.key, hash))
-            });
+            };
+            // A machine of the team never has the key of the server.
+            peers.retain(|peer| !self.is_cache(peer) && worth(peer));
+            cache = Some(self.cache()).filter(|cache| cached && worth(cache));
         }
         let mine: Vec<_> = self.endpoint.addr().ip_addrs().map(|a| a.ip()).collect();
         order(&mut peers, &mine);
-        waiting.extend(peers);
+        waiting.extend(peers.into_iter().chain(cache));
     }
 
     /// One source, until the file is complete or the source fails. Returns
@@ -324,7 +383,7 @@ impl Files {
                 }
                 job.wait().await;
                 // It may have become direct since.
-                let better = job.download.shares().is_waiting_for_relay(id);
+                let better = job.download.shares().is_waiting_for_vps(id);
                 if better && called.elapsed() >= LOOK_AGAIN {
                     connection = Some(self.call(job, id, source).await?);
                     called = Instant::now();
@@ -335,8 +394,9 @@ impl Files {
                 Some(open) => open,
                 None => self.call(job, id, source).await?,
             };
-            if let Some(reach) = reach(&open) {
-                job.set_reach(id, Some(reach));
+            let reach = self.reach(source, &open);
+            if reach.is_some() {
+                job.set_reach(id, reach);
             }
             let (mut send, mut recv) = timeout(HANDSHAKE, open.open_bi()).await??;
             let before = job.download.shares().given(id);
@@ -346,7 +406,9 @@ impl Files {
                 () = stalled(&open, true) => anyhow::bail!("stalled download"),
                 better = self.told_to_stop(job, id, source, &open) => next = better,
             }
-            if job.download.shares().given(id) > before && super::relayed(&open) {
+            if job.download.shares().given(id) > before
+                && self.reach(source, &open) == Some(Reach::Relayed)
+            {
                 job.relayed.store(true, Ordering::Relaxed);
             }
             job.wake.notify_waiters();
@@ -367,7 +429,7 @@ impl Files {
         let mut looked = Instant::now();
         loop {
             sleep(TICK).await;
-            let reach = reach(connection);
+            let reach = self.reach(source, connection);
             if reach == Some(Reach::Relayed) {
                 job.relayed.store(true, Ordering::Relaxed);
             }
@@ -391,7 +453,7 @@ impl Files {
         }
     }
 
-    async fn call_directly(&self, source: &Source) -> Option<Connection> {
+    pub(super) async fn call_directly(&self, source: &Source) -> Option<Connection> {
         if !self.reachable(source, false) {
             return None;
         }
@@ -402,7 +464,10 @@ impl Files {
     /// Connects by every way at once, and looks at the one iroh settles on.
     async fn call(&self, job: &Job, id: SourceId, source: &Source) -> anyhow::Result<Connection> {
         let connection = self.connect(source, self.relay.is_some()).await?;
-        let found = settled(&connection).await;
+        let found = match self.is_cache(source) {
+            true => Reach::Cache,
+            false => settled(&connection).await,
+        };
         job.set_reach(id, Some(found));
         Ok(connection)
     }

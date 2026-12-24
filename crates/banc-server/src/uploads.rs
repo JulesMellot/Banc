@@ -103,6 +103,14 @@ impl Uploads {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// What the uploads in progress still have to bring.
+    pub fn expected(&self) -> u64 {
+        self.slots()
+            .values()
+            .map(|slot| slot.missing.load(Ordering::Relaxed))
+            .sum()
+    }
+
     /// Deletes what a previous run of the server left unfinished.
     pub fn clean(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;

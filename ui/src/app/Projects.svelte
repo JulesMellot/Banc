@@ -31,6 +31,7 @@
   import Exports from '../lib/Exports.svelte';
   import Files, { type FileActions } from '../lib/Files.svelte';
   import Ingest from './Ingest.svelte';
+  import Leave from './Leave.svelte';
   import Originals from './Originals.svelte';
   import Rushes from './Rushes.svelte';
   import Versions from './Versions.svelte';
@@ -78,8 +79,9 @@
   let chosen = $state(false);
   /** Files are being deleted here, or looked at. */
   let freeing = $state(false);
+  let leaving = $state(false);
   const busy = $derived(
-    syncing !== null || opening !== null || looking || choice !== null || freeing,
+    syncing !== null || opening !== null || looking || choice !== null || freeing || leaving,
   );
   let states = $state<Record<string, SyncState>>({});
   let present = $state<Presence[]>([]);
@@ -411,6 +413,18 @@
       </li>
     {/each}
   </ul>
+  {#if projects && projects.length > 0}
+    <Leave
+      {banc}
+      progress={leaving ? progress : null}
+      disabled={(busy && !leaving) || volume !== 'ready'}
+      onBusy={(value) => {
+        progress = null;
+        leaving = value;
+      }}
+      onDone={load}
+    />
+  {/if}
   <form onsubmit={create}>
     <label>
       {t('projects.name')}

@@ -33,6 +33,23 @@ export interface RecoveryCodes {
   recovery_codes: string[];
 }
 
+/** Bytes received by the machines over a month, by each way. */
+export interface Traffic {
+  direct: number;
+  relayed: number;
+  cached: number;
+}
+
+/** The files the server keeps until the depot has them. `quota` 0: none. */
+export interface CacheSummary {
+  quota: number;
+  used: number;
+  files: number;
+  waiting: number;
+  month: Traffic;
+  outbound: number;
+}
+
 export interface AdminKey {
   public_key: string | null;
   fingerprint: string | null;
@@ -484,6 +501,7 @@ export function client(
     diagnostics: (filter: DiagnosticFilter) => request<Journal>('GET', diagnosticsUrl(filter)),
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
+    cache: () => request<CacheSummary>('GET', '/api/v1/admin/cache'),
     projects: () => request<AdminProject[]>('GET', '/api/v1/admin/projects'),
     forgetResolveProject: (id: number) =>
       request<void>('POST', `/api/v1/admin/projects/${id}/forget-resolve`),

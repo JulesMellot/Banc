@@ -12,7 +12,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 |---|---|---|
 | Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
 | Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
-| File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1) | Admin setting for the limit, VPS cache (3.9) |
+| File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1); an optional cache on the VPS until the depot has a file, and **Publier et éteindre** (3.9) | Admin setting for the limit |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day and camera, and proxies rendered by Resolve, checked and linked (4.8) | Never run with a real card, nor on a Mac or a PC |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
@@ -24,7 +24,7 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4) | Never run on a real Resolve; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); the queue of deferred and delegated renders on the server, with the permission of each machine (6.2), shown nowhere yet | Never run on a real Resolve; renders in several files are only listed; nothing runs a job of the queue yet (6.3); notifications (6.4) |
 
-**Released.** 0.13.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.2, 6.2 and 7.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 28 lots of 37 are done.
+**Released.** 0.13.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.2, 3.9, 6.2 and 7.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 29 lots of 37 are done.
 
 ## 2. Order
 
@@ -426,7 +426,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 3.6 Free up space, two-copy rule
 - [x] 3.7 History, restore, retired files
 - [x] 3.8 Depot image for a NAS
-- [ ] 3.9 VPS cache
+- [x] 3.9 VPS cache
 - [x] 4.1 Resolve bridge
 - [x] 4.2 Project versions, server side
 - [x] 4.3 Ingest: verified copy of a card
@@ -463,6 +463,7 @@ An AI session has no Resolve. These do not block other lots, but a failure found
 | After 0.1 | Mac and PC | Install the release, create a project, synchronize. The Banc volume is created for the first time on real machines. Try a standard account on the Mac. |
 | After 3.3 | Mac and PC | A clip imported on one is online on the other, preferences untouched. |
 | After 3.8 | Synology or QNAP | Follow `packaging/depot/README.md`. Publish a file, then replace the container: the web admin still shows one depot, online. |
+| After 3.9 | Two homes and a NAS | Set `BANC_CACHE_QUOTA_GB`, turn the depot off, add a proxy, press **Publier et éteindre** and turn the computer off when the window says so. The other home gets the proxy. Turn the depot on: a while later the web admin shows no file waiting. |
 | After 4.1, then after each Resolve lot | Mac, PC, Linux | `banc-session bridge-check`, with Resolve open. Send the JSON to the next session. |
 | After 4.4 | Mac and PC | Open a new project from the window on one, then on the other. Rename it in Resolve and open it again. Press the button on both at the same time. |
 | After 4.5 | Mac and PC | Close a project in Resolve: a version appears within two minutes. Close it again unchanged: none does. Restore the version on the other machine: timeline, media and proxies are there, and the current project is untouched. |

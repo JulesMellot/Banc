@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use banc_agent::project::{self, consolidate, free, ingest, originals};
+use banc_agent::project::{self, consolidate, free, hand_over, ingest, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
@@ -334,6 +334,9 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|report| serde_json::json!({ "type": "done", "report": report }))
         }
+        args::ProjectAction::HandOver { volume } => leave(socket, volume)
+            .await
+            .map(|report| serde_json::json!({ "type": "handed_over", "report": report })),
         args::ProjectAction::Free { name, volume, look } => {
             // Nothing to free where there is no volume: never creates it.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -458,6 +461,22 @@ async fn consolidate_project(
         consolidate::Options::of_the_team(socket).await?
     };
     consolidate::consolidate(socket, &volume, &found, &items, &options).await
+}
+
+async fn leave(
+    socket: &Path,
+    volume: Option<PathBuf>,
+) -> Result<hand_over::Report, project::ProjectError> {
+    let volume = match volume {
+        Some(volume) => volume,
+        None => project::volume(socket, Creation::Never).await?,
+    };
+    let options = project::Options::default();
+    hand_over::hand_over(socket, &volume, &options, |progress| {
+        let line = serde_json::json!({ "type": "progress", "progress": progress });
+        let _ = print(&format!("{line}\n"));
+    })
+    .await
 }
 
 async fn sync_project(

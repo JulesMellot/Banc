@@ -9,7 +9,7 @@ One process, three listeners:
 | Part | Default address | Role |
 |---|---|---|
 | HTTP API and web admin | `127.0.0.1:8080` (TCP) | Enrollment, server information, admin |
-| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`) |
+| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`), file cache when it has a quota (`banc/cache/1`, `banc/blobs/1`) |
 | iroh relay | `127.0.0.1:3340` (TCP), reached through the HTTP port | Relay of the team's iroh traffic, enrolled machines only |
 
 The server runs in Docker (`packaging/server/README.md`). TLS is terminated in front of it, by Coolify's proxy or by the Caddy of `packaging/server/compose.yaml`. The HTTP port carries everything: the API, the web admin, and the relay's `/relay`, `/ping` and `/generate_204` paths, which it forwards to the relay's local listener. Publishing UDP 443 is optional: without it, agents reach the server through the relay.
@@ -17,6 +17,7 @@ The server runs in Docker (`packaging/server/README.md`). TLS is terminated in f
 The server keeps in `data_dir` (the `banc-data` Docker volume):
 
 - `banc.sqlite`: the database;
+- `cache/`: the files that wait for the depot, only with a [quota](#file-cache);
 - `server.key`: its iroh key, mode 0600. The VPS has no keychain;
 - `setup-token`: present only until the first admin exists;
 - `packages/`: the files of the packages;
@@ -120,6 +121,40 @@ What to do with them is in [`packaging/server/README.md`](../packaging/server/RE
 
 The jobs are in `render_jobs`. The server chooses a machine and keeps the leases, but never sends a job: machines come and ask. See [the render queue](render-queue.md). A failure of the queue itself is `render_queue_failed` in the diagnostics.
 
+## File cache
+
+Off by default. With a quota, the server keeps the proxies and media of the workstations that cannot reach the depot, until the depot has them. What enters, and who reads it, is in [peer files](peer-files.md#the-cache-of-the-vps).
+
+```toml
+[cache]
+quota_gb = 50      # 0 or no section: no cache
+expire_days = 30   # without a request, once the depot has the file
+```
+
+In Docker, `BANC_CACHE_QUOTA_GB` fills the quota.
+
+**Room.** Two limits, both checked before a file is accepted: the quota, and the free space of the disk, of which 1 GiB stays free after everything expected, package uploads included. The place of a file is held from its first byte. When it does not fit, the least requested files that the depot has leave first. If that is not enough, nothing leaves, and the new file is refused: the workstation keeps it and says so.
+
+**Leaving.** A file leaves only after a depot proved, at that moment, that it holds it. The line of the catalog is only a reason to ask. A depot that is off, or late, proves nothing, and the file stays, even expired. The server looks every hour, and when room is needed.
+
+**The quota taken away** while files are there: nothing enters any more, the files are still given, and they leave as the depot confirms them. The folder goes at the next start after the last one.
+
+**What a crash leaves**, put right at the next start (`cache_repaired`):
+
+| Cut | At the start |
+|---|---|
+| Place held, no byte received | The row goes. The workstation offers the file again |
+| Middle of a reception | Kept, and resumed from the last checkpoint (64 MB at most are sent again). Dropped after 24 hours if nobody resumes it |
+| File in place, row not marked complete | Marked complete |
+| Depot asked, answer not used | The file is still there. The depot is asked again |
+| Middle of a deletion, after the proof | The store no longer knows the file: its row and what is left of its content go |
+
+The cache is not a depot. Its files are not in the [backup of the server](#backups-on-the-depot), nor read by the monthly check: a server restored elsewhere starts with an empty cache, and the workstations offer their files again. A copy that the depot found damaged proves nothing, so the file stays here for the repair.
+
+Four files are received and eight sent at once. A file is never in memory, nor its outboard ([measurements](measurements.md)).
+
+The first page of the web admin shows the space used, the quota, the files that wait for the depot, and what the server sent this month. `banc_server::traffic::by_project` gives the detail per project.
+
 ## HTTP API
 
 Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web admin maps codes to French text (`error.<code>` in `ui/src/lib/i18n/fr.json`).
@@ -136,6 +171,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/totp/disable`, `.../recovery-codes` | yes | Ask for the password and a code. Turn it off, or replace the recovery codes |
 | `POST /api/v1/admin/logout` | yes | Ends the session |
 | `GET /api/v1/admin/me` | yes | Current admin |
+| `GET /api/v1/admin/cache` | yes | Space, quota and files of the cache, bytes received this month by each way, and what the server sent |
 | `GET /api/v1/admin/diagnostics` | yes | Latest 100 events. Optional `machine_id`, `level`, `component`, `before` (exclusive event ID). `export=true` downloads all matching events with a technical snapshot. |
 | `POST /api/v1/admin/diagnostics` | yes | Report an uncaught web interface error with only `rejection` (boolean), `line` and `column` (unsigned integers). |
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |

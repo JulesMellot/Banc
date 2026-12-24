@@ -149,6 +149,13 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 None => error("not_enrolled", "this machine has not joined a team"),
             }
         }
+        Request::FillCache { .. } | Request::HandOver => {
+            let files = crate::lock(&shared.files).clone();
+            match files {
+                Some(files) => files.answer_cache(request).await,
+                None => error("not_enrolled", "this machine has not joined a team"),
+            }
+        }
         Request::Busy { seconds } => {
             if let Some(files) = crate::lock(&shared.files).clone() {
                 files.set_busy(Duration::from_secs(seconds.into()));

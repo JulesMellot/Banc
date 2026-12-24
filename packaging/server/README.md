@@ -51,6 +51,12 @@ On a plain VPS, run `docker compose exec banc-server banc-reset-password` instea
 
 The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin and turns off their two-step sign-in ("Sécurité" page of the web admin), so it also helps after losing the telephone and the recovery codes. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
 
+## The file cache
+
+Off until you give it space. With it, a workstation that the depot cannot reach leaves its proxies and media on the server before it is turned off, and the depot takes them later ([details](../../docs/server.md#file-cache)). These files count in the bandwidth of the VPS.
+
+Set `BANC_CACHE_QUOTA_GB` to a number of GB, for example `50`, in the same place as the variables below, then deploy again. Remove it to turn the cache off: what is there stays until the depot has it.
+
 ## The shared Resolve library
 
 The team's projects live in one shared Resolve library, a PostgreSQL database next to the server. It is off until you turn it on, and a server without it downloads and runs nothing more.

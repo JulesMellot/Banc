@@ -58,6 +58,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/admin/invites/{id}/revoke", post(revoke_invite))
         .route("/api/v1/admin/machines", get(list_machines))
+        .route("/api/v1/admin/cache", get(cache_summary))
         .route("/api/v1/admin/projects", get(list_projects))
         .route(
             "/api/v1/admin/projects/{id}/forget-resolve",
@@ -720,6 +721,13 @@ struct ProjectView {
     project: Project,
     /// Name of its project in Resolve, once someone opened it.
     resolve: Option<String>,
+}
+
+async fn cache_summary(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+) -> AppResult<Json<crate::cache::Summary>> {
+    Ok(Json(crate::cache::summary(&state)?))
 }
 
 async fn list_projects(

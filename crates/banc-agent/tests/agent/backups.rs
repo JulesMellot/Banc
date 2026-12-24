@@ -71,7 +71,7 @@ impl Studio {
 
     /// Turns the depot off, lets the disk damage a file that is due for its
     /// monthly check, and turns the depot on.
-    async fn damage_at_depot(&mut self, content: &[u8]) -> PathBuf {
+    pub(super) async fn damage_at_depot(&mut self, content: &[u8]) -> PathBuf {
         let store = self.identity().join("store");
         self.stop_depot().await;
         let hash = Hash::of(content).to_string();
@@ -161,7 +161,7 @@ async fn a_workstation_cannot_have_a_backup() {
     // Lost on the server's side: it makes another at once.
     state.db().execute("DELETE FROM backup_copies", []).unwrap();
     state.backups.look();
-    let waiting = studio.server._dir.path().join("data").join("backup");
+    let waiting = studio.server.dir.path().join("data").join("backup");
     eventually("a backup that waits", || {
         std::fs::read_dir(&waiting).is_ok_and(|entries| {
             entries.flatten().any(|entry| {
@@ -209,7 +209,7 @@ async fn a_server_comes_back_from_the_backup_of_the_depot_alone() {
     let admin_key = studio.server.admin_key.clone();
     let old = std::mem::replace(&mut studio.server, Server::start().await);
     old.running.shutdown().await.unwrap();
-    drop(old._dir);
+    drop(old.dir);
 
     let work = tempfile::tempdir().unwrap();
     let sealed = studio.sealed().pop().unwrap();
@@ -230,9 +230,11 @@ async fn a_server_comes_back_from_the_backup_of_the_depot_alone() {
     let unused = std::mem::replace(
         &mut studio.server,
         Server {
-            _dir: work,
+            dir: work,
             running,
             admin_key,
+            config,
+            clock: Arc::new(AtomicI64::new(NOW)),
         },
     );
     unused.running.shutdown().await.unwrap();

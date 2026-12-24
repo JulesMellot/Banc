@@ -15,13 +15,15 @@ use serde::Deserialize;
 const DATABASE_FILE: &str = "banc.sqlite";
 /// Folder of the package files in `data_dir`.
 const PACKAGES_DIR: &str = "packages";
+/// Folder of the file cache in `data_dir`.
+const CACHE_DIR: &str = "cache";
 /// Name of the server's iroh key in `data_dir`.
 const SERVER_KEY_FILE: &str = "server.key";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Server data folder (SQLite database, server key, later the file
+    /// Server data folder (SQLite database, server key, packages, file
     /// cache).
     pub data_dir: PathBuf,
     /// Address at which workstations and admins reach the server, written
@@ -38,6 +40,8 @@ pub struct Config {
     pub relay: RelayConfig,
     #[serde(default)]
     pub collaboration: CollaborationConfig,
+    #[serde(default)]
+    pub cache: CacheConfig,
     #[serde(default)]
     pub logs: LogsConfig,
 }
@@ -125,6 +129,26 @@ pub struct CollaborationConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
+pub struct CacheConfig {
+    /// Space for the proxies and media that wait for the depot, in GB (10^9
+    /// bytes). 0: no cache.
+    pub quota_gb: u32,
+    /// A file nobody asked for during this many days leaves, once the depot
+    /// has it.
+    pub expire_days: u32,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            quota_gb: 0,
+            expire_days: 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct LogsConfig {
     /// Log folder. When absent: the usual location for the OS.
     pub dir: Option<PathBuf>,
@@ -203,6 +227,9 @@ impl Config {
         if config.logs.keep_days == 0 {
             return Err(ConfigError::Invalid("logs.keep_days must be at least 1"));
         }
+        if config.cache.expire_days == 0 {
+            return Err(ConfigError::Invalid("cache.expire_days must be at least 1"));
+        }
         if matches!(&config.logs.dir, Some(dir) if dir.as_os_str().is_empty()) {
             return Err(ConfigError::Invalid("logs.dir is empty"));
         }
@@ -254,6 +281,10 @@ impl Config {
     /// Where the content of the package files is kept.
     pub fn packages_dir(&self) -> PathBuf {
         self.data_dir.join(PACKAGES_DIR)
+    }
+
+    pub fn cache_dir(&self) -> PathBuf {
+        self.data_dir.join(CACHE_DIR)
     }
 
     pub fn server_key_path(&self) -> PathBuf {
@@ -496,6 +527,18 @@ mod tests {
             invalid(r#"level = "chatty""#),
             Err(ConfigError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn no_cache_without_a_quota() {
+        let base = "data_dir = \"/d\"\n";
+        assert_eq!(parse(base).unwrap().cache.quota_gb, 0);
+        let cache = parse(&format!("{base}[cache]\nquota_gb = 40"))
+            .unwrap()
+            .cache;
+        assert_eq!((cache.quota_gb, cache.expire_days), (40, 30));
+        let never = parse(&format!("{base}[cache]\nquota_gb = 40\nexpire_days = 0"));
+        assert!(matches!(never, Err(ConfigError::Invalid(_))));
     }
 
     #[test]

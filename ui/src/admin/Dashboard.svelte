@@ -8,6 +8,7 @@
     type AdminKey,
     type AdminProject,
     type BackupStatus,
+    type CacheSummary,
     type InviteCreated,
     type InviteRow,
     type Machine,
@@ -69,6 +70,7 @@
   let invites = $state<InviteRow[]>([]);
   let manifest = $state<ManifestView | null>(null);
   let files = $state<StoredFile[]>([]);
+  let cache = $state<CacheSummary | null>(null);
   let grid = $state<MachinePackages[]>([]);
   let backups = $state<BackupStatus | null>(null);
   let now = $state(nowSeconds());
@@ -107,7 +109,7 @@
 
   async function refresh() {
     await attempt(async () => {
-      [adminKey, machines, projects, templates, invites, manifest, files, grid, backups] =
+      [adminKey, machines, projects, templates, invites, manifest, files, grid, backups, cache] =
         await Promise.all([
           api.adminKey(),
           api.machines(),
@@ -118,6 +120,7 @@
           api.packageFiles(),
           api.packagesGrid(),
           api.backups(),
+          api.cache(),
         ]);
       now = nowSeconds();
     });
@@ -236,7 +239,7 @@
     {#if !loaded}
       <p class="muted" aria-live="polite">{t('common.loading')}</p>
     {:else if page === 'overview'}
-      <Overview {machines} {grid} {manifest} {invites} {items} {now} />
+      <Overview {machines} {grid} {manifest} {invites} {items} {cache} {now} />
     {:else if page === 'projects'}
       <Projects {projects} {now} onForget={forgetResolveProject} onRename={renameProject} />
       <Templates {templates} onSave={saveTemplate} onDelete={deleteTemplate} />

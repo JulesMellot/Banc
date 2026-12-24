@@ -73,6 +73,18 @@ pub async fn project_sync(
     .await
 }
 
+/// Publishes every project of this workstation, and sends what the others
+/// need to the cache of the server. Only says whether the computer can be
+/// turned off.
+#[tauri::command]
+pub async fn project_hand_over(app: tauri::AppHandle) -> CommandResult<Value> {
+    let args = vec!["hand-over".to_owned()];
+    run("project", args, "report", move |mut line| {
+        let _ = app.emit(PROGRESS, line["progress"].take());
+    })
+    .await
+}
+
 /// The files that the timeline shown in Resolve uses, and what fetching them
 /// takes. Only looks.
 #[tauri::command]

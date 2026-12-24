@@ -60,6 +60,15 @@ listen = "127.0.0.1:3340"
 # password_file.
 # backups_dir = "/var/lib/banc-backups"
 
+# Files kept on this server until the depot has them, for the workstations
+# that cannot reach the depot. Without this section, nothing is kept.
+# [cache]
+# Disk space given to it, in GB. 0: no cache. Banc also leaves 1 GB of the
+# disk free, whatever the quota.
+# quota_gb = 50
+# Days without a request after which a file leaves, once the depot has it.
+# expire_days = 30
+
 [logs]
 # Log folder, one file per day. Default: /var/log/banc.
 # dir = "/var/log/banc"

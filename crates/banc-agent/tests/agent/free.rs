@@ -218,7 +218,8 @@ async fn only_what_was_shown_and_published_goes() {
     studio.sync(1, false).await;
     studio.write(1, MUSIC, b"hers");
     studio.sync(1, false).await;
-    studio.wait_depot(4).await;
+    // The three contents of the music, the proxy and the new file.
+    studio.wait_depot(5).await;
     studio.assert_stays(0, MUSIC, Reason::Changed).await;
 
     // Paths that a list must not name.

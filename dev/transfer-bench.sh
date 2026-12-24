@@ -8,6 +8,8 @@
 #   one      the same with a single source
 #   direct   two sources through the Internet, 80 Mbit/s of upload each
 #   relay    one source, reached through the relay only for 12 seconds
+#   cache    one source sends the file to the cache of the server and stops,
+#            the reader then takes it from there
 #
 # Build first: cargo build --release -p banc-agent --bin banc-agent --example bench_server
 # The results are in docs/measurements.md.
@@ -30,6 +32,7 @@ case $scenario in
     one) net=192.168.77 sources=1 ;;
     direct) rate=80mbit ;;
     relay) sources=1 ;;
+    cache) sources=1; export BENCH_CACHE_GB=100 ;;
     *) echo "unknown scenario" >&2; exit 2 ;;
 esac
 
@@ -76,6 +79,30 @@ for i in $(seq 2 $last); do
     agent "$i" enroll "${links[$((i - 2))]}" >/dev/null
     until agent "$i" status | grep -q '"connected"'; do sleep 0.2; done
 done
+
+server_memory() { echo "server, $1: $(grep -h "VmHWM\|VmRSS" /proc/$server/status | tr -s '\t\n ' ' ')"; }
+if [[ $scenario == cache ]]; then
+    # The bench removes the folder at the end: nothing of a real volume.
+    agent 3 project create Bench >/dev/null
+    mkdir -p "$work/volume/Bench/Audio"
+    file=$work/volume/Bench/Audio/file.wav
+    head -c "${size}M" /dev/urandom >"$file"
+    touch -d '1 hour ago' "$file"
+    server_memory "at rest"
+    seconds=$SECONDS
+    agent 3 project hand-over --volume "$work/volume" >"$work/out"
+    tail -n 1 "$work/out"
+    server_memory "received in $((SECONDS - seconds)) s"
+    hash=$(agent 3 publish "$file")
+    kill "${pids[3]}"
+    wait "${pids[3]}" 2>/dev/null || true
+    seconds=$SECONDS
+    agent 2 fetch "$hash" "$work/received" >/dev/null
+    cmp "$file" "$work/received"
+    server_memory "sent in $((SECONDS - seconds)) s"
+    echo "agent 2, peak memory: $(grep VmHWM "/proc/${pids[2]}/status" | tr -s '\t ' ' ')"
+    exit
+fi
 
 head -c "${size}M" /dev/urandom >"$work/file"
 for i in $(seq 3 $last); do

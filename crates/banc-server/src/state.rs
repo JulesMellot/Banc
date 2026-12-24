@@ -10,6 +10,7 @@ use tokio::sync::watch;
 
 use crate::auth::AuthError;
 use crate::backup::Backups;
+use crate::cache::Cache;
 use crate::client_address::Network;
 use crate::control::Registry;
 use crate::library::Library;
@@ -56,6 +57,8 @@ pub struct AppState {
     pub packages_dir: PathBuf,
     /// Package files on their way.
     pub uploads: crate::uploads::Uploads,
+    /// The files that wait for the depot. Without a quota there is none.
+    pub cache: Option<Cache>,
     /// The shared library. Without it there is no tunnel.
     pub library: Option<Library>,
     /// Version of the latest manifest: connected agents follow it.
@@ -108,6 +111,7 @@ impl AppState {
             relay_addr: OnceLock::new(),
             uploads: crate::uploads::Uploads::new(packages_dir.clone()),
             packages_dir,
+            cache: None,
             library: None,
             manifest_version: watch::Sender::new(latest),
             throttle: Throttle::new()?,

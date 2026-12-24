@@ -210,7 +210,7 @@ Sources, in order of preference:
 1. a workstation on the same LAN;
 2. any machine reachable over a direct connection: running workstations and the depot;
 3. the VPS cache, if the file is there;
-4. a machine reachable only through the relay. In that case the server also caches the file on the way, so that the next ones do not go through the relay again.
+4. a machine reachable only through the relay. The server does not cache a file on the way: the relay only sees encrypted traffic. The workstation that the depot cannot reach directly sends its proxies and media to the cache instead (decided 2026-12-23, lot 3.9).
 
 Rules:
 
@@ -265,7 +265,7 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 - The admin sees, per project and per month, the share of transfers done directly, through the relay and through the cache. This is the indicator to watch for cost.
 - Expiry after N days without a request.
 - A file is never deleted from the cache until the depot has confirmed it.
-- Files of projects marked active stay in the cache within the quota.
+- Files of projects marked active stay in the cache within the quota. This waits for lot 8.2, which marks projects.
 - The admin sees cache usage and the outbound volume from the VPS over the month.
 
 ### NAS depot
@@ -398,6 +398,7 @@ A render machine is a bonus. Everything works without one.
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |
 | On a depot | Once a night, the backup of the server. Once a month per file, a slow check between the transfers. |
+| End of a synchronization, and the server has a cache | If no depot answers directly, the proxies and media it lacks go to the cache, then back to rest. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |

@@ -7,7 +7,8 @@
 //! direct address (docs/measurements.md).
 //!
 //! `BENCH_ADDRESS` is the address to listen on, 127.0.0.1 by default, and
-//! `BENCH_INVITES` the number of links to print, for `dev/transfer-bench.sh`.
+//! `BENCH_INVITES` the number of links to print, and `BENCH_CACHE_GB` the
+//! quota of the cache, for `dev/transfer-bench.sh`.
 //!
 //! Development tool, not shipped.
 
@@ -37,6 +38,9 @@ fn main() -> anyhow::Result<()> {
     let relay_only = args.next().is_some_and(|word| word == "relay-only");
     let address = std::env::var("BENCH_ADDRESS").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let invites: usize = std::env::var("BENCH_INVITES").map_or(Ok(1), |count| count.parse())?;
+    let cache = std::env::var("BENCH_CACHE_GB").map_or(String::new(), |quota| {
+        format!("[cache]\nquota_gb = {quota}\n")
+    });
     let (relay, iroh) = (free_port(&address)?, free_port(&address)?);
     let public_addrs = if relay_only {
         String::new()
@@ -48,7 +52,7 @@ fn main() -> anyhow::Result<()> {
          [http]\nlisten = \"{address}:0\"\n\
          [iroh]\nlisten = \"{address}:{iroh}\"\npublic_addrs = [{public_addrs}]\n\
          [relay]\nlisten = \"{address}:{relay}\"\nurl = \"http://localhost:{relay}\"\n\
-         {collaboration}"
+         {collaboration}{cache}"
     );
     let config = Config::parse(&text, std::path::Path::new("."))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()

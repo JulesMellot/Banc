@@ -2,12 +2,14 @@
 //! The catalog never supplies a local path, command or relay URL.
 
 mod backups;
+mod cache;
 mod check;
 mod depot;
 mod in_place;
 mod local;
 mod release;
 mod sources;
+mod traffic;
 mod uplink;
 
 use std::collections::HashSet;
@@ -72,6 +74,10 @@ pub(crate) struct Files {
     /// Machines that sent wrong data for a file: not asked again for it
     /// while this agent runs.
     liars: crate::Mutex<HashSet<(PublicKey, Hash)>>,
+    /// To reach the server, and its cache.
+    team: Enrolled,
+    filler: cache::Filler,
+    ledger: traffic::Ledger,
 }
 
 impl Files {
@@ -108,6 +114,9 @@ impl Files {
             backups: root.join("backups"),
             uplink: Uplink::new(team.machine_role != MachineRole::Depot),
             liars: crate::Mutex::default(),
+            team: team.clone(),
+            filler: cache::Filler::default(),
+            ledger: traffic::Ledger::default(),
         })
     }
 
@@ -117,6 +126,7 @@ impl Files {
             () = self.replicate(), if self.depot => {}
             () = self.keep_backups(), if self.depot => {}
             () = self.check_files(), if self.depot => {}
+            () = self.report_traffic() => {}
         }
     }
 
@@ -320,14 +330,18 @@ impl Files {
             return Ok(entry);
         }
         let damaged = self.store.known(hash)?.is_some_and(|known| known.damaged);
-        let Reply::Sources { size, peers } = self.link.request(Request::Sources { hash }).await?
+        let Reply::Sources {
+            size,
+            peers,
+            cached,
+        } = self.link.request(Request::Sources { hash }).await?
         else {
             anyhow::bail!("unknown file");
         };
         ensure!(size <= MAX_SIZE && peers.len() <= 32, "invalid source list");
         let mut permissions = self.link.permissions.subscribe();
         let entry = tokio::select! {
-            entry = self.gather(hash, size, peers) => entry?,
+            entry = self.gather(hash, size, peers, cached) => entry?,
             _ = permissions.changed() => anyhow::bail!("access changed"),
         };
         self.announce(entry.hash, entry.size).await?;
