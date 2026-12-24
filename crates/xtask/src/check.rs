@@ -81,7 +81,15 @@ fn run_step(root: &Path, step: Step, base: &str) -> anyhow::Result<()> {
         }
         Step::CrossClippy => cross_clippy(root),
         Step::Tests => {
-            run(cargo(&["nextest", "run", "--workspace", "--locked"]).current_dir(root))?;
+            // Every failure at once: a run on macOS or Windows is long.
+            run(cargo(&[
+                "nextest",
+                "run",
+                "--workspace",
+                "--locked",
+                "--no-fail-fast",
+            ])
+            .current_dir(root))?;
             run(cargo(&["test", "--workspace", "--doc", "--locked"]).current_dir(root))
         }
         Step::Migrations => {

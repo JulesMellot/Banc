@@ -154,29 +154,23 @@ async fn a_backup_is_good_once_the_depot_has_it() {
 async fn a_workstation_cannot_have_a_backup() {
     let mut studio = Studio::open().await;
     let state = studio.server.running.state.clone();
-    backup::now(&state, PATIENCE).await.unwrap();
+    let first = backup::now(&state, PATIENCE).await.unwrap();
     // Without its depot, the next one waits on the server.
     studio.stop_depot().await;
     let (nas, paul) = (studio.depot(), studio.dir.path().join("paul"));
     // Lost on the server's side: it makes another at once.
     state.db().execute("DELETE FROM backup_copies", []).unwrap();
     state.backups.look();
-    let waiting = studio.server.dir.path().join("data").join("backup");
-    eventually("a backup that waits", || {
-        std::fs::read_dir(&waiting).is_ok_and(|entries| {
-            entries.flatten().any(|entry| {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                name.parse::<Hash>().is_ok()
-            })
-        })
-    })
-    .await;
-    let hash: Hash = only(&waiting)
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .parse()
-        .unwrap();
+    // The server gives a backup once its row is written, after its file.
+    let next = || -> Option<Hash> {
+        let sql = "SELECT hash FROM backups WHERE id > ?1 ORDER BY id DESC LIMIT 1";
+        let hash = state
+            .db()
+            .query_row(sql, [first.id], |row| row.get::<_, String>(0));
+        Some(hash.ok()?.parse().unwrap())
+    };
+    eventually("a backup that waits", || next().is_some()).await;
+    let hash = next().unwrap();
     studio.agents.remove(0).stop().await;
     assert_eq!(
         ask_for_backup(&studio, &paul, hash).await,
