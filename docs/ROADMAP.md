@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-23, from `main` at `b63e607`.
+What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-24, from `main` at `1f5c80f`.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what to build next, in what order, and what can run in parallel.
@@ -18,13 +18,14 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39) | Signed installers, Linux packages |
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
+| Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1) | Never seen with the files of a real team |
 | Diagnostics | Team journal and JSON export | |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); renders asked from the window, for later or for another machine, with the permission of each machine (6.2), done on a workstation that nobody uses and published in `Exports/` (6.3) | Never run on a real Resolve; renders in several files are only listed; a plugin outside the manifest is not noticed; notifications (6.4) |
 
-**Released.** 0.13.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.2, 3.9, 6.2, 6.3 and 7.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 31 lots of 37 are done.
+**Released.** 0.14.0 (2026-12-24), with installers for macOS and Windows, has everything in the table above except lots 5.5, 6.3 and 8.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 32 lots of 37 are done.
 
 ## 2. Order
 
@@ -448,7 +449,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [ ] 7.2 Signed installers for macOS and Windows
 - [ ] 7.3 Linux packages and tray icon
 - [x] 7.4 Admin sign-in: TOTP, rate limit
-- [ ] 8.1 Dashboard: copies, space, transfers
+- [x] 8.1 Dashboard: copies, space, transfers
 - [ ] 8.2 Archiving a project
 - [ ] 8.3 User and admin guides
 

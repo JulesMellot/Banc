@@ -16,6 +16,19 @@ pub fn restart() -> std::io::Result<()> {
     std::process::exit(RESTARTING);
 }
 
+/// Asks Linux for ordinary memory pages, for a program that sleeps most of
+/// the time. Otherwise a huge page of 2 MiB backs some allocation, or not,
+/// depending on the address it gets at each start. Nothing to do on the other
+/// systems. The programs started from here inherit it: never call it in one
+/// that starts Resolve.
+pub fn use_small_pages() {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = rustix::thread::disable_transparent_huge_pages(true) {
+        // An old kernel: it only costs memory.
+        tracing::debug!(name: "huge_pages_kept", "keeping huge pages: {error}");
+    }
+}
+
 /// Keeps Windows from opening a console for a program that talks to the
 /// window through its output.
 pub fn without_console(command: &mut std::process::Command) {
@@ -38,3 +51,12 @@ pub(crate) fn detach(command: &mut std::process::Command) {
 
 #[cfg(not(unix))]
 pub(crate) fn detach(_command: &mut std::process::Command) {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn huge_pages_are_turned_off() {
+        super::use_small_pages();
+        assert!(rustix::thread::transparent_huge_pages_are_disabled().unwrap());
+    }
+}

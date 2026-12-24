@@ -144,6 +144,8 @@ Computer name and OS version are read once at start; the installed Resolve at ev
 
 These sources come from section 11 of the plan and must be confirmed on real machines (step 5 of `docs/phase1-checklist.md`).
 
+The inventory also carries the space of the disk that holds the Banc volume, or the store of a depot (`Inventory::storage`), read at the same heartbeat. The agent sends it again only when it is news: the disk was unplugged or came back, its size changed, it became low or stopped being low, or the free space moved by more than 10%. Low is less than a tenth of the disk and less than 100 GiB. A volume created after the connection is reported at the next heartbeat. An older agent sends nothing, and the web admin shows the space as unknown.
+
 ## The installer of Resolve
 
 The signed manifest can carry, next to the version of Resolve, one installer per system and architecture: file, BLAKE3 hash, kind (`pkg`, `msi`, `exe` or `run`) and silent arguments. The admin uploads the file. Banc neither ships Resolve nor fetches it from Blackmagic. The window shows all of it before the admin signs. The code is in `banc_agent::resolve_install`.

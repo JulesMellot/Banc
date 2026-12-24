@@ -147,7 +147,7 @@ async fn session(
     let connection = tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(addr, control::ALPN))
         .await
         .map_err(|_| anyhow::anyhow!("timed out"))??;
-    let mut inventory = shared.inventory();
+    let mut inventory = shared.described();
     record_resolve(&inventory);
     let hello = AgentMessage::Hello {
         agent_version: banc_proto::VERSION.to_owned(),
@@ -230,7 +230,7 @@ async fn session(
     loop {
         tokio::select! {
             _ = ticker.tick() => {
-                let current = shared.inventory();
+                let current = shared.described().settled(&inventory);
                 if current.resolve != inventory.resolve { record_resolve(&current); }
                 let message = next_message(&inventory, &current);
                 inventory = current;
@@ -242,7 +242,7 @@ async fn session(
                 let report = reports.borrow_and_update().clone();
                 // Another Resolve changes the report: the server needs to
                 // know which one before it opens the library.
-                let current = shared.inventory();
+                let current = shared.described().settled(&inventory);
                 if current.resolve != inventory.resolve {
                     record_resolve(&current);
                     let message = next_message(&inventory, &current);

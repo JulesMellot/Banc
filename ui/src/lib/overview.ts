@@ -1,6 +1,6 @@
 // What the admin overview puts in front of the admin: what needs a hand, and how far each
 // machine is from the published manifest.
-import type { BackupStatus, Machine, MachinePackages, ManifestView } from './api';
+import type { BackupStatus, Machine, MachinePackages, ManifestView, Safety } from './api';
 
 export type Severity = 'bad' | 'warn';
 
@@ -14,7 +14,55 @@ export type Attention =
   | { kind: 'backup_none' | 'backup_never' | 'backup_late'; severity: Severity }
   | { kind: 'backup_library'; severity: Severity }
   | { kind: 'damaged'; severity: Severity; count: number }
+  | { kind: 'missing' | 'rush_alone' | 'alone' | 'unsure'; severity: Severity; count: number }
+  | { kind: 'depot_silent' | 'disk_missing' | 'space_low'; severity: Severity; machine: string }
+  | { kind: 'safety_unknown'; severity: Severity }
   | { kind: 'behind'; severity: Severity; machine: string; version: number | null };
+
+/** Something can be lost today. */
+const LOSS: Attention['kind'][] = [
+  'no_admin_key',
+  'backup_none',
+  'backup_never',
+  'backup_late',
+  'backup_library',
+  'damaged',
+  'missing',
+  'rush_alone',
+  'alone',
+];
+/** Nobody can promise that nothing would be. */
+const DOUBT: Attention['kind'][] = ['unsure', 'depot_silent', 'safety_unknown'];
+
+export interface Verdict {
+  answer: 'yes' | 'unknown' | 'no';
+  why: Attention[];
+  /** What needs a hand but puts no file at risk. */
+  others: Attention[];
+}
+
+/** "Can I lose something today?" In doubt the answer is not "no". */
+export function verdict(items: Attention[]): Verdict {
+  const losses = items.filter((item) => LOSS.includes(item.kind));
+  const doubts = items.filter((item) => DOUBT.includes(item.kind));
+  return {
+    answer: losses.length > 0 ? 'yes' : doubts.length > 0 ? 'unknown' : 'no',
+    why: [...losses, ...doubts],
+    others: items.filter((item) => !LOSS.includes(item.kind) && !DOUBT.includes(item.kind)),
+  };
+}
+
+/** "12 %". Never "0 %" for something, nor "100 %" when something is left. */
+export function share(part: number, total: number): string {
+  if (total <= 0 || part <= 0) {
+    return '0 %';
+  }
+  const percent = (part / total) * 100;
+  if (percent < 1) {
+    return '< 1 %';
+  }
+  return part < total && percent > 99 ? '> 99 %' : `${Math.round(percent)} %`;
+}
 
 /** How a machine stands against the packages it reported. */
 export interface Compliance {
@@ -57,6 +105,8 @@ export function attention(
   manifest: ManifestView | null,
   hasAdminKey: boolean,
   backups: BackupStatus | null = null,
+  /** `null`: the server could not say. `undefined`: not known yet. */
+  safety?: Safety | null,
 ): Attention[] {
   const items: Attention[] = [];
   if (!hasAdminKey) {
@@ -64,6 +114,9 @@ export function attention(
   }
   if (backups) {
     items.push(...backupAttention(backups));
+  }
+  if (safety !== undefined) {
+    items.push(...safetyAttention(safety, machines));
   }
   const published = manifest?.published?.version ?? null;
   for (const machine of activeMachines(machines)) {
@@ -134,6 +187,37 @@ function backupAttention(status: BackupStatus): Attention[] {
     items.push({ kind: 'damaged', severity: 'bad', count });
   }
   return items;
+}
+
+/** The damaged files come with the backups, from the same check of the depot. */
+function safetyAttention(safety: Safety | null, machines: Machine[]): Attention[] {
+  if (!safety) {
+    return [{ kind: 'safety_unknown', severity: 'warn' }];
+  }
+  const { missing, alone, alone_originals: rushes, unsure } = safety.total;
+  const items: Attention[] = [
+    { kind: 'missing', severity: 'bad', count: missing },
+    { kind: 'rush_alone', severity: 'bad', count: rushes },
+    { kind: 'alone', severity: 'bad', count: alone - rushes },
+    { kind: 'unsure', severity: 'warn', count: unsure },
+  ];
+  const found = items.filter((item) => !('count' in item) || item.count > 0);
+  for (const state of safety.machines) {
+    const machine = machines.find((one) => one.id === state.id);
+    if (!machine) {
+      continue;
+    }
+    if (machine.role === 'depot' && state.silent) {
+      found.push({ kind: 'depot_silent', severity: 'bad', machine: machine.name });
+    }
+    if (state.storage?.missing) {
+      found.push({ kind: 'disk_missing', severity: 'warn', machine: machine.name });
+    } else if (state.low) {
+      const severity = machine.role === 'depot' ? 'bad' : 'warn';
+      found.push({ kind: 'space_low', severity, machine: machine.name });
+    }
+  }
+  return found;
 }
 
 function rank(severity: Severity): number {

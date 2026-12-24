@@ -40,6 +40,58 @@ export interface Traffic {
   cached: number;
 }
 
+/** `month`: 202612. `outbound`: what left the server. */
+export interface TrafficMonth extends Traffic {
+  month: number;
+  outbound: number;
+}
+
+/** How contents stand. `copies`: held by 0, 1, 2, 3 or more machines that count today. */
+export interface CopyCounts {
+  files: number;
+  originals: number;
+  copies: [number, number, number, number];
+  alone: number;
+  alone_originals: number;
+  unsure: number;
+  damaged: number;
+  missing: number;
+}
+
+/** A file that is not safe. `path` null: `version` of the project. */
+export interface ExposedFile {
+  standing: 'unsure' | 'alone' | 'damaged' | 'missing';
+  original: boolean;
+  project: number;
+  path: string | null;
+  version: number | null;
+  size: number;
+  machines: number[];
+}
+
+/** The disk of a machine's files. `missing`: not plugged in. */
+export interface Storage {
+  missing: boolean;
+  available: number;
+  total: number;
+}
+
+export interface MachineSafety {
+  id: number;
+  silent: boolean;
+  storage: Storage | null;
+  low: boolean;
+  alone: number;
+}
+
+export interface Safety {
+  total: CopyCounts;
+  projects: ({ id: number; name: string } & CopyCounts)[];
+  files: ExposedFile[];
+  next: string | null;
+  machines: MachineSafety[];
+}
+
 /** The files the server keeps until the depot has them. `quota` 0: none. */
 export interface CacheSummary {
   quota: number;
@@ -575,6 +627,12 @@ export function client(
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
     cache: () => request<CacheSummary>('GET', '/api/v1/admin/cache'),
+    safety: (after?: string) =>
+      request<Safety>(
+        'GET',
+        `/api/v1/admin/safety${after ? `?after=${encodeURIComponent(after)}` : ''}`,
+      ),
+    traffic: () => request<TrafficMonth[]>('GET', '/api/v1/admin/traffic'),
     projects: () => request<AdminProject[]>('GET', '/api/v1/admin/projects'),
     forgetResolveProject: (id: number) =>
       request<void>('POST', `/api/v1/admin/projects/${id}/forget-resolve`),

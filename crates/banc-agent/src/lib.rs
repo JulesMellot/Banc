@@ -40,7 +40,7 @@ use banc_platform::secrets::SecretStore;
 use banc_proto::enroll::EnrollResponse;
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{AgentStatus, Connection as ConnectionState, Enrollment, TunnelState};
-use banc_proto::machine::Inventory;
+use banc_proto::machine::{Inventory, MachineRole, Storage};
 use banc_proto::packages::WorkstationReport;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
@@ -93,6 +93,7 @@ pub fn system_inventory() -> InventorySource {
         hostname: hostname.clone(),
         os_version: os_version.clone(),
         resolve: banc_resolve::installed(),
+        storage: None,
     })
 }
 
@@ -248,6 +249,30 @@ impl Shared {
             self.package_wake.notify_one();
         }
         inventory
+    }
+
+    /// What the server learns of this machine: the inventory, and the disk of
+    /// its files.
+    fn described(&self) -> Inventory {
+        let depot = self
+            .enrollment
+            .borrow()
+            .as_ref()
+            .is_some_and(|(enrolled, _)| enrolled.machine_role == MachineRole::Depot);
+        let storage = if depot {
+            let space = banc_platform::fs::disk_space(&self.state_dir).ok();
+            space.map(|space| Storage {
+                missing: false,
+                available: space.available,
+                total: space.total,
+            })
+        } else {
+            self.volume.storage()
+        };
+        Inventory {
+            storage,
+            ..self.inventory()
+        }
     }
 
     pub fn enrolled(&self) -> Option<Enrolled> {
@@ -455,16 +480,16 @@ async fn serve(
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let mut journal = Box::pin(diagnostics::run(&link, &mut rx, &pending, stopped));
         tokio::select! {
-            () = sync::run(&bound, &enrolled, &shared), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+            () = sync::run(&bound, &enrolled, &shared), if enrolled.machine_role != MachineRole::Depot => {
                 // Never ends by itself.
                 break Ok(());
             }
-            () = resolve_install::run(&bound, &enrolled, &shared), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+            () = resolve_install::run(&bound, &enrolled, &shared), if enrolled.machine_role != MachineRole::Depot => {
                 // Never ends by itself.
                 break Ok(());
             }
             () = services => break Ok(()),
-            () = tunnel::run(&bound, &enrolled, &shared, &link, &config.tunnel), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+            () = tunnel::run(&bound, &enrolled, &shared, &link, &config.tunnel), if enrolled.machine_role != MachineRole::Depot => {
                 // Never ends by itself.
                 break Ok(());
             }

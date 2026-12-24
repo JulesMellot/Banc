@@ -133,6 +133,27 @@ pub fn by_project(db: &Connection, month: i64) -> Result<Vec<(i64, Month)>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The figures of every month kept, the latest first.
+pub fn by_month(db: &Connection) -> Result<Vec<(i64, Month)>> {
+    let mut query = db.prepare(
+        "SELECT month, total(direct), total(relayed), total(cached) FROM traffic
+         GROUP BY month ORDER BY month DESC",
+    )?;
+    let rows = query.query_map([], |row| {
+        // `total` cannot overflow. It is exact up to 9 PB.
+        let bytes = |at| row.get::<_, f64>(at).map(|bytes| bytes as u64);
+        Ok((
+            row.get(0)?,
+            Month {
+                direct: bytes(1)?,
+                relayed: bytes(2)?,
+                cached: bytes(3)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The figures of all the projects together.
 pub fn total(db: &Connection, month: i64) -> Result<Month> {
     let mut total = Month::default();
@@ -184,7 +205,17 @@ mod tests {
             [(team.project, expected)]
         );
         assert_eq!(total(&team.db, 202_611).unwrap().outbound(), 7);
-        assert_eq!(total(&team.db, 202_612).unwrap(), Month::default());
+        report(
+            &mut team.db,
+            &[received(b"music", 1, 0)],
+            NOW + 31 * 24 * 3600,
+        )
+        .unwrap();
+        let months = by_month(&team.db).unwrap();
+        assert_eq!(months.len(), 2);
+        assert_eq!((months[0].0, months[0].1.direct), (202_612, 1));
+        assert_eq!(months[1], (202_611, expected));
+        assert_eq!(total(&team.db, 202_701).unwrap(), Month::default());
     }
 
     #[test]

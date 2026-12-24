@@ -123,7 +123,7 @@ Phase 1 decisions (workstation side):
 - **Elevation** (`banc_platform::elevate`): the window installs the service once, through the OS's own administrator prompt (osascript, UAC, pkexec).
 - **Tray icon** (`banc_platform::tray`, feature `tray`): `tray-icon` + `tao` on macOS and Windows. **None on Linux yet**: `tray-icon` needs GTK there. The session helper waits instead. To decide later (StatusNotifierItem over D-Bus is the candidate).
 - **Interface text outside the web frontend**: the session helper reads the same `fr.json` (`include_str!`).
-- **Release profile optimized for size** (`opt-level = "s"`, fat LTO), except argon2, blake2 and blake3: the agent's code pages count in its resident memory. Agent binary 13 MB to 7.5 MB, enrolled agent 14.1 MB to 10.2 MB.
+- **Release profile optimized for size** (`opt-level = "s"`, fat LTO), except argon2, blake2 and blake3: the agent's code pages count in its resident memory. Agent binary 13 MB to 7.5 MB, enrolled agent 14.1 MB to 10.2 MB. On Linux the agent turns transparent huge pages off (`process::use_small_pages`): 2 MB less at one start out of three. Never in a program that starts Resolve.
 - **iroh keep-alives**: a connected agent wakes up about twice a minute (QUIC keep-alive every 5 s per path, relay ping every 15 s), 0.03% CPU. iroh's defaults are kept: they keep NAT mappings open for phase 3's peer-to-peer. `QuicTransportConfig` is the knob if it ever matters on laptops.
 - **Automatic updates** (`banc_agent::update`): every hour the agent reads `update.json` from the GitHub releases, signed with the release key (domain `banc/update/1`, public half in `crates/banc-proto/release-key.pub`, private half in the `BANC_RELEASE_KEY` secret of the repository). Only a strictly newer version is accepted. A new version is announced in the window and the tray icon and waits for a person to agree (`Request::InstallUpdate`, decided 2026-12-22 because silent updates looked like a broken installation); a depot installs it without asking. Files are checked with BLAKE3, wait for Resolve to close, and are installed by a copy of the old agent running outside the service, which puts the old version back if the new one does not answer within 2 minutes.
 - **Releases are automatic** (`.github/workflows/release.yml`): a merge into `main` whose title is `feat`, `fix`, `perf` or `refactor` publishes a version. The number lives in the `vX.Y.Z` tags and reaches the programs through `BANC_VERSION` at build time: `Cargo.toml` stays at `0.0.0`, and a `0.0.0` build never updates itself.
@@ -202,6 +202,10 @@ Phase 7 decisions:
 
 - **Backups of the server** (`banc_server::backup`, `banc_backup`, `banc_agent::files::backups`): sealed for the admin key with HPKE before they leave, so neither the server nor the depot can read one. A backup is good once the depot has read it again and confirmed it: use `backup::last_good` and `backup::now`, never the date it was made. It is not a blob: never put it in the catalog or the store. The retention on the depot is a pure function, and the server cannot make it delete. Any new state that a rebuilt server cannot make again goes in the backup and in `restore`. See [the server](docs/server.md#backups-on-the-depot).
 - **Monthly check of the depot** (`banc_blobs::check`, `banc_agent::files::check`): a damaged file is marked first, withdrawn, then fetched again. Its data is never deleted: it may be the only copy. See [peer files](docs/peer-files.md#monthly-check-of-the-depot).
+
+Phase 8 decisions:
+
+- **Can something be lost** (`banc_server::safety`): a line of the catalog is what a machine said, and `safety/rules.rs` alone says whether it counts as a copy. In doubt the answer is "we do not know", never "no". A new danger goes in `verdict` (`ui/src/lib/overview.ts`). A long read of the database goes through `AppState::read_apart`, never under the shared connection. See [the server](docs/server.md#can-something-be-lost-today).
 
 ## Commits and CI
 

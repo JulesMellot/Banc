@@ -26,6 +26,7 @@ pub mod relay_proxy;
 pub mod release;
 pub mod renders;
 pub mod resolve_link;
+pub mod safety;
 pub mod server;
 pub mod sign_in;
 pub mod state;

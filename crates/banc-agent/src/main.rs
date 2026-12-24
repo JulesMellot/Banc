@@ -156,6 +156,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
         tunnel: banc_agent::tunnel::Settings::default(),
     };
 
+    banc_platform::process::use_small_pages();
     // A single thread for the whole agent: this is what keeps the memory target.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -194,6 +194,7 @@ fn inventory() -> InventorySource {
             edition: Some(ResolveEdition::Studio),
             version: "21.1".to_owned(),
         }),
+        storage: None,
     })
 }
 
@@ -908,6 +909,49 @@ async fn the_wrong_resolve_version_closes_projects() {
     agent.stop().await;
 }
 
+/// It is told at once, with the disk: the last word of the agent replaces all
+/// that the server knew of the machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_resolve_is_told_with_the_disk() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let installed = Arc::new(std::sync::Mutex::new("21.1"));
+    let mut config = config(dir.path(), Arc::new(|| false), None);
+    let (now, before) = (installed.clone(), config.inventory.clone());
+    config.inventory = Arc::new(move || {
+        let mut inventory = before();
+        inventory.resolve.as_mut().unwrap().version = (*now.lock().unwrap()).to_owned();
+        inventory
+    });
+    let agent = Agent::run(config);
+    let answer = agent.ask(&enroll_link(&server.invite(9))).await;
+    assert!(matches!(answer, Response::Status(_)), "{answer:?}");
+    agent.wait_connection(Connection::Connected).await;
+    std::fs::create_dir(dir.path().join("volume")).unwrap();
+    let prepare = Request::PrepareVolume {
+        disk: None,
+        create: Creation::Preferred,
+    };
+    let prepared = agent.ask(&prepare).await;
+    assert!(matches!(prepared, Response::Volume { .. }), "{prepared:?}");
+
+    *installed.lock().unwrap() = "22.0";
+    server.publish(1, Some("22.0"), Vec::new());
+    server
+        .wait_report("the new version", |report| {
+            report.resolve_required.as_deref() == Some("22.0")
+        })
+        .await;
+    // Sent before this report, on the same stream.
+    let machines = server.machines();
+    assert_eq!(machines[0].resolve.as_ref().unwrap().version, "22.0");
+    let state = &server.running.state;
+    let safety = banc_server::safety::look(&state.db(), state.now(), None).unwrap();
+    let storage = safety.machines[0].storage;
+    assert!(storage.is_some_and(|storage| storage.total > 0));
+    agent.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_manual_package_waits_for_a_person() {
     let server = Server::start().await;
@@ -1214,6 +1258,20 @@ async fn an_unplugged_disk_is_not_an_empty_volume() {
         assert!(matches!(prepared, Response::Volume { .. }), "{prepared:?}");
         assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
         studio.wait_depot(1).await;
+        // The depot told how full its disk is when it connected. The volumes
+        // came later: they go with the next heartbeat.
+        {
+            let state = &studio.server.running.state;
+            let safety = banc_server::safety::look(&state.db(), state.now(), None).unwrap();
+            let known = |storage: banc_proto::machine::Storage| storage.total > 0;
+            let found: Vec<_> = safety
+                .machines
+                .iter()
+                .map(|m| m.storage.map(known))
+                .collect();
+            assert_eq!(found, [None, None, Some(true)]);
+            assert_eq!((safety.total.files, safety.total.copies), (1, [0, 0, 1, 0]));
+        }
         studio.stop_depot().await;
 
         let (volume, away) = (studio.volume(0), studio.dir.path().join("away"));

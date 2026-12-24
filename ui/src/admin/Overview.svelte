@@ -1,10 +1,22 @@
 <script lang="ts">
-  import type { CacheSummary, InviteRow, Machine, MachinePackages, ManifestView } from '../lib/api';
+  import type {
+    BackupStatus,
+    CacheSummary,
+    InviteRow,
+    Machine,
+    MachinePackages,
+    ManifestView,
+    Safety as Copies,
+    TrafficMonth,
+  } from '../lib/api';
   import { relativeTime } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
-  import { activeMachines, compliance, type Attention } from '../lib/overview';
+  import { activeMachines, compliance, verdict, type Attention } from '../lib/overview';
   import ComplianceBar from './ComplianceBar.svelte';
+  import DiskSpace from './DiskSpace.svelte';
+  import Safety from './Safety.svelte';
+  import Traffic from './Traffic.svelte';
 
   let {
     machines,
@@ -13,7 +25,11 @@
     invites,
     items,
     cache,
+    backups,
+    safety,
+    traffic,
     now,
+    onMore,
   }: {
     machines: Machine[];
     grid: MachinePackages[];
@@ -21,12 +37,17 @@
     invites: InviteRow[];
     items: Attention[];
     cache: CacheSummary | null;
+    backups: BackupStatus | null;
+    safety: Copies | null | undefined;
+    traffic: TrafficMonth[];
     now: number;
+    onMore: () => Promise<void>;
   } = $props();
 
   const active = $derived(activeMachines(machines));
   const online = $derived(active.filter((machine) => machine.online).length);
   const pending = $derived(invites.filter((invite) => invite.status === 'pending').length);
+  const judged = $derived(verdict(items));
   const lineOf = (id: number) => grid.find((line) => line.machine_id === id);
 
   function describe(item: Attention): string {
@@ -37,9 +58,17 @@
       case 'backup_never':
       case 'backup_late':
       case 'backup_library':
+      case 'safety_unknown':
         return t(`attention.${item.kind}`);
       case 'damaged':
-        return t('attention.damaged', { count: item.count });
+      case 'missing':
+      case 'rush_alone':
+      case 'alone':
+      case 'unsure':
+        return t(`attention.${item.kind}`, { count: item.count });
+      case 'depot_silent':
+      case 'disk_missing':
+      case 'space_low':
       case 'refused':
       case 'behind':
         return t(`attention.${item.kind}`, { machine: item.machine });
@@ -51,13 +80,36 @@
     }
   }
 
-  function target(item: Attention): string {
+  /** Where to act. `null`: here, or in the application. */
+  function target(item: Attention): string | null {
+    const here = ['no_admin_key', 'missing', 'rush_alone', 'alone', 'unsure', 'safety_unknown'];
+    if (here.includes(item.kind)) {
+      return null;
+    }
     if (item.kind === 'damaged' || item.kind.startsWith('backup_')) {
       return '#/sauvegardes';
     }
     return item.kind === 'unpublished' ? '#/paquets' : '#/postes';
   }
 </script>
+
+{#snippet attentionLine(item: Attention)}
+  {@const link = target(item)}
+  <li>
+    <span class="mark pill bare {item.severity}" aria-hidden="true">!</span>
+    <span class="text">
+      {describe(item)}
+      {#if item.kind === 'failed' && item.error}
+        <small><code>{item.error}</code></small>
+      {/if}
+    </span>
+    {#if link}
+      <a class="open" href={link}>{t('attention.open')}</a>
+    {/if}
+  </li>
+{/snippet}
+
+<Safety {safety} verdict={judged} {backups} {machines} {now} reason={attentionLine} {onMore} />
 
 <div class="tiles">
   <div class="tile">
@@ -66,8 +118,8 @@
   </div>
   <div class="tile">
     <span class="label">{t('overview.attention')}</span>
-    <span class="value" class:hot={items.some((item) => item.severity === 'bad')}>
-      {items.length}
+    <span class="value" class:hot={judged.others.some((item) => item.severity === 'bad')}>
+      {judged.others.length}
     </span>
   </div>
   <div class="tile">
@@ -85,39 +137,15 @@
   </div>
 </div>
 
-{#if cache}
-  <p class="cache">
-    {cache.quota > 0 || cache.files > 0
-      ? t('cache.used', {
-          used: fileSize(cache.used),
-          quota: fileSize(cache.quota),
-          waiting: cache.waiting,
-        })
-      : t('cache.off')}
-    {t('cache.outbound', { size: fileSize(cache.outbound) })}
-  </p>
-{/if}
-
 <div class="columns">
   <section>
     <h2>{t('overview.attention')}</h2>
-    {#if items.length === 0}
+    {#if judged.others.length === 0}
       <p class="empty">{t('overview.all_good')}</p>
     {:else}
       <ul class="attention">
-        {#each items as item, index (index)}
-          <li>
-            <span class="pill bare {item.severity}" aria-hidden="true">!</span>
-            <span class="text">
-              {describe(item)}
-              {#if item.kind === 'failed' && item.error}
-                <small><code>{item.error}</code></small>
-              {/if}
-            </span>
-            {#if item.kind !== 'no_admin_key'}
-              <a class="open" href={target(item)}>{t('attention.open')}</a>
-            {/if}
-          </li>
+        {#each judged.others as item, index (index)}
+          {@render attentionLine(item)}
         {/each}
       </ul>
     {/if}
@@ -145,12 +173,28 @@
               </small>
             </span>
             <ComplianceBar {summary} />
+            <span class="space">
+              <DiskSpace state={safety?.machines.find((one) => one.id === machine.id)} />
+            </span>
           </li>
         {/each}
       </ul>
     {/if}
   </section>
 </div>
+
+<Traffic months={traffic} />
+{#if cache}
+  <p class="cache">
+    {cache.quota > 0 || cache.files > 0
+      ? t('cache.used', {
+          used: fileSize(cache.used),
+          quota: fileSize(cache.quota),
+          waiting: cache.waiting,
+        })
+      : t('cache.off')}
+  </p>
+{/if}
 
 <style>
   .tiles {
@@ -229,7 +273,15 @@
   li:first-child {
     border-top: none;
   }
-  .attention .pill {
+  .machines li {
+    flex-wrap: wrap;
+    row-gap: 0.3rem;
+  }
+  .space {
+    flex-basis: 100%;
+    padding-left: 1.3rem;
+  }
+  .mark {
     width: 1.4rem;
     height: 1.4rem;
     padding: 0;
