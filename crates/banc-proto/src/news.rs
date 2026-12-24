@@ -8,10 +8,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::control::MAX_FRAME;
 use crate::render::Failure;
 
 /// Most news in one reply, and kept for one workstation.
 pub const NEWS_KEPT: usize = 50;
+/// Room in a frame for what goes around the news.
+const AROUND: usize = 1024;
 /// Longest name shown, in characters.
 const MAX_NAME: usize = 80;
 /// Names of missing files shown.
@@ -60,6 +63,22 @@ pub enum Event {
     /// From a newer server.
     #[serde(other)]
     Unknown,
+}
+
+/// The newest of these news that fit in one frame, from the server or from
+/// the local endpoint: the oldest give way. `news` is the oldest first.
+pub fn fitting(mut news: Vec<News>) -> Vec<News> {
+    let mut room = MAX_FRAME - AROUND;
+    let kept = news.iter().rev().take_while(|one| {
+        // With the comma. One that cannot be written would lose them all.
+        let size = serde_json::to_vec(one).map_or(usize::MAX, |json| json.len() + 1);
+        let fits = size <= room;
+        room = room.saturating_sub(size);
+        fits
+    });
+    let extra = news.len() - kept.count();
+    news.drain(..extra);
+    news
 }
 
 /// A text of the interface, by its key. The key itself if there is none.
@@ -284,6 +303,57 @@ mod tests {
             key => key,
         }
         .to_owned()
+    }
+
+    #[tokio::test]
+    async fn the_longest_news_fit_in_both_frames() {
+        use crate::control::write_frame;
+        use crate::project::{MAX_PATH, MAX_RESOLVE_NAME};
+        use crate::{local, services};
+
+        // Each one takes two bytes once written.
+        let quotes = |count| "\"".repeat(count);
+        let events = [
+            Event::Conflict {
+                project: quotes(200),
+                path: "a".repeat(MAX_PATH),
+                user: quotes(200),
+                other: quotes(200),
+            },
+            Event::RenderFailed {
+                project: quotes(200),
+                timeline: quotes(MAX_RESOLVE_NAME),
+                reason: Failure::OriginalsMissing,
+                missing: vec![quotes(200); crate::render::MAX_MISSING],
+            },
+        ];
+        for event in events {
+            let all: Vec<_> = (0..NEWS_KEPT as i64)
+                .map(|number| News {
+                    id: i64::MAX - NEWS_KEPT as i64 + number,
+                    at: i64::MAX,
+                    event: event.clone(),
+                })
+                .collect();
+            let (last, latest) = (all.last().cloned(), i64::MAX);
+            assert!(serde_json::to_vec(&all).unwrap().len() > MAX_FRAME);
+            let news = fitting(all);
+            assert_eq!(news.last(), last.as_ref(), "the newest stay");
+            assert!(news.len() > 5 && news.len() < NEWS_KEPT, "{}", news.len());
+            let reply = services::Reply::News {
+                latest,
+                news: news.clone(),
+            };
+            write_frame(&mut Vec::new(), &reply).await.unwrap();
+            let answer = local::Response::News { latest, news };
+            write_frame(&mut Vec::new(), &answer).await.unwrap();
+        }
+        let few = vec![News {
+            id: 1,
+            at: 0,
+            event: done("a"),
+        }];
+        assert_eq!(fitting(few.clone()), few);
     }
 
     fn done(timeline: &str) -> Event {

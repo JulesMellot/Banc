@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use banc_proto::news::{Event, News, NEWS_KEPT};
+use banc_proto::news::{fitting, Event, News, NEWS_KEPT};
 use banc_proto::project::Class;
 use banc_proto::render::{Failure, Job, State};
 use banc_proto::services::Reply;
@@ -99,7 +99,10 @@ pub(crate) fn after(db: &Connection, machine: &MachineRow, after: i64) -> Result
         [],
         |row| row.get(0),
     )?;
-    Ok(Reply::News { latest, news })
+    Ok(Reply::News {
+        latest,
+        news: fitting(news),
+    })
 }
 
 /// A restored server starts its numbers after those that the workstations

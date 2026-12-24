@@ -17,7 +17,7 @@ Someone who synchronizes from the window (`project sync --by-hand`) sees the con
 
 ## From the event to the person
 
-The server writes the event in the table `news`, for a machine, in the same transaction as the change itself. It then sends the notice `NewsWaiting`, without content. The service repeats it to whoever waits with `NextNews`, and the session helper asks for what came after the last number it saw (`banc_session::notify`). Nothing polls. A connection counts as a notice, so an absence loses nothing: the server keeps the last 50 events of each machine.
+The server writes the event in the table `news`, for a machine, in the same transaction as the change itself. It then sends the notice `NewsWaiting`, without content. The service repeats it to whoever waits with `NextNews`, and the session helper asks for what came after the last number it saw (`banc_session::notify`). Nothing polls. A connection counts as a notice, so an absence loses nothing: the server keeps the last 50 events of each machine. If long names make them larger than one message, the oldest give way.
 
 **Once.** The helper writes the last number in `notifications.json` before it shows anything. If it stops in between, the notification is lost rather than repeated. The first time in a team, what happened before is not told. A server rebuilt from a backup numbers its news from the current time, so that they come after the numbers already seen.
 

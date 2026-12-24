@@ -93,6 +93,32 @@ fn only_the_last_news_are_kept() {
     assert_eq!(told(&team, PAUL, 0).len(), 1);
 }
 
+/// Too large a reply would never leave, and the workstation would ask for the
+/// same one for ever.
+#[test]
+fn long_names_do_not_stop_the_news() {
+    let team = Team::new();
+    for number in 0..NEWS_KEPT {
+        let event = Event::Conflict {
+            project: "\"".repeat(200),
+            path: format!("{number}/{}", "a".repeat(500)),
+            user: "\"".repeat(200),
+            other: "\"".repeat(200),
+        };
+        tell(&team.db, 1, &event, NOW).unwrap();
+    }
+    let machine = active_machine(&team.db, &key(PAUL)).unwrap().unwrap();
+    let reply = after(&team.db, &machine, 0).unwrap();
+    let size = serde_json::to_vec(&reply).unwrap().len();
+    assert!(size <= banc_proto::control::MAX_FRAME, "{size}");
+    let Reply::News { latest, news } = reply else {
+        panic!("news expected");
+    };
+    assert_eq!(latest, NEWS_KEPT as i64);
+    assert_eq!(news.last().unwrap().id, latest);
+    assert!(news.len() < NEWS_KEPT);
+}
+
 #[test]
 fn a_restored_server_goes_on_after_what_was_seen() {
     let team = Team::new();
