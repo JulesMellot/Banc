@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use banc_agent::package;
-use banc_agent::project::{self, consolidate, free, hand_over, ingest, originals};
+use banc_agent::project::{self, consolidate, free, hand_over, ingest, media, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::package::Layout;
@@ -437,6 +437,13 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
             free_project(socket, &name, &volume, look).await
         }
+        args::ProjectAction::Media { name, volume } => {
+            // Only looks: does not create the volume.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            look_at_media(socket, &name, &volume)
+                .await
+                .map(|media| serde_json::json!({ "type": "media", "media": media }))
+        }
         args::ProjectAction::Originals { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -525,6 +532,15 @@ async fn free_project(
     let found = project::find(socket, name).await?;
     let freed = free::free(socket, volume, &found, &files, &options, say).await?;
     Ok(serde_json::json!({ "type": "freed", "freed": freed }))
+}
+
+async fn look_at_media(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+) -> Result<media::Media, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    media::look(socket, volume, &found).await
 }
 
 async fn plan_originals(

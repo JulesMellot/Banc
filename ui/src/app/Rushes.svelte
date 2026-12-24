@@ -1,3 +1,4 @@
+<!-- The rushes in Resolve: import them, then make their proxies. On a click. -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
@@ -10,22 +11,28 @@
     RushesState,
     RushesStep,
   } from '../lib/agent';
-  import { duration, errorMessage, relativeTime } from '../lib/format';
+  import { duration, errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
-  import type { MessageKey } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { whenText } from '../lib/when';
+  import Listing from './Listing.svelte';
 
   /** Only while proxies are made. */
   const LOOK_EVERY_MS = 5000;
-  /** Names shown for each group. */
-  const MAX_NAMES = 10;
 
   let {
     banc,
     project,
     resolveOpen,
     now,
-  }: { banc: Commands; project: string; resolveOpen: boolean; now: number } = $props();
+    shown,
+  }: {
+    banc: Commands;
+    project: string;
+    resolveOpen: boolean;
+    now: number;
+    shown: boolean;
+  } = $props();
 
   let known = $state<RushesState | null>(null);
   let plan = $state<ProxyPlan | null>(null);
@@ -69,7 +76,7 @@
   onMount(() => {
     void does();
     const timer = setInterval(() => {
-      if (running && !working) {
+      if (running && !working && shown) {
         void does();
       }
     }, LOOK_EVERY_MS);
@@ -77,104 +84,112 @@
   });
 </script>
 
-{#snippet names(key: MessageKey, n: number, listed: string[])}
-  <p>{t(key, { n })}</p>
-  <ul>
-    {#each listed.slice(0, MAX_NAMES) as name, index (index)}<li>{name}</li>{/each}
-  </ul>
-  {#if n > MAX_NAMES}
-    <p>{t('ingest.more', { n: n - Math.min(listed.length, MAX_NAMES) })}</p>
-  {/if}
-{/snippet}
-
 {#snippet groups(all: ConsolidationGroup[])}
-  {#each all as group (group.key)}{@render names(group.key, group.n, group.names)}{/each}
+  {#each all as group (group.key)}
+    <Listing text={group.key} names={group.names} n={group.n} />
+  {/each}
 {/snippet}
 
-<div class="rushes">
-  <strong>{t('rushes.title')}</strong>
-  <p><small>{t('rushes.intro')}</small></p>
+<div class="part">
+  <h3>{t('rushes.title')}</h3>
+  {#if running}
+    <button onclick={() => does('stop')} disabled={known?.stopping}>
+      {t(known?.stopping ? 'rushes.stopping' : 'rushes.stop')}
+    </button>
+  {:else}
+    <div class="actions">
+      <button onclick={() => does('import')} disabled={working || !resolveOpen}>
+        {t('rushes.import')}
+      </button>
+      <button onclick={() => does('plan')} disabled={working || !resolveOpen}>
+        {t('rushes.proxies')}
+      </button>
+    </div>
+  {/if}
+</div>
 
+<div class="stack" aria-live="polite">
   {#if running && run}
-    <p aria-live="polite">
+    <p>
       {t('rushes.running', {
         done: run.done,
         total: run.total,
         name: run.current ?? '',
         percent: run.percent,
       })}
-      <br /><small>{t('rushes.background')}</small>
     </p>
-    {#if known?.stopping}
-      <p>{t('rushes.stopping')}</p>
-    {:else}
-      <button onclick={() => does('stop')}>{t('rushes.stop')}</button>
-    {/if}
+    <progress max="100" value={run.percent} aria-label={t('rushes.proxies')}></progress>
+    <p class="muted">{t('rushes.background')}</p>
   {:else}
-    <button onclick={() => does('import')} disabled={working || !resolveOpen}>
-      {t('rushes.import')}
-    </button>
-    <button onclick={() => does('plan')} disabled={working || !resolveOpen}>
-      {t('rushes.proxies')}
-    </button>
-    {#if !resolveOpen}<p><small>{t('rushes.need_resolve')}</small></p>{/if}
+    <p class="muted">{t(resolveOpen ? 'rushes.intro' : 'rushes.need_resolve')}</p>
   {/if}
 
-  {#if working && !running}<p aria-live="polite">{t('rushes.working')}</p>{/if}
+  {#if working && !running}<p>{t('rushes.working')}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if blocked}<p role="alert">{t(blocked.key, blocked.values)}</p>{/if}
 
   {#if known?.lost}
-    <p role="alert">{t('rushes.lost')}</p>
-    <button onclick={() => does('resume')} disabled={working}>{t('rushes.resume')}</button>
+    <div class="note">
+      <p role="alert">{t('rushes.lost')}</p>
+      <div class="actions">
+        <button onclick={() => does('resume')} disabled={working}>{t('rushes.resume')}</button>
+      </div>
+    </div>
   {/if}
   {#if known?.leftover && !running}
-    <p>{t('rushes.leftover')}</p>
-    <button class="ghost" onclick={() => does('stop')} disabled={working || !resolveOpen}>
-      {t('rushes.tidy')}
-    </button>
+    <div class="actions">
+      <p>{t('rushes.leftover')}</p>
+      <button class="link" onclick={() => does('stop')} disabled={working || !resolveOpen}>
+        {t('rushes.tidy')}
+      </button>
+    </div>
   {/if}
 
   {#if plan}
-    {#if plan.render === 0 && plan.link === 0}<p>{t('rushes.plan.nothing')}</p>{/if}
-    {#if plan.link > 0}<p>{t('rushes.plan.link', { n: plan.link })}</p>{/if}
-    {#if plan.render > 0}
-      <p>
-        {t('rushes.plan.render', {
-          n: plan.render,
-          duration: duration(plan.seconds),
-          size: fileSize(plan.bytes),
-          available: fileSize(plan.available),
-        })}
-      </p>
-      <p>{t('rushes.plan.warning')}</p>
-    {/if}
-    {#if !plan.fits}
-      <p role="alert">{t('rushes.plan.no_space')}</p>
-    {:else if plan.render > 0 || plan.link > 0}
-      <button onclick={() => does('render')} disabled={working || !resolveOpen}>
-        {t(plan.render > 0 ? 'rushes.start' : 'rushes.link')}
-      </button>
-      <button class="ghost" onclick={() => (plan = null)}>{t('rushes.cancel')}</button>
-    {/if}
-    {@render groups(proxySkips(plan))}
+    <div class="note">
+      {#if plan.render === 0 && plan.link === 0}<p>{t('rushes.plan.nothing')}</p>{/if}
+      {#if plan.link > 0}<p>{t('rushes.plan.link', { n: plan.link })}</p>{/if}
+      {#if plan.render > 0}
+        <p>
+          {t('rushes.plan.render', {
+            n: plan.render,
+            duration: duration(plan.seconds),
+            size: fileSize(plan.bytes),
+            available: fileSize(plan.available),
+          })}
+        </p>
+        <p>{t('rushes.plan.warning')}</p>
+      {/if}
+      {#if !plan.fits}<p role="alert">{t('rushes.plan.no_space')}</p>{/if}
+      {@render groups(proxySkips(plan))}
+      <div class="actions">
+        {#if plan.fits && (plan.render > 0 || plan.link > 0)}
+          <button onclick={() => does('render')} disabled={working || !resolveOpen}>
+            {t(plan.render > 0 ? 'rushes.start' : 'rushes.link')}
+          </button>
+          <button class="link" onclick={() => (plan = null)}>{t('rushes.cancel')}</button>
+        {:else}
+          <button class="link" onclick={() => (plan = null)}>{t('common.close')}</button>
+        {/if}
+      </div>
+    </div>
   {:else}
     {#if imported}
-      <p>
+      <p class="muted">
         {t('rushes.imported', {
-          when: relativeTime(imported.at, now),
+          when: whenText(imported.at, now),
           imported: imported.imported,
           already: imported.already,
         })}
       </p>
       {#if imported.later.length > 0}
-        <p role="alert">{t('rushes.later', { bins: imported.later.join(', ') })}</p>
+        <p class="warn">{t('rushes.later', { bins: imported.later.join(', ') })}</p>
       {/if}
       {#if imported.refused.count > 0}
-        {@render names('rushes.refused', imported.refused.count, imported.refused.names)}
+        <Listing text="rushes.refused" names={imported.refused.names} n={imported.refused.count} />
       {/if}
       {#if imported.unread.count > 0}
-        {@render names('rushes.unread', imported.unread.count, imported.unread.names)}
+        <Listing text="rushes.unread" names={imported.unread.names} n={imported.unread.count} />
       {/if}
     {/if}
     {#if run && ended}
@@ -183,14 +198,3 @@
     {/if}
   {/if}
 </div>
-
-<style>
-  .rushes {
-    margin: 0.75rem 0;
-  }
-  p,
-  ul {
-    margin: 0.4rem 0;
-    overflow-wrap: anywhere;
-  }
-</style>

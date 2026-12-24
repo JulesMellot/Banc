@@ -1,23 +1,27 @@
+<!-- The files of the timeline open in Resolve that are not here. Looks as soon
+     as it is shown, and fetches exactly what it showed. -->
 <script lang="ts">
+  import { onMount } from 'svelte';
+
   import { notReceived, originalsBlock, originalsLeft } from '../lib/agent';
   import type { Commands, OriginalsAnswer, SyncReport } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
-
-  /** Names shown for each reason. */
-  const MAX_NAMES = 10;
+  import Listing from './Listing.svelte';
 
   let {
     banc,
     project,
     disabled,
     onFetch,
+    onClose,
   }: {
     banc: Commands;
     project: string;
     disabled: boolean;
     onFetch: (files: string[]) => Promise<SyncReport>;
+    onClose: () => void;
   } = $props();
 
   let answer = $state<OriginalsAnswer | null>(null);
@@ -33,9 +37,6 @@
 
   async function look() {
     looking = true;
-    answer = null;
-    missing = null;
-    error = '';
     try {
       answer = await banc.originals(project);
     } catch (e) {
@@ -55,65 +56,56 @@
     }
     fetching = false;
   }
+
+  onMount(look);
 </script>
 
-{#snippet list(names: string[])}
-  <ul>
-    {#each names.slice(0, MAX_NAMES) as name, index (index)}<li>{name}</li>{/each}
-  </ul>
-  {#if names.length > MAX_NAMES}
-    <p>{t('originals.more', { n: names.length - MAX_NAMES })}</p>
-  {/if}
-{/snippet}
-
-<button class="ghost" onclick={look} disabled={disabled || looking || fetching}>
-  {t('originals.action')}
-</button>
-{#if looking}<p aria-live="polite">{t('originals.looking')}</p>{/if}
-{#if block}<p role="alert">{t(block.key, block.values)}</p>{/if}
-{#if error}<p role="alert">{error}</p>{/if}
-{#if found}
-  {@const { files, bytes, here, available, fits } = found.plan}
-  {@const { timeline } = found}
-  {#if missing?.length === 0}
-    <p role="status">{t('originals.done', { timeline })}</p>
-  {:else if files.length === 0}
-    <p role="status">{t('originals.all_here', { timeline, here })}</p>
-  {:else}
-    <p aria-live="polite">
-      {t('originals.found', {
-        timeline,
-        files: files.length,
-        size: fileSize(bytes),
-        here,
-        available: fileSize(available),
-      })}
-    </p>
-    {#if missing}
-      <p role="alert">{t('originals.not_received', { n: missing.length })}</p>
-      {@render list(missing)}
-    {/if}
-    {#if fits}
-      <!-- Goes on where it was cut: what is here is not fetched again. -->
-      <button onclick={() => fetchFiles(files)} disabled={disabled || fetching}>
-        {tried
-          ? t('originals.resume')
-          : t('originals.fetch', { files: files.length, size: fileSize(bytes) })}
-      </button>
+<div class="note" aria-live="polite">
+  {#if looking}<p>{t('originals.looking')}</p>{/if}
+  {#if block}<p role="alert">{t(block.key, block.values)}</p>{/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  {#if found}
+    {@const { files, bytes, here, available, fits } = found.plan}
+    <p><strong>{t('originals.title', { timeline: found.timeline })}</strong></p>
+    {#if missing?.length === 0}
+      <p class="ok">{t('originals.done')}</p>
+    {:else if files.length === 0}
+      <p>{t('originals.all_here', { here })}</p>
     {:else}
-      <p role="alert">{t('originals.no_space')}</p>
+      <p>
+        {t('originals.found', {
+          files: files.length,
+          size: fileSize(bytes),
+          here,
+          available: fileSize(available),
+        })}
+      </p>
+      {#if missing}<Listing text="originals.not_received" names={missing} />{/if}
+      {#if !fits}<p role="alert">{t('originals.no_space')}</p>{/if}
     {/if}
+    {#each originalsLeft(found) as left (left.key)}
+      <Listing text={left.key} names={left.names} n={Number(left.values?.n)} />
+    {/each}
   {/if}
-  {#each originalsLeft(found) as left (left.key)}
-    <p>{t(left.key, left.values)}</p>
-    {@render list(left.names)}
-  {/each}
-{/if}
-
-<style>
-  p,
-  ul {
-    margin: 0.4rem 0;
-    overflow-wrap: anywhere;
-  }
-</style>
+  <div class="actions">
+    {#if found && found.plan.files.length > 0 && found.plan.fits && missing?.length !== 0}
+      <!-- Goes on where it was cut: what is here is not fetched again. -->
+      <button
+        onclick={() => fetchFiles(found.plan.files)}
+        disabled={disabled || fetching}
+        aria-busy={fetching}
+      >
+        {#if fetching}
+          {t('originals.fetching')}
+        {:else if tried}
+          {t('originals.resume')}
+        {:else}
+          {t('originals.fetch', { size: fileSize(found.plan.bytes) })}
+        {/if}
+      </button>
+    {/if}
+    {#if !fetching}
+      <button class="link" onclick={onClose}>{t('originals.close')}</button>
+    {/if}
+  </div>
+</div>

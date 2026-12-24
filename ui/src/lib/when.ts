@@ -1,0 +1,81 @@
+// Dates as people say them, at the time of this workstation.
+import { t } from './i18n';
+
+const DAY_MS = 86_400_000;
+const EVENING = 18;
+
+interface Local {
+  year: number;
+  /** Whole days, to compare two dates: a day of 23 or 25 hours counts for one. */
+  day: number;
+  hour: number;
+  minute: number;
+}
+
+function local(seconds: number, timeZone?: string): Local {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+  }).formatToParts(new Date(seconds * 1000));
+  const read = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: read('year'),
+    day: Math.round(Date.UTC(read('year'), read('month') - 1, read('day')) / DAY_MS),
+    hour: read('hour'),
+    minute: read('minute'),
+  };
+}
+
+/** "aujourd'hui", "hier", "lundi", "le 12 mars", "le 12 mars 2025". `null`: never. */
+export function dayText(at: number | null, now: number, timeZone?: string): string {
+  if (at === null) {
+    return t('time.never');
+  }
+  const [then, today] = [local(at, timeZone), local(now, timeZone)];
+  const days = then.day - today.day;
+  if (days === 0) {
+    return t('time.today');
+  }
+  if (days === -1) {
+    return t('time.yesterday');
+  }
+  if (days === 1) {
+    return t('time.tomorrow');
+  }
+  const say = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('fr-FR', { timeZone, ...options }).format(new Date(at * 1000));
+  // Six days at most: the same weekday would be ambiguous.
+  if (Math.abs(days) < 7) {
+    return say({ weekday: 'long' });
+  }
+  const year = then.year === today.year ? undefined : 'numeric';
+  return t('time.on', { date: say({ day: 'numeric', month: 'long', year }) });
+}
+
+/** "il y a 5 min", "hier à 18 h 40", "ce soir à 21 h". `null`: never. */
+export function whenText(at: number | null, now: number, timeZone?: string): string {
+  if (at === null) {
+    return t('time.never');
+  }
+  const ago = now - at;
+  if (ago >= 0 && ago < 60) {
+    return t('time.just_now');
+  }
+  if (ago >= 60 && ago < 3600) {
+    return t('time.minutes', { n: Math.floor(ago / 60) });
+  }
+  const { day, hour, minute } = local(at, timeZone);
+  const tonight = ago < 0 && hour >= EVENING && day === local(now, timeZone).day;
+  return t('time.day_at', {
+    day: tonight ? t('time.tonight') : dayText(at, now, timeZone),
+    time:
+      minute === 0
+        ? t('time.hour', { h: hour })
+        : t('time.hour_minutes', { h: hour, m: String(minute).padStart(2, '0') }),
+  });
+}

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import './admin.css';
+
   import { api, ApiError, type Admin as AdminAccount, type Info } from '../lib/api';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';

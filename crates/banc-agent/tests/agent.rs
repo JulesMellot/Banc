@@ -1324,6 +1324,8 @@ mod backups;
 mod consolidate;
 #[path = "agent/free.rs"]
 mod free;
+#[path = "agent/media.rs"]
+mod media;
 #[path = "agent/renders.rs"]
 mod renders;
 

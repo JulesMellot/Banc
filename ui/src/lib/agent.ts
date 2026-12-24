@@ -12,8 +12,10 @@ import type {
   ProjectTemplate,
   WorkstationReport,
 } from './api';
+import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
 import { fileSize } from './manifest';
+import { whenText } from './when';
 
 export type ConnectionState = 'connecting' | 'connected' | 'revoked';
 
@@ -411,21 +413,6 @@ export function isLow(space: VolumeSpace | null): boolean {
 export function isOld(space: VolumeSpace | null, project: string, now: number): boolean {
   const opened = space?.opened[project];
   return opened !== undefined && now - opened >= OLD_DAYS * 24 * 3600;
-}
-
-/** Who has this project open. `me` is this workstation. */
-export function whoIsIn(present: Presence[], project: number, me: number): Message[] {
-  const here = present.filter((one) => one.project === project);
-  const others = here.filter((one) => one.machine_id !== me);
-  const messages: Message[] = [];
-  if (others.length > 0) {
-    const people = others.map((one) => `${one.user} (${one.machine})`).join(', ');
-    messages.push({ key: 'team.present', values: { people } });
-  }
-  if (others.length < here.length) {
-    messages.push({ key: 'team.present_here' });
-  }
-  return messages;
 }
 
 /** Above this, sharing a project in Resolve gets slow (section 12 of the plan). */
@@ -933,18 +920,12 @@ export function isOpen(job: RenderJob): boolean {
   return job.state === 'waiting' || job.state === 'running';
 }
 
-/** "24/12/2026 20:00", at the time of this workstation. */
-function dateTime(seconds: number): string {
-  const format = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-  return format.format(new Date(seconds * 1000));
-}
-
 /** Where a render of the queue stands, in words. */
 export function jobState(job: RenderJob, now: number): Message {
   const after = job.order.not_before ?? 0;
   if (job.state === 'waiting') {
     return after > now
-      ? { key: 'queue.state.later', values: { date: dateTime(after) } }
+      ? { key: 'queue.state.later', values: { when: whenText(after, now) } }
       : { key: 'queue.state.waiting' };
   }
   if (job.state === 'failed') {
@@ -1110,6 +1091,8 @@ export function commands(call: Invoke = invoke) {
       run<Project>('project_create', { name, template }),
     openProject: (name: string, closeProject: boolean, freed: FreedChoice | null = null) =>
       run<OpenResult>('project_open', { name, closeProject, freed }),
+    /** What the project holds and what is here. Only looks. */
+    media: (name: string) => run<Media>('project_media', { name }),
     lookToFree: (name: string) => run<FreePlan>('project_free_look', { name }),
     freeFiles: (name: string, files: FreeFile[]) => run<Freed>('project_free', { name, files }),
     volumeSpace: (names: string[]) => run<VolumeSpace | null>('volume_space', { names }),

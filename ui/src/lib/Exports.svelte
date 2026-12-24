@@ -4,12 +4,15 @@
   workstation that the team does not have.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { renderGroups, type RenderList } from './agent';
   import { exportsOf, HISTORY_PAGE, type FileSummary } from './api';
   import type { FileSource } from './Files.svelte';
-  import { errorMessage, relativeTime } from './format';
-  import { hasMessage, t } from './i18n';
+  import { errorMessage, reasonText } from './format';
+  import { t } from './i18n';
   import { fileSize } from './manifest';
+  import { whenText } from './when';
 
   /** Names shown for each group. */
   const MAX_NAMES = 10;
@@ -18,13 +21,15 @@
     files,
     renders = null,
     now,
+    shown = true,
   }: {
     files: FileSource['files'];
     renders?: (() => Promise<RenderList>) | null;
     now: number;
+    /** Read again each time it comes back on the screen. */
+    shown?: boolean;
   } = $props();
 
-  let shown = $state(false);
   let exports = $state<FileSummary[]>([]);
   /** Where the next page starts. */
   let next = $state<number | null>(null);
@@ -34,6 +39,9 @@
   const groups = $derived(renderGroups(here?.renders ?? []));
 
   async function list(before: number | null) {
+    if (working) {
+      return;
+    }
     working = true;
     error = '';
     try {
@@ -49,30 +57,66 @@
     working = false;
   }
 
-  function toggle() {
-    shown = !shown;
+  $effect(() => {
     if (shown) {
-      void list(null);
+      untrack(() => void list(null));
     }
-  }
-
-  function reason(code: string): string {
-    const key = `error.${code}`;
-    return hasMessage(key) ? t(key) : t('error.unknown');
-  }
+  });
 </script>
 
-<button class="ghost" onclick={toggle} aria-expanded={shown} disabled={working}>
-  {t('renders.title')}
-</button>
-{#if shown}
-  <div>
-    {#if renders}<p><small>{t('renders.intro')}</small></p>{/if}
-    {#if error}<p role="alert">{error}</p>{/if}
-    {#if here?.error}
-      <p role="alert">{t('renders.failed', { reason: reason(here.error) })}</p>
-    {/if}
-    {#each groups as group (group.key)}
+<div class="exports">
+  {#if error}
+    <p role="alert">
+      {error}
+      <button class="link" onclick={() => list(null)}>{t('common.retry')}</button>
+    </p>
+  {/if}
+  {#if exports.length > 0}
+    <table>
+      <thead class="sr">
+        <tr>
+          <th>{t('renders.column.name')}</th>
+          <th>{t('renders.column.by')}</th>
+          <th>{t('media.size')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each exports as file (file.path)}
+          {@const when = whenText(file.published_at, now)}
+          <tr>
+            <td>
+              <strong>{file.path.slice('Exports/'.length)}</strong>
+              {#if file.timeline}
+                <br /><small>{t('renders.timeline', { timeline: file.timeline })}</small>
+              {/if}
+            </td>
+            <td
+              class="muted"
+              title={file.machine ? t('renders.by_title', { machine: file.machine }) : undefined}
+            >
+              {file.user
+                ? t('renders.by', { user: file.user, when })
+                : t('renders.by_unknown', { when })}
+            </td>
+            <td class="size muted">{fileSize(file.size)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {:else if working}
+    <p class="muted" aria-live="polite">{t('history.working.list')}</p>
+  {:else if next === null && !error}
+    <p class="muted">{t('renders.none')}</p>
+  {/if}
+  {#if next !== null}
+    <button class="link" onclick={() => list(next)} disabled={working}>{t('renders.more')}</button>
+  {/if}
+
+  {#if here?.error}
+    <p role="alert">{t('renders.failed', { reason: reasonText(here.error) })}</p>
+  {/if}
+  {#each groups as group (group.key)}
+    <div>
       <p>{t(group.key, { n: group.renders.length })}</p>
       <ul>
         {#each group.renders.slice(0, MAX_NAMES) as render, index (index)}
@@ -80,45 +124,36 @@
         {/each}
       </ul>
       {#if group.renders.length > MAX_NAMES}
-        <p>{t('originals.more', { n: group.renders.length - MAX_NAMES })}</p>
+        <p class="muted">{t('originals.more', { n: group.renders.length - MAX_NAMES })}</p>
       {/if}
-    {/each}
-    {#if working}
-      <p aria-live="polite">{t('history.working.list')}</p>
-    {:else if exports.length === 0 && next === null && !error}
-      <p>{t('renders.none')}</p>
-    {/if}
-    <ul>
-      {#each exports as file (file.path)}
-        <li>
-          <strong>{file.path.slice('Exports/'.length)}</strong>
-          <br />
-          <small>
-            {#if file.timeline}{t('renders.timeline', { timeline: file.timeline })}{/if}
-            {file.user
-              ? t('renders.by', {
-                  user: file.user,
-                  machine: file.machine,
-                  when: relativeTime(file.published_at, now),
-                })
-              : t('renders.by_unknown', { when: relativeTime(file.published_at, now) })}
-            {fileSize(file.size)}.
-          </small>
-        </li>
-      {/each}
-    </ul>
-    {#if next !== null}
-      <button class="ghost" onclick={() => list(next)} disabled={working}>
-        {t('renders.more')}
-      </button>
-    {/if}
-  </div>
-{/if}
+    </div>
+  {/each}
+  {#if renders}<p class="muted">{t('renders.intro')}</p>{/if}
+</div>
 
 <style>
-  p,
+  .exports {
+    display: grid;
+    gap: 14px;
+    justify-items: start;
+  }
+  .exports > * {
+    max-width: 100%;
+  }
+  .exports > p {
+    max-width: 70ch;
+  }
+  .size {
+    text-align: right;
+    white-space: nowrap;
+  }
   ul {
-    margin: 0.4rem 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    padding: 4px 0;
     overflow-wrap: anywhere;
   }
 </style>

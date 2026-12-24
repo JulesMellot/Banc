@@ -1,34 +1,57 @@
+<!-- The Banc window: which screen is shown, and what every screen follows. -->
 <script lang="ts">
   import { listen } from '@tauri-apps/api/event';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+
+  import './app.css';
 
   import {
     commands,
     CommandError,
-    linkWarnings,
     silence,
-    volumeWarning,
     type AgentStatus,
+    type OpenProgress,
     type Silence,
+    type SyncProgress,
   } from '../lib/agent';
+  import type { Project } from '../lib/api';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { isPlace, notices, type Notice, type Place } from '../lib/notices';
+  import { chosenProject } from '../lib/project';
+  import { recall, remember } from '../lib/remember';
   import AdminKey from './AdminKey.svelte';
+  import Archives from './Archives.svelte';
   import Erase from './Erase.svelte';
   import Install from './Install.svelte';
   import Join from './Join.svelte';
-  import Library from './Library.svelte';
-  import Projects from './Projects.svelte';
-  import Publish from './Publish.svelte';
+  import Nav, { type Screen } from './Nav.svelte';
+  import NewProject from './NewProject.svelte';
+  import Notices from './Notices.svelte';
+  import ProjectView, { type Tab } from './ProjectView.svelte';
+  import { Projects } from './projects.svelte';
   import RenderQueue from './RenderQueue.svelte';
-  import ResolveInstaller from './ResolveInstaller.svelte';
-  import ResolveSettings from './ResolveSettings.svelte';
+  import { Renders } from './renders.svelte';
+  import Sign from './Sign.svelte';
+  import { Signing } from './signing.svelte';
   import Silent from './Silent.svelte';
-  import Switchover from './Switchover.svelte';
-  import UpdateBanner from './UpdateBanner.svelte';
-  import Workstation from './Workstation.svelte';
+  import Station from './Station.svelte';
+  import { Library, Settings } from './station.svelte';
+
+  const STATUS_EVERY_MS = 5000;
+  /** Workstations say what they have open every minute. */
+  const PRESENCE_EVERY_MS = 30_000;
+  /** How often an open window looks for a draft saved in the web admin. */
+  const DRAFT_EVERY_MS = 15_000;
+  /** The session helper looks at Resolve every minute. */
+  const IMPORTS_EVERY_MS = 60_000;
 
   const banc = commands();
+  const projects = new Projects(banc);
+  const renders = new Renders(banc);
+  const signing = new Signing(banc);
+  const settings = new Settings(banc);
+  const library = new Library(banc, () => void settings.check());
 
   let status = $state<AgentStatus | null>(null);
   // Set while the service does not answer.
@@ -36,18 +59,114 @@
   let silentSince = 0;
   let link = $state<string | null>(null);
   let error = $state('');
-  let showAdmin = $state(false);
   let appVersion = $state('');
   let holdsAdminKey = $state(false);
-  let publishWake = $state(0);
-  let eraseWake = $state(0);
-  let synced = $state(0);
+  let busyDeed = $state(false);
+
+  let screen = $state<Screen | null>(null);
+  /** The projects already shown keep what the person was doing in them. */
+  let visited = $state<number[]>([]);
+  let tab = $state<{ project: number; tab: Tab } | null>(null);
+  let seen = $state(recall<Record<number, number>>('conflicts', {}));
+
+  const enrollment = $derived(status?.enrollment ?? null);
+  const works = $derived(enrollment !== null && enrollment.machine_role !== 'depot');
+  const member = $derived(enrollment !== null && enrollment.connection !== 'revoked');
+  const connected = $derived(enrollment?.connection === 'connected');
+  const signs = $derived(member && holdsAdminKey);
+  const resolveOpen = $derived((status?.tunnel ?? 'off') === 'open');
+  const server = $derived(enrollment?.server ?? '');
+
+  const first = $derived<Screen>(works ? firstProject(projects.active) : { name: 'station' });
+  const now = $derived<Screen>(screen ?? first);
+  const place = $derived<Place | null>(
+    now.name === 'project'
+      ? { project: now.id }
+      : now.name === 'station' || now.name === 'renders' || now.name === 'sign'
+        ? now.name
+        : null,
+  );
+  const all = $derived(
+    status === null
+      ? []
+      : notices({
+          status,
+          appVersion,
+          settings: settings.value,
+          library: library.value,
+          silent: library.silent,
+          toSign: signs && signing.manifest !== null,
+          mayRender: renders.allowed,
+          projects: projects.list ?? [],
+          states: projects.states,
+          seen,
+          imports: projects.imports,
+          space: projects.space,
+        }),
+  );
+  const elsewhere = $derived(all.filter((notice) => !isPlace(notice.place, place)));
+  const toSee = $derived(
+    all.filter((notice) => notice.place === 'station' && notice.level !== 'info').length,
+  );
+
+  function firstProject(active: Project[]): Screen {
+    const project = chosenProject(active, recall<number | null>('project', null));
+    return project ? { name: 'project', id: project.id } : { name: 'new' };
+  }
+
+  function go(next: Screen) {
+    screen = next;
+    if (next.name === 'project') {
+      remember('project', next.id);
+    }
+    if (next.name === 'sign') {
+      void signing.look(server, true);
+    }
+    // The key may have just been created or restored.
+    void lookForAdminKey();
+  }
+
+  /** The files of a project, where its space is freed. */
+  function goToFiles(project: Project) {
+    tab = { project: project.id, tab: 'files' };
+    go({ name: 'project', id: project.id });
+  }
+
+  function seeConflicts(project: Project) {
+    const last = projects.states[project.name]?.conflicts.at(-1);
+    if (last) {
+      seen = { ...seen, [project.id]: last.at };
+      remember('conflicts', seen);
+    }
+  }
+
+  async function act(notice: Notice) {
+    const { place } = notice;
+    if (notice.action?.deed === 'go' && place !== null) {
+      go(typeof place === 'object' ? { name: 'project', id: place.project } : { name: place });
+      return;
+    }
+    busyDeed = true;
+    try {
+      if (notice.action?.deed === 'install_update') {
+        status = await banc.installUpdate();
+      } else if (notice.action?.deed === 'install_resolve') {
+        status = await banc.installResolve();
+      } else {
+        await banc.reopen();
+      }
+      error = '';
+    } catch (e) {
+      error = errorMessage(e);
+    }
+    busyDeed = false;
+  }
 
   async function refresh() {
-    error = '';
     try {
       status = await banc.status();
       silent = null;
+      error = '';
     } catch (e) {
       if (e instanceof CommandError && e.code === 'agent_unreachable') {
         if (silent === null) {
@@ -65,134 +184,310 @@
     holdsAdminKey = (await banc.adminKeyStatus().catch(() => null)) !== null;
   }
 
-  function toggleAdmin() {
-    showAdmin = !showAdmin;
-    // The key may have just been created or restored.
-    void lookForAdminKey();
-  }
-
   /** The web admin asked for it, maybe before this window was open. */
   async function lookForErase() {
     if (await banc.pendingErase().catch(() => false)) {
-      showAdmin = false;
-      eraseWake += 1;
+      await lookForAdminKey();
+      screen = { name: 'erase', wake: Date.now() };
     }
   }
 
+  function onJoined(next: AgentStatus) {
+    status = next;
+    link = null;
+    screen = null;
+  }
+
   onMount(() => {
-    let stop: (() => void) | undefined;
-    let stopPublish: (() => void) | undefined;
-    let stopErase: (() => void) | undefined;
+    const stops: (() => void)[] = [];
+    const on = async <T,>(name: string, does: (payload: T) => void) =>
+      stops.push(await listen<T>(name, (event) => does(event.payload)));
     void (async () => {
       link = await banc.pendingLink().catch(() => null);
       appVersion = await banc.appVersion().catch(() => '');
-      stop = await listen<string>('banc-link', (event) => {
-        link = event.payload;
-        showAdmin = false;
+      await on<string>('banc-link', (url) => {
+        link = url;
+        screen = null;
       });
-      stopPublish = await listen('banc-publish', () => {
-        showAdmin = false;
-        publishWake += 1;
-      });
-      stopErase = await listen('banc-erase', () => void lookForErase());
+      await on('banc-publish', () => go({ name: 'sign' }));
+      await on('banc-erase', () => void lookForErase());
+      await on<OpenProgress>('banc-open', (step) => (projects.opening = step));
+      await on<SyncProgress>('banc-sync', (step) => (projects.progress = step));
       await lookForErase();
       await lookForAdminKey();
       await refresh();
     })();
     // The state shown follows the agent while the window is open.
-    const timer = setInterval(refresh, 5000);
+    const timer = setInterval(refresh, STATUS_EVERY_MS);
     return () => {
       clearInterval(timer);
-      stop?.();
-      stopPublish?.();
-      stopErase?.();
+      stops.forEach((stop) => stop());
+      library.stop();
     };
+  });
+
+  $effect(() => {
+    projects.volume = status?.volume?.state ?? 'unknown';
+  });
+
+  // What only a connected workstation can ask.
+  $effect(() => {
+    if (!connected || !works) {
+      return;
+    }
+    untrack(() => {
+      void projects.load();
+      void renders.start();
+    });
+    const timer = setInterval(projects.look, STATUS_EVERY_MS);
+    // While Resolve is closed, only when the person comes back to the window.
+    const people = setInterval(
+      () => resolveOpen && void projects.lookForPeople(),
+      PRESENCE_EVERY_MS,
+    );
+    const back = () => {
+      void projects.lookForPeople();
+      void renders.look();
+    };
+    window.addEventListener('focus', back);
+    return () => {
+      clearInterval(timer);
+      clearInterval(people);
+      window.removeEventListener('focus', back);
+    };
+  });
+
+  // Resolve's settings, once its volume may have been created.
+  $effect(() => {
+    void projects.synced;
+    if (member && works) {
+      untrack(() => void settings.check());
+    }
+  });
+  const tunnel = $derived(member && works ? (status?.tunnel ?? 'off') : 'off');
+  $effect(() => {
+    void tunnel;
+    untrack(() => library.follow(tunnel));
+  });
+
+  $effect(() => {
+    if (!signs) {
+      return;
+    }
+    const look = () => signing.look(server, false);
+    untrack(() => void look());
+    const timer = setInterval(() => void look(), DRAFT_EVERY_MS);
+    return () => clearInterval(timer);
+  });
+
+  // The files imported in the project that is open here in Resolve. Nothing
+  // changes while Resolve is closed.
+  const inResolve = $derived(
+    projects.active.find((project) =>
+      projects.present.some(
+        (one) => one.project === project.id && one.machine_id === enrollment?.machine_id,
+      ),
+    )?.id ?? null,
+  );
+  $effect(() => {
+    if (!resolveOpen || inResolve === null) {
+      return;
+    }
+    const look = () => {
+      const project = projects.active.find((one) => one.id === inResolve);
+      if (project) {
+        void projects.lookAtImports(project);
+      }
+    };
+    untrack(look);
+    const timer = setInterval(look, IMPORTS_EVERY_MS);
+    return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    if (now.name === 'project' && !untrack(() => visited).includes(now.id)) {
+      visited = [...untrack(() => visited), now.id];
+    }
+  });
+
+  /** The end of the page, and whether it is still below the window. */
+  let end = $state<HTMLElement>();
+  let goesOn = $state(false);
+  $effect(() => {
+    if (end) {
+      const watch = new IntersectionObserver(([seen]) => (goesOn = !seen!.isIntersecting));
+      watch.observe(end);
+      return () => watch.disconnect();
+    }
   });
 </script>
 
-<main>
-  <h1>{t('app.name')}</h1>
-  {#if error}<p role="alert">{error}</p>{/if}
+<svelte:window onfocus={settings.onFocus} />
 
-  {#if status && !silent}
-    <UpdateBanner {banc} {status} {appVersion} onChanged={(next) => (status = next)} />
-  {/if}
+{#snippet alone()}
+  <button class="link" onclick={() => (screen = now.name === 'key' ? null : { name: 'key' })}>
+    {now.name === 'key' ? t('window.back') : t('adminkey.title')}
+  </button>
+{/snippet}
 
-  {#if showAdmin}
-    <AdminKey {banc} server={status?.enrollment?.server ?? ''} />
-  {:else if silent === 'missing'}
-    <Install {banc} onInstalled={refresh} />
-  {:else if silent}
-    <Silent {banc} state={silent} onRestarted={refresh} />
-  {:else if status && !status.enrollment}
-    <Join {banc} {link} onJoined={(next) => ((status = next), (link = null))} />
-  {:else if status?.enrollment}
-    {#if holdsAdminKey && status.enrollment.connection !== 'revoked'}
-      <Publish {banc} server={status.enrollment.server} wake={publishWake} />
-      <Erase {banc} server={status.enrollment.server} wake={eraseWake} />
+{#if screen?.name === 'key' && (!member || silent)}
+  <main class="alone">
+    <AdminKey {banc} {server} />
+    <footer>{@render alone()}</footer>
+  </main>
+{:else if silent}
+  <main class="alone">
+    {#if silent === 'missing'}
+      <Install {banc} onInstalled={refresh} />
+    {:else}
+      <Silent {banc} state={silent} onRestarted={refresh} />
     {/if}
-    {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
-      {@const unplugged = volumeWarning(status.volume)}
-      {#if unplugged}<p role="alert">{t(unplugged.key, unplugged.values)}</p>{/if}
-      {#each linkWarnings(status) as warning (warning.key)}
-        <p role="alert">{t(warning.key, warning.values)}</p>
-      {/each}
-      <Switchover {status} />
-      <ResolveInstaller {banc} {status} onChanged={(next) => (status = next)} />
-    {/if}
-    {#if status.enrollment.connection === 'connected' && status.enrollment.machine_role !== 'depot'}
-      <Projects
-        {banc}
-        me={status.enrollment.machine_id}
-        volume={status.volume?.state ?? 'unknown'}
-        mayRetire={status.enrollment.person_role !== 'colorist'}
-        resolveOpen={(status.tunnel ?? 'off') === 'open'}
-        onSynced={() => (synced += 1)}
-      />
-      <RenderQueue
-        {banc}
-        me={status.enrollment.machine_id}
-        admin={status.enrollment.person_role === 'admin'}
-        renderMachine={status.enrollment.machine_role === 'render'}
-      />
-    {/if}
-    {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
-      <ResolveSettings {banc} wake={synced} />
-      <Library {banc} tunnel={status.tunnel ?? 'off'} onPrepared={() => (synced += 1)} />
-    {/if}
-    <Workstation {banc} {status} {appVersion} onChanged={(next) => (status = next)} />
-    {#if status.enrollment.connection === 'revoked'}
-      <Join {banc} {link} onJoined={(next) => ((status = next), (link = null))} />
-    {/if}
-  {:else}
-    <p>{t('common.loading')}</p>
-  {/if}
-
-  <footer>
-    <button class="link" onclick={toggleAdmin}>
-      {showAdmin ? t('window.back') : t('adminkey.title')}
-    </button>
-  </footer>
-</main>
+    <footer>{@render alone()}</footer>
+  </main>
+{:else if status === null}
+  <main class="alone">
+    {#if error}<p role="alert">{error}</p>{:else}<p class="muted">{t('common.loading')}</p>{/if}
+  </main>
+{:else if !member}
+  <main class="alone">
+    <Join {banc} {status} {link} {appVersion} onChanged={(next) => (status = next)} {onJoined} />
+    <footer>{@render alone()}</footer>
+  </main>
+{:else if enrollment}
+  <div class="window">
+    <Nav {projects} {renders} {toSee} me={enrollment.machine_id} {works} shown={now} onGo={go} />
+    <div class="side">
+      <Notices notices={elsewhere} busy={busyDeed} onAct={act} />
+      <main>
+        <div class="page">
+          {#if error}<p role="alert">{error}</p>{/if}
+          {#if works && projects.error}
+            <p role="alert">
+              {projects.error}
+              <button class="link" onclick={projects.load}>{t('common.retry')}</button>
+            </p>
+          {/if}
+          {#if works}
+            {#each visited as id (id)}
+              {@const project = projects.list?.find((one) => one.id === id)}
+              {#if project}
+                <div hidden={now.name !== 'project' || now.id !== id}>
+                  <ProjectView
+                    {banc}
+                    {projects}
+                    {project}
+                    me={enrollment.machine_id}
+                    mayRetire={enrollment.person_role !== 'colorist'}
+                    {resolveOpen}
+                    shown={now.name === 'project' && now.id === id}
+                    asked={tab?.project === id ? tab.tab : null}
+                    seen={seen[id] ?? 0}
+                    onSeen={() => seeConflicts(project)}
+                    onRenders={() => go({ name: 'renders' })}
+                  />
+                </div>
+              {/if}
+            {/each}
+          {/if}
+          {#if now.name === 'new'}
+            <NewProject
+              {banc}
+              {projects}
+              {connected}
+              onCreated={(id) => go({ name: 'project', id })}
+            />
+          {:else if now.name === 'archives'}
+            <Archives
+              {projects}
+              onOpen={(id) => go({ name: 'project', id })}
+              onErase={signs ? () => go({ name: 'erase', wake: Date.now() }) : null}
+            />
+          {:else if now.name === 'renders'}
+            <RenderQueue
+              {banc}
+              {renders}
+              projects={projects.list ?? []}
+              me={enrollment.machine_id}
+              admin={enrollment.person_role === 'admin'}
+              renderMachine={enrollment.machine_role === 'render'}
+            />
+          {:else if now.name === 'sign'}
+            <Sign
+              {signing}
+              onRead={() => signing.look(server, true)}
+              onDone={() => go({ name: 'station' })}
+            />
+          {:else if now.name === 'erase'}
+            {#if signs}
+              <Erase {banc} {server} wake={now.wake} onClose={() => go({ name: 'station' })} />
+            {:else}
+              <AdminKey {banc} {server} />
+            {/if}
+          {:else if now.name === 'key'}
+            <AdminKey {banc} {server} />
+          {/if}
+          {#if now.name === 'station'}
+            <Station
+              {banc}
+              {status}
+              {appVersion}
+              {projects}
+              {settings}
+              {library}
+              {works}
+              {signs}
+              onChanged={(next) => (status = next)}
+              onFree={goToFiles}
+              onGo={go}
+            />
+          {/if}
+        </div>
+        <div bind:this={end}></div>
+      </main>
+      {#if goesOn}<div class="goes-on"></div>{/if}
+    </div>
+  </div>
+{/if}
 
 <style>
-  main {
-    max-width: 44rem;
-    margin: 1.5rem auto;
-    padding: 0 1rem;
+  .window {
+    display: grid;
+    grid-template-columns: minmax(150px, 186px) minmax(0, 1fr);
+    height: 100%;
   }
-  h1 {
-    font-size: 1.4rem;
+  .side {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  main {
+    flex: 1;
+    min-height: 0;
+    padding: 24px 26px 32px;
+    overflow-y: auto;
+  }
+  /* The page goes on below: where scroll bars hide, nothing else says it. */
+  .goes-on {
+    position: absolute;
+    right: 16px;
+    bottom: 0;
+    left: 0;
+    height: 36px;
+    pointer-events: none;
+    background: linear-gradient(transparent, var(--bg));
+  }
+  .page {
+    max-width: 1080px;
+  }
+  .alone {
+    height: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: clamp(24px, 9vh, 88px) 26px 32px;
   }
   footer {
-    margin-top: 2rem;
-    text-align: right;
-  }
-  .link {
-    background: none;
-    border: none;
-    color: #555;
-    text-decoration: underline;
-    cursor: pointer;
+    margin-top: 40px;
   }
 </style>

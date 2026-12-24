@@ -122,6 +122,7 @@ fn main() {
             project::project_fetch,
             project::project_states,
             rushes::project_rushes,
+            project::project_media,
             project::project_free_look,
             project::project_free,
             project::volume_space,

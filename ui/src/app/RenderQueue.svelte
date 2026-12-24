@@ -1,11 +1,15 @@
+<!-- The renders asked by the team, and what this workstation does for others. -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import { isOpen, jobState, JOBS_PAGE, machineState } from '../lib/agent';
+  import { isOpen, jobState, machineState } from '../lib/agent';
   import type { Commands, RenderJob, RenderMachines } from '../lib/agent';
   import type { Project } from '../lib/api';
-  import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
+  import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { whenText } from '../lib/when';
+  import Help from './Help.svelte';
+  import type { Renders } from './renders.svelte';
 
   /** Only while the list is shown. */
   const LOOK_EVERY_MS = 10_000;
@@ -14,69 +18,27 @@
 
   let {
     banc,
+    renders,
+    projects,
     me,
     admin,
     renderMachine,
-  }: { banc: Commands; me: number; admin: boolean; renderMachine: boolean } = $props();
+  }: {
+    banc: Commands;
+    renders: Renders;
+    projects: Project[];
+    me: number;
+    admin: boolean;
+    renderMachine: boolean;
+  } = $props();
 
-  let shown = $state(false);
-  let jobs = $state<RenderJob[]>([]);
-  let more = $state(false);
-  let projects = $state<Project[]>([]);
-  /** `null`: not known, with an older service. */
-  let allowed = $state<boolean | null>(null);
   let asked = $state<{ job: number; found: RenderMachines | null } | null>(null);
   let working = $state(false);
-  let error = $state('');
-  let now = $state(nowSeconds());
   let again: ReturnType<typeof setTimeout> | undefined;
-
-  const problem = (e: unknown) => (error = errorMessage(e));
-
-  async function look() {
-    now = nowSeconds();
-    try {
-      const latest = await banc.renderJobs(null);
-      const last = latest.at(-1)?.id ?? 0;
-      const older = jobs.filter((job) => job.id < last);
-      if (older.length === 0) {
-        more = latest.length === JOBS_PAGE;
-      }
-      jobs = [...latest, ...older];
-      error = '';
-    } catch (e) {
-      problem(e);
-    }
-  }
-
-  async function toggle() {
-    shown = !shown;
-    asked = null;
-    if (shown) {
-      jobs = [];
-      projects = await banc.projects().catch(() => []);
-      await look();
-    }
-  }
-
-  async function older() {
-    try {
-      const page = await banc.renderJobs(jobs.at(-1)?.id ?? null);
-      jobs = [...jobs, ...page];
-      more = page.length === JOBS_PAGE;
-    } catch (e) {
-      problem(e);
-    }
-  }
 
   async function cancel(job: RenderJob) {
     working = true;
-    let failed: unknown = null;
-    await banc.cancelRender(job.id).catch((e: unknown) => (failed = e));
-    await look();
-    if (failed !== null) {
-      problem(failed);
-    }
+    await renders.cancel(job);
     working = false;
   }
 
@@ -87,7 +49,7 @@
       await banc.renderMachines(job.id);
     } catch (e) {
       asked = null;
-      problem(e);
+      renders.error = errorMessage(e);
       return;
     }
     again = setTimeout(async () => {
@@ -101,13 +63,9 @@
   async function allow(event: Event & { currentTarget: HTMLInputElement }) {
     const box = event.currentTarget;
     working = true;
-    try {
-      allowed = await banc.renderConsent(box.checked);
-    } catch (e) {
-      problem(e);
-    }
+    await renders.allow(box.checked);
     // What the service keeps, whatever was clicked.
-    box.checked = allowed === true;
+    box.checked = renders.allowed === true;
     working = false;
   }
 
@@ -117,14 +75,13 @@
     return project ? (project.title ?? project.name) : t('queue.project', { number });
   }
 
+  const colors = { waiting: '', running: 'warn', done: 'ok', failed: 'bad', cancelled: 'muted' };
+
   onMount(() => {
-    void banc
-      .renderConsent(null)
-      .then((value) => (allowed = value))
-      .catch(() => {});
+    void renders.look();
     const timer = setInterval(() => {
-      if (shown && !working) {
-        void look();
+      if (!working && document.visibilityState === 'visible') {
+        void renders.look();
       }
     }, LOOK_EVERY_MS);
     return () => {
@@ -134,94 +91,117 @@
   });
 </script>
 
-<section>
-  <h2>{t('queue.title')}</h2>
-  {#if allowed !== null}
-    {#if renderMachine && !allowed}<p role="alert">{t('queue.consent.render_machine')}</p>{/if}
-    <label class="consent">
-      <input type="checkbox" checked={allowed} onchange={allow} disabled={working} />
-      {t('queue.consent')}
-    </label>
-    <p><small>{t('queue.consent.note')}</small></p>
-    <p><small>{t('queue.limits')}</small></p>
-  {/if}
-  {#if error}<p role="alert">{error}</p>{/if}
-  <button class="ghost" onclick={toggle} aria-expanded={shown}>{t('queue.title')}</button>
-  {#if shown}
-    <p><small>{t('queue.intro')}</small></p>
-    {#if jobs.length === 0 && !error}<p>{t('queue.none')}</p>{/if}
-    <ul>
-      {#each jobs as job (job.id)}
-        {@const state = jobState(job, now)}
-        <li>
-          {t('queue.job', {
-            project: title(job),
-            version: job.order.version,
-            timeline: job.order.timeline,
-            preset: job.order.preset,
-          })}
-          <p>{t(state.key, state.values)}</p>
-          <small>
-            {t('queue.by', {
-              user: job.user,
-              machine: job.machine,
-              when: relativeTime(job.asked_at, now),
-            })}
-            {#if job.order.own_only}{t('queue.own')}{/if}
-          </small>
-          {#if isOpen(job)}
-            <div>
-              {#if job.state === 'waiting'}
-                <button class="ghost" onclick={() => why(job)}>{t('queue.why')}</button>
+<div class="head">
+  <div>
+    <h1>{t('queue.title')}</h1>
+    <p>{t('queue.intro')}</p>
+  </div>
+</div>
+
+<div class="stack page">
+  {#if renders.error}<p role="alert">{renders.error}</p>{/if}
+  {#if renders.jobs === null}
+    {#if !renders.error}<p class="muted">{t('common.loading')}</p>{/if}
+  {:else if renders.jobs.length === 0}
+    <p class="muted">{t('queue.none')}</p>
+  {:else}
+    <table>
+      <tbody>
+        {#each renders.jobs as job (job.id)}
+          {@const state = jobState(job, renders.now)}
+          <tr>
+            <td>
+              <strong>
+                {t('queue.job', { project: title(job), version: job.order.version })}
+              </strong>
+              <br />
+              <small>
+                {t('queue.job_detail', {
+                  timeline: job.order.timeline,
+                  preset: job.order.preset,
+                })}
+              </small>
+            </td>
+            <td class="muted" title={t('queue.by_title', { machine: job.machine })}>
+              {t('queue.by', { user: job.user, when: whenText(job.asked_at, renders.now) })}
+              {#if job.order.own_only}<br /><small>{t('queue.own')}</small>{/if}
+            </td>
+            <td>
+              <span class={colors[job.state]}>{t(state.key, state.values)}</span>
+              {#if isOpen(job)}
+                <div class="actions">
+                  {#if job.state === 'waiting'}
+                    <button class="link" onclick={() => why(job)}>{t('queue.why')}</button>
+                  {/if}
+                  {#if admin || job.asked_by === me}
+                    <button class="link" onclick={() => cancel(job)} disabled={working}>
+                      {t('queue.cancel')}
+                    </button>
+                  {/if}
+                </div>
               {/if}
-              {#if admin || job.asked_by === me}
-                <button class="ghost" onclick={() => cancel(job)} disabled={working}>
-                  {t('queue.cancel')}
-                </button>
-              {/if}
-            </div>
-          {/if}
+            </td>
+          </tr>
           {#if asked?.job === job.id && isOpen(job)}
-            {#if asked.found === null}
-              <p aria-live="polite">{t('queue.asking')}</p>
-            {:else}
-              {@const found = asked.found}
-              {#if found.chosen === null}<p>{t('queue.nobody')}</p>{/if}
-              <ul>
-                {#each found.machines as machine (machine.id)}
-                  <li>
-                    <strong>{machine.name}</strong>
-                    ({machine.user})&nbsp;: {t(machineState(machine, found.chosen))}
-                  </li>
-                {/each}
-              </ul>
-            {/if}
+            <tr>
+              <td colspan="3" aria-live="polite">
+                {#if asked.found === null}
+                  <p class="muted">{t('queue.asking')}</p>
+                {:else}
+                  {@const found = asked.found}
+                  {#if found.chosen === null}<p>{t('queue.nobody')}</p>{/if}
+                  <ul class="plain">
+                    {#each found.machines as machine (machine.id)}
+                      <li>
+                        {t('queue.machine_line', {
+                          name: machine.name,
+                          user: machine.user,
+                          state: t(machineState(machine, found.chosen)),
+                        })}
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              </td>
+            </tr>
           {/if}
-        </li>
-      {/each}
-    </ul>
-    {#if more}<button class="ghost" onclick={older}>{t('queue.more')}</button>{/if}
+        {/each}
+      </tbody>
+    </table>
+    {#if renders.more}
+      <button class="link" onclick={renders.older}>{t('queue.more')}</button>
+    {/if}
   {/if}
-</section>
+
+  {#if renders.allowed !== null}
+    <div class="stack consent">
+      {#if renderMachine && !renders.allowed}
+        <p class="warn">{t('queue.consent.render_machine')}</p>
+      {/if}
+      <label class="check">
+        <input type="checkbox" checked={renders.allowed} onchange={allow} disabled={working} />
+        <strong>{t('queue.consent')}</strong>
+      </label>
+      <p class="muted">{t('queue.consent.note')}</p>
+      <Help question={t('queue.limits.title')}>
+        <p>{t('queue.limits')}</p>
+        <p>{t('queue.consent.stops')}</p>
+      </Help>
+    </div>
+  {/if}
+</div>
 
 <style>
-  ul {
-    list-style: none;
-    padding: 0;
-  }
-  li {
-    padding: 0.4rem 0;
-    overflow-wrap: anywhere;
-  }
-  li li {
-    padding: 0.1rem 0 0.1rem 1rem;
-  }
-  p {
-    margin: 0.4rem 0;
-    overflow-wrap: anywhere;
+  .page {
+    margin-top: 18px;
   }
   .consent {
-    display: flex;
-    gap: 0.5rem;
+    margin-top: 18px;
+  }
+  td {
+    vertical-align: top;
+  }
+  td .actions {
+    margin-top: 2px;
   }
 </style>

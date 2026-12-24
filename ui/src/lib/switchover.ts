@@ -2,6 +2,7 @@
 import type { AgentStatus, Message } from './agent';
 import type { SwitchoverChange, SwitchoverFailure, SwitchoverMachine } from './api';
 import type { MessageKey } from './i18n';
+import { whenText } from './when';
 
 const DATES = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
 
@@ -27,7 +28,7 @@ export function accepts(required: string, version: string): boolean {
 }
 
 /** What the window tells the person of a workstation. */
-export function stationNotice(status: AgentStatus): Message[] {
+export function stationNotice(status: AgentStatus, now = Date.now() / 1000): Message[] {
   const report = status.packages ?? null;
   const change = report?.switchover ?? null;
   if (change === null) {
@@ -40,7 +41,7 @@ export function stationNotice(status: AgentStatus): Message[] {
     lines.push({ key: `switchover.station.${name}` as MessageKey, values });
   switch (change.step) {
     case 'planned':
-      say('planned', { version, date: dateText(change.starts_at) });
+      say('planned', { version, when: whenText(change.starts_at, now) });
       say(change.ready ? 'ready' : 'not_ready');
       break;
     case 'closing':

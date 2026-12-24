@@ -1,7 +1,9 @@
+<!-- The version of Banc, and its updates. -->
 <script lang="ts">
   import { isOlder, RESTART_MS, type AgentStatus, type Commands } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
+  import Row from './Row.svelte';
 
   let {
     banc,
@@ -64,6 +66,8 @@
     busy = false;
   }
 
+  const install = () => act(async () => onChanged(await banc.installUpdate()));
+
   // A version that failed here is only tried again when a person asks.
   const check = () =>
     act(async () => {
@@ -78,29 +82,30 @@
     });
 </script>
 
-{#if error}<p role="alert">{error}</p>{/if}
-{#if outdated && !stuck}
-  <p>{t('update.service_restarting', { installed: appVersion })}</p>
-{:else if outdated}
-  <p role="alert">
-    {t('update.service_outdated', { running: status.version, installed: appVersion })}
-  </p>
-  <button onclick={restart} disabled={busy}>{t('update.restart')}</button>
-{:else}
-  <p class={update?.phase}>{message}</p>
-  {#if update?.error}<p><small>{update.error}</small></p>{/if}
-  {#if update && update.phase !== 'available'}
-    <button onclick={check} disabled={busy || working}>
-      {update.phase === 'failed' ? t('update.retry') : t('update.check')}
-    </button>
+<Row title={t('workstation.banc')}>
+  {#if outdated && !stuck}
+    <p>{t('update.service_restarting', { installed: appVersion })}</p>
+  {:else if outdated}
+    <p class="warn">
+      {t('update.service_outdated', { running: status.version, installed: appVersion })}
+    </p>
+  {:else}
+    <p class={update?.phase === 'failed' ? 'bad' : ''}>{message}</p>
+    {#if update?.phase === 'available'}
+      <p class="muted">{t('update.available_detail')}</p>
+    {/if}
+    {#if update?.error}<p class="muted">{update.error}</p>{/if}
   {/if}
-{/if}
-
-<style>
-  .up_to_date {
-    color: #1b7a3a;
-  }
-  .failed {
-    color: #b00020;
-  }
-</style>
+  {#if error}<p role="alert">{error}</p>{/if}
+  {#snippet action()}
+    {#if outdated && stuck}
+      <button class="link" onclick={restart} disabled={busy}>{t('update.restart')}</button>
+    {:else if !outdated && update?.phase === 'available'}
+      <button class="link" onclick={install} disabled={busy}>{t('update.install')}</button>
+    {:else if !outdated && update}
+      <button class="link" onclick={check} disabled={busy || working}>
+        {update.phase === 'failed' ? t('update.retry') : t('update.check')}
+      </button>
+    {/if}
+  {/snippet}
+</Row>

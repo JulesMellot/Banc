@@ -38,6 +38,7 @@ pub mod consolidate;
 pub mod free;
 pub mod hand_over;
 pub mod ingest;
+pub mod media;
 pub mod originals;
 mod renders;
 

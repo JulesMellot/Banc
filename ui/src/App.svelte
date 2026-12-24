@@ -1,11 +1,10 @@
 <script lang="ts">
-  import Admin from './admin/Admin.svelte';
-  import Window from './app/Window.svelte';
   import { inWindow } from './lib/agent';
+
+  // Each interface comes alone, with its own styles.
+  const shown = inWindow() ? import('./app/Window.svelte') : import('./admin/Admin.svelte');
 </script>
 
-{#if inWindow()}
-  <Window />
-{:else}
-  <Admin />
-{/if}
+{#await shown then { default: Shown }}
+  <Shown />
+{/await}

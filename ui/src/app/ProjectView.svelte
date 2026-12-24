@@ -1,0 +1,232 @@
+<!-- One project: where it stands, its main action, and its four tabs. -->
+<script lang="ts" module>
+  export type Tab = 'media' | 'exports' | 'files' | 'versions';
+</script>
+
+<script lang="ts">
+  import { untrack } from 'svelte';
+
+  import type { Commands } from '../lib/agent';
+  import type { Project } from '../lib/api';
+  import { t } from '../lib/i18n';
+  import { isAllAtNas, standing, whoIsIn } from '../lib/project';
+  import { nextTab } from '../lib/tabs';
+  import DiskChoice from './DiskChoice.svelte';
+  import ExportsTab from './ExportsTab.svelte';
+  import FilesTab from './FilesTab.svelte';
+  import Imports from './Imports.svelte';
+  import MediaTab from './MediaTab.svelte';
+  import ProjectNews from './ProjectNews.svelte';
+  import type { Projects } from './projects.svelte';
+  import Versions from './Versions.svelte';
+
+  let {
+    banc,
+    projects,
+    project,
+    me,
+    mayRetire,
+    resolveOpen,
+    shown,
+    asked,
+    seen,
+    onSeen,
+    onRenders,
+  }: {
+    banc: Commands;
+    projects: Projects;
+    project: Project;
+    me: number;
+    mayRetire: boolean;
+    resolveOpen: boolean;
+    shown: boolean;
+    /** The tab another screen asked for. */
+    asked: Tab | null;
+    /** The date of the last conflict the person has seen. */
+    seen: number;
+    onSeen: () => void;
+    onRenders: () => void;
+  } = $props();
+
+  const name = $derived(project.title ?? project.name);
+  const archived = $derived(project.archived_at != null);
+  const tabs = $derived<Tab[]>(
+    archived ? ['exports', 'files', 'versions'] : ['media', 'exports', 'files', 'versions'],
+  );
+  let chosen = $state<Tab>('media');
+  const tab = $derived(tabs.includes(chosen) ? chosen : tabs[0]!);
+  /** A tab already shown keeps what goes on in it. */
+  let visited = $state<Tab[]>([]);
+
+  const last = $derived(projects.states[project.name]);
+  const media = $derived(projects.media[project.id] ?? null);
+  const here = $derived(last !== undefined);
+  const line = $derived(
+    [
+      archived ? null : standing(last, media, projects.now),
+      ...whoIsIn(projects.present, project.id, me),
+    ]
+      .filter((one) => one !== null)
+      .map((one) => t(one.key, one.values))
+      .join(' '),
+  );
+  const opening = $derived(projects.isDoing('open', project));
+
+  const id = $props.id();
+
+  $effect(() => {
+    if (asked !== null) {
+      chosen = asked;
+    }
+  });
+  $effect(() => {
+    if (shown && !untrack(() => visited).includes(tab)) {
+      visited = [...untrack(() => visited), tab];
+    }
+  });
+  // What is here changes with each synchronization.
+  $effect(() => {
+    void last?.at;
+    if (shown && !project.erased) {
+      untrack(() => void projects.lookAtMedia(project));
+    }
+  });
+
+  function onkeydown(event: KeyboardEvent) {
+    const next = nextTab(event.key, tabs.indexOf(tab), tabs.length);
+    if (next !== null) {
+      event.preventDefault();
+      chosen = tabs[next]!;
+      document.getElementById(`${id}-${chosen}`)?.focus();
+    }
+  }
+</script>
+
+<header class="head">
+  <div>
+    <h1 class:long={name.length > 32} title={name}>{name}</h1>
+    <p>
+      {#if archived}
+        {t(project.erased ? 'projects.erased_here' : 'projects.archived_note')}
+        {#if here && !project.erased}{t('projects.archived_free')}{/if}
+      {:else}
+        {line}
+      {/if}
+    </p>
+  </div>
+  {#if !archived}
+    <button
+      class="primary"
+      onclick={() => projects.withDisk(project, () => void projects.open(project, false))}
+      disabled={projects.busy}
+      aria-busy={opening}
+    >
+      {opening ? t('open.busy') : t('open.action')}
+    </button>
+  {/if}
+</header>
+
+{#if !project.erased}
+  {#if projects.choice?.project === project.id}
+    <div class="note">
+      <DiskChoice
+        {banc}
+        list={projects.choice.list}
+        onReady={projects.onDisk}
+        onCancel={() => (projects.choice = null)}
+      />
+    </div>
+  {/if}
+  <ProjectNews {projects} {project} {media} {resolveOpen} {seen} {onSeen} />
+  {#if here && !archived}<Imports {banc} {projects} {project} part="questions" />{/if}
+
+  <div class="tabs" role="tablist" aria-label={t('projects.tabs')}>
+    {#each tabs as one (one)}
+      <button
+        role="tab"
+        id="{id}-{one}"
+        aria-selected={tab === one}
+        aria-controls="{id}-{one}-panel"
+        tabindex={tab === one ? 0 : -1}
+        onclick={() => (chosen = one)}
+        {onkeydown}
+      >
+        {t(`projects.tab.${one}`)}
+      </button>
+    {/each}
+  </div>
+  {#each visited as one (one)}
+    <div role="tabpanel" id="{id}-{one}-panel" aria-labelledby="{id}-{one}" hidden={tab !== one}>
+      {#if one === 'media'}
+        <MediaTab
+          {banc}
+          {projects}
+          {project}
+          {media}
+          atNas={isAllAtNas(project)}
+          {resolveOpen}
+          shown={shown && tab === one}
+        />
+      {:else if one === 'exports'}
+        <ExportsTab
+          {banc}
+          {projects}
+          {project}
+          {resolveOpen}
+          shown={shown && tab === one}
+          {onRenders}
+        />
+      {:else if one === 'files'}
+        <FilesTab {banc} {projects} {project} {media} {mayRetire} shown={shown && tab === one} />
+      {:else}
+        <Versions
+          {banc}
+          project={project.name}
+          now={projects.now}
+          disabled={projects.busy}
+          {archived}
+          shown={shown && tab === one}
+        />
+      {/if}
+    </div>
+  {/each}
+{/if}
+
+<style>
+  h1.long {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 20px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+  .tabs {
+    display: flex;
+    gap: 20px;
+    margin: 20px 0 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    min-height: 32px;
+    margin-bottom: -1px;
+    padding: 0 0 9px;
+    font-weight: 400;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+  }
+  .tabs button:hover {
+    color: var(--fg);
+    background: none;
+  }
+  .tabs button[aria-selected='true'] {
+    font-weight: 600;
+    color: var(--fg);
+    border-color: var(--fg);
+  }
+  .note {
+    margin-top: 16px;
+  }
+</style>

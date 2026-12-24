@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import fr from './fr.json';
+import { PLACEHOLDER } from './index';
 
 // The guides quote the interface: bold is kept for its exact texts. A quote
 // may be cut with an ellipsis, and carry a value in place of a placeholder.
@@ -22,12 +23,7 @@ const texts: string[] = Object.values(fr);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const patterns = texts.map(
   (text) =>
-    new RegExp(
-      `^${text
-        .split(/\{\w+\}/)
-        .map(escape)
-        .join('.+')}$`,
-    ),
+    new RegExp(`^${text.replace(PLACEHOLDER, '\u0000').split('\u0000').map(escape).join('.+')}$`),
 );
 
 function isOnScreen(quote: string): boolean {
@@ -38,7 +34,7 @@ function isOnScreen(quote: string): boolean {
   }
   // Without a word of its own, a text such as "{a} {b}" matches anything.
   return texts.some(
-    (text, i) => /\p{L}{4}/u.test(text.replace(/\{\w+\}/g, '')) && patterns[i]?.test(quote),
+    (text, i) => /\p{L}{4}/u.test(text.replace(PLACEHOLDER, '')) && patterns[i]?.test(quote),
   );
 }
 

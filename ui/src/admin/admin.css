@@ -1,0 +1,119 @@
+/* What only the web admin still uses, on top of styles.css. The names below
+   point to the common tokens. Its own redesign removes this file. */
+
+:root {
+  --surface: var(--bg);
+  --surface-2: var(--side);
+  --sunken: var(--raised);
+  --border: var(--line);
+  --border-strong: var(--edge);
+  --text: var(--fg);
+  --text-2: var(--muted);
+  --text-3: var(--muted);
+  --accent-hover: var(--accent-over);
+  --accent-text: var(--on-accent);
+  --accent-soft: var(--raised);
+  --ok-soft: var(--raised);
+  --warn-soft: var(--raised);
+  --bad-soft: var(--raised);
+  --focus: var(--accent);
+  --radius-sm: var(--radius);
+  --shadow: none;
+}
+
+section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  padding: 18px 20px;
+  margin-bottom: 20px;
+}
+h2,
+h3,
+h4 {
+  margin-bottom: 8px;
+}
+p {
+  margin-bottom: 12px;
+}
+th,
+td,
+th:last-child,
+td:last-child {
+  padding-inline: 12px;
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+button[type='submit'] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+button[type='submit']:hover:not(:disabled) {
+  background: var(--accent-over);
+}
+button[type='submit']:disabled {
+  color: var(--muted);
+  background: var(--raised);
+}
+button.ghost {
+  color: var(--muted);
+  background: none;
+}
+button.ghost:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--raised);
+}
+button.ghost.danger {
+  color: var(--bad);
+}
+button.small {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 13px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.pill.ok {
+  color: var(--ok);
+}
+.pill.warn {
+  color: var(--warn);
+}
+.pill.bad {
+  color: var(--bad);
+}
+.pill.accent {
+  color: var(--accent);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.banner p {
+  flex: 1;
+  min-width: 14rem;
+  margin: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--muted);
+}

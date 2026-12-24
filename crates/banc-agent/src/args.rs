@@ -36,6 +36,9 @@ Usage:
                                            on standard input, as --look gives
                                            them, once other machines prove that
                                            they hold them
+  banc-agent project media [--volume <dir>] <name>
+                                           what the project holds and what is
+                                           here, by folder; changes nothing
   banc-agent project originals [--volume <dir>] <name>
                                            show what fetching the files of a
                                            timeline takes, from a JSON list of
@@ -133,6 +136,10 @@ pub enum ProjectAction {
         volume: Option<PathBuf>,
         /// Otherwise the files to delete come on standard input.
         look: bool,
+    },
+    Media {
+        name: String,
+        volume: Option<PathBuf>,
     },
     Originals {
         name: String,
@@ -310,6 +317,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let in_folder = [
         "sync",
         "originals",
+        "media",
         "free",
         "consolidate",
         "export",
@@ -399,6 +407,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 name: name.clone(),
                 volume,
                 look,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "media" => Ok(Command::Project {
+            action: ProjectAction::Media {
+                name: name.clone(),
+                volume,
             },
             socket,
         }),
@@ -516,6 +531,20 @@ mod tests {
         ] {
             assert!(parse_args(wrong).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn the_media_of_a_project_take_a_folder() {
+        let args = ["project", "media", "--volume", "/v", "--", "Film"];
+        let expected = Command::Project {
+            action: ProjectAction::Media {
+                name: "Film".to_owned(),
+                volume: Some("/v".into()),
+            },
+            socket: None,
+        };
+        assert_eq!(parse_args(&args).unwrap(), expected);
+        assert!(parse_args(&["project", "media"]).is_err());
     }
 
     #[test]

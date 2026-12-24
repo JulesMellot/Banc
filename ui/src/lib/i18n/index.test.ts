@@ -19,6 +19,16 @@ describe('format', () => {
   it('keeps a zero or empty value', () => {
     expect(format('{n} file, {name}.', { n: 0, name: '' })).toBe('0 file, .');
   });
+
+  it('makes words agree with a number', () => {
+    const text = '{n} {n|fichier est|fichiers sont} ici';
+    expect([0, 1, 2].map((n) => format(text, { n }))).toEqual([
+      '0 fichier est ici',
+      '1 fichier est ici',
+      '2 fichiers sont ici',
+    ]);
+    expect(format('{n|un|des}')).toBe('{n|un|des}');
+  });
 });
 
 describe('t', () => {
