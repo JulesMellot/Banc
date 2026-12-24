@@ -17,7 +17,7 @@ use banc_proto::control::{self, close, AgentMessage, ServerMessage};
 use banc_proto::enroll::{EnrollRequest, EnrollResponse, ENROLL_PATH, INFO_PATH};
 use banc_proto::invite::Invite;
 use banc_proto::keys::{AdminKeyRegistration, SecretKey};
-use banc_proto::machine::{Inventory, Os, ResolveEdition, ResolveInstall};
+use banc_proto::machine::{Inventory, Os, ResolveEdition, ResolveInstall, Storage};
 use banc_server::config::Config;
 use banc_server::server::{self, Running};
 use iroh::endpoint::{presets, ConnectionError};
@@ -234,6 +234,11 @@ fn inventory(version: &str) -> Inventory {
             edition: Some(ResolveEdition::Studio),
             version: version.to_owned(),
         }),
+        storage: Some(Storage {
+            missing: false,
+            available: 5,
+            total: 100,
+        }),
     }
 }
 
@@ -340,6 +345,25 @@ async fn enrollment_then_control_channel_then_revocation() {
     );
     let online = wait_online(&harness, &cookie, true).await;
     assert_eq!(online["resolve"]["version"], "21.1");
+
+    // The first page of the admin knows its disk, through a connection to
+    // the database of its own.
+    let path = "/api/v1/admin/safety";
+    let (status, _, _) = harness.call(Method::GET, path, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, safety) = harness.call(Method::GET, path, None, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{safety}");
+    assert_eq!(safety["machines"][0]["storage"]["available"], 5);
+    assert_eq!(safety["machines"][0]["low"], true);
+    assert_eq!(safety["machines"][0]["silent"], false);
+    assert_eq!(
+        (&safety["total"]["files"], &safety["next"]),
+        (&0.into(), &Value::Null)
+    );
+    let path = "/api/v1/admin/traffic";
+    let (status, _, months) = harness.call(Method::GET, path, None, Some(&cookie)).await;
+    assert_eq!((status, months), (StatusCode::OK, serde_json::json!([])));
+
     assert_eq!(online["hostname"], "station-3.local");
     assert_eq!(online["last_seen_at"], START);
 

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use banc_platform::volume::{self, preferred, Place, VolumeError};
 use banc_proto::local::{Creation, Disk, VolumeState, VolumeStatus};
+use banc_proto::machine::Storage;
 use serde::{Deserialize, Serialize};
 
 /// In the state folder of the service.
@@ -253,6 +254,19 @@ impl Keeper {
             std::io::Result::Ok(matches!(standing, Standing::Ready | Standing::Adopt))
         };
         look().unwrap_or(false)
+    }
+
+    /// The disk of the volume. `None`: no volume yet, or it cannot be read.
+    pub fn storage(&self) -> Option<Storage> {
+        if self.is_there() {
+            let space = banc_platform::fs::disk_space(self.path()).ok()?;
+            return Some(Storage {
+                missing: false,
+                available: space.available,
+                total: space.total,
+            });
+        }
+        self.record().ok()?.map(|_| Storage::MISSING)
     }
 
     /// Takes on the volume of an older version.
@@ -565,6 +579,22 @@ mod tests {
         assert!(desk.keeper.is_there());
         assert_eq!(desk.state(), VolumeState::Ready);
         assert_eq!(desk.prepare(None, Creation::Never), Ok(false));
+    }
+
+    #[test]
+    fn the_disk_of_the_volume_is_measured_or_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("volume");
+        let keeper = Keeper::new(Arc::new(Folder(folder.clone())), dir.path());
+        assert_eq!(keeper.storage(), None, "no volume yet");
+        std::fs::create_dir(&folder).unwrap();
+        keeper.start();
+        let storage = keeper.storage().unwrap();
+        assert!(!storage.missing && storage.total > 0 && storage.available <= storage.total);
+        // Its empty mount point is another disk: its space means nothing.
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(keeper.storage(), Some(Storage::MISSING));
     }
 
     #[test]

@@ -287,3 +287,27 @@ The agent now asks for ordinary pages (`banc_platform::process::use_small_pages`
 | With | 8, from 12.6 to 12.9 MB | 0 |
 
 Sixteen more starts with the call were all between 12.5 and 12.9 MB. Linux only: macOS and Windows were not measured and are not changed. The session helper does not make the call, because Resolve would inherit it.
+
+## Lot 8.1, first page of the web admin, 2026-12-24
+
+`safety_bench`, release build, on a local SSD: 200 projects, 306,000 files (304,000 contents, some in two projects), 4,000 versions, 1,009,000 locations, 2,039 files that are not safe, a database of 141 MB already in the memory of the system. The numbers of the contents are shuffled: they do not follow the rows of the files, as after months of revisions.
+
+| Request | Time |
+|---|---|
+| Copies per project and the first 50 files | 0.93 to 0.96 s |
+| The next 50 files | 0.93 to 0.98 s |
+| Traffic by month | 0.5 ms |
+
+The whole program, filling of the database included, stays under 12.1 MB. Nothing is sorted: the files, the versions and the locations are read through indexes that existed already, so SQLite needs no temporary file, for which the read-only container of the server has no folder. The price is one jump in the table of files for each file. With contents numbered in the order of the files, the best case, a first version of this bench gave 0.4 s.
+
+The look has a connection of its own, and agents do not wait for it. Not measured: a database that is not in memory yet, and the slow disk of a real VPS.
+
+At rest, `cargo xtask idle-bench`:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.5 MB | 0 |
+| Agent, enrolled and connected | 12.6 MB | 1 |
+| Session helper | 4.9 MB | 0 |
+
+The space of the disk is read at the heartbeat that already existed.

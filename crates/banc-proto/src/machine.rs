@@ -95,6 +95,41 @@ pub struct ResolveInstall {
     pub version: String,
 }
 
+/// The disk that holds the files of a machine: the one of the Banc volume, or
+/// of the store of a depot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Storage {
+    /// This workstation has a volume, and its disk is not plugged in.
+    #[serde(default)]
+    pub missing: bool,
+    /// In bytes.
+    pub available: u64,
+    pub total: u64,
+}
+
+impl Storage {
+    pub const MISSING: Self = Self {
+        missing: true,
+        available: 0,
+        total: 0,
+    };
+
+    /// Under a tenth of the disk, or under 100 GiB on a large one: the rushes
+    /// of a day may not fit.
+    pub fn is_low(&self) -> bool {
+        !self.missing && self.available < (self.total / 10).min(100 << 30)
+    }
+
+    /// Whether this is worth telling, after `told`: a disk moves all day long
+    /// by a few megabytes.
+    fn is_news(&self, told: &Self) -> bool {
+        self.missing != told.missing
+            || self.total != told.total
+            || self.is_low() != told.is_low()
+            || self.available.abs_diff(told.available) > told.available / 10
+    }
+}
+
 /// State of a machine as its agent sees it. Sent at every connection and
 /// whenever it changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +138,22 @@ pub struct Inventory {
     pub os_version: String,
     /// `None`: Resolve is not installed, or not found.
     pub resolve: Option<ResolveInstall>,
+    /// `None`: no volume yet, a disk that cannot be read, or an agent that
+    /// does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Storage>,
+}
+
+impl Inventory {
+    /// This one, without what is not worth telling after `told`.
+    pub fn settled(mut self, told: &Self) -> Self {
+        if let (Some(storage), Some(before)) = (&self.storage, &told.storage) {
+            if !storage.is_news(before) {
+                self.storage = told.storage;
+            }
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -134,9 +185,12 @@ mod tests {
                 edition: Some(ResolveEdition::Studio),
                 version: "21.1".to_owned(),
             }),
+            storage: None,
         };
         let json = serde_json::to_value(&inventory).unwrap();
         assert_eq!(json["resolve"]["edition"], "studio");
+        // Exactly what older versions send and expect.
+        assert!(json.get("storage").is_none());
         assert_eq!(
             serde_json::from_value::<Inventory>(json).unwrap(),
             inventory
@@ -150,5 +204,51 @@ mod tests {
         let install: ResolveInstall =
             serde_json::from_str(r#"{"edition":"free","version":"21.1.0"}"#).unwrap();
         assert_eq!(install.edition, Some(ResolveEdition::Free));
+    }
+
+    fn with(available: u64, total: u64) -> Inventory {
+        Inventory {
+            storage: Some(Storage {
+                missing: false,
+                available,
+                total,
+            }),
+            ..Inventory::default()
+        }
+    }
+
+    #[test]
+    fn only_a_real_change_of_the_disk_is_told() {
+        const GB: u64 = 1 << 30;
+        let told = with(1000 * GB, 4000 * GB);
+        for (available, news) in [(1000, false), (901, false), (1099, false), (899, true)] {
+            let settled = with(available * GB, 4000 * GB).settled(&told);
+            assert_eq!(settled != told, news, "{available}");
+        }
+        // Low from here on, however small the step.
+        let told = with(100 * GB, 4000 * GB);
+        assert_ne!(with(100 * GB - 1, 4000 * GB).settled(&told), told);
+        // Another disk, an unplugged one, and the first word of an agent.
+        assert_ne!(with(100 * GB, 2000 * GB).settled(&told), told);
+        let missing = Inventory {
+            storage: Some(Storage::MISSING),
+            ..Inventory::default()
+        };
+        assert_eq!(missing.clone().settled(&told), missing);
+        assert_eq!(told.clone().settled(&missing), told);
+        assert_eq!(told.clone().settled(&Inventory::default()), told);
+        assert_eq!(Inventory::default().settled(&told).storage, None);
+        // A full disk that stays full says nothing more.
+        assert_eq!(with(0, GB).settled(&with(0, GB)), with(0, GB));
+    }
+
+    #[test]
+    fn a_disk_is_low_in_proportion_and_never_over_100_gib() {
+        let low = |available, total| with(available, total).storage.unwrap().is_low();
+        assert!(low(9, 100));
+        assert!(!low(10, 100));
+        assert!(!low(100 << 30, u64::MAX));
+        assert!(low((100 << 30) - 1, u64::MAX));
+        assert!(!Storage::MISSING.is_low());
     }
 }

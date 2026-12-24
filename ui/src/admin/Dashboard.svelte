@@ -17,7 +17,9 @@
     type NewInvite,
     type NewTemplate,
     type ProjectTemplate,
+    type Safety,
     type StoredFile,
+    type TrafficMonth,
   } from '../lib/api';
   import { errorMessage, nowSeconds } from '../lib/format';
   import { t } from '../lib/i18n';
@@ -74,12 +76,18 @@
   let cache = $state<CacheSummary | null>(null);
   let grid = $state<MachinePackages[]>([]);
   let backups = $state<BackupStatus | null>(null);
+  let traffic = $state<TrafficMonth[]>([]);
+  // `undefined`: on its way. `null`: the server could not say.
+  let safety = $state<Safety | null | undefined>(undefined);
+  // The server reads its whole catalog for it: only for the first page.
+  const FRESH = 5 * 60;
+  let askedAt = 0;
   let now = $state(nowSeconds());
   let loaded = $state(false);
   let error = $state('');
 
   const items = $derived(
-    attention(machines, grid, manifest, Boolean(adminKey?.fingerprint), backups),
+    attention(machines, grid, manifest, Boolean(adminKey?.fingerprint), backups, safety),
   );
   const counts = $derived({
     diagnostics: 0,
@@ -108,21 +116,69 @@
     }
   }
 
+  async function countCopies() {
+    askedAt = nowSeconds();
+    try {
+      safety = await api.safety();
+    } catch (e) {
+      safety = null;
+      if (e instanceof ApiError && e.status === 401) {
+        onSessionExpired();
+      }
+    }
+  }
+
+  async function moreFiles() {
+    const next = safety?.next;
+    if (next) {
+      await attempt(async () => {
+        const page = await api.safety(next);
+        // Another count may have started again from the first page meanwhile.
+        if (safety?.next === next) {
+          safety = { ...page, files: [...safety.files, ...page.files] };
+        }
+      });
+    }
+  }
+
+  /** Someone looks at the first page again after a while. */
+  function lookAgain() {
+    const looked = page === 'overview' && document.visibilityState === 'visible';
+    if (looked && nowSeconds() - askedAt > FRESH) {
+      void refresh();
+    }
+  }
+
   async function refresh() {
+    if (page === 'overview') {
+      void countCopies();
+    }
     await attempt(async () => {
-      [adminKey, machines, projects, templates, invites, manifest, files, grid, backups, cache] =
-        await Promise.all([
-          api.adminKey(),
-          api.machines(),
-          api.projects(),
-          api.templates(),
-          api.invites(),
-          api.manifest(),
-          api.packageFiles(),
-          api.packagesGrid(),
-          api.backups(),
-          api.cache(),
-        ]);
+      [
+        adminKey,
+        machines,
+        projects,
+        templates,
+        invites,
+        manifest,
+        files,
+        grid,
+        backups,
+        cache,
+        traffic,
+      ] = await Promise.all([
+        api.adminKey(),
+        api.machines(),
+        api.projects(),
+        api.templates(),
+        api.invites(),
+        api.manifest(),
+        api.packageFiles(),
+        api.packagesGrid(),
+        api.backups(),
+        api.cache(),
+        api.traffic(),
+      ]);
       now = nowSeconds();
     });
     loaded = true;
@@ -184,10 +240,17 @@
   }
 
   onMount(() => {
-    const follow = () => (page = pageFromHash(window.location.hash));
+    const follow = () => {
+      page = pageFromHash(window.location.hash);
+      lookAgain();
+    };
     window.addEventListener('hashchange', follow);
+    document.addEventListener('visibilitychange', lookAgain);
     void refresh();
-    return () => window.removeEventListener('hashchange', follow);
+    return () => {
+      window.removeEventListener('hashchange', follow);
+      document.removeEventListener('visibilitychange', lookAgain);
+    };
   });
 </script>
 
@@ -240,7 +303,19 @@
     {#if !loaded}
       <p class="muted" aria-live="polite">{t('common.loading')}</p>
     {:else if page === 'overview'}
-      <Overview {machines} {grid} {manifest} {invites} {items} {cache} {now} />
+      <Overview
+        {machines}
+        {grid}
+        {manifest}
+        {invites}
+        {items}
+        {cache}
+        {backups}
+        {safety}
+        {traffic}
+        {now}
+        onMore={moreFiles}
+      />
     {:else if page === 'projects'}
       <Projects {projects} {now} onForget={forgetResolveProject} onRename={renameProject} />
       <Templates {templates} onSave={saveTemplate} onDelete={deleteTemplate} />

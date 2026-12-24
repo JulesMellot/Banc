@@ -172,6 +172,34 @@ The signed manifest keeps `resolve`, the version required now, and adds `resolve
 
 The jobs are in `render_jobs`. The server chooses a machine and keeps the leases, but never sends a job: machines come and ask. See [the render queue](render-queue.md). A failure of the queue itself is `render_queue_failed` in the diagnostics.
 
+## Can something be lost today
+
+The first page of the web admin answers this question (`banc_server::safety`, and `verdict` in `ui/src/lib/overview.ts`). It is information only: nothing there deletes, moves or asks for a file.
+
+**The answer.** *Yes* when a loss is one failure away: a content that no machine has, a damaged one, a rush in one place, other work in one place outside the depot, no good backup of the server. *We do not know* when the facts are missing: a copy that nobody can promise, or a list that did not load. *No* only without any of these. The backup and the damaged files come from `GET /api/v1/admin/backups`, never from a second computation. A disk nearly full or unplugged asks for attention, but is not a loss.
+
+**What must be kept.** The current files of the projects, and their versions. Retired files and replaced revisions are left out: they stay where they are, but nobody works with them, and they would hide what matters. One content in two places counts once, as the more important of the two.
+
+| Content | Safe with |
+|---|---|
+| Rush (`Rushes/`) | Two machines |
+| Other media, exports, versions | The depot, or two machines |
+| Proxy | Nothing: it is made again from its original |
+
+**What a copy is.** The catalog holds what a machine *said*. Its line counts while something still speaks for it (`safety/rules.rs`):
+
+- the machine was heard in the last 48 hours for a depot, 7 days for a workstation, and since this server was last restored from a backup;
+- its disk is not unplugged;
+- for a depot, the file was received or read again in the last 90 days.
+
+The others are shown as **Pas sûr**. A freed file has no line any more, a damaged copy does not count, and the cache of the VPS is never a copy.
+
+**What the server cannot know.** A file that a workstation has not published yet: the page says so. A file deleted by hand on a workstation counts until that workstation announces it. The copies of the workstations are never read again, only those of the depot.
+
+**The cost.** One look streams the files and the locations in the order of their content, and keeps one page of 50 results, worst first. It follows the indexes and sorts nothing, so it needs no temporary file. It runs on a read-only connection of its own, one at a time, so agents never wait for it ([measurements](measurements.md)). The page asks when it opens, on **Actualiser**, and when somebody comes back to it after 5 minutes. Nothing is computed while nobody looks.
+
+**The disks.** The agent puts the space of the disk of the Banc volume, or of the store of a depot, in its inventory. See [the workstation](workstation.md#inventory).
+
 ## File cache
 
 Off by default. With a quota, the server keeps the proxies and media of the workstations that cannot reach the depot, until the depot has them. What enters, and who reads it, is in [peer files](peer-files.md#the-cache-of-the-vps).
@@ -204,7 +232,7 @@ The cache is not a depot. Its files are not in the [backup of the server](#backu
 
 Four files are received and eight sent at once. A file is never in memory, nor its outboard ([measurements](measurements.md)).
 
-The first page of the web admin shows the space used, the quota, the files that wait for the depot, and what the server sent this month. `banc_server::traffic::by_project` gives the detail per project.
+The first page of the web admin shows the space used, the quota, the files that wait for the depot, and for each month what went direct, through the relay or from the cache, and what the server sent. `banc_server::traffic::by_project` gives the detail per project.
 
 ## HTTP API
 
@@ -223,6 +251,8 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/logout` | yes | Ends the session |
 | `GET /api/v1/admin/me` | yes | Current admin |
 | `GET /api/v1/admin/cache` | yes | Space, quota and files of the cache, bytes received this month by each way, and what the server sent |
+| `GET /api/v1/admin/safety?after=` | yes | Copies per project, files that are not safe, 50 at a time and worst first (`next` gives `after`), disks of the machines. See [above](#can-something-be-lost-today) |
+| `GET /api/v1/admin/traffic` | yes | Bytes received each month by each way, and what the server sent |
 | `GET /api/v1/admin/diagnostics` | yes | Latest 100 events. Optional `machine_id`, `level`, `component`, `before` (exclusive event ID). `export=true` downloads all matching events with a technical snapshot. |
 | `POST /api/v1/admin/diagnostics` | yes | Report an uncaught web interface error with only `rejection` (boolean), `line` and `column` (unsigned integers). |
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |

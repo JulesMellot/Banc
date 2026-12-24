@@ -256,6 +256,7 @@ fn hello_and_reports_update_the_machine() {
             edition: Some(ResolveEdition::Studio),
             version: "21.1".to_owned(),
         }),
+        storage: None,
     };
     record_hello(&mut conn, id, "0.1.1", &inventory, NOW + 5).unwrap();
     let row = active_machine(&conn, &key(1)).unwrap().unwrap();

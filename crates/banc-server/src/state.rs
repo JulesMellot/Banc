@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
 use banc_proto::enroll::ServerInfo;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use tokio::sync::watch;
 
 use crate::auth::AuthError;
@@ -34,6 +34,7 @@ pub fn system_clock() -> Clock {
 
 pub struct AppState {
     db: Mutex<Connection>,
+    long_read: Mutex<()>,
     clock: Clock,
     /// Base URL written into invitation links, and how agents reach the
     /// server over iroh.
@@ -100,6 +101,7 @@ impl AppState {
         let started = clock();
         Ok(Self {
             db: Mutex::new(db),
+            long_read: Mutex::new(()),
             clock,
             public: RwLock::new(Public {
                 url: public_url,
@@ -164,6 +166,30 @@ impl AppState {
         self.db
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// For a read that takes long: through a connection of its own, so that
+    /// nobody waits for it, and one at a time. Blocks.
+    pub fn read_apart<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> crate::store::Result<T>,
+    ) -> crate::store::Result<T> {
+        let _turn = self
+            .long_read
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let file = self
+            .db()
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let Some(file) = file else {
+            // A database in memory, in tests.
+            return work(&self.db());
+        };
+        let own = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        own.busy_timeout(std::time::Duration::from_secs(5))?;
+        work(&own)
     }
 
     pub fn setup(&self) -> MutexGuard<'_, Option<SetupToken>> {

@@ -30,7 +30,7 @@ use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
 use crate::switchover::{self, rules::Refused};
 use crate::{
-    auth, backup, history, packages, relay_proxy, resolve_link, sign_in, templates, uploads,
+    auth, backup, history, packages, relay_proxy, resolve_link, safety, sign_in, templates, uploads,
 };
 
 /// Session cookie name.
@@ -102,6 +102,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     api.merge(sign_in::routes())
         .merge(backup::api::routes())
         .merge(crate::switchover::api::routes())
+        .merge(safety::routes())
         .fallback(fallback)
         .with_state(state)
 }

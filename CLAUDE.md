@@ -203,6 +203,10 @@ Phase 7 decisions:
 - **Backups of the server** (`banc_server::backup`, `banc_backup`, `banc_agent::files::backups`): sealed for the admin key with HPKE before they leave, so neither the server nor the depot can read one. A backup is good once the depot has read it again and confirmed it: use `backup::last_good` and `backup::now`, never the date it was made. It is not a blob: never put it in the catalog or the store. The retention on the depot is a pure function, and the server cannot make it delete. Any new state that a rebuilt server cannot make again goes in the backup and in `restore`. See [the server](docs/server.md#backups-on-the-depot).
 - **Monthly check of the depot** (`banc_blobs::check`, `banc_agent::files::check`): a damaged file is marked first, withdrawn, then fetched again. Its data is never deleted: it may be the only copy. See [peer files](docs/peer-files.md#monthly-check-of-the-depot).
 
+Phase 8 decisions:
+
+- **Can something be lost** (`banc_server::safety`): a line of the catalog is what a machine said, and `safety/rules.rs` alone says whether it counts as a copy. In doubt the answer is "we do not know", never "no". A new danger goes in `verdict` (`ui/src/lib/overview.ts`). A long read of the database goes through `AppState::read_apart`, never under the shared connection. See [the server](docs/server.md#can-something-be-lost-today).
+
 ## Commits and CI
 
 Details are in section 15 of `docs/PLAN.md`. To be followed every time:
