@@ -212,6 +212,11 @@ pub fn bundled_files(root: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
             format!("banc-session{suffix}"),
             root.join(format!("target/release/banc-session{suffix}")),
         ),
+        // Alone in its folder: see `banc_platform::command`.
+        (
+            format!("bin/banc{suffix}"),
+            root.join(format!("target/release/banc{suffix}")),
+        ),
     ])
 }
 

@@ -18,6 +18,7 @@ on:
       - crates/xtask/src/release.rs
       - packaging/linux/**
       - ui/src-tauri/bundle.conf.json
+      - ui/src-tauri/bundle.*.conf.json
       - ui/src-tauri/installer-hooks.nsh
       - ui/src-tauri/tauri.conf.json
 

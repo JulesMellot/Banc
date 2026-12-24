@@ -45,7 +45,7 @@ To join without writing the link in the project, leave `BANC_INVITE` empty and r
 banc-agent enroll 'banc://join?...'
 ```
 
-`banc-agent status` in the same terminal shows the team and the connection.
+`banc status` in the same terminal shows the team and the connection, and `banc doctor` says what is wrong. The logs are those of the container (`docker logs`), or `banc logs --log-dir /var/lib/banc/logs`.
 
 ## Where the files are
 

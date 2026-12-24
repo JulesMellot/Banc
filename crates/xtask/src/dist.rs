@@ -50,7 +50,7 @@ pub fn bundle_app(
     Ok(())
 }
 
-/// Builds the agent and the session helper, places them where Tauri
+/// Builds the agent, the session helper and the `banc` command, places them where Tauri
 /// expects its side programs, then bundles the window for this machine.
 fn tauri_bundle(root: &Path, ui: &Path, version: Option<&str>) -> anyhow::Result<()> {
     let target = host_target()?;
@@ -62,6 +62,8 @@ fn tauri_bundle(root: &Path, ui: &Path, version: Option<&str>) -> anyhow::Result
         "banc-agent",
         "--bin",
         "banc-agent",
+        "--bin",
+        "banc",
         "-p",
         "banc-session",
         "--bin",
@@ -80,8 +82,19 @@ fn tauri_bundle(root: &Path, ui: &Path, version: Option<&str>) -> anyhow::Result
         std::fs::copy(&from, &to)
             .with_context(|| format!("copying {} to {}", from.display(), to.display()))?;
     }
+    // The command is beside the others on macOS, and alone in its folder on
+    // Windows, where that folder is in the `Path`.
+    let (command, config) = if cfg!(windows) {
+        ("banc.exe".to_owned(), "src-tauri/bundle.windows.conf.json")
+    } else {
+        (format!("banc-{target}"), "src-tauri/bundle.macos.conf.json")
+    };
+    let from = root.join(format!("target/release/banc{suffix}"));
+    std::fs::copy(&from, binaries.join(command))
+        .with_context(|| format!("copying {}", from.display()))?;
     let mut tauri = tool("pnpm");
     tauri.args(["tauri", "build", "--config", "src-tauri/bundle.conf.json"]);
+    tauri.args(["--config", config]);
     if let Some(version) = version {
         // A file: the quotes of inline JSON do not survive `pnpm.cmd`.
         let config = ui.join("src-tauri/target/version.conf.json");
