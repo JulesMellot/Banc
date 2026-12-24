@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
+use crate::switchover::{self, rules::Refused};
 use crate::{
     auth, backup, history, packages, relay_proxy, resolve_link, sign_in, templates, uploads,
 };
@@ -100,6 +101,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(relay_proxy::CAPTIVE_PORTAL_PATH, any(relay));
     api.merge(sign_in::routes())
         .merge(backup::api::routes())
+        .merge(crate::switchover::api::routes())
         .fallback(fallback)
         .with_state(state)
 }
@@ -139,7 +141,7 @@ impl ApiError {
         &self.message
     }
 
-    fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 
@@ -152,7 +154,7 @@ impl ApiError {
         )
     }
 
-    fn not_found() -> Self {
+    pub(crate) fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "not found")
     }
 }
@@ -1150,6 +1152,15 @@ fn manifest_view(state: &AppState) -> AppResult<ManifestView> {
         .as_ref()
         .map(|view| store::ManifestDraft::from(view.manifest.clone()));
     let draft = store::manifest_draft(&state.db())?;
+    // Over, a change leaves something to publish.
+    let settled = published
+        .as_ref()
+        .map(|view| {
+            let mut next = view.manifest.clone();
+            switchover::settle(state, &mut next).map(|()| store::ManifestDraft::from(next))
+        })
+        .transpose()?;
+    let draft = draft.or(settled);
     let changed = draft.is_some() && draft != current;
     let next_version = published.as_ref().map_or(1, |view| view.version + 1);
     Ok(ManifestView {
@@ -1158,6 +1169,26 @@ fn manifest_view(state: &AppState) -> AppResult<ManifestView> {
         changed,
         next_version,
     })
+}
+
+/// The library of the team only changes its version after a backup.
+fn check_switchover(state: &AppState, manifest: &Manifest) -> AppResult<()> {
+    let (code, message) = match switchover::may_publish(state, manifest)? {
+        Ok(()) => return Ok(()),
+        Err(Refused::NeedsSwitchover) => (
+            "resolve_needs_date",
+            "the shared library only changes its version at a date",
+        ),
+        Err(Refused::Running) => (
+            "switchover_running",
+            "a workstation is upgrading the shared library",
+        ),
+        Err(Refused::Cancelled) => (
+            "switchover_cancelled",
+            "this change was cancelled: it needs another date",
+        ),
+    };
+    Err(ApiError::new(StatusCode::CONFLICT, code, message))
 }
 
 /// Every file a manifest lists must be in the store, with the same size.
@@ -1186,6 +1217,7 @@ async fn put_manifest_draft(
         .check()
         .map_err(|error| ApiError::bad_request("bad_manifest", error.to_string()))?;
     check_files(&state, &manifest)?;
+    check_switchover(&state, &manifest)?;
     store::save_manifest_draft(&state.db(), &draft, admin.id, state.now())?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1219,6 +1251,7 @@ fn store_signed_manifest(
         .open(&key, None)
         .map_err(|error| ApiError::bad_request("bad_signature", error.to_string()))?;
     check_files(state, &manifest)?;
+    check_switchover(state, &manifest)?;
     let version = manifest.version;
     {
         let mut db = state.db();

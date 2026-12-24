@@ -213,6 +213,26 @@ until readable "$compose" banc-server; do
   sleep 1
 done
 
+# The server asks for a backup without waiting an hour, and can do no more: the
+# other container only reads the request.
+request=/var/lib/banc-backup-requests/library
+$compose exec -T banc-server sh -c "echo now >$request" || fail "the server cannot ask for a backup"
+if $compose exec -T banc-postgres-backup touch $request 2>/dev/null; then
+  fail "PostgreSQL's container can write a request"
+fi
+tries=0
+until backups | grep -q 'Z-before-switchover\.backup$'; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 60 ] || fail "no backup when the server asks for one"
+  sleep 1
+done
+# Under both names, and a request is answered once.
+asked=$(backups | grep 'before-switchover' | sed 's/-before-switchover//')
+backups | grep -qx "$asked" || fail "the backup asked for is not among the hourly ones"
+$compose restart banc-postgres-backup
+sleep 15
+[ "$(backups | grep -c 'before-switchover')" = 1 ] || fail "a request is answered twice"
+
 # A backup restored into an empty database: the data volume is lost, the
 # password stays.
 library -c "CREATE TABLE project (name text); INSERT INTO project VALUES ('episode 1');"
@@ -249,6 +269,7 @@ $compose run --rm -T --no-deps --entrypoint bash banc-postgres-backup -euc '
   done | xargs touch
   mv /tmp/old/* /var/lib/banc-backups/'
 $compose exec -T banc-postgres-backup banc-postgres-backup >/dev/null
+backups | grep -q 'before-switchover' || fail "the backup before the change of version is gone"
 kept=$(backups | grep -c 'Z\.backup$')
 # The latest 24, then the last one of 12 more days: the days of those 24,
 # today and one in 2020, count among the 14. One less if midnight just passed.

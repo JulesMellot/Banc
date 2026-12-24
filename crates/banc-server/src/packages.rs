@@ -48,7 +48,7 @@ pub(crate) fn is_stored(dir: &Path, blake3: &str) -> bool {
 fn listed(manifest: &Manifest, blake3: &str) -> Option<Lane> {
     let is_it = |build: &PackageBuild| build.file.as_ref().is_some_and(|f| f.blake3 == blake3);
     let mut packages = manifest.packages.iter().flat_map(|p| &p.builds);
-    let mut installers = manifest.resolve.iter().flat_map(|r| &r.builds);
+    let mut installers = manifest.resolves().flat_map(|r| &r.builds);
     if packages.any(is_it) {
         Some(Lane::Packages)
     } else {
@@ -134,6 +134,21 @@ impl PackagesProtocol {
                     }
                     send.write_all(&buffer[..read]).await?;
                 }
+            }
+            Request::Switchover => {
+                let machine = store::active_machine(&self.state.db(), machine)?;
+                let notice = machine
+                    .map(|machine| crate::switchover::notice(&self.state, &machine))
+                    .transpose()?
+                    .flatten();
+                let Some(notice) = notice else {
+                    control::write_frame(send, &Answer::NotFound).await?;
+                    return Ok(());
+                };
+                let body = serde_json::to_vec(&notice)?;
+                let size = body.len() as u64;
+                control::write_frame(send, &Answer::Found { size }).await?;
+                send.write_all(&body).await?;
             }
             Request::Backup { hash, from } => {
                 let _turn = self.sending.acquire().await?;

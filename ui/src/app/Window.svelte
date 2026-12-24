@@ -23,6 +23,7 @@
   import ResolveInstaller from './ResolveInstaller.svelte';
   import ResolveSettings from './ResolveSettings.svelte';
   import Silent from './Silent.svelte';
+  import Switchover from './Switchover.svelte';
   import UpdateBanner from './UpdateBanner.svelte';
   import Workstation from './Workstation.svelte';
 
@@ -121,6 +122,7 @@
       {#each linkWarnings(status) as warning (warning.key)}
         <p role="alert">{t(warning.key, warning.values)}</p>
       {/each}
+      <Switchover {status} />
       <ResolveInstaller {banc} {status} onChanged={(next) => (status = next)} />
     {/if}
     {#if status.enrollment.connection === 'connected' && status.enrollment.machine_role !== 'depot'}

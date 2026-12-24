@@ -242,8 +242,9 @@ fn is_package_id(id: &str) -> bool {
 /// The Resolve version every workstation must run, and how to get there.
 ///
 /// Agents from before the installers skip the fields they do not know. A
-/// version to switch to at a later date needs a field of its own next to
-/// this one: an agent that skipped the date would install at once.
+/// version to switch to at a later date is therefore in a field of its own,
+/// [`Manifest::resolve_next`]: an agent that skipped a date written here
+/// would install at once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequiredResolve {
     /// `21.1` accepts every `21.1.x`, `21.1.2` only that one.
@@ -283,6 +284,12 @@ impl RequiredResolve {
     /// from the installed version counts as 0.
     pub fn accepts(&self, installed: &str) -> bool {
         same_numbers(&self.version, installed)
+    }
+
+    /// Whether one of the two versions covers the other: going from one to
+    /// the other is no change of version.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.accepts(&other.version) || other.accepts(&self.version)
     }
 
     fn check(&self) -> Result<(), ManifestError> {
@@ -355,9 +362,24 @@ pub struct Manifest {
     /// `None`: the team has not chosen a version yet.
     #[serde(default)]
     pub resolve: Option<RequiredResolve>,
+    /// The version that replaces `resolve`, and from when on. An agent from
+    /// before this field stays on `resolve`: it never installs the next
+    /// version early, and the server keeps it away from the shared library
+    /// once the others have switched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_next: Option<NextResolve>,
     pub packages: Vec<Package>,
     #[serde(default, skip_serializing_if = "Limits::is_default")]
     pub limits: Limits,
+}
+
+/// A change of version prepared in advance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextResolve {
+    /// Unix time. No workstation installs this version before, whatever the
+    /// server says. The server may hold it back for longer.
+    pub at: i64,
+    pub resolve: RequiredResolve,
 }
 
 /// What Banc does by itself, and from where on it asks. An older agent does
@@ -385,12 +407,18 @@ impl Limits {
 }
 
 impl Manifest {
+    /// The version of Resolve in force, then the next one.
+    pub fn resolves(&self) -> impl Iterator<Item = &RequiredResolve> {
+        let next = self.resolve_next.iter().map(|next| &next.resolve);
+        self.resolve.iter().chain(next)
+    }
+
     /// Every file the workstations may ask for.
     pub fn files(&self) -> impl Iterator<Item = &PackageFile> {
         self.packages
             .iter()
             .flat_map(|package| &package.builds)
-            .chain(self.resolve.iter().flat_map(|resolve| &resolve.builds))
+            .chain(self.resolves().flat_map(|resolve| &resolve.builds))
             .filter_map(|build| build.file.as_ref())
     }
 
@@ -419,6 +447,16 @@ impl Manifest {
         }
         if let Some(resolve) = &self.resolve {
             resolve.check()?;
+        }
+        if let Some(next) = &self.resolve_next {
+            next.resolve.check()?;
+            let changes = self
+                .resolve
+                .as_ref()
+                .is_some_and(|now| !now.same_as(&next.resolve));
+            if !changes || next.at <= 0 {
+                return malformed("the next version of Resolve");
+            }
         }
         let mut ids = HashSet::new();
         for package in &self.packages {
@@ -552,6 +590,7 @@ mod tests {
                 version: "21.1".to_owned(),
                 ..RequiredResolve::default()
             }),
+            resolve_next: None,
             packages,
             limits: Limits::default(),
         }
@@ -653,6 +692,80 @@ mod tests {
             signed.open(&key(1).public(), None),
             Err(ManifestError::Malformed(_))
         ));
+    }
+
+    fn next(version: &str, at: i64) -> Option<NextResolve> {
+        Some(NextResolve {
+            at,
+            resolve: RequiredResolve {
+                version: version.to_owned(),
+                ..RequiredResolve::default()
+            },
+        })
+    }
+
+    #[test]
+    fn a_next_version_must_change_something() {
+        let mut dated = manifest(vec![]);
+        dated.resolve_next = next("21.2", 1_800_000_000);
+        assert!(SignedManifest::sign(&key(1), &dated).is_ok());
+        for same in ["21.1", "21.1.4", "latest"] {
+            dated.resolve_next = next(same, 1_800_000_000);
+            assert!(is_malformed(&dated), "{same}");
+        }
+        dated.resolve_next = next("21.2", 0);
+        assert!(is_malformed(&dated), "no date");
+        dated.resolve_next = next("21.2", 1);
+        dated.resolve = None;
+        assert!(is_malformed(&dated), "nothing to change from");
+    }
+
+    #[test]
+    fn the_installers_of_the_next_version_are_files_of_the_manifest() {
+        let mut dated = manifest(vec![]);
+        dated.resolve_next = next("21.2", 1);
+        dated.resolve_next.as_mut().unwrap().resolve.builds = vec![PackageBuild {
+            file: Some(PackageFile {
+                blake3: "cd".repeat(32),
+                size: 1,
+                name: "Resolve.zip".to_owned(),
+            }),
+            ..build(Os::Linux, None, PackageKind::Run)
+        }];
+        assert!(dated.check().is_ok());
+        assert_eq!(dated.files().count(), 1);
+    }
+
+    /// The structures of the last agents without a dated change.
+    mod v0_36 {
+        #[derive(serde::Deserialize)]
+        pub struct Manifest {
+            pub version: u64,
+            #[serde(default)]
+            pub resolve: Option<RequiredResolve>,
+        }
+        #[derive(serde::Deserialize)]
+        pub struct RequiredResolve {
+            pub version: String,
+            #[serde(default)]
+            pub builds: Vec<super::PackageBuild>,
+        }
+    }
+
+    #[test]
+    fn an_agent_from_before_the_next_version_stays_on_the_one_in_force() {
+        let mut dated = manifest(vec![]);
+        // Long past: the date plays no part in what it does.
+        dated.resolve_next = next("21.2", 1);
+        let signed = SignedManifest::sign(&key(1), &dated).unwrap();
+        let old: v0_36::Manifest = serde_json::from_str(&signed.payload).unwrap();
+        assert_eq!(old.version, 12);
+        let resolve = old.resolve.unwrap();
+        assert_eq!(resolve.version, "21.1", "never the next one by itself");
+        assert!(resolve.builds.is_empty());
+        // Without one, the payload is what it was.
+        let json = serde_json::to_string(&manifest(vec![])).unwrap();
+        assert!(!json.contains("resolve_next"), "{json}");
     }
 
     fn sign_text(payload: &str) -> SignedManifest {

@@ -3,7 +3,6 @@
     api,
     type ManifestDraft,
     type ManifestView,
-    type Os,
     type Package,
     type PackageBuild,
     type StoredFile,
@@ -16,7 +15,6 @@
     blankPackage,
     fileSize,
     kindsFor,
-    mayInstallResolve,
     packageFromFile,
     parseArgs,
     PLACES,
@@ -25,8 +23,11 @@
     SYSTEMS,
     takesArgs,
     tidyBuild,
+    withInstaller,
   } from '../lib/manifest';
+  import { accepts, fromInput, toInput } from '../lib/switchover';
   import DetectRules from './DetectRules.svelte';
+  import ResolveInstallers from './ResolveInstallers.svelte';
 
   let {
     view,
@@ -46,6 +47,13 @@
   let resolveVersion = $state('');
   let installers = $state<PackageBuild[]>([]);
   let allowDowngrade = $state(false);
+  /** The change of version to come. The date is that of the input. */
+  let next = $state({
+    version: '',
+    date: '',
+    installers: [] as PackageBuild[],
+    allowDowngrade: false,
+  });
   /** Gigabytes, or nothing for the default. */
   let askAbove = $state<number | null>(null);
   let uploading = $state('');
@@ -87,11 +95,19 @@
   const systemsOf = (item: Package) => [...new Set(item.builds.map((build) => build.os))];
 
   $effect(() => {
-    if (!loaded) {
+    // Saved, or changed by the end of a change of version.
+    if (!loaded || !dirty) {
       draft = structuredClone($state.snapshot(view.draft));
       resolveVersion = view.draft.resolve?.version ?? '';
       installers = structuredClone($state.snapshot(view.draft.resolve?.builds ?? []));
       allowDowngrade = view.draft.resolve?.allow_downgrade ?? false;
+      const planned = view.draft.resolve_next;
+      next = {
+        version: planned?.resolve.version ?? '',
+        date: planned ? toInput(planned.at) : '',
+        installers: structuredClone($state.snapshot(planned?.resolve.builds ?? [])),
+        allowDowngrade: planned?.resolve.allow_downgrade ?? false,
+      };
       askAbove = view.draft.limits?.consolidation_ask_above_gb ?? null;
       loaded = true;
     }
@@ -112,24 +128,9 @@
   }
 
   const usedBy = (file: StoredFile) =>
-    [...installers, ...draft.packages.flatMap((item) => item.builds)].some(
+    [...installers, ...next.installers, ...draft.packages.flatMap((item) => item.builds)].some(
       (build) => build.file?.blake3 === file.blake3,
     );
-
-  /** One installer per system here. One for a single architecture, made elsewhere, is kept. */
-  const installerOf = (os: Os) =>
-    installers.find((build) => build.os === os && build.arch === null);
-
-  function setInstaller(os: Os, build: PackageBuild | null) {
-    const others = installers.filter((other) => other.os !== os || other.arch !== null);
-    installers = build ? [...others, build] : others;
-    touched();
-  }
-
-  function chooseInstaller(os: Os, blake3: string) {
-    const stored = files.find((file) => file.blake3 === blake3);
-    setInstaller(os, stored ? resolveBuild(os, stored) : null);
-  }
 
   function receive(file: StoredFile) {
     const resolve = readResolveName(file.name);
@@ -137,10 +138,17 @@
       addPackage(file);
       return;
     }
-    setInstaller(resolve.os, resolveBuild(resolve.os, file));
-    if (resolveVersion.trim() === '') {
-      resolveVersion = resolve.version;
+    const build = resolveBuild(resolve.os, file);
+    const current = resolveVersion.trim();
+    if (current === '' || accepts(current, resolve.version)) {
+      installers = withInstaller(installers, resolve.os, build);
+      resolveVersion ||= resolve.version;
+    } else {
+      // Another version is for a change to come.
+      next.installers = withInstaller(next.installers, resolve.os, build);
+      next.version ||= resolve.version;
     }
+    touched();
   }
 
   async function remove(file: StoredFile) {
@@ -198,6 +206,8 @@
       return;
     }
     const version = resolveVersion.trim();
+    const nextVersion = next.version.trim();
+    const at = fromInput(next.date);
     const content: ManifestDraft = {
       resolve: version
         ? {
@@ -206,13 +216,25 @@
             allow_downgrade: allowDowngrade,
           }
         : null,
+      ...(nextVersion && at !== null
+        ? {
+            resolve_next: {
+              at,
+              resolve: {
+                version: nextVersion,
+                builds: $state.snapshot(next.installers),
+                allow_downgrade: next.allowDowngrade,
+              },
+            },
+          }
+        : {}),
       packages: $state.snapshot(draft.packages),
       limits: { consolidation_ask_above_gb: askAbove },
     };
     saved = await attempt(() => api.saveManifestDraft(content));
     if (saved) {
-      dirty = false;
       await onChanged();
+      dirty = false;
       // The application takes over: it shows the draft and signs it.
       window.location.href = 'banc://publish';
     }
@@ -249,47 +271,50 @@
         spellcheck="false"
       />
     </label>
-    <div class="installers">
-      <h3>{t('packages.resolve_installers')}</h3>
-      <small>{t('packages.resolve_installers_hint')}</small>
-      {#each SYSTEMS as os (os)}
-        {@const build = installerOf(os)}
-        <div class="installer">
-          <label>
-            {t(`os.${os}`)}
-            <select
-              value={build?.file?.blake3 ?? ''}
-              onchange={(event) => chooseInstaller(os, event.currentTarget.value)}
-            >
-              <option value="">{t('packages.resolve_by_hand')}</option>
-              {#each files.filter((file) => mayInstallResolve(os, file.name)) as file (file.blake3)}
-                <option value={file.blake3}>{file.name}</option>
-              {/each}
-            </select>
-          </label>
-          {#if build && takesArgs(build.kind)}
-            <label>
-              {t('packages.args')}
-              <input
-                value={build.args.join(' ')}
-                autocomplete="off"
-                spellcheck="false"
-                onchange={(event) =>
-                  setInstaller(os, { ...build, args: parseArgs(event.currentTarget.value) })}
-              />
-            </label>
-          {/if}
-        </div>
-      {/each}
-      {#if installers.length > 0}
-        <small>{t('packages.resolve_args_hint')}</small>
-        <label class="inline">
-          <input type="checkbox" bind:checked={allowDowngrade} onchange={touched} />
-          {t('packages.allow_downgrade')}
-        </label>
-        <small>{t('packages.allow_downgrade_hint')}</small>
-      {/if}
+    <ResolveInstallers
+      {files}
+      {installers}
+      {allowDowngrade}
+      onInstallers={(next) => ((installers = next), touched())}
+      onDowngrade={(allow) => ((allowDowngrade = allow), touched())}
+    />
+  </section>
+
+  <section class="settings">
+    <div>
+      <h2>{t('packages.next')}</h2>
+      <small>{t('packages.next_hint')}</small>
     </div>
+    <label>
+      {t('packages.next_version')}
+      <input
+        bind:value={next.version}
+        oninput={touched}
+        placeholder="22.0…"
+        required={next.date !== '' || next.installers.length > 0}
+        pattern={'[0-9]+([.][0-9]+){1,2}'}
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </label>
+    <label>
+      {t('packages.next_date')}
+      <input
+        type="datetime-local"
+        bind:value={next.date}
+        oninput={touched}
+        required={next.version.trim() !== ''}
+      />
+    </label>
+    {#if next.version.trim() !== '' || next.installers.length > 0}
+      <ResolveInstallers
+        {files}
+        installers={next.installers}
+        allowDowngrade={next.allowDowngrade}
+        onInstallers={(installers) => ((next.installers = installers), touched())}
+        onDowngrade={(allow) => ((next.allowDowngrade = allow), touched())}
+      />
+    {/if}
   </section>
 
   <section class="settings">
@@ -605,19 +630,6 @@
   }
   .resolve {
     width: 12rem;
-  }
-  .installers {
-    flex-basis: 100%;
-    display: grid;
-    gap: 0.6rem;
-  }
-  .installers h3 {
-    margin: 0;
-  }
-  .installer {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 0.75rem;
   }
   .sr {
     position: absolute;

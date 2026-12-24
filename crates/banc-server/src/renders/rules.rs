@@ -42,6 +42,9 @@ pub(crate) struct Wanted<'a> {
     pub resolve: Option<&'a str>,
     /// The latest manifest, 0 before the first one.
     pub manifest: u64,
+    /// The team changes its version of Resolve: a render would keep people
+    /// waiting, or upgrade the shared library with nobody there.
+    pub held: bool,
 }
 
 /// A machine, as the server knows it at this moment.
@@ -63,6 +66,9 @@ pub(crate) struct Candidate {
 pub(crate) fn obstacle(wanted: &Wanted<'_>, machine: &Candidate) -> Option<Obstacle> {
     if !machine.connected {
         return Some(Obstacle::Offline);
+    }
+    if wanted.held {
+        return Some(Obstacle::Switchover);
     }
     if let Some(setup) = setup(wanted, machine) {
         return Some(setup);

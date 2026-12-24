@@ -285,6 +285,8 @@ pub enum Obstacle {
     NotAllowed,
     Rendering,
     InUse,
+    /// The team changes its version of Resolve.
+    Switchover,
     /// From a later version of Banc.
     #[serde(other)]
     Unknown,

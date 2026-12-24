@@ -8,7 +8,9 @@ use std::str::FromStr;
 
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::{Inventory, MachineRole, Os, PersonRole, ResolveInstall};
-use banc_proto::manifest::{Limits, Manifest, Package, RequiredResolve, SignedManifest};
+use banc_proto::manifest::{
+    Limits, Manifest, NextResolve, Package, RequiredResolve, SignedManifest,
+};
 use banc_proto::packages::WorkstationReport;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -953,6 +955,8 @@ pub fn package_file_size(conn: &Connection, blake3: &str) -> Result<Option<u64>>
 pub struct ManifestDraft {
     #[serde(default)]
     pub resolve: Option<RequiredResolve>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_next: Option<NextResolve>,
     #[serde(default)]
     pub packages: Vec<Package>,
     #[serde(default)]
@@ -964,6 +968,7 @@ impl ManifestDraft {
         Manifest {
             version,
             resolve: self.resolve,
+            resolve_next: self.resolve_next,
             packages: self.packages,
             limits: self.limits,
         }
@@ -974,6 +979,7 @@ impl From<Manifest> for ManifestDraft {
     fn from(manifest: Manifest) -> Self {
         Self {
             resolve: manifest.resolve,
+            resolve_next: manifest.resolve_next,
             packages: manifest.packages,
             limits: manifest.limits,
         }

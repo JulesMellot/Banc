@@ -57,6 +57,8 @@ struct Places {
     /// Exists once the shared library is turned on.
     library_password: Option<PathBuf>,
     library_backups: Option<PathBuf>,
+    /// Written to ask PostgreSQL's container for a backup now.
+    dump_request: Option<PathBuf>,
 }
 
 /// What the server knows of its backups besides the database.
@@ -86,6 +88,7 @@ impl Backups {
                 server_key: config.server_key_path(),
                 library_password: config.collaboration.password_file.clone(),
                 library_backups: config.collaboration.backups_dir.clone(),
+                dump_request: config.collaboration.dump_request.clone(),
             }),
             ..Self::default()
         }
@@ -301,6 +304,41 @@ pub async fn now(state: &Arc<AppState>, patience: Duration) -> std::result::Resu
     tokio::time::timeout(patience, answer)
         .await
         .unwrap_or(Err(NowError::TimedOut))
+}
+
+/// A finished backup of the shared library, in PostgreSQL's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dump {
+    pub name: String,
+    pub finished_at: i64,
+}
+
+/// The last backup of the shared library that began after this moment.
+pub fn dump_after(state: &AppState, at: i64) -> Option<Dump> {
+    let places = state.backups.places.as_ref()?;
+    make::dump_after(places.library_backups.as_ref()?, at)
+}
+
+/// The name under which a backup asked for by the server is kept when the
+/// hourly ones go, or its own name if it has no other.
+pub fn kept_name(state: &AppState, dump: &str) -> String {
+    let kept = dump.replace(".backup", "-before-switchover.backup");
+    let places = state.backups.places.as_ref();
+    places
+        .and_then(|places| places.library_backups.as_ref())
+        .filter(|folder| folder.join(&kept).is_file())
+        .map_or_else(|| dump.to_owned(), |_| kept)
+}
+
+/// Asks PostgreSQL's container for a backup of the library now. It looks at
+/// the date of this file and nothing else. Without a place for it, as with
+/// an older setup, the hourly backup is the next one.
+pub fn ask_for_dump(state: &AppState) -> std::io::Result<()> {
+    let places = state.backups.places.as_ref();
+    match places.and_then(|places| places.dump_request.as_ref()) {
+        Some(file) => std::fs::write(file, "now\n"),
+        None => Ok(()),
+    }
 }
 
 /// What became of a backup, `None` as long as nobody knows.

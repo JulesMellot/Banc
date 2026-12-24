@@ -22,7 +22,10 @@ fn team() -> Team {
 
 fn present(id: Option<&str>) -> Request {
     let resolve = id.map(str::to_owned);
-    Request::Present { resolve }
+    Request::Present {
+        resolve,
+        library: None,
+    }
 }
 
 fn machines(reply: Reply) -> Vec<i64> {

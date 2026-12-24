@@ -262,3 +262,15 @@ An agent settles at one of two levels, 2 MB apart, from one start to the next. `
 | Session helper | 4.9 MB | 1 |
 
 The helper holds one more wait on the agent, answered every 5 minutes at most. The agent is on the high one of the two levels described above. Not measured: the helper during a render, which needs a real Resolve.
+
+## Lot 5.5, changing the version of Resolve, 2026-12-24
+
+`cargo xtask idle-bench`, release build, same machine, no change planned:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.4 MB | 0 |
+| Agent, enrolled and connected | 12.2 MB | 1 |
+| Session helper | 5.2 MB | 0 |
+
+The agent is on the low one of the two levels described above, so this figure says nothing of the high one. Not measured: a workstation during a change, which waits for the server's word and downloads an installer once.

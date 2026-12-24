@@ -23,7 +23,7 @@ use crate::library::{self, Library};
 use crate::packages::PackagesProtocol;
 use crate::state::{AppState, Clock, SetupToken};
 use crate::tunnel::TunnelProtocol;
-use crate::{api, db, relay, renders, store};
+use crate::{api, db, relay, renders, store, switchover};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// File where the first-admin token is written, in `data_dir`.
@@ -43,6 +43,7 @@ pub struct Running {
     library: tokio::task::JoinHandle<()>,
     renders: tokio::task::JoinHandle<()>,
     backups: tokio::task::JoinHandle<()>,
+    switchover: tokio::task::JoinHandle<()>,
     cache: tokio::task::JoinHandle<()>,
 }
 
@@ -156,6 +157,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let library = tokio::spawn(library::wait(state.clone()));
     let renders = tokio::spawn(renders::watch(state.clone()));
     let backups = tokio::spawn(backup::run(state.clone()));
+    let switchover = tokio::spawn(switchover::run(state.clone()));
     let cache = tokio::spawn(cache::watch(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
@@ -191,6 +193,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         library,
         renders,
         backups,
+        switchover,
         cache,
     })
 }
@@ -206,6 +209,7 @@ impl Running {
         self.library.abort();
         self.renders.abort();
         self.backups.abort();
+        self.switchover.abort();
         self.cache.abort();
         self.state.connections.close_all();
         self.iroh

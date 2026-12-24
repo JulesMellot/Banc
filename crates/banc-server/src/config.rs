@@ -125,6 +125,10 @@ pub struct CollaborationConfig {
     /// goes into the backup of the server. Needs `password_file`, which says
     /// whether the library is turned on.
     pub backups_dir: Option<PathBuf>,
+    /// File this server writes to ask the database's container for a backup
+    /// at once, before a change of the version of Resolve. Without it, the
+    /// change waits for the hourly backup. Needs `backups_dir`.
+    pub dump_request: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -267,6 +271,14 @@ impl Config {
                 ));
             }
             config.collaboration.backups_dir = Some(base.join(dir));
+        }
+        if let Some(file) = &config.collaboration.dump_request {
+            if config.collaboration.backups_dir.is_none() || file.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.dump_request needs a path, and collaboration.backups_dir",
+                ));
+            }
+            config.collaboration.dump_request = Some(base.join(file));
         }
         config.data_dir = base.join(&config.data_dir);
         config.logs.dir = config.logs.dir.map(|dir| base.join(dir));
@@ -425,9 +437,19 @@ mod tests {
             config.collaboration.password_file,
             Some(PathBuf::from("/etc/banc/secret/password"))
         );
+        let config = with(
+            "db:5432\"\npassword_file = \"/p\"\nbackups_dir = \"b\"\ndump_request = \"asked/now",
+        )
+        .unwrap();
+        assert_eq!(
+            config.collaboration.dump_request,
+            Some(PathBuf::from("/etc/banc/asked/now"))
+        );
         for bad in [
             "password_file = \"/p\"",
             "postgres = \"db:5432\"\npassword_file = \"\"",
+            "postgres = \"db:5432\"\npassword_file = \"/p\"\ndump_request = \"/r\"",
+            "postgres = \"db:5432\"\npassword_file = \"/p\"\nbackups_dir = \"/b\"\ndump_request = \"\"",
         ] {
             let config = parse(&format!("{MINIMAL}\n[collaboration]\n{bad}"));
             assert!(matches!(config, Err(ConfigError::Invalid(_))), "{bad}");

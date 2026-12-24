@@ -9,7 +9,8 @@ LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
 # Same group id as the server's image, which reads the library's password and
 # its latest backup.
 RUN groupadd --gid 10001 banc && usermod --append --groups banc postgres \
-    && install -d -o postgres -g banc -m 2750 /var/lib/banc-postgres /var/lib/banc-backups
+    && install -d -o postgres -g banc -m 2750 /var/lib/banc-postgres /var/lib/banc-backups \
+    && install -d -o 10001 -g banc -m 0755 /var/lib/banc-backup-requests
 COPY pg_hba.conf /etc/banc-postgres/pg_hba.conf
 COPY --chmod=0755 create-library.sh /docker-entrypoint-initdb.d/create-library.sh
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/banc-postgres

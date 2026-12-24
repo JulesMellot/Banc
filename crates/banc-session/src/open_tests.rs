@@ -3,6 +3,7 @@ use banc_proto::local::{Connection, Enrollment};
 use banc_proto::machine::{Inventory, MachineRole, PersonRole, ResolveInstall};
 use banc_proto::packages::{PackageReport, PackageState, WorkstationReport};
 use banc_proto::project::Presence;
+use banc_proto::switchover::Standing;
 use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat};
 use banc_resolve::bridge::{Database, DatabaseKind};
 use banc_resolve::fake::{FakeBridge, Fault, World};
@@ -187,7 +188,7 @@ impl Station for Fake {
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
-        if let project::Request::Present { resolve } = &request {
+        if let project::Request::Present { resolve, .. } = &request {
             self.told.push(resolve.clone());
         }
         let link = match request {
@@ -756,6 +757,58 @@ fn json_for_the_window() {
         line(&opened),
         r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null,"kept":["stills"]}"#
     );
+}
+
+#[test]
+fn a_change_of_version_holds_people_and_renders() {
+    let here = |step, waits_for: Option<&str>| {
+        let mut here = workstation();
+        here.status.packages = Some(Box::new(WorkstationReport {
+            switchover: Some(Standing {
+                version: "22.0".to_owned(),
+                starts_at: 0,
+                step,
+                ready: true,
+                waits_for: waits_for.map(str::to_owned),
+                clock_off: false,
+            }),
+            ..WorkstationReport::default()
+        }));
+        here
+    };
+    for (step, turn, person, alone) in [
+        (Step::Planned, None, None, None),
+        (
+            Step::Closing,
+            None,
+            Some("switchover_closing"),
+            Some("switchover_closing"),
+        ),
+        (
+            Step::BackingUp,
+            None,
+            Some("switchover_saving"),
+            Some("switchover_saving"),
+        ),
+        // Resolve upgrades the library, and may have a question.
+        (Step::Open, None, None, Some("switchover_closing")),
+        (Step::Upgrading, None, None, Some("switchover_closing")),
+        (
+            Step::Upgrading,
+            Some("Mac"),
+            Some("switchover_turn"),
+            Some("switchover_turn"),
+        ),
+        (Step::Done, None, None, None),
+    ] {
+        let reason = |gate: Result<(), State>| match gate {
+            Err(State::Blocked { reason, .. }) => Some(reason),
+            _ => None,
+        };
+        let mut here = here(step, turn);
+        assert_eq!(reason(gate(&mut here).map(|_| ())), person, "{step:?}");
+        assert_eq!(reason(gate_alone(&mut here)), alone, "{step:?}, a render");
+    }
 }
 
 /// The window has nothing to say for a reason without a text.

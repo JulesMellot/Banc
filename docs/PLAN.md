@@ -365,10 +365,11 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 - **Version change**, started by the admin:
   1. The admin publishes a manifest with the new version and a switchover date.
   2. All workstations are notified. Each one downloads the installer in advance.
-  3. At switchover, Banc asks for projects to be closed and checks that nobody is connected to the database any more.
-  4. Full PostgreSQL backup, sent to the depot.
+  3. At switchover, Banc asks people to quit Resolve, waits until nobody is connected to the database any more, and lets nobody new in.
+  4. Full PostgreSQL backup, sent to the depot. Without its confirmation, the change does not start and the library opens again on its version.
   5. Workstations install the new version. The first updated workstation opens the library, which Resolve upgrades.
   6. Workstations not yet updated stay blocked until they are.
+  Each case, and what a server that lies can do, is in [the server](server.md#changing-the-version-of-resolve) (lot 5.5).
 - **Compatibility check.** After every Resolve version change, the agent checks that the preference files it writes still have the expected format. If not, it writes nothing, switches to guided mode (the user makes the setting once) and notifies the admin.
 
 ## 9. Rendering
@@ -405,6 +406,7 @@ A render machine is a bonus. Everything works without one.
 | Proxy generation, on a person's click | Resolve is asked every 5 seconds how the render goes, until the last proxy. One bridge call at a time, and the observation a minute goes on between them. |
 | A render waits in the queue | The server says so every 5 minutes at most. The session helper looks once whether Resolve is closed and nobody is there. |
 | A render of the queue on this machine | Synchronization of the project, Resolve and the render, looked at every 5 seconds. One word to the server a minute. Then Resolve is closed. |
+| A change of version of Resolve is planned | One download of the next installer, behind the packages. The server says when the step changes; one timer until the signed date if this clock is behind. |
 | A temporary project could not be deleted | A look every 5 minutes whether Resolve is open, until it is deleted. |
 
 Targets at rest: service under 15 MB of RAM, session helper under 10 MB, CPU at 0%.
@@ -452,6 +454,7 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Restoring a version | `ImportProject` under a new name, read back in the list of projects | Nothing is replaced: the window says that it was not imported |
 | Collaboration mode | No documented function: one instruction in the window, when the project is created or when Resolve refuses it | The person turns it on in Resolve |
 | Latency of collaboration | Warning above 40 ms | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
+| Upgrading the shared library | The first updated workstation opens it, alone, with a person there. Upgraded when the bridge sees the library open in the new version | The admin confirms it. Going back restores the dump made just before |
 | Silent installation of a plugin | Signed arguments in the manifest, tried on one machine first | `manual` package with instructions |
 
 `banc-session bridge-check` tries these behaviors in a temporary project on a real Resolve. Results are recorded in `docs/resolve-behavior.md`, per system and Resolve version. A result that contradicts this table corrects it.

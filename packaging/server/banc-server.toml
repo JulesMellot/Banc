@@ -59,6 +59,10 @@ listen = "127.0.0.1:3340"
 # latest one goes into the backup of the server that the depot keeps. Needs
 # password_file.
 # backups_dir = "/var/lib/banc-backups"
+# File this server writes to ask banc-postgres-backup for a backup at once,
+# before the team changes its version of Resolve. Without it, the change waits
+# for the hourly one. Needs backups_dir.
+# dump_request = "/var/lib/banc-backup-requests/library"
 
 # Files kept on this server until the depot has them, for the workstations
 # that cannot reach the depot. Without this section, nothing is kept.

@@ -84,6 +84,7 @@ impl Queue {
         let context = Context {
             board: &self.board,
             manifest: 0,
+            held: false,
             connected: &|key| !offline.contains(key),
         };
         let now = self.now();

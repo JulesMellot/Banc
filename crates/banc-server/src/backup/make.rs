@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::{ensure, Context};
 use banc_backup::bundle;
+use banc_backup::dates;
 use banc_backup::seal::Sealer;
 use banc_backup::{About, Library, Part};
 use banc_proto::hash::Hash;
@@ -157,6 +158,25 @@ fn latest_dump(folder: &Path) -> Option<(File, i64)> {
     Some((file, i64::try_from(seconds).ok()?))
 }
 
+/// The last finished backup of the library that began after this moment. The
+/// name says when it began, the date of the file when it ended.
+pub(super) fn dump_after(folder: &Path, at: i64) -> Option<super::Dump> {
+    let (_, name) = fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_dump(name))
+        .filter_map(|name| Some((dates::parse(name.strip_suffix(".backup")?)?, name)))
+        .filter(|(began, _)| *began > at)
+        .max()?;
+    let modified = fs::metadata(folder.join(&name)).ok()?.modified().ok()?;
+    let seconds = modified.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(super::Dump {
+        name,
+        finished_at: i64::try_from(seconds).ok()?,
+    })
+}
+
 /// `20270115T080000Z.backup`, see `packaging/server/postgres/backup.sh`.
 fn is_dump(name: &str) -> bool {
     let shape: String = name
@@ -191,6 +211,7 @@ mod tests {
             server_key: dir.join("server.key"),
             library_password: Some(dir.join("password")),
             library_backups: Some(dir.join("dumps")),
+            dump_request: None,
         }
     }
 
@@ -291,6 +312,25 @@ mod tests {
         assert!(!places.folder.join(SNAPSHOT).exists());
         tidy(&places.folder, Some(&sealed.hash));
         assert_eq!(fs::read_dir(&places.folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_backup_of_the_library_is_dated_by_its_beginning() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "20270115T075959Z.backup",
+            "20270115T080000Z.backup",
+            "20270115T090000Z-before-switchover.backup",
+            "20270115T090000Z.backup.partial",
+        ] {
+            fs::write(dir.path().join(name), name).unwrap();
+        }
+        // 08:00:00. All of them ended today, which proves nothing.
+        let after = |at| dump_after(dir.path(), at).map(|dump| dump.name);
+        let eight = 1_800_000_000;
+        assert_eq!(after(eight - 1).as_deref(), Some("20270115T080000Z.backup"));
+        assert_eq!(after(eight), None, "it began before, or at that moment");
+        assert!(dump_after(&dir.path().join("nothing"), 0).is_none());
     }
 
     #[test]

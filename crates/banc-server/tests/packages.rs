@@ -57,10 +57,15 @@ async fn send(
 
 impl Harness {
     async fn start() -> Self {
+        Self::start_with("").await
+    }
+
+    /// With more lines at the end of its configuration.
+    async fn start_with(more: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n[http]\nlisten = \"127.0.0.1:0\"\n\
-             [iroh]\nlisten = \"127.0.0.1:0\"\n[relay]\nenabled = false\n",
+             [iroh]\nlisten = \"127.0.0.1:0\"\n[relay]\nenabled = false\n{more}",
             dir.path().join("data").display()
         );
         let config = Config::parse(&text, dir.path()).unwrap();
@@ -192,6 +197,7 @@ fn manifest(version: u64, packages: Vec<Package>) -> Manifest {
     Manifest {
         version,
         resolve: None,
+        resolve_next: None,
         packages,
         limits: banc_proto::manifest::Limits::default(),
     }
@@ -592,4 +598,153 @@ async fn templates_are_a_closed_list_of_settings() {
     let forget = "/api/v1/admin/projects/1/forget-resolve";
     let (status, _) = harness.json(Method::POST, forget, Some(json!({}))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+const SWITCHOVER: &str = "/api/v1/admin/switchover";
+const DRAFT: &str = "/api/v1/admin/manifest/draft";
+/// The clock of these tests.
+const NOW: i64 = 1_800_000_000;
+
+impl Harness {
+    /// Saves the draft, then signs and publishes it as the window does.
+    async fn change_to(&self, version: u64, draft: Value) -> (StatusCode, Value) {
+        let saved = self.json(Method::PUT, DRAFT, Some(draft.clone())).await;
+        let mut manifest = draft;
+        manifest["version"] = version.into();
+        manifest["packages"] = json!([]);
+        let manifest: Manifest = serde_json::from_value(manifest).unwrap();
+        let signed = SignedManifest::sign(&self.admin_key, &manifest).unwrap();
+        let published = self.publish(&signed).await;
+        assert_eq!(
+            published, saved,
+            "the draft and the manifest follow one rule"
+        );
+        published
+    }
+
+    async fn act(&self, action: Value) -> (StatusCode, Value) {
+        self.json(Method::POST, SWITCHOVER, Some(action)).await
+    }
+
+    async fn wait_change(&self, step: &str) -> Value {
+        for _ in 0..200 {
+            let (status, body) = self.json(Method::GET, SWITCHOVER, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            if body["change"]["step"] == step {
+                return body;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("the change never reaches {step}");
+    }
+}
+
+fn next(version: &str, at: i64) -> Value {
+    json!({ "at": at, "resolve": { "version": version } })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_library_changes_its_version_at_a_date_only() {
+    let harness = Harness::start_with("[collaboration]\npostgres = \"127.0.0.1:1\"\n").await;
+    let ok = StatusCode::NO_CONTENT;
+    let old = json!({ "version": "21.1" });
+    let first = harness.change_to(1, json!({ "resolve": old })).await;
+    assert_eq!(first.0, ok, "the first version protects nothing");
+    let (_, body) = harness.json(Method::GET, SWITCHOVER, None).await;
+    assert_eq!(
+        (&body["library"], &body["change"]),
+        (&json!(true), &Value::Null)
+    );
+
+    let (status, body) = harness
+        .change_to(2, json!({ "resolve": { "version": "22.0" } }))
+        .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("resolve_needs_date"))
+    );
+
+    // The date has come, and nothing can keep the backup.
+    let plan = json!({ "resolve": old, "resolve_next": next("22.0", NOW - 60) });
+    assert_eq!(harness.change_to(2, plan.clone()).await.0, ok);
+    let body = harness.wait_change("planned").await;
+    let change = &body["change"];
+    assert_eq!(change["missing"], "no_depot");
+    assert_eq!(
+        (&change["from"], &change["version"]),
+        (&json!("21.1"), &json!("22.0"))
+    );
+    assert_eq!(change["can_be_undone"], true);
+
+    // Later, never sooner than signed. Then not at all.
+    for bad in [NOW - 120, NOW] {
+        let (status, body) = harness
+            .act(json!({ "action": "postpone", "to": bad }))
+            .await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::BAD_REQUEST, &json!("switchover_date"))
+        );
+    }
+    let (status, body) = harness
+        .act(json!({ "action": "postpone", "to": NOW + 90 }))
+        .await;
+    assert_eq!(
+        (status, &body["change"]["starts_at"]),
+        (StatusCode::OK, &json!(NOW + 90))
+    );
+    let (status, body) = harness.act(json!({ "action": "confirm" })).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("switchover_moved"))
+    );
+    assert_eq!(
+        harness.act(json!({ "action": "cancel" })).await.1["change"]["step"],
+        "cancelled"
+    );
+    assert_eq!(
+        harness.act(json!({ "action": "retry" })).await.0,
+        StatusCode::CONFLICT
+    );
+
+    // Cancelled for good: the same date does not bring it back.
+    let (status, body) = harness.change_to(3, plan).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("switchover_cancelled"))
+    );
+    let (_, view) = harness
+        .json(Method::GET, "/api/v1/admin/manifest", None)
+        .await;
+    assert_eq!(view["draft"]["resolve"]["version"], "21.1");
+    assert!(view["draft"]["resolve_next"].is_null(), "{view}");
+    let again = json!({ "resolve": old, "resolve_next": next("22.0", NOW + 3600) });
+    assert_eq!(harness.change_to(3, again).await.0, ok);
+    harness.wait_change("planned").await;
+
+    let anonymous = Request::builder().uri(SWITCHOVER);
+    let (status, _, _) = send(&harness.server, anonymous, Body::empty()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_shared_library_the_date_is_enough() {
+    let harness = Harness::start().await;
+    let old = json!({ "version": "21.1" });
+    let plan = json!({ "resolve": old, "resolve_next": next("22.0", NOW - 60) });
+    assert_eq!(harness.change_to(1, plan).await.0, StatusCode::NO_CONTENT);
+    let body = harness.wait_change("done").await;
+    assert_eq!(
+        (&body["library"], &body["change"]["missing"]),
+        (&json!(false), &Value::Null)
+    );
+    // What the admin has left to publish: the new version, alone.
+    let (_, view) = harness
+        .json(Method::GET, "/api/v1/admin/manifest", None)
+        .await;
+    assert_eq!(view["draft"]["resolve"]["version"], "22.0");
+    assert!(view["draft"]["resolve_next"].is_null(), "{view}");
+    // And without a date, as before.
+    let direct = json!({ "resolve": { "version": "22.1" } });
+    assert_eq!(harness.change_to(2, direct).await.0, StatusCode::NO_CONTENT);
 }

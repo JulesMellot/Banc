@@ -291,6 +291,7 @@ async fn a_project_in_use_is_left_alone() {
             wire::Request::LinkResolve { project, resolve },
             wire::Request::Present {
                 resolve: Some(id.to_owned()),
+                library: None,
             },
         ] {
             let request = Request::Project { request };

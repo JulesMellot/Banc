@@ -80,14 +80,18 @@ postgres = "banc-postgres:5432"
 # this file exists. Without this key, the library is on at once, and Banc does
 # not know its password.
 password_file = "/var/lib/banc-postgres/password"
+# Backups of the library, and the file that asks for one now.
+backups_dir = "/var/lib/banc-backups"
+dump_request = "/var/lib/banc-backup-requests/library"
 ```
 
 `banc-postgres:5432` is the database of the Compose setups (above); next to a server without containers, `127.0.0.1:5432`. The key holds an address only: no user, no password, no `postgres://`. The server starts whether the database answers or not.
 
-In Docker, `packaging/server/entrypoint.sh` always writes both keys. Without the `collaboration` profile the password file never appears, and the library stays off. The server looks for it every 10 seconds, a single file lookup, and stops looking once it is there: turning the profile on needs no restart of the server. It then tells the connected agents (`library_available` on the control channel) and writes the `library_available` event. Turning the profile off again leaves the file in its volume, so workstations are still offered a library, whose database is unreachable.
+In Docker, `packaging/server/entrypoint.sh` always writes these keys. Without the `collaboration` profile the password file never appears, and the library stays off. The server looks for it every 10 seconds, a single file lookup, and stops looking once it is there: turning the profile on needs no restart of the server. It then tells the connected agents (`library_available` on the control channel) and writes the `library_available` event. Turning the profile off again leaves the file in its volume, so workstations are still offered a library, whose database is unreachable.
 
 - **One destination.** Each TCP connection of a workstation is one iroh stream, and the server connects every stream to this address. Nothing in the protocol lets a workstation name another one.
 - **Who may open one.** An enrolled machine that has not been revoked, checked against the database when the tunnel opens and each time a machine is revoked. A revoked machine loses its connections to PostgreSQL at once.
+- **Closed during a change of version.** See [below](#changing-the-version-of-resolve): `library_held` in the diagnostics.
 - **Limit.** 32 connections per tunnel. PostgreSQL accepts 100 in all by default.
 - **Diagnostics.** `tunnel_opened` and `tunnel_closed` per workstation, `tunnel_refused`, and `tunnel_failed` with the fault `database_unreachable` when PostgreSQL does not answer.
 
@@ -105,7 +109,7 @@ What to do with them is in [`packaging/server/README.md`](../packaging/server/RE
 
 **The database** is copied with `VACUUM INTO`, through a read-only connection of its own: in WAL mode the server goes on writing meanwhile, and SQLite reads page by page. The copy passes `integrity_check` before it is used. It is in clear in `data_dir/backup` for the time of sealing it, in a folder that only the server reads, and is deleted then, at a failure, and at the next start.
 
-**The library.** The server mounts the `banc-backups` volume read-only and takes the last finished file. It cannot ask PostgreSQL for a new one. `Good::library` carries that file's own date.
+**The library.** The server mounts the `banc-backups` volume read-only and takes the last finished file. It only asks for a new one before a [change of version](#changing-the-version-of-resolve). `Good::library` carries that file's own date.
 
 **The seal.** HPKE (RFC 9180, base mode, X25519, HKDF-SHA256, ChaCha20-Poly1305), from the `hpke` crate. The recipient is the admin key: its Ed25519 public half converts to X25519 the way libsodium does, and using one key for both has been analyzed ([eprint 2021/509](https://eprint.iacr.org/2021/509)). The server makes a new key pair for each backup and forgets it, so it cannot open its own. The label `banc/backup/1` and the admin key are bound to the context. The content goes in chunks of 64 KiB, numbered by HPKE, and the last one is marked: a cut, reordered or changed file is refused. Sealing proves nothing about the author, since the public key is enough to do it. A forged backup would give a server that no machine recognizes, unless its author also has `server.key`.
 
@@ -113,9 +117,56 @@ What to do with them is in [`packaging/server/README.md`](../packaging/server/RE
 
 **What a cut leaves.** During the copy or the sealing: temporary files, deleted at the next start, and the previous backup still counts. During the download: a partial file, resumed. Between the name and the confirmation: the depot confirms at the next connection. The server deletes its own copy only once every depot has confirmed.
 
-**For other code**: `backup::last_good(&db)` gives the last confirmed backup and its date. `backup::now(&state, patience)` makes one and waits for the confirmation, or says why not. An operation that needs the library as it is now must run `banc-postgres-backup` first and compare `Good::library`.
+**For other code**: `backup::last_good(&db)` gives the last confirmed backup and its date. `backup::now(&state, patience)` makes one and waits for the confirmation, or says why not. An operation that needs the library as it is now asks for a dump first (`backup::ask_for_dump`), waits for one that began late enough (`backup::dump_after`), and compares `Good::library`.
 
 **Restoring** (`banc-server --restore`, `backup::restore`): the opened parts are checked and staged in `data_dir/restore`, and take their place at the next start, before the database is opened. The old files move to `before-restore-N`. A cut in the middle goes on at the next start. The `restores` table gives the catalog a new epoch: the workstations then announce their files and read the projects again from the beginning, since revision numbers may have gone back.
+
+## Changing the version of Resolve
+
+A newer Resolve upgrades the shared library when it opens it, and an older one can no longer read it. Only a backup brings it back. So the team changes on one day, in one order (`banc_server::switchover`). The decisions are pure functions in `rules.rs`; `rows.rs` keeps the change in the `switchovers` table, so that a restart loses nothing. How the admin does it, and how to go back, is in [the guide](../packaging/server/README.md#changing-the-version-of-resolve).
+
+The signed manifest keeps `resolve`, the version required now, and adds `resolve_next`: the next version, its installers and the date (`at`). A shared library never changes its version another way: a manifest that changes `resolve` directly is refused (`resolve_needs_date`).
+
+| Step | What happens | How it goes on |
+|---|---|---|
+| `planned` | Everyone works. The workstations download the next installer | The date has come, and an admin key, a depot and its connection are there |
+| `closing` | The window and the tray icon ask people to quit Resolve. The tunnel lets nobody new in. Whoever is in may finish, and Resolve may open more connections | No connection for 60 seconds |
+| `backing_up` | Nobody gets in. The server asks PostgreSQL's container for a fresh dump, puts it in a backup, and waits for the depot | The depot confirms a backup whose dump **began** after the last connection closed |
+| `open` | The next version is the required one. Each person clicks to install it | The first workstation that has it opens the library |
+| `upgrading` | Only that workstation gets in. The others are told its name | It says that the library is open in the new version, or the admin confirms it |
+| `done` | Every workstation with the new version gets in | The admin publishes the new version as `resolve`. The draft is ready |
+| `cancelled` | The team keeps its version. The same version needs another date | |
+
+**Closing a project is not enough.** Resolve keeps its connections to the library until it quits, and the server only sees connections. That is why the text says to quit Resolve.
+
+**Without a backup confirmed by the depot, the change does not start.**
+
+| Case | What happens, and why |
+|---|---|
+| No admin key, no depot, or the depot is off at the date | Nobody is asked to close: that would stop the team for nothing. The web admin says what is missing. The change begins by itself once it is there |
+| The depot goes away while people close | Back to `planned`. They work, and are asked again when it is back |
+| The depot goes away, or refuses the backup, once the library is closed | Tried again every minute, for 90 minutes. Then the library opens again on its version, and nothing starts again before the admin clicks **Recommencer**. The team is not stopped a whole night for a NAS |
+| No fresh dump | The same 90 minutes. A container older than the requests makes one every hour, which is enough |
+| No shared library | There is nothing to protect: at the date, `done` at once. No closing, no backup, no turn. The depot is not needed |
+| A person does not quit | The server waits, without a limit, and cuts nothing: their work may not be saved. The web admin shows who. The admin calls them, postpones or cancels. If nobody can reach the machine, revoking it closes its tunnel |
+| The server restarts | The step is in its database. For 60 seconds it supposes that everyone was in the library, so people who were working get back in while `closing`, and it does not take an empty list for an empty library |
+| The clock of the server goes back | The library counts as closed again now. A dump made before is not accepted |
+| The clock of a workstation is wrong | It reads the signed date itself, with 5 minutes of tolerance. If it is late, the change waits there, and the window says to set the clock. If it is early, nothing happens: the server's word is also needed |
+| The upgrading workstation goes away for 10 minutes | Another updated one may take its turn. The admin sees it |
+| A workstation was off during all of it | It learns the step when it connects. It cannot reach the library, says why, and downloads the installer. A click installs it |
+| A workstation has the next version too early | It is kept out of the library, by its agent and by the server, until `open` |
+| An agent older than this feature | It ignores the unknown field and keeps `resolve`: it never installs early. After the change the server keeps it out, and its window only says that the server cannot be reached. Once the admin publishes the new version as `resolve`, it follows as usual |
+
+**Renders of the queue wait** from `closing` to `done`: the server hands out no job, and the session helper starts no Resolve. A render must not be the one that upgrades the library, with nobody there to answer Resolve.
+
+**The fresh dump.** The server cannot reach PostgreSQL's container, and has no Docker socket nor superuser. It writes one file, in the volume `banc-backup-requests`, that `banc-postgres-backup` mounts read-only. That container looks at the date of the file every 10 seconds, and at nothing else in it. The dump is kept under a second name, `...Z-before-switchover.backup`, that the hourly retention leaves alone: the last three stay.
+
+**What a lying server can do.** The version, its date and its installers are signed by the admin. The server's own word (`Notice`) is not, and can only hold a workstation back: `banc_proto::switchover::in_force` ignores it before the signed date, or for another change than the signed one. And nothing is installed without a person's click. So a server that lies can:
+
+- delay the change for ever, or keep people out of the library, which it could do anyway by stopping;
+- say `open` after the signed date without any backup. The agent cannot check this: the backup is sealed for the admin key, and a statement of the depot would reach the agent through the same server, which chooses who is a depot. The same server holds the database and could erase it without a change of version. The defense is the copies on the depot, that the server cannot delete.
+
+**Never run on a real Resolve or PostgreSQL upgrade**: what Resolve asks before it upgrades a library, how long that takes, whether it keeps its connections meanwhile, and whether the bridge still answers in the new version. If it does not, the server never hears that the library is upgraded, and the admin says so with **La bibliothèque est à jour**.
 
 ## Render queue
 
@@ -189,6 +240,8 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/projects/{id}/history` | yes | The revisions of a file (`path`, `before`) |
 | `GET /api/v1/admin/backups` | yes | Last good backup, alert, depots, keys that open the backups, dates of the monthly check, damaged files |
 | `POST /api/v1/admin/backups` | yes | Makes a backup now and answers at once: follow `busy`. `admin_key_missing`, `no_depot`, `depot_offline` |
+| `GET /api/v1/admin/switchover` | yes | The [change of version](#changing-the-version-of-resolve): step, what is missing, and each workstation |
+| `POST /api/v1/admin/switchover` | yes | `{"action": "postpone", "to": <date>}`, `cancel`, `retry` or `confirm`. `switchover_date`, `switchover_moved` |
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |
 
 Enrollment refusal codes: `invite_unknown`, `invite_used`, `invite_revoked`, `invite_expired`, `invite_obsolete` (admin key replaced), `machine_key_known`, `bad_signature`.

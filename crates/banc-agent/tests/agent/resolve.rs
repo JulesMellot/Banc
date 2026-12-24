@@ -15,8 +15,8 @@ type Outcome = Box<dyn Fn(&Mutex<Option<String>>) -> Result<i32, InstallError> +
 
 /// A workstation whose Resolve can change.
 #[derive(Clone)]
-struct Station {
-    installed: Arc<Mutex<Option<String>>>,
+pub(super) struct Station {
+    pub(super) installed: Arc<Mutex<Option<String>>>,
     open: Arc<AtomicBool>,
     /// Resolve opens as soon as the installer is out of its archive.
     opens_late: Arc<AtomicBool>,
@@ -25,7 +25,7 @@ struct Station {
 }
 
 impl Station {
-    fn new(installed: Option<&str>) -> Self {
+    pub(super) fn new(installed: Option<&str>) -> Self {
         Self {
             installed: Arc::new(Mutex::new(installed.map(str::to_owned))),
             open: Arc::default(),
@@ -45,11 +45,15 @@ impl Station {
         *self.outcome.lock().unwrap() = Box::new(outcome);
     }
 
-    fn launches(&self) -> usize {
+    pub(super) fn launches(&self) -> usize {
         self.launched.lock().unwrap().len()
     }
 
     fn start(&self, dir: &Path) -> Agent {
+        Agent::run(self.config(dir))
+    }
+
+    pub(super) fn config(&self, dir: &Path) -> Config {
         let (open, installed, this) = (self.open.clone(), self.installed.clone(), self.clone());
         let (late, folder) = (self.opens_late.clone(), dir.join("state").join("resolve"));
         let unpacked = move || {
@@ -76,7 +80,7 @@ impl Station {
             this.launched.lock().unwrap().push((args.to_vec(), content));
             (this.outcome.lock().unwrap())(&this.installed)
         });
-        Agent::run(config)
+        config
     }
 
     async fn joined(&self, server: &Server, dir: &Path) -> Agent {
@@ -114,6 +118,7 @@ impl Server {
         let manifest = Manifest {
             version,
             resolve: Some(resolve),
+            resolve_next: None,
             packages: Vec::new(),
             limits: Default::default(),
         };
@@ -125,7 +130,7 @@ impl Server {
 
     /// An archive as the publisher makes it, with a document next to the
     /// installer.
-    fn zipped_installer(&self) -> PackageBuild {
+    pub(super) fn zipped_installer(&self) -> PackageBuild {
         let zip = archive(&[("Read me.pdf", b"text"), (installer().1, b"installer")]);
         build(self.store_file("Resolve_21.1.zip", &zip))
     }
@@ -150,7 +155,7 @@ impl Server {
     }
 }
 
-fn required(builds: Vec<PackageBuild>) -> RequiredResolve {
+pub(super) fn required(builds: Vec<PackageBuild>) -> RequiredResolve {
     RequiredResolve {
         version: "21.1".to_owned(),
         builds,

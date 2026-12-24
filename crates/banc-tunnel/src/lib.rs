@@ -48,13 +48,21 @@ pub enum Status {
     DatabaseUnreachable = 1,
     /// This workstation already has [`MAX_CONNECTIONS`].
     Busy = 2,
+    /// The server keeps this workstation out of the library for now. An
+    /// older workstation takes it for a server that does not answer.
+    Held = 3,
 }
 
 impl Status {
     fn from_byte(byte: u8) -> Option<Self> {
-        [Self::Connected, Self::DatabaseUnreachable, Self::Busy]
-            .into_iter()
-            .find(|status| *status as u8 == byte)
+        [
+            Self::Connected,
+            Self::DatabaseUnreachable,
+            Self::Busy,
+            Self::Held,
+        ]
+        .into_iter()
+        .find(|status| *status as u8 == byte)
     }
 }
 

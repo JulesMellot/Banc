@@ -369,6 +369,10 @@ pub enum Request {
     /// [`PRESENCE_KEPT`]. Answered like [`Request::Presence`].
     Present {
         resolve: Option<String>,
+        /// The version of Resolve that has the team's library open, with or
+        /// without a project. An older server does not read it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        library: Option<String>,
     },
     /// Who has a project open, this machine included.
     Presence,
@@ -680,7 +684,14 @@ mod tests {
             },
             Request::Templates,
             Request::OpenInResolve { project: 1 },
-            Request::Present { resolve: None },
+            Request::Present {
+                resolve: None,
+                library: None,
+            },
+            Request::Present {
+                resolve: None,
+                library: Some("21.2.0".to_owned()),
+            },
             Request::Presence,
             Request::Browse {
                 project: 1,

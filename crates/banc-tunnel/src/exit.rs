@@ -14,11 +14,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Serves one workstation until its iroh connection ends. `target` is the
 /// database's `host:port`; `unreachable` is told when it does not answer.
+/// `admit` is asked for each stream, and what it gives is kept until the
+/// stream has ended. With `None`, nothing reaches the database.
 ///
 /// Dropping the future cuts every TCP connection to the database.
-pub async fn serve(
+pub async fn serve<P: Send + 'static>(
     connection: &Connection,
     target: &str,
+    admit: impl Fn() -> Option<P>,
     unreachable: impl Fn(&std::io::Error) + Send + Sync + 'static,
 ) {
     let target: Arc<str> = target.into();
@@ -36,7 +39,12 @@ pub async fn serve(
                     let _ = refuse(&mut send, &mut recv, Status::Busy).await;
                     continue;
                 }
+                let Some(pass) = admit() else {
+                    let _ = refuse(&mut send, &mut recv, Status::Held).await;
+                    continue;
+                };
                 streams.spawn(async move {
+                    let _pass = pass;
                     match connect(&target).await {
                         Ok(tcp) => {
                             if carry(tcp, &mut send, &mut recv).await.is_err() {

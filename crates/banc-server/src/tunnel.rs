@@ -3,7 +3,9 @@
 //! Every stream of a tunnel goes to `collaboration.postgres`, which only
 //! this server's configuration sets. A machine is checked when it connects
 //! and each time the access of a machine changes: revoking it cuts its
-//! tunnels at once, even if its control connection is already gone.
+//! tunnels at once, even if its control connection is already gone. While
+//! the team changes its version of Resolve, each stream also asks
+//! [`crate::switchover`].
 
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 
 use crate::state::AppState;
-use crate::store;
+use crate::{store, switchover};
 
 #[derive(Clone)]
 pub struct TunnelProtocol {
@@ -71,8 +73,9 @@ impl ProtocolHandler for TunnelProtocol {
         let unreachable = move |error: &std::io::Error| {
             tracing::warn!(name: "tunnel_failed", machine, fault = "database_unreachable", "PostgreSQL does not answer: {error}");
         };
+        let admit = || switchover::enter(&self.state, machine);
         tokio::select! {
-            () = banc_tunnel::exit::serve(&connection, &self.postgres, unreachable) => {}
+            () = banc_tunnel::exit::serve(&connection, &self.postgres, admit, unreachable) => {}
             () = self.revoked(&key, permissions) => {
                 connection.close(close::REVOKED.into(), b"machine revoked");
             }

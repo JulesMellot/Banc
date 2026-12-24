@@ -89,6 +89,10 @@ pub enum ServerMessage {
     /// A backup of the server waits. Only a notice, for a depot: it asks for
     /// it with [`crate::backup::Request::Latest`].
     BackupReady,
+    /// The change of the version of Resolve went one step further. Only a
+    /// notice: the workstation asks with
+    /// [`crate::packages::Request::Switchover`].
+    SwitchoverChanged,
 }
 
 /// Close codes of the control connection.

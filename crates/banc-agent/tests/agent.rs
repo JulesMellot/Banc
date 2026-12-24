@@ -50,6 +50,8 @@ mod render_queue;
 mod resolve;
 #[path = "agent/sources.rs"]
 mod sources;
+#[path = "agent/switchover.rs"]
+mod switchover;
 
 const NOW: i64 = 1_800_000_000;
 
@@ -567,6 +569,7 @@ impl Server {
                 version: version.to_owned(),
                 ..RequiredResolve::default()
             }),
+            resolve_next: None,
             packages,
             limits: banc_proto::manifest::Limits::default(),
         };
@@ -588,6 +591,7 @@ impl Server {
         let mut manifest = serde_json::to_value(Manifest {
             version,
             resolve: None,
+            resolve_next: None,
             packages,
             limits: Default::default(),
         })
@@ -1541,6 +1545,7 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
     };
     let says = |id: Option<&str>| banc_proto::project::Request::Present {
         resolve: id.map(str::to_owned),
+        library: None,
     };
     let look = banc_proto::project::Request::Presence;
     assert_eq!(present(0, says(Some("first"))).await, [project]);

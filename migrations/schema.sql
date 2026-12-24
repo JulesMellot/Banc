@@ -307,6 +307,29 @@ CREATE TABLE server_settings (
     updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE switchovers (
+    id INTEGER PRIMARY KEY,
+    version TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    postponed_to INTEGER,
+    cancelled_at INTEGER,
+    -- People are asked to quit Resolve.
+    closing_at INTEGER,
+    -- The last connection to the library has ended, no other gets in.
+    closed_at INTEGER,
+    -- Why the backup did not succeed so far.
+    failure TEXT,
+    -- The backup a depot confirmed, and the file of the library inside.
+    backup_id INTEGER,
+    dump TEXT,
+    opened_at INTEGER,
+    -- The only machine let into the library until it is upgraded.
+    upgrader INTEGER REFERENCES machines (id) ON DELETE SET NULL,
+    upgrading_at INTEGER,
+    upgraded_at INTEGER
+);
+
 CREATE TABLE team (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     admin_public_key BLOB NOT NULL CHECK (length(admin_public_key) = 32),

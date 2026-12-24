@@ -141,6 +141,21 @@ export function readResolveName(name: string): { os: Os; version: string } | nul
   return found?.[1] && os && mayInstallResolve(os, name) ? { os, version: found[1] } : null;
 }
 
+/** One installer per system in the editor. One for a single architecture, made
+ * elsewhere, is kept. */
+export function installerOf(installers: PackageBuild[], os: Os): PackageBuild | undefined {
+  return installers.find((build) => build.os === os && build.arch === null);
+}
+
+export function withInstaller(
+  installers: PackageBuild[],
+  os: Os,
+  build: PackageBuild | null,
+): PackageBuild[] {
+  const others = installers.filter((other) => other.os !== os || other.arch !== null);
+  return build ? [...others, build] : others;
+}
+
 export function resolveBuild(os: Os, stored: PackageFile): PackageBuild {
   const msi = /\.msi$/i.test(stored.name);
   const { kind, args } = msi ? { kind: 'msi' as const, args: [] } : RESOLVE[os];

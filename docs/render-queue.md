@@ -43,6 +43,7 @@ A machine can take a job when nothing in this list stops it. `machines` answers 
 | `silent` | Connected, but it did not offer itself in the last 2 minutes |
 | `not_allowed` | Its owner did not allow renders for the others |
 | `rendering`, `in_use` | Busy |
+| `switchover` | The team [changes its version of Resolve](server.md#changing-the-version-of-resolve). It comes right after `offline`, and no machine gets a job |
 
 ## Consent
 

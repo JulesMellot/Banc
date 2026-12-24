@@ -30,6 +30,7 @@ pub mod server;
 pub mod sign_in;
 pub mod state;
 pub mod store;
+pub mod switchover;
 pub mod templates;
 pub mod throttle;
 pub mod totp;

@@ -31,6 +31,7 @@
   import Packages from './Packages.svelte';
   import Projects from './Projects.svelte';
   import Security from './Security.svelte';
+  import Switchover from './Switchover.svelte';
   import Templates from './Templates.svelte';
 
   let {
@@ -248,6 +249,11 @@
       <PackageGrid {machines} {grid} manifest={manifest?.published?.manifest ?? null} />
     {:else if page === 'packages'}
       {#if manifest}
+        <Switchover
+          published={Boolean(manifest.published?.manifest.resolve_next)}
+          {attempt}
+          onChanged={refresh}
+        />
         <Packages view={manifest} {files} {attempt} onChanged={refresh} />
       {/if}
     {:else if page === 'backups'}

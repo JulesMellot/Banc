@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use banc_platform::tray::TrayStatus;
 use banc_proto::local::{AgentStatus, Connection, TunnelState, UpdatePhase};
+use banc_proto::switchover::Step;
 
 static FR: &str = include_str!("../../../ui/src/lib/i18n/fr.json");
 
@@ -37,6 +38,12 @@ impl Text {
             return TrayStatus {
                 line: self.get("tray.library_lost"),
                 notice: Some(self.get("tray.library_badge")),
+            };
+        }
+        if let Some(key) = status.and_then(change_of_version) {
+            return TrayStatus {
+                line: self.get(key),
+                notice: Some(self.get("tray.switchover_badge")),
             };
         }
         match available {
@@ -84,13 +91,44 @@ impl Text {
     }
 }
 
+/// What the change of the version of Resolve asks of the person here.
+fn change_of_version(status: &AgentStatus) -> Option<&'static str> {
+    let report = status.packages.as_ref()?;
+    let resolve_open = !matches!(
+        status.tunnel,
+        TunnelState::Off | TunnelState::WaitingForResolve | TunnelState::Unknown
+    );
+    match report.switchover.as_ref()?.step {
+        Step::Closing if resolve_open => Some("tray.switchover_close"),
+        Step::Open | Step::Upgrading | Step::Done if report.resolve_mismatch => {
+            Some("tray.switchover_install")
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use banc_proto::keys::{Fingerprint, SecretKey};
     use banc_proto::local::{Enrollment, UpdateStatus};
     use banc_proto::machine::{Inventory, MachineRole, PersonRole};
+    use banc_proto::packages::WorkstationReport;
+    use banc_proto::switchover::Standing;
 
     use super::*;
+
+    fn status() -> AgentStatus {
+        AgentStatus {
+            version: "0".to_owned(),
+            enrollment: None,
+            inventory: Inventory::default(),
+            packages: None,
+            update: None,
+            tunnel: banc_proto::local::TunnelState::default(),
+            latency_ms: None,
+            volume: banc_proto::local::VolumeStatus::default(),
+        }
+    }
 
     #[test]
     fn every_key_exists() {
@@ -106,6 +144,9 @@ mod tests {
             "tray.conflict_badge",
             "tray.library_lost",
             "tray.library_badge",
+            "tray.switchover_badge",
+            "tray.switchover_close",
+            "tray.switchover_install",
             "error.agent_unreachable",
             "connection.connecting",
             "connection.connected",
@@ -132,16 +173,7 @@ mod tests {
     fn status_lines() {
         let text = Text::load();
         assert_eq!(text.status_line(None), text.get("error.agent_unreachable"));
-        let mut status = AgentStatus {
-            version: "0".to_owned(),
-            enrollment: None,
-            inventory: Inventory::default(),
-            packages: None,
-            update: None,
-            tunnel: banc_proto::local::TunnelState::default(),
-            latency_ms: None,
-            volume: banc_proto::local::VolumeStatus::default(),
-        };
+        let mut status = status();
         assert_eq!(
             text.status_line(Some(&status)),
             text.get("tray.not_enrolled")
@@ -181,5 +213,43 @@ mod tests {
             text.status(Some(&status)).line,
             text.get("connection.connected")
         );
+    }
+
+    #[test]
+    fn a_change_of_version_says_what_to_do_here() {
+        let text = Text::load();
+        let look = |step, tunnel, resolve_mismatch| {
+            let mut status = status();
+            status.tunnel = tunnel;
+            status.packages = Some(Box::new(WorkstationReport {
+                resolve_mismatch,
+                switchover: Some(Standing {
+                    version: "21.2".to_owned(),
+                    starts_at: 0,
+                    step,
+                    ready: true,
+                    waits_for: None,
+                    clock_off: false,
+                }),
+                ..WorkstationReport::default()
+            }));
+            text.status(Some(&status)).line
+        };
+        let nothing = text.get("tray.not_enrolled");
+        let close = text.get("tray.switchover_close");
+        let install = text.get("tray.switchover_install");
+        let (open, closed) = (TunnelState::Open, TunnelState::WaitingForResolve);
+        for (step, tunnel, mismatch, expected) in [
+            (Step::Planned, open, false, &nothing),
+            (Step::Closing, open, false, &close),
+            (Step::Closing, TunnelState::Held, false, &close),
+            (Step::Closing, closed, false, &nothing),
+            (Step::BackingUp, closed, false, &nothing),
+            (Step::Open, closed, true, &install),
+            (Step::Done, closed, true, &install),
+            (Step::Upgrading, open, false, &nothing),
+        ] {
+            assert_eq!(&look(step, tunnel, mismatch), expected, "{step:?}");
+        }
     }
 }

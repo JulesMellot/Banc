@@ -22,6 +22,7 @@ use banc_proto::project::{
     self, provisional_name, valid_name, valid_path, Project, Refusal, Reply, ResolveLink,
     ResolveProject, LOCAL_DIR, RESOLVE_PROJECT,
 };
+use banc_proto::switchover::Step;
 use banc_proto::template::Template;
 use banc_resolve::bridge::{
     Bridge, BridgeError, Join, Joining, Leave, Opening, Order, SettingOutcome, Settled, Setup,
@@ -149,7 +150,7 @@ trait Station {
 
 /// What must be right before this workstation renders for the team.
 pub fn ready(ask: Ask<'_>) -> Result<(), Blocked> {
-    gate(&mut Here::new(ask)?).map_err(why)
+    gate_alone(&mut Here::new(ask)?).map_err(why)
 }
 
 /// Starts Resolve and selects the team's library, for a render that someone
@@ -159,6 +160,8 @@ pub fn start(ask: Ask<'_>) -> Result<(), Blocked> {
     let lock = lock().map_err(|_| busy())?;
     lock.try_lock().map_err(|_| busy())?;
     let mut here = Here::new(ask)?;
+    // The files of the render may have taken hours to come.
+    gate_alone(&mut here).map_err(why)?;
     if here.resolve_running() != Some(false) {
         return Err(why(blocked("project_open")));
     }
@@ -270,8 +273,20 @@ fn steps(
     enter(here, &project, &synced.folder, agreed, say)
 }
 
+/// The same as [`gate`] for a Resolve that nobody asked for here. During a
+/// change of version it stays closed: the one that upgrades the library needs
+/// a person in front of it.
+fn gate_alone(here: &mut impl Station) -> Result<(), State> {
+    let status = gate(here)?;
+    let step = status.packages.and_then(|report| report.switchover);
+    match step.map(|change| change.step) {
+        Some(Step::Open | Step::Upgrading) => Err(blocked("switchover_closing")),
+        _ => Ok(()),
+    }
+}
+
 /// What must be right on the workstation before anything is started.
-fn gate(here: &mut impl Station) -> Result<(), State> {
+fn gate(here: &mut impl Station) -> Result<AgentStatus, State> {
     let status = here
         .status()
         .ok_or_else(|| blocked_by("error", "agent_unreachable"))?;
@@ -285,13 +300,19 @@ fn gate(here: &mut impl Station) -> Result<(), State> {
         Some(Block::ResolveVersion(required)) => {
             return Err(blocked_by("resolve_version", required.unwrap_or_default()))
         }
+        Some(Block::Switchover(_, Some(machine))) => {
+            return Err(blocked_by("switchover_turn", machine))
+        }
+        Some(Block::Switchover(Step::BackingUp, None)) => return Err(blocked("switchover_saving")),
+        Some(Block::Switchover(..)) => return Err(blocked("switchover_closing")),
         Some(Block::Packages(detail)) => {
             let reason = "packages";
             return Err(State::Blocked { reason, detail });
         }
         None => {}
     }
-    tunnel(status.tunnel)
+    tunnel(status.tunnel)?;
+    Ok(status)
 }
 
 /// The states of the tunnel that no wait can change.
@@ -311,6 +332,7 @@ fn no_way(state: TunnelState) -> State {
             TunnelState::PortTaken => "port_taken",
             TunnelState::PortFailed => "port_failed",
             TunnelState::ServerUnreachable => "server_unreachable",
+            TunnelState::Held => "held",
             _ => "database_unreachable",
         },
     )
@@ -542,6 +564,7 @@ fn enter(
         // time, one at least sees the other.
         let request = project::Request::Present {
             resolve: Some(resolve.id.clone()),
+            library: None,
         };
         let alone = others(here, project.id, request).is_some_and(|people| people.is_empty());
         let ready = set_up(here, project, folder, &resolve, template.as_ref(), alone);

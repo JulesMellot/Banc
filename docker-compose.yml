@@ -22,6 +22,8 @@ services:
       - banc-postgres-secret:/var/lib/banc-postgres:ro
       # The backups of the library, to send the latest one to the depot.
       - banc-backups:/var/lib/banc-backups:ro
+      # Where the server asks for a backup before a change of Resolve's version.
+      - banc-backup-requests:/var/lib/banc-backup-requests
     tmpfs:
       - /run/banc:uid=10001,gid=10001,mode=0700
     read_only: true
@@ -74,6 +76,7 @@ services:
       - BANC_BACKUP_KEEP_DAILY=${BANC_BACKUP_KEEP_DAILY:-14}
     volumes:
       - banc-backups:/var/lib/banc-backups
+      - banc-backup-requests:/var/lib/banc-backup-requests:ro
       - banc-postgres-socket:/var/run/postgresql
     tmpfs:
       - /tmp
@@ -95,3 +98,4 @@ volumes:
   banc-postgres-secret:
   banc-postgres-socket:
   banc-backups:
+  banc-backup-requests:

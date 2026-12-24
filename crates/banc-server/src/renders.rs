@@ -71,6 +71,8 @@ pub(crate) struct Context<'a> {
     pub board: &'a Board,
     /// The latest manifest, 0 before the first one.
     pub manifest: u64,
+    /// The team changes its version of Resolve: nothing is handed out.
+    pub held: bool,
     pub connected: &'a dyn Fn(&PublicKey) -> bool,
 }
 
@@ -428,6 +430,7 @@ struct Team {
     rows: Vec<MachineRow>,
     candidates: Vec<Candidate>,
     manifest: u64,
+    held: bool,
 }
 
 impl Team {
@@ -462,6 +465,7 @@ impl Team {
             rows,
             candidates,
             manifest: context.manifest,
+            held: context.held,
         })
     }
 
@@ -474,6 +478,7 @@ impl Team {
                 .and_then(|row| row.resolve.as_ref())
                 .map(|resolve| resolve.version.as_str()),
             manifest: self.manifest,
+            held: self.held,
         }
     }
 

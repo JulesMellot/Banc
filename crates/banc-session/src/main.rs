@@ -15,8 +15,7 @@ mod text;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
@@ -261,23 +260,24 @@ fn run() -> anyhow::Result<ExitCode> {
         quit_label: text.get("tray.quit"),
     };
     let started_from = program_date();
-    let preferences_checked = Arc::new(AtomicBool::new(false));
+    let preference_checks = Arc::new(Mutex::new(preferences::Checks::default()));
     let seen = conflicts.clone();
     let status = move || {
         restart_if_updated(started_from);
         let socket = socket.clone();
         let text = Text::load();
-        let checked = Arc::clone(&preferences_checked);
+        let checks = Arc::clone(&preference_checks);
         let conflict = text.conflict(&conflicts.waiting());
         async move {
             // Asked in any case: the agent counts on it to notice that its
             // program was replaced.
             let status = agent_status(&socket).await;
-            // Once, as soon as the machine is known to be in a team.
-            if status.as_ref().is_some_and(preferences::wanted)
-                && !checked.swap(true, Ordering::Relaxed)
-            {
-                preferences::start();
+            // As soon as the machine is known to be in a team.
+            let member = status.as_ref().filter(|status| preferences::wanted(status));
+            if let (Some(status), Ok(mut checks)) = (member, checks.lock()) {
+                if checks.is_due(status) {
+                    preferences::start();
+                }
             }
             conflict.unwrap_or_else(|| text.status(status.as_ref()))
         }
