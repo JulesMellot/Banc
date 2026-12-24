@@ -274,3 +274,16 @@ The helper holds one more wait on the agent, answered every 5 minutes at most. T
 | Session helper | 5.2 MB | 0 |
 
 The agent is on the low one of the two levels described above, so this figure says nothing of the high one. Not measured: a workstation during a change, which waits for the server's word and downloads an installer once.
+
+## The two levels of the agent, 2026-12-24
+
+The 2 MB between two starts of the same agent are one transparent huge page of Linux. A mapping of about 3 MB gets one (`AnonHugePages: 2048 kB` in `smaps`) or not, depending on the address it receives at the start, when the kernel setting is `always`, as on this machine. The number of malloc arenas and the size of the thread stacks change nothing.
+
+The agent now asks for ordinary pages (`banc_platform::process::use_small_pages`). Same tree with and without the call, side by side against one server, eight starts each, read 25 seconds after the enrollment:
+
+| Agent | Low starts | High starts |
+|---|---|---|
+| Without | 6, from 12.6 to 12.9 MB | 2, from 14.5 to 14.7 MB |
+| With | 8, from 12.6 to 12.9 MB | 0 |
+
+Sixteen more starts with the call were all between 12.5 and 12.9 MB. Linux only: macOS and Windows were not measured and are not changed. The session helper does not make the call, because Resolve would inherit it.
