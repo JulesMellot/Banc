@@ -38,7 +38,7 @@ Banc sets up every Resolve workstation the same way, sends the media to the peop
 - **A new version of Resolve on a date you choose**, for everyone, after a confirmed backup.
 - **Archive a finished project**, free the disks, reopen it complete later.
 
-![The first page of the web admin: "Can something be lost today? No"](docs/guides/images/vue-d-ensemble.png)
+![The first page of the web admin: "Tout est à l'abri", everything is safe](docs/guides/images/vue-d-ensemble.png)
 
 ## How it works
 
@@ -79,7 +79,7 @@ The [admin's guide](docs/guides/administrateur.md) goes through all of it. The i
 
 The depot is one container, `ghcr.io/julesmellot/banc-server:latest-depot`, for 64-bit Synology, QNAP or any machine with Docker. It opens no port, and there is nothing to change on the router.
 
-1. In the web admin, create an invitation of type **NAS** and copy its link.
+1. In the web admin, click **Équipe**, then **Inviter le NAS**, and copy the link.
 2. On the NAS, create a project named `banc-depot` and paste the content of [`compose.yaml`](packaging/depot/compose.yaml) into it:
    - **Synology** (DSM 7.2 or later): Container Manager > Project > Create;
    - **QNAP**: Container Station 3 > Applications > Create.

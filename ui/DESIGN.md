@@ -90,6 +90,38 @@ page goes on below.
 The window opens at 1000 × 680 and goes down to 640 × 460. Check both, a very
 long project name and twenty projects.
 
+## The web admin
+
+For the person who set Banc up, and comes back now and then, on a computer or a
+phone. It answers one question before the others: can something be lost today?
+
+- Five pages: Accueil, Projets, Équipe, Logiciels, Réglages. What is behind a
+  line has its own page and its own address (`lib/routes.ts`), so that reload
+  and back work. Old addresses still lead somewhere.
+- Accueil starts with the answer, as a title (`lib/home.ts`). `verdict`
+  (`lib/overview.ts`) decides it. In doubt it says so. "Tout est à l'abri", and
+  never "en double": a file other than a rush may be on the NAS alone.
+- A list has one line per thing: its name, how it stands, one figure. The name
+  is the link. Rare actions are quiet links under the list.
+- What is not needed is not shown: no empty "À faire", no bar without a change
+  to publish. The first visits show three steps instead (`FirstSteps`).
+- The pages follow by themselves, so there is no button to refresh. Never under
+  a person who types (`Shell.svelte`).
+- "Enregistrer" keeps an unsigned draft, "Publier" opens the application, which
+  signs. A page with changes nobody saved holds the person back before leaving.
+- A dropped file is recognized by its name and by the names inside the archive
+  (`lib/guess.ts`). What is not certain is asked, and nothing is published
+  before the answer. Never fill in a guess as if it were known.
+- A hard step back asks first, in `Ask`: the title says what, the button too,
+  and Escape says no.
+- Names are typed by people: a sentence puts them first, or after "sur" and
+  "par", never after "de" or "le". The error of a program is translated
+  (`lib/failure.ts`), and its raw text stays on the page of the machine.
+
+In `admin/admin.css`: `table.lines` becomes two lines per row on a phone.
+`.quiet` holds the links under a list. Check the pages at 1100 and 390 px wide,
+light and dark, with twenty machines and with none.
+
 ## Words
 
 In French, in `src/lib/i18n/fr.json`, with these rules:
@@ -118,5 +150,8 @@ A change of a text quoted in `docs/guides/` changes the guide in the same PR:
 A component shows. What it shows is decided by pure functions in `src/lib`,
 with their tests: `project.ts` (where a project stands, tracks), `cards.ts` (may
 a card be formatted), `notices.ts` (what is announced, and in which order),
-`when.ts`, `tabs.ts`. What several screens share is in the `*.svelte.ts` files
-of `src/app`.
+`when.ts`, `tabs.ts`. For the web admin: `overview.ts` and `home.ts` (what can be
+lost, what is left to do), `people.ts`, `software.ts` (what waits to be
+published), `guess.ts` and `zip.ts` (what a file is), `failure.ts`, `routes.ts`.
+What several screens share is in the `*.svelte.ts` files of `src/app` and
+`src/admin`.
