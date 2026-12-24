@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::ResolveFact;
 
@@ -63,6 +65,38 @@ pub(super) fn start_resolve() -> std::io::Result<()> {
     super::start_detached(Path::new(PROGRAM))
 }
 
+/// What the desktop tells `systemd-logind`. Without a desktop that says when
+/// it is idle or locked, nobody knows.
+pub(super) fn unused_for() -> Option<Duration> {
+    let session = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".to_owned());
+    let output = Command::new("loginctl")
+        .args(["show-session", "-p", "Active", "-p", "LockedHint"])
+        .args(["-p", "IdleHint", "-p", "IdleSinceHint", "--", &session])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    unused(
+        &String::from_utf8_lossy(&output.stdout),
+        SystemTime::now().duration_since(UNIX_EPOCH).ok()?,
+    )
+}
+
+fn unused(session: &str, now: Duration) -> Option<Duration> {
+    let says = |key| super::key_value(session, key);
+    if says("Active")? != "yes" {
+        return None;
+    }
+    if says("LockedHint") == Some("yes") {
+        return Some(Duration::MAX);
+    }
+    if says("IdleHint")? != "yes" {
+        return Some(Duration::ZERO);
+    }
+    let since = says("IdleSinceHint")?.parse().ok().filter(|at| *at > 0)?;
+    Some(now.saturating_sub(Duration::from_micros(since)))
+}
+
 pub(super) fn open_installer(path: &Path) -> std::io::Result<()> {
     super::start_detached(path)
 }
@@ -90,6 +124,28 @@ pub(super) fn python_interpreters() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_unused_only_when_it_says_so() {
+        let now = Duration::from_secs(1_000);
+        let session = |active: &str, locked: &str, idle: &str, since: u64| {
+            let text = format!(
+                "IdleHint={idle}\nIdleSinceHint={since}\nActive={active}\nLockedHint={locked}\n"
+            );
+            unused(&text, now)
+        };
+        let at = 900 * 1_000_000;
+        assert_eq!(session("yes", "no", "no", at), Some(Duration::ZERO));
+        assert_eq!(
+            session("yes", "no", "yes", at),
+            Some(Duration::from_secs(100))
+        );
+        assert_eq!(session("yes", "no", "yes", 0), None);
+        assert_eq!(session("yes", "yes", "no", at), Some(Duration::MAX));
+        // Someone else is at the screen.
+        assert_eq!(session("no", "yes", "yes", at), None);
+        assert_eq!(unused("", now), None);
+    }
 
     #[test]
     fn a_process_is_found_by_its_exact_name() {

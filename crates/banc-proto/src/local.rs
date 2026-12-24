@@ -99,6 +99,13 @@ pub enum Request {
         #[serde(default)]
         after: Option<Position>,
     },
+    /// Waits until this machine should offer itself for a render, with
+    /// [`Request::Render`]. Works like [`Request::NextChange`]: the answer
+    /// names no project, and an empty list says that nothing happened.
+    NextRender {
+        #[serde(default)]
+        after: Option<Position>,
+    },
     /// Whether the depot holds these contents at this very moment. It is
     /// asked for a proof: what the server believes is not enough to format a
     /// card. [`DEPOT_PAGE`] files at most. Answers after `wait_ms`, or

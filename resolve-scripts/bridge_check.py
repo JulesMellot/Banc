@@ -21,6 +21,7 @@ import zipfile
 import zlib
 
 import bridge
+import renders
 import rushes
 
 PREFIX = "Banc bridge-check "
@@ -578,6 +579,40 @@ def check_proxy_command(bench):
     return verdict(facts, *needed, "same_media", "cleaned", "queue_unchanged")
 
 
+def check_render_command(bench):
+    """Renders a timeline by its name with a preset by its name, as for the queue of the team."""
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the timeline and the format of the render"}
+    project = bench.project
+    name, preset = "Banc 16/9", "Banc render check"
+    bench.timeline(name, bench.import_file(bench.path("media", "still.png")))
+    others = [one for one in renders.timelines_of(project) if bridge.call(one, "GetName") != name]
+    bridge.call(project, "SetCurrentTimeline", others[0])
+    facts = {
+        "preset_saved": bool(bridge.call(project, "SaveAsNewRenderPreset", preset)),
+        "preset_listed": preset in renders.presets_of(project),
+        # Banc closes a Resolve that it started, with this.
+        "quit_exists": bridge.has(bench.resolve, "Quit"),
+    }
+    session = BenchSession(bench)
+    output = os.path.dirname(bench.path("asked", "file"))
+    request = {"timeline": name, "preset": preset, "folder": output, "file": "asked"}
+    job = renders.prepare(session, request)
+    facts["prepared"] = isinstance(job, dict)
+    if facts["prepared"]:
+        facts["started"] = bool(bridge.call(project, "StartRendering", [job["JobId"]]))
+        status, facts["finished_in_time"] = wait_for_render(project, job["JobId"])
+        facts["percentage_complete"] = status.get("CompletionPercentage") == COMPLETE
+        facts["one_file"] = len(os.listdir(output)) == 1
+        bridge.call(project, "DeleteRenderJob", job["JobId"])
+    else:
+        facts["refused"] = job
+    facts["preset_deleted"] = bool(bridge.call(project, "DeleteRenderPreset", preset))
+    if not facts["prepared"]:
+        return DIFFERS, facts
+    return verdict(facts, *facts)
+
+
 def check_current_database(bench):
     """The type and the address decide whether Banc looks at a project."""
     database = bridge.current_database(bench.manager)
@@ -752,6 +787,7 @@ CHECKS = (
     ("proxy_link", check_proxy_link),
     ("media_storage", check_media_storage),
     ("proxy_command", check_proxy_command),
+    ("render_command", check_render_command),
     ("current_database", check_current_database),
     ("settings_with_a_timeline", check_settings_with_a_timeline),
     ("project_name", check_project_name),

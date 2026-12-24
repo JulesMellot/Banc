@@ -18,6 +18,7 @@ mod links;
 mod open;
 mod preferences;
 mod project;
+mod render_queue;
 mod renders;
 mod rushes;
 mod server;
@@ -95,6 +96,12 @@ fn main() {
             history::project_retire,
             history::project_restore,
             renders::project_renders,
+            render_queue::render_choice,
+            render_queue::render_ask,
+            render_queue::render_jobs,
+            render_queue::render_machines,
+            render_queue::render_cancel,
+            render_queue::render_consent,
             project::project_list,
             project::project_presence,
             project::project_templates,

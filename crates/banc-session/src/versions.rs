@@ -827,7 +827,7 @@ pub struct Workstation {
     /// `banc-agent`, run as the user.
     pub(crate) agent: PathBuf,
     pub bridge: Box<dyn Bridge>,
-    runtime: tokio::runtime::Handle,
+    pub(crate) runtime: tokio::runtime::Handle,
 }
 
 impl Workstation {

@@ -178,6 +178,21 @@ Six commands, in `rushes.py` and `banc_resolve::rushes`. [Adding rushes](ingest.
 
 A person who has no target folder gets `NoTarget` before any setting changes: an empty folder could not be put back.
 
+### Rendering a version
+
+Four commands, in `renders.py` and `banc_resolve::renders`, for [the render queue](render-queue.md#doing-a-job). `export`, `import` and `open` do the rest, and `follow_proxy` follows the job.
+
+| Command | What it does |
+|---|---|
+| `look_at_renders` | The names of the timelines and of the render presets, and the files of one timeline. If a compound clip cannot be opened, the files of the whole project: more than needed rather than one too few |
+| `start_render` | Compares both names again, loads the preset, sets one file, the folder and the name, adds the job and starts it by its identifier |
+| `remove_project` | Stops the render of a temporary project, closes it without saving, deletes it, and reads the library again. An open one only with `close`, and only if its identifier is the one expected |
+| `quit` | Closes Resolve. Refused while a project is open |
+
+**The tag.** `Banc render ` starts the name of the project. `start_render` and `remove_project` refuse any other. The jobs that the author left in the queue of the version stay there, and are never started. No render setting is put back: the project is deleted.
+
+`render_command` in the self-test tries the preset, the job and the single file, and tells whether this Resolve has `Quit`. Without it, Resolve stays open.
+
 **The minute of presence.** No call waits for a render, so the background observation goes between two calls. The calls that change something stop by themselves after 60 seconds where they can, and are cut after 3 minutes at most: the time that a presence lasts.
 
 ### Errors
@@ -201,6 +216,8 @@ Resolve gives the same silence when scripting is off, while it starts, and in th
 - In the background, ask `Pace::due` first: one observation a minute. One `Pace` for the whole session helper. What the user asks for does not wait.
 
 ### The background observation
+
+It ignores a temporary project (`Banc render ...`), except to pause the uploads.
 
 `banc_session::presence` holds the only one, and [the versions](projects.md#versions), [consolidation](projects.md#files-imported-from-elsewhere) and [the renders](projects.md#renders-made-in-resolve) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
 

@@ -223,6 +223,7 @@ mod tests {
             renderer: None,
             attempt: 1,
             failure: None,
+            missing: Vec::new(),
             ended_at: None,
         }
     }

@@ -250,3 +250,15 @@ At rest, `cargo xtask idle-bench`, while another build ran beside it:
 | This lot | 7, from 12.6 to 12.8 MB | 5, from 14.7 to 14.8 MB |
 
 An agent settles at one of two levels, 2 MB apart, from one start to the next. `main` does it too, and that explains the variation noted in the lots above. This lot adds about 0.15 MB to both. The cause of the high level is not known: finding it is what would give the target its margin back.
+
+## Lot 6.3, renders of the queue, 2026-12-24
+
+`cargo xtask idle-bench`, release build, same machine:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.3 MB | 0 |
+| Agent, enrolled and connected | 14.3 MB | 4 |
+| Session helper | 4.9 MB | 1 |
+
+The helper holds one more wait on the agent, answered every 5 minutes at most. The agent is on the high one of the two levels described above. Not measured: the helper during a render, which needs a real Resolve.

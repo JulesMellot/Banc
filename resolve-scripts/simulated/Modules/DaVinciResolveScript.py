@@ -611,7 +611,7 @@ class Project(Remote):
             return
         media = media_of(source)
         media["width"], media["height"] = (
-            job["settings"][name] for name in ("FormatWidth", "FormatHeight")
+            job["settings"].get(name, 1080) for name in ("FormatWidth", "FormatHeight")
         )
         if fault == "shorter":
             media["frames"] -= 1
@@ -723,7 +723,7 @@ class ProjectManager(Remote):
 
     def DeleteProject(self, name):
         project = self.by_name(name)
-        if project is None or project["id"] == WORLD["current_project"]:
+        if project is None or project["id"] == WORLD["current_project"] or WORLD.get("no_delete"):
             return False
         WORLD["projects"].remove(project)
         changed("DeleteProject")
@@ -804,6 +804,11 @@ class Resolve(Remote):
 
     def GetCurrentPage(self):
         return WORLD["page"]
+
+    def Quit(self):
+        WORLD["fault"] = "closed"
+        WORLD["current_project"] = None
+        changed("Quit")
 
     def OpenPage(self, page):
         WORLD["page"] = page

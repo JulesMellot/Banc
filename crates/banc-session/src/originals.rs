@@ -146,7 +146,7 @@ pub(crate) fn run_listed(
     read(&output, wanted)
 }
 
-fn read(output: &[u8], wanted: &str) -> Result<Value, String> {
+pub(crate) fn read(output: &[u8], wanted: &str) -> Result<Value, String> {
     let mut answer: Value =
         serde_json::from_slice(output).map_err(|_| "agent_unreachable".to_owned())?;
     if let Some(code) = answer["code"].as_str() {

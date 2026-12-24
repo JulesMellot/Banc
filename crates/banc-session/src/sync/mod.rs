@@ -350,6 +350,12 @@ fn synchronize(mut command: Command) -> Ended {
     ended
 }
 
+/// How a synchronization ended, from all that it printed. What did not come
+/// is for the caller to notice.
+pub(crate) fn ended(output: &[u8]) -> Result<(), String> {
+    read(output).error.map_or(Ok(()), Err)
+}
+
 fn read(output: impl BufRead) -> Ended {
     for line in output.lines().map_while(Result::ok) {
         match serde_json::from_str(&line) {

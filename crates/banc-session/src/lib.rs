@@ -1,6 +1,8 @@
 //! The parts of the session helper that tests of other crates run too.
 
+pub mod ask;
 pub mod consolidation;
+pub mod jobs;
 pub mod originals;
 pub mod presence;
 pub mod renders;

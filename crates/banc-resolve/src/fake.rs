@@ -4,6 +4,7 @@
 //! (`tests/contract.rs`). A test arranges [`FakeBridge::world`] directly,
 //! as a user would in Resolve.
 
+mod renders;
 mod rushes;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,7 @@ use crate::bridge::{
     ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Sourced, Sources, Swap, Target,
     TimelineSources, TrackKind, Watch, CLIPS_PER_CALL, RENDERS_PER_CALL,
 };
+use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
     StartProxy, Starting, SweepProxy, Sweeping,
@@ -69,6 +71,9 @@ pub struct World {
     /// This version of Resolve has no list of the render jobs.
     #[serde(default)]
     pub no_render_list: bool,
+    /// Resolve deletes no project.
+    #[serde(default)]
+    pub no_delete: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +197,7 @@ impl Default for World {
             render_fault: None,
             presets: BTreeMap::new(),
             no_render_list: false,
+            no_delete: false,
         }
     }
 }
@@ -418,7 +424,11 @@ impl Project {
 
     fn sources(&self) -> Option<TimelineSources> {
         let find = |id: &String| self.timelines.iter().find(|one| one.id == *id);
-        let first = find(self.current_timeline.as_ref()?)?;
+        Some(self.sources_of(find(self.current_timeline.as_ref()?)?))
+    }
+
+    fn sources_of(&self, first: &Timeline) -> TimelineSources {
+        let find = |id: &String| self.timelines.iter().find(|one| one.id == *id);
         let clips = self.root.all_clips();
         let mut found = TimelineSources {
             name: first.name.clone(),
@@ -452,7 +462,7 @@ impl Project {
                 }
             }
         }
-        Some(found)
+        found
     }
 
     fn replace(&mut self, order: &Replacement, fault: Option<ReplaceFault>) -> Swap {
@@ -804,5 +814,25 @@ impl Bridge for FakeBridge {
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
         self.calls += 1;
         self.world.attach_proxies(order)
+    }
+
+    fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError> {
+        self.calls += 1;
+        self.world.look_at_renders(look)
+    }
+
+    fn start_render(&mut self, order: &StartRender) -> Result<RenderStart, BridgeError> {
+        self.calls += 1;
+        self.world.start_render(order)
+    }
+
+    fn remove_project(&mut self, order: &RemoveProject) -> Result<Removing, BridgeError> {
+        self.calls += 1;
+        self.world.remove_project(order)
+    }
+
+    fn quit(&mut self) -> Result<Quitting, BridgeError> {
+        self.calls += 1;
+        self.world.quit()
     }
 }

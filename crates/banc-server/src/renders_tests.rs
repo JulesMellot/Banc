@@ -148,7 +148,7 @@ impl Queue {
 
 fn job_of(reply: Reply) -> Job {
     match reply {
-        Reply::Job { job } => job,
+        Reply::Job { job } => *job,
         other => panic!("a job expected: {other:?}"),
     }
 }
@@ -388,16 +388,43 @@ fn a_failure_says_why() {
     let mut queue = Queue::new();
     let job = queue.taken();
     let reason = Failure::PluginMissing;
-    let failed = Outcome::Failed { reason };
-    assert_eq!(queue.report(FARM, job.lease(), failed), Reply::Noted);
+    let failed = Outcome::Failed {
+        reason,
+        missing: vec!["/etc/Titres.ofx".to_owned(), "\n".to_owned()],
+    };
+    let reply = queue.report(FARM, job.lease(), failed.clone());
+    assert_eq!(reply, Reply::Noted);
     assert_eq!(queue.report(FARM, job.lease(), failed), Reply::Noted);
     assert_eq!(queue.state(job.id), (State::Failed, Some(reason)));
+    assert_eq!(queue.job(job.id).missing, ["Titres.ofx"]);
     // A machine does not speak in the name of the server.
     let job = queue.taken();
     let reason = Failure::AskerRevoked;
-    queue.report(FARM, job.lease(), Outcome::Failed { reason });
+    queue.report(
+        FARM,
+        job.lease(),
+        Outcome::Failed {
+            reason,
+            missing: Vec::new(),
+        },
+    );
     let unknown = Some(Failure::Unknown);
     assert_eq!(queue.state(job.id), (State::Failed, unknown));
+}
+
+#[test]
+fn looking_at_the_machines_asks_them_again() {
+    let mut queue = Queue::new();
+    let job = queue.ask(PAUL, queue.order());
+    assert!(queue.notice);
+    let look = Request::Machines { job };
+    queue.send(PAUL, look.clone());
+    assert!(!queue.notice, "they were asked just before");
+    queue.wait(OFFER_KEPT);
+    queue.send(PAUL, look.clone());
+    assert!(queue.notice, "their offers no longer count");
+    queue.send(PAUL, look);
+    assert!(!queue.notice);
 }
 
 #[test]

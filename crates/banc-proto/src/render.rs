@@ -31,6 +31,10 @@ pub const MAX_OPEN_EACH: usize = 20;
 pub const HISTORY: usize = 200;
 /// Jobs per page: with the longest names, a page fits in a control frame.
 pub const JOBS_PAGE: usize = 16;
+/// Most names in [`Outcome::Failed`], and the longest one, in bytes. There
+/// may be more things missing than that.
+pub const MAX_MISSING: usize = 3;
+pub const MAX_MISSING_NAME: usize = 80;
 /// Most machines in a [`Reply::Machines`].
 pub const MAX_MACHINES: usize = 64;
 
@@ -140,6 +144,9 @@ pub struct Job {
     pub attempt: u32,
     #[serde(default)]
     pub failure: Option<Failure>,
+    /// See [`Outcome::Failed`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     #[serde(default)]
     pub ended_at: Option<i64>,
 }
@@ -169,6 +176,31 @@ pub struct Offer {
     pub for_others: bool,
 }
 
+/// The names of what a render lacks, ready to be read by a person: the name
+/// of a file without its folder, no control character, [`MAX_MISSING`] of
+/// them. They are shown, and never used for anything else.
+pub fn missing_names<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.as_ref();
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let mut short = String::new();
+        for c in name.trim().chars().filter(|c| !c.is_control()) {
+            if short.len() + c.len_utf8() > MAX_MISSING_NAME {
+                break;
+            }
+            short.push(c);
+        }
+        if !short.is_empty() && !kept.contains(&short) {
+            kept.push(short);
+        }
+        if kept.len() == MAX_MISSING {
+            break;
+        }
+    }
+    kept
+}
+
 /// The right to work on a job. A word from an earlier attempt means nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lease {
@@ -176,7 +208,7 @@ pub struct Lease {
     pub attempt: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
     /// Still at work: said every [`RENEW_EVERY`].
@@ -187,6 +219,10 @@ pub enum Outcome {
     Done,
     Failed {
         reason: Failure,
+        /// What is missing, as [`missing_names`] gives it. The server cleans
+        /// it again.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missing: Vec<String>,
     },
 }
 
@@ -267,7 +303,7 @@ pub struct Machine {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     Job {
-        job: Job,
+        job: Box<Job>,
     },
     Jobs {
         jobs: Vec<Job>,
@@ -321,6 +357,23 @@ mod tests {
         assert!(!with(|o| o.preset = "a\0".to_owned()));
         assert!(!with(|o| o.version = 0));
         assert!(!with(|o| o.project = -1));
+    }
+
+    #[test]
+    fn names_of_missing_things_are_only_names() {
+        let names = [
+            "/Volumes/Banc/Film/A001.mov",
+            r"B:\Film\Son\voix.wav",
+            "autre/A001.mov",
+            "a\u{1b}[2J",
+            "  ",
+            "Dossier/",
+        ];
+        assert_eq!(missing_names(names), ["A001.mov", "voix.wav", "a[2J"]);
+        let long = missing_names(["é".repeat(500)]);
+        assert_eq!(long[0].len(), MAX_MISSING_NAME);
+        let many: Vec<_> = (0..50).map(|n| n.to_string()).collect();
+        assert_eq!(missing_names(many).len(), MAX_MISSING);
     }
 
     #[test]
@@ -383,6 +436,9 @@ mod tests {
             }),
             attempt: u32::MAX,
             failure: Some(Failure::GivenBackTooOften),
+            missing: (0..MAX_MISSING)
+                .map(|n| format!("{n}{}", "\"".repeat(MAX_MISSING_NAME - 1)))
+                .collect(),
             ended_at: Some(i64::MAX),
         };
         let machine = Machine {

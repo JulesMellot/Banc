@@ -210,6 +210,7 @@ async fn session(
                 link.backup_ready.notify_one();
             }
             shared.changes.any();
+            shared.render_notices.any();
         } else {
             tracing::warn!(name: "transfer_unavailable", "could not register file service");
         }
@@ -267,6 +268,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
             Ok(Some(ServerMessage::LibraryAvailable)) => {
                 link.tunnel.send_replace(true);
             }
+            Ok(Some(ServerMessage::RendersWaiting)) => shared.render_notices.any(),
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,
         }

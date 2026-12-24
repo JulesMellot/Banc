@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use banc_resolve::bridge::Join;
 
-use banc_session::{consolidation, rushes, versions};
+use banc_session::{ask, consolidation, rushes, versions};
 
 use crate::library::Step;
 use crate::open::Missing;
@@ -13,6 +13,9 @@ pub const HELP: &str = "\
 banc-session: Banc session helper
 
 Usage: banc-session [options]
+       banc-session ask-render [options] <name>
+       banc-session ask-render --timeline <name> --preset <name>
+                               [--at <time>] [--own] [options] <name>
        banc-session bridge-check [options]
        banc-session consolidation [options] <name>
        banc-session consolidation --answer <yes|no> --source <path>
@@ -30,6 +33,12 @@ Usage: banc-session [options]
        banc-session versions [--before <n>] [options] <name>
        banc-session versions --publish [--comment <text>] [options] <name>
        banc-session versions --restore <n> [options] <name>
+
+ask-render lists the timelines and the render presets of the project open in
+DaVinci Resolve, as JSON. With --timeline and --preset, it checks the files of
+that timeline, publishes a version of the project and asks the team's queue to
+render it: not before --at, in seconds since 1970, and only on this
+workstation with --own.
 
 bridge-check tries on the open DaVinci Resolve what Banc relies on, and prints
 a JSON report. It saves the open project, closes it, works in a temporary
@@ -96,6 +105,12 @@ pub struct Options {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
+    AskRender {
+        options: Options,
+        name: String,
+        /// Without it, only list what can be rendered.
+        wish: Option<ask::Wish>,
+    },
     BridgeCheck(Options),
     Consolidation {
         options: Options,
@@ -157,6 +172,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut rushes = rushes::Step::Look;
     let mut agreed_to = None;
     let mut source = None;
+    let mut timeline = None;
+    let mut preset = None;
+    let mut not_before = None;
+    let mut own_only = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -174,6 +193,19 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("close-project") if command == Some("library") => {
                 step = Step::Join(Join::CloseProject);
             }
+            Value(name) if command.is_none() && name == "ask-render" => {
+                command = Some("ask-render");
+            }
+            Long("timeline") if command == Some("ask-render") => {
+                timeline = Some(parser.value()?.string()?);
+            }
+            Long("preset") if command == Some("ask-render") => {
+                preset = Some(parser.value()?.string()?);
+            }
+            Long("at") if command == Some("ask-render") => {
+                not_before = Some(parser.value()?.parse()?);
+            }
+            Long("own") if command == Some("ask-render") => own_only = true,
             Value(name) if command.is_none() && name == "library" => {
                 command = Some("library");
             }
@@ -224,7 +256,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 if matches!(
                     command,
                     Some(
-                        "consolidation" | "open" | "originals" | "renders" | "rushes" | "versions"
+                        "ask-render"
+                            | "consolidation"
+                            | "open"
+                            | "originals"
+                            | "renders"
+                            | "rushes"
+                            | "versions"
                     )
                 ) && project.is_none() =>
             {
@@ -240,6 +278,20 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }
     }
     Ok(match command {
+        Some("ask-render") => Command::AskRender {
+            options,
+            name: project.ok_or("ask-render needs the name of a project")?,
+            wish: match (timeline, preset) {
+                (None, None) if not_before.is_none() && !own_only => None,
+                (Some(timeline), Some(preset)) => Some(ask::Wish {
+                    timeline,
+                    preset,
+                    not_before,
+                    own_only,
+                }),
+                _ => return Err("--timeline goes with --preset".into()),
+            },
+        },
         Some("bridge-check") => Command::BridgeCheck(options),
         Some("consolidation") => Command::Consolidation {
             options,
@@ -343,6 +395,41 @@ mod tests {
         );
         assert!(parse_args(&["originals"]).is_err());
         assert!(parse_args(&["originals", "Film", "Pub"]).is_err());
+    }
+
+    #[test]
+    fn a_render_to_ask() {
+        let asked = |args: &[&str]| match parse_args(args) {
+            Ok(Command::AskRender { name, wish, .. }) => Some((name, wish)),
+            _ => None,
+        };
+        let film = "Film".to_owned();
+        assert_eq!(asked(&["ask-render", "Film"]), Some((film.clone(), None)));
+        let wish = ask::Wish {
+            timeline: "--own".to_owned(),
+            preset: "H.264 Master".to_owned(),
+            not_before: Some(1_800_000_000),
+            own_only: true,
+        };
+        let args = [
+            "ask-render",
+            "--timeline=--own",
+            "--preset=H.264 Master",
+            "--at=1800000000",
+            "--own",
+            "--",
+            "Film",
+        ];
+        assert_eq!(asked(&args), Some((film, Some(wish))));
+        for refused in [
+            &["ask-render"][..],
+            &["ask-render", "--timeline=a", "Film"],
+            &["ask-render", "--own", "Film"],
+            &["ask-render", "--at=soon", "Film"],
+            &["renders", "--own", "Film"],
+        ] {
+            assert_eq!(asked(refused), None, "{refused:?}");
+        }
     }
 
     #[test]

@@ -893,6 +893,101 @@ export function handOverNotes({ state, left, unpublished }: HandOverReport): Han
   return notes;
 }
 
+/** A render of the team's queue (`banc_proto::render::Job`). */
+export interface RenderJob {
+  id: number;
+  order: {
+    project: number;
+    version: number;
+    timeline: string;
+    preset: string;
+    not_before?: number | null;
+    own_only?: boolean;
+  };
+  asked_by: number;
+  user: string;
+  machine: string;
+  asked_at: number;
+  state: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled';
+  renderer: { id: number; name: string } | null;
+  failure: string | null;
+  /** The first names of what a render lacks. */
+  missing?: string[];
+  ended_at: number | null;
+}
+
+/** Jobs of a full page: there may be older ones. */
+export const JOBS_PAGE = 16;
+
+export function isOpen(job: RenderJob): boolean {
+  return job.state === 'waiting' || job.state === 'running';
+}
+
+/** "24/12/2026 20:00", at the time of this workstation. */
+function dateTime(seconds: number): string {
+  const format = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+  return format.format(new Date(seconds * 1000));
+}
+
+/** Where a render of the queue stands, in words. */
+export function jobState(job: RenderJob, now: number): Message {
+  const after = job.order.not_before ?? 0;
+  if (job.state === 'waiting') {
+    return after > now
+      ? { key: 'queue.state.later', values: { date: dateTime(after) } }
+      : { key: 'queue.state.waiting' };
+  }
+  if (job.state === 'failed') {
+    const wanted = `queue.failed.${job.failure}`;
+    const names = (job.missing ?? []).join(', ');
+    // Without a name, a sentence that ends with one says nothing.
+    const key = [names === '' ? `${wanted}.unnamed` : wanted, wanted].find(hasMessage);
+    return { key: key ?? 'queue.failed', values: { names } };
+  }
+  return { key: `queue.state.${job.state}`, values: { machine: job.renderer?.name ?? '?' } };
+}
+
+/** Who can make a render, and what stops the others. */
+export interface RenderMachines {
+  chosen: number | null;
+  machines: { id: number; name: string; user: string; obstacle: string | null }[];
+}
+
+/** What stops a machine, in words. */
+export function machineState(
+  machine: RenderMachines['machines'][number],
+  chosen: number | null,
+): MessageKey {
+  if (machine.obstacle === null) {
+    return machine.id === chosen ? 'queue.machine.chosen' : 'queue.machine.free';
+  }
+  const key = `queue.machine.${machine.obstacle}`;
+  return hasMessage(key) ? key : 'queue.machine.unknown';
+}
+
+/** `banc-session ask-render`. */
+export type RenderAnswer =
+  | { state: 'choice'; timelines: string[]; current: string | null; presets: string[] }
+  | { state: 'asked'; job: number; version: number }
+  | { state: 'blocked'; reason: string; detail: string[] };
+
+export interface RenderWish {
+  timeline: string;
+  preset: string;
+  /** Unix seconds. `null`: as soon as a machine is free. */
+  notBefore: number | null;
+  ownOnly: boolean;
+}
+
+/** Why a render is not asked, in words. */
+export function renderBlock(answer: Extract<RenderAnswer, { state: 'blocked' }>): Message {
+  const areas = ['queue', 'versions'].map((area) => `${area}.blocked.${answer.reason}`);
+  const key = areas.find(hasMessage);
+  return key === undefined
+    ? openBlock(answer)
+    : { key, values: { detail: answer.detail.join(', ') } };
+}
+
 /** The files asked for that did not arrive. */
 export function notReceived(files: string[], report: SyncReport): string[] {
   const asked = new Set(files);
@@ -1001,6 +1096,13 @@ export function commands(call: Invoke = invoke) {
     resumeConsolidation: (name: string) =>
       run<ConsolidationAnswer>('consolidation_resume', { name }),
     renders: (name: string) => run<RenderList>('project_renders', { name }),
+    renderChoice: (name: string) => run<RenderAnswer>('render_choice', { name }),
+    askRender: (name: string, wish: RenderWish) =>
+      run<RenderAnswer>('render_ask', { name, ...wish }),
+    renderJobs: (before: number | null) => run<RenderJob[]>('render_jobs', { before }),
+    renderMachines: (job: number) => run<RenderMachines>('render_machines', { job }),
+    cancelRender: (job: number) => run<void>('render_cancel', { job }),
+    renderConsent: (allow: boolean | null) => run<boolean>('render_consent', { allow }),
     rushes: (name: string, step?: RushesStep) =>
       run<RushesAnswer>('project_rushes', { name, step }),
     fetchFiles: (name: string, files: string[]) =>

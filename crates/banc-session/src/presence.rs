@@ -11,6 +11,7 @@ use banc_proto::library;
 use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
 use banc_proto::project::{self, PRESENCE_EVERY};
 use banc_resolve::bridge::{BridgeError, Database, DatabaseKind, Observation, Project, Watch};
+use banc_resolve::renders::is_temporary;
 use banc_resolve::script::ScriptBridge;
 use tokio::sync::watch;
 
@@ -85,7 +86,9 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
             if here.library_open().await && (listens || here.server_listens().await) {
                 let observed = here.observe().await;
                 here.pause(Some(&observed)).await;
-                let ours = observed.as_ref().ok().filter(|o| is_ours(o)).cloned();
+                let ours = observed.as_ref().ok();
+                let ours = ours.filter(|o| is_ours(o) && !renders_for_someone(o));
+                let ours = ours.cloned();
                 let now = seen(told.clone(), observed);
                 if now.is_some() || told.is_some() {
                     listens = here.tell(now.clone()).await;
@@ -117,9 +120,17 @@ fn is_ours(observation: &Observation) -> bool {
     observation.database.is(&team_library())
 }
 
+/// A temporary project is open, made for a render (`crate::jobs`): it is
+/// nobody's work, and Resolve is left to its render.
+fn renders_for_someone(observation: &Observation) -> bool {
+    let open = observation.project.as_ref();
+    open.is_some_and(|project| is_temporary(&project.name))
+}
+
 /// The team's project that is open, by Resolve's identifier.
 fn seen(before: Option<String>, observed: Result<Observation, BridgeError>) -> Option<String> {
     match observed {
+        Ok(observation) if renders_for_someone(&observation) => None,
         Ok(observation) if is_ours(&observation) => observation.project.map(|project| project.id),
         Ok(_) | Err(BridgeError::ResolveClosed) => None,
         // Resolve renders, or shows a dialog: the project did not close.
@@ -408,6 +419,22 @@ mod tests {
         assert_eq!(here.said.pop(), Some(Duration::ZERO));
         assert_eq!(here.said.len(), here.bridge.calls, "no look of its own");
         assert!(here.said.iter().all(|time| *time == BUSY_LIMIT));
+    }
+
+    /// A project made for a render is nobody's work.
+    #[tokio::test]
+    async fn a_temporary_project_is_followed_by_nobody() {
+        let mut here = station();
+        here.bridge.world.open_new("temp", "Banc render 1-1-ab");
+        here.bridge.world.rendering = Some("j1".to_owned());
+        let open = watch::Sender::new(true);
+        for_a_while(&mut here, &open).await;
+        assert!(here.bridge.calls > 1);
+        assert!(here.told.is_empty() && here.looks.is_empty());
+        assert!(here.brought.is_empty());
+        assert_eq!(here.followed, 0);
+        // The uploads still leave the line to the render.
+        assert!(here.said.contains(&BUSY_LIMIT));
     }
 
     #[tokio::test]

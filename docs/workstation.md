@@ -25,6 +25,7 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `install_update`: installs the latest version, because a person agreed. Only a version signed with the release key is installed. `banc-agent update` sends it from a terminal;
 - `next_change`: waits for another machine to change a project, 5 minutes at most, and answers with the numbers of the projects, which `project` lists anyway. The caller gives the position of its last answer, so nothing is lost in between. Eight callers wait at the same time at most; the next ones get `busy`;
 - `library_password`: asks the server for the password of the shared library, for the window. The agent keeps nothing;
+- `next_render`: waits until this machine should offer itself for a render, 5 minutes at most, with the same rules as `next_change`. The answer says nothing about the render;
 - `render`: passes a request of [the render queue](render-queue.md) to the server, and checks on the way that this machine may do the job;
 - `render_consent`: reads or changes the permission to render for others. Any local user may change it, like the other settings of the machine. The server cannot;
 - `confirm_manual`: a person followed the instructions of a manual package ([with detection rules](#packages-installed-without-banc), Banc looks for it);

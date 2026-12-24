@@ -28,7 +28,9 @@ use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
 
 use banc_resolve::script::ScriptBridge;
+use banc_session::ask;
 use banc_session::consolidation;
+use banc_session::jobs;
 use banc_session::originals;
 use banc_session::presence;
 use banc_session::renders;
@@ -51,6 +53,10 @@ static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
 
 /// What the program does instead of staying in the session.
 enum Task {
+    AskRender {
+        name: String,
+        wish: Option<ask::Wish>,
+    },
     BridgeCheck,
     Consolidation {
         name: String,
@@ -100,6 +106,11 @@ fn run() -> anyhow::Result<ExitCode> {
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
     let (options, task) = match command {
         args::Command::Run(options) => (options, None),
+        args::Command::AskRender {
+            options,
+            name,
+            wish,
+        } => (options, Some(Task::AskRender { name, wish })),
         args::Command::BridgeCheck(options) => (options, Some(Task::BridgeCheck)),
         args::Command::Consolidation {
             options,
@@ -150,6 +161,10 @@ fn run() -> anyhow::Result<ExitCode> {
     let socket = options.socket.unwrap_or_else(paths::agent_socket);
     // Next to the running session helper, not instead of it.
     match task {
+        Some(Task::AskRender { name, wish }) => {
+            ask_render(name, wish, rx, socket, options.volume)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Some(Task::BridgeCheck) => {
             let succeeded = bridge_check::run(rx, socket)?;
             return Ok(ExitCode::from(u8::from(!succeeded)));
@@ -211,6 +226,15 @@ fn run() -> anyhow::Result<ExitCode> {
     let (teller, open) = (socket.clone(), synchronization.open.subscribe());
     let volume = synchronization.volume.clone();
     let settings = consolidation_settings()?;
+    let renders = jobs::Settings {
+        socket: socket.clone(),
+        volume: volume.clone(),
+        other_volume: synchronization.other_volume,
+        agent: agent_program(),
+        dir: paths::state_dir(Scope::User)?,
+        ready: Arc::new(open::ready),
+        start: Arc::new(open::start),
+    };
     std::thread::Builder::new()
         .name("background".into())
         .spawn(move || {
@@ -218,12 +242,13 @@ fn run() -> anyhow::Result<ExitCode> {
                 .enable_all()
                 .build()
             {
-                // They wait nearly all the time: one thread for the three.
+                // They wait nearly all the time: one thread for all.
                 runtime.block_on(async {
                     tokio::join!(
                         capture::forward(rx, target),
                         sync::run(synchronization),
                         presence::run(teller, volume, agent_program(), settings, open),
+                        jobs::run(renders),
                     )
                 });
             }
@@ -330,6 +355,37 @@ fn timeline_originals(
         bridge: ScriptBridge::new()?,
     };
     Ok(originals::answer(&mut desk, &volume, name))
+}
+
+/// `banc-session ask-render`: prints how it ended, as one line of JSON.
+fn ask_render(
+    name: String,
+    wish: Option<ask::Wish>,
+    events: capture::Receiver,
+    socket: PathBuf,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let own = volume.is_none();
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let bridge = Box::new(ScriptBridge::new()?);
+    let answer = runtime.block_on(async {
+        if own {
+            let status = agent_status(&socket).await;
+            if let Some(answer) = status.and_then(|s| ask::unplugged(s.volume.state)) {
+                return Ok(answer);
+            }
+        }
+        let mut station = Workstation::new(socket.clone(), agent_program(), bridge);
+        tokio::task::spawn_blocking(move || ask::answer(&mut station, &volume, &name, wish)).await
+    })?;
+    let answer = serde_json::to_string(&answer)?;
+    writeln!(std::io::stdout(), "{answer}")?;
+    report(&runtime, events, socket);
+    Ok(())
 }
 
 /// `banc-session versions`: prints how it ended, as one line of JSON.
@@ -462,7 +518,7 @@ fn restart_if_updated(started_from: Option<SystemTime>) {
 
 /// The agent's state, `None` if it does not answer.
 async fn agent_status(socket: &std::path::Path) -> Option<AgentStatus> {
-    match ask(socket, &Request::Status).await? {
+    match ask_agent(socket, &Request::Status).await? {
         Response::Status(status) => Some(status),
         _ => None,
     }
@@ -480,7 +536,7 @@ fn agent_program() -> PathBuf {
     program("BANC_AGENT_BIN", "banc-agent").unwrap_or_else(|| "banc-agent".into())
 }
 
-async fn ask(socket: &std::path::Path, request: &Request) -> Option<Response> {
+async fn ask_agent(socket: &std::path::Path, request: &Request) -> Option<Response> {
     let mut stream = banc_platform::local::connect(socket).await.ok()?;
     control::write_frame(&mut stream, request).await.ok()?;
     control::read_frame(&mut stream).await.ok()?
