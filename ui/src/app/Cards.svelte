@@ -279,9 +279,11 @@
         {#if choosing}
           {t('ingest.place.looking')}
         {:else if destination}
+          {@const name = cardName({ camera, folder: destination.folder })}
           {t(destination.again ? 'ingest.place.again' : 'ingest.place.new', {
-            folder: destination.folder,
+            card: t(name.key, name.values),
           })}
+          <br /><small>{destination.folder}</small>
         {:else}
           {t('ingest.place.unknown')}
         {/if}

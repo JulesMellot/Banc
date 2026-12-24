@@ -199,6 +199,7 @@
     font-size: 20px;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
   .tabs {
     display: flex;

@@ -25,8 +25,8 @@
       {#each resolve.builds as build, index (index)}
         <li>
           <p>
-            {t(`os.${build.os}`)}
-            {build.arch ?? t('packages.arch_any')}, {t(`package_kind.${build.kind}`)}
+            {t(`os.${build.os}`)}{build.arch ? ` ${build.arch}` : ''},
+            {t(`package_kind.${build.kind}`)}
           </p>
           {#if build.file}
             <p class="muted">{build.file.name} ({fileSize(build.file.size)})</p>
@@ -103,8 +103,8 @@
                   {#each item.builds as build, index (index)}
                     <li>
                       <p>
-                        {t(`os.${build.os}`)}
-                        {build.arch ?? t('packages.arch_any')}, {t(`package_kind.${build.kind}`)}
+                        {t(`os.${build.os}`)}{build.arch ? ` ${build.arch}` : ''},
+                        {t(`package_kind.${build.kind}`)}
                         {#if build.place}→ {t(`place.${build.place}`)}{/if}
                       </p>
                       {#if build.file}
