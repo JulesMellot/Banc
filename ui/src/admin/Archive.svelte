@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type AdminProject } from '../lib/api';
   import {
+    agreement,
     blockers,
     goodToKnow,
     toAgree,
@@ -37,8 +38,10 @@
   }
 
   async function archive() {
+    if (!standing) return;
     busy = true;
-    const ok = await attempt(() => api.archiveProject(project.id, agreed));
+    const given = agreement(standing, agreed);
+    const ok = await attempt(() => api.archiveProject(project.id, given));
     busy = false;
     if (ok) {
       standing = null;
