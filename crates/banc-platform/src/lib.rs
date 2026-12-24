@@ -23,5 +23,6 @@ pub mod process;
 pub mod secrets;
 pub mod service;
 pub mod signal;
+pub mod terminal;
 pub mod tray;
 pub mod volume;

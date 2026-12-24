@@ -34,6 +34,7 @@ pub enum Code {
     AdminKeyMismatch,
     AdminKeyRegistered,
     AdminKeyRestored,
+    AdminPasswordChanged,
     AutostartFailed,
     BackupFailed,
     BackupLost,

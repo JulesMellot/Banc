@@ -638,6 +638,9 @@ export function client(
       request<Admin>('POST', '/api/v1/admin/setup', { token, name, password }),
     login: (name: string, password: string, code?: string) =>
       request<Admin>('POST', '/api/v1/admin/login', { name, password, code }),
+    /** `code`: only when the second factor is on. */
+    changePassword: (password: string, next: string, code?: string) =>
+      request<void>('POST', '/api/v1/admin/password', { password, new_password: next, code }),
     secondFactor: () => request<SecondFactor>('GET', '/api/v1/admin/totp'),
     startSecondFactor: (password: string) =>
       request<NewSecondFactor>('POST', '/api/v1/admin/totp/start', { password }),

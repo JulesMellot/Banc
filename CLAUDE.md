@@ -109,7 +109,7 @@ Phase 1 decisions (server side):
 - **Installers** come from the `Bundles` workflow (GitHub runners), called by `Release`: the Mac and Windows windows cannot be cross-compiled from Linux. Ad-hoc signed on macOS until phase 7.
 - **Server key in a file** (`data_dir/server.key`, 0600, written by `banc_platform::fs::write_private`): no keychain on the VPS. Workstation secrets follow the machine key decision below.
 - **First admin** through a one-time token written to `data_dir/setup-token`, never logged.
-- **Admin passwords** argon2id (crate defaults), sessions of 12 hours, token hash only in the database. Optional TOTP, delays after failures and known browsers: see [admin sign-in](docs/server.md#admin-sign-in). Any new check of an admin password goes through `banc_server::throttle`.
+- **Admin passwords** argon2id (crate defaults), sessions of 12 hours, token hash only in the database. Optional TOTP, delays after failures and known browsers: see [admin sign-in](docs/server.md#admin-sign-in). Any new check of an admin password goes through `banc_server::throttle`. A password that a person chose never sets `reset_hash`, which skips the delays. Hidden input in a terminal: `banc_platform::terminal`.
 - **Invitation key to copy**: `<token>-<fingerprint>`, both base32. Fingerprint: 16 bytes of a BLAKE3 key derivation of the admin public key.
 - **No `users` table yet**: the invitation carries the user's name and person role, copied to the machine. A table will come when a user needs several machines or permissions.
 - **`cargo deny`**: BSD-2-Clause, BSD-3-Clause and ISC allowed, CDLA-Permissive-2.0 for `webpki-roots` only. Duplicate versions and two "unmaintained" notices from the iroh tree are listed with their reason in `deny.toml`.

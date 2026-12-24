@@ -44,8 +44,15 @@ fn run() -> anyhow::Result<()> {
             serde_json::to_writer(std::io::stdout().lock(), &report)?;
             return print("\n");
         }
-        args::Command::ResetPassword { config, admin } => {
+        args::Command::ResetPassword {
+            config,
+            admin,
+            choose,
+        } => {
             let config = Config::load(&config)?;
+            if choose {
+                return choose_password(&config, admin.as_deref());
+            }
             let login = banc_server::recovery::reset_password(
                 &config.database_path(),
                 admin.as_deref(),
@@ -54,7 +61,9 @@ fn run() -> anyhow::Result<()> {
             return print(&format!(
                 "Admin:        {}\nNew password: {}\n\n\
                  Keep it in a password manager: it is not shown again.\n\
-                 Every open session of this admin is closed, and two-step sign-in is off.\n",
+                 {RESET_EFFECTS}\n\n\
+                 To choose your own, sign in with this one, then open Réglages, Connexion,\n\
+                 Changer le mot de passe.\n",
                 login.name, login.password
             ));
         }
@@ -100,6 +109,24 @@ fn run() -> anyhow::Result<()> {
         result
     })?;
     Ok(())
+}
+
+const RESET_EFFECTS: &str = "\
+Every open session of this admin is closed, the browsers they used are
+forgotten, and two-step sign-in is off.";
+
+fn choose_password(config: &Config, admin: Option<&str>) -> anyhow::Result<()> {
+    let name = banc_server::recovery::choose_password(
+        &config.database_path(),
+        admin,
+        state::system_clock()(),
+        banc_platform::terminal::read_hidden,
+    )?;
+    print(&format!(
+        "The password of {name} is changed.\n\n\
+         {RESET_EFFECTS}\n\
+         After many failed attempts, signing in may have to wait up to 15 minutes.\n"
+    ))
 }
 
 /// See [`banc_server::backup::restore`]. The server that runs meanwhile is

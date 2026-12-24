@@ -117,12 +117,13 @@ pub fn admins(conn: &Connection) -> Result<Vec<Admin>> {
 
 /// Replaces an admin's password from the server's command line, and closes
 /// their sessions: whoever knew the old password is out. The second factor
-/// goes too, since the admin may have lost it.
+/// goes too, since the admin may have lost it. `reset_hash` is only for a
+/// password that nobody can guess, see [`is_reset_password`].
 pub fn reset_admin_password(
     conn: &mut Connection,
     admin: &Admin,
     password_hash: &str,
-    reset_hash: &[u8; 32],
+    reset_hash: Option<&[u8; 32]>,
     now: i64,
 ) -> Result<()> {
     let tx = conn.transaction()?;
@@ -143,6 +144,45 @@ pub fn reset_admin_password(
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// Replaces the password of an admin who has just proved that they know it.
+/// `false`: `old_hash` or `session` went meanwhile, and nothing changes. Only
+/// this session stays, and every known browser is forgotten: whoever knew the
+/// old password keeps neither.
+pub fn change_admin_password(
+    conn: &mut Connection,
+    admin_id: i64,
+    old_hash: &str,
+    new_hash: &str,
+    session: &[u8; 32],
+    now: i64,
+) -> Result<bool> {
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE admins SET password_hash = ?3, reset_hash = NULL
+         WHERE id = ?1 AND password_hash = ?2 AND EXISTS (
+             SELECT 1 FROM admin_sessions WHERE token_hash = ?4 AND admin_id = ?1)",
+        params![admin_id, old_hash, new_hash, session],
+    )?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    tx.execute("DELETE FROM admin_browsers WHERE admin_id = ?1", [admin_id])?;
+    tx.execute(
+        "DELETE FROM admin_sessions WHERE admin_id = ?1 AND token_hash <> ?2",
+        params![admin_id, session],
+    )?;
+    log_event(
+        &tx,
+        now,
+        Actor::Admin(admin_id),
+        "admin_password_changed",
+        None,
+        &serde_json::json!({}),
+    )?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// The admin and their password hash.
