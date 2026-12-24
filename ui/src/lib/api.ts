@@ -1,7 +1,7 @@
 // Client of the server's HTTP API (crates/banc-server/src/api.rs).
 // The session cookie is HttpOnly: the browser sends it, this code never sees it.
 
-import type { Agreed, ArchiveStanding } from './archive';
+import type { Agreement, ArchiveStanding } from './archive';
 
 export type Os = 'macos' | 'windows' | 'linux';
 export type MachineRole = 'workstation' | 'depot' | 'render';
@@ -669,7 +669,7 @@ export function client(
       request<void>('PUT', `/api/v1/admin/projects/${id}/title`, { title }),
     archiveStanding: (id: number) =>
       request<ArchiveStanding>('GET', `/api/v1/admin/projects/${id}/archive`),
-    archiveProject: (id: number, agreed: Agreed) =>
+    archiveProject: (id: number, agreed: Agreement) =>
       request<void>('POST', `/api/v1/admin/projects/${id}/archive`, agreed),
     reopenProject: (id: number) => request<void>('POST', `/api/v1/admin/projects/${id}/reopen`),
     projectFiles: async (id: number, search: string, retired: boolean, before: number | null) => {

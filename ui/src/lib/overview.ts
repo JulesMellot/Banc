@@ -64,35 +64,9 @@ export function share(part: number, total: number): string {
   return part < total && percent > 99 ? '> 99 %' : `${Math.round(percent)} %`;
 }
 
-/** How a machine stands against the packages it reported. */
-export interface Compliance {
-  /** Packages the machine must have: unavailable ones do not count. */
-  total: number;
-  installed: number;
-  failed: number;
-  pending: number;
-  manual: number;
-}
-
 /** The machines that still count: revoked ones are left out. */
 export function activeMachines(machines: Machine[]): Machine[] {
   return machines.filter((machine) => machine.revoked_at === null);
-}
-
-/** Sums up a machine's report. `null`: the machine has not reported yet. */
-export function compliance(line: MachinePackages | undefined): Compliance | null {
-  if (!line) {
-    return null;
-  }
-  const summary: Compliance = { total: 0, installed: 0, failed: 0, pending: 0, manual: 0 };
-  for (const item of line.report.packages) {
-    if (item.state === 'unavailable') {
-      continue;
-    }
-    summary.total += 1;
-    summary[item.state] += 1;
-  }
-  return summary;
 }
 
 /**

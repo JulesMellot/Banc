@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { blockers, goodToKnow, toAgree, type ArchiveStanding } from './archive';
+import { agreement, blockers, goodToKnow, toAgree, type ArchiveStanding } from './archive';
 
 const none = { files: 0, bytes: 0, names: [] };
 
@@ -67,5 +67,15 @@ describe('archiving a project', () => {
       'archive.queued',
       'archive.away',
     ]);
+  });
+});
+
+describe('what the server is told', () => {
+  it('gives the number of lost contents that was read, and only once agreed', () => {
+    const lost = { files: 2, bytes: 5, names: [] };
+    const all = { lost: true, without_version: true };
+    expect(agreement(standing({ lost }), all)).toEqual({ lost: 2, without_version: true });
+    const none = { lost: false, without_version: false };
+    expect(agreement(standing({ lost }), none)).toEqual({ lost: 0, without_version: false });
   });
 });

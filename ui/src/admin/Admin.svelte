@@ -6,13 +6,14 @@
   import { api, ApiError, type Admin as AdminAccount, type Info } from '../lib/api';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
-  import Dashboard from './Dashboard.svelte';
   import Login from './Login.svelte';
   import Setup from './Setup.svelte';
+  import Shell from './Shell.svelte';
 
   let info = $state<Info | null>(null);
   let admin = $state<AdminAccount | null>(null);
   let loading = $state(true);
+  let expired = $state(false);
   let error = $state('');
 
   async function load() {
@@ -36,6 +37,7 @@
 
   function signedIn(account: AdminAccount) {
     admin = account;
+    expired = false;
     if (info) {
       info.setup_required = false;
     }
@@ -46,78 +48,46 @@
     admin = null;
   }
 
+  function lost() {
+    admin = null;
+    expired = true;
+  }
+
   onMount(load);
 </script>
 
 {#if admin && !loading && !error}
-  <Dashboard {admin} onLogout={logout} onSessionExpired={() => (admin = null)} />
+  <Shell {admin} onLogout={logout} onSessionExpired={lost} />
 {:else}
-  <main class="auth">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">B</span>
-      <div>
-        <strong>{t('app.name')}</strong>
-        <small>{t('admin.title')}</small>
-      </div>
-    </div>
-    {#if loading}
+  <main>
+    <div class="brand">{t('app.name')}</div>
+    {#if loading && !error}
       <p class="muted" aria-live="polite">{t('common.loading')}</p>
     {:else if error}
-      <section>
-        <p role="alert">{error}</p>
+      <div class="stack">
+        <h1>{t('admin.unreachable')}</h1>
+        {#if error !== t('error.network')}<p>{error}</p>{/if}
+        <p class="muted">{t('admin.unreachable_help')}</p>
         <button onclick={load}>{t('common.retry')}</button>
-      </section>
+      </div>
     {:else if info?.setup_required}
       <Setup onDone={signedIn} />
     {:else}
-      <Login onDone={signedIn} />
+      <Login {expired} onDone={signedIn} />
     {/if}
-    <p class="tagline">{t('app.tagline')}</p>
   </main>
 {/if}
 
 <style>
-  .auth {
-    max-width: 26rem;
+  main {
+    max-width: 420px;
     margin: 0 auto;
-    padding: 12vh 1rem 2rem;
+    padding: clamp(24px, 14vh, 140px) 20px 32px;
   }
   .brand {
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    margin-bottom: 1.5rem;
-  }
-  .brand div {
-    display: grid;
-    line-height: 1.2;
-  }
-  .brand strong {
-    font-size: 1.15rem;
-  }
-  .tagline {
-    margin-top: 1.5rem;
-    color: var(--text-3);
-    font-size: 0.85rem;
-    text-align: center;
-  }
-  :global(.logo) {
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 8px;
-    background: var(--accent);
-    color: var(--accent-text);
-    font-weight: 750;
-    font-size: 1rem;
-    flex: none;
-  }
-  .auth :global(form) {
-    max-width: none;
-  }
-  .auth :global(button[type='submit']) {
-    width: 100%;
-    margin-top: 0.25rem;
+    margin-bottom: 30px;
+    font-size: 16px;
+    font-weight: 700;
+    font-stretch: 118%;
   }
 </style>

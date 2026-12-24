@@ -24,6 +24,10 @@
     onChange: (rules: DetectRule[]) => void;
   } = $props();
 
+  /** Opened by the person, or to show what is wrong. */
+  let open = $state(false);
+  const wrong = $derived(rules.some((rule) => ruleProblem(os, rule) !== null));
+
   const unix = $derived(os === 'macos' ? '/Library/…' : '/opt/…');
   const pathExample = $derived(os === 'windows' ? 'C:\\Program Files\\…' : unix);
 
@@ -53,36 +57,46 @@
   </label>
 {/snippet}
 
-<fieldset>
-  <legend>{t('detect.title')}</legend>
-  <small>{rules.length === 0 ? t('detect.none') : t('detect.hint')}</small>
+<details open={open || wrong} ontoggle={(event) => (open = event.currentTarget.open)}>
+  <summary>
+    {t('detect.title')}
+    <small>{t(rules.length > 0 ? 'detect.count' : 'detect.count_none', { n: rules.length })}</small>
+  </summary>
+  <div class="stack">
+    <p class="muted">{t(rules.length === 0 ? 'detect.none' : 'detect.hint')}</p>
 
-  {#each rules as rule, index (index)}
-    {@const problem = ruleProblem(os, rule)}
-    <div class="rule">
-      <div class="fields">
-        <strong>{t(`detect.type.${rule.type}`)}</strong>
-        {#if rule.type === 'file_exists' || rule.type === 'bundle_version'}
-          {@render field(t('detect.path'), rule.path, pathExample, (text) =>
-            replace(index, { ...rule, path: cleanPath(text) }),
-          )}
-        {:else if rule.type === 'registry'}
-          {@render field(t('detect.key'), rule.key, 'SOFTWARE\\…', (text) =>
-            replace(index, { ...rule, key: cleanKey(text) }),
-          )}
-          {@render field(t('detect.value'), rule.value, 'DisplayVersion', (text) =>
-            replace(index, { ...rule, value: text.trim() }),
-          )}
-        {:else}
-          {@render field(
-            t('detect.name'),
-            rule.name,
-            rule.type === 'font' ? 'Inter.ttf' : 'Glow.ofx.bundle',
-            (text) => replace(index, { ...rule, name: text.trim() }),
-          )}
-        {/if}
+    {#each rules as rule, index (index)}
+      {@const problem = ruleProblem(os, rule)}
+      <fieldset>
+        <legend>{t(`detect.type.${rule.type}`)}</legend>
+        <div class="fields">
+          {#if rule.type === 'file_exists' || rule.type === 'bundle_version'}
+            {@render field(t('detect.path'), rule.path, pathExample, (text) =>
+              replace(index, { ...rule, path: cleanPath(text) }),
+            )}
+          {:else if rule.type === 'registry'}
+            {@render field(t('detect.key'), rule.key, 'SOFTWARE\\…', (text) =>
+              replace(index, { ...rule, key: cleanKey(text) }),
+            )}
+            {@render field(t('detect.value'), rule.value, 'DisplayVersion', (text) =>
+              replace(index, { ...rule, value: text.trim() }),
+            )}
+          {:else}
+            {@render field(
+              t('detect.name'),
+              rule.name,
+              rule.type === 'font' ? 'Inter.ttf' : 'Glow.ofx.bundle',
+              (text) => replace(index, { ...rule, name: text.trim() }),
+            )}
+          {/if}
+          {#if 'version' in rule && rule.version !== null}
+            {@render field(t('detect.version'), rule.version, version, (text) =>
+              replace(index, { ...rule, version: text.trim() }),
+            )}
+          {/if}
+        </div>
         {#if rule.type === 'ofx_bundle'}
-          <label class="inline">
+          <label class="check">
             <input
               type="checkbox"
               checked={rule.version !== null}
@@ -92,72 +106,57 @@
             {t('detect.check_version')}
           </label>
         {/if}
-        {#if 'version' in rule && rule.version !== null}
-          {@render field(t('detect.version'), rule.version, version, (text) =>
-            replace(index, { ...rule, version: text.trim() }),
+        <small>
+          {t(
+            'version' in rule && rule.version !== null
+              ? 'detect.version_hint'
+              : 'detect.any_version',
           )}
-          <small>{t('detect.version_hint')}</small>
-        {:else}
-          <small>{t('detect.any_version')}</small>
-        {/if}
-        {#if problem}<small class="problem" role="alert">{t(problem)}</small>{/if}
-      </div>
-      <button type="button" class="small ghost danger" onclick={() => remove(index)}>
-        {t('detect.remove')}
-      </button>
-    </div>
-  {/each}
-
-  {#if rules.length < MAX_RULES}
-    <div class="add">
-      {#each ruleTypes(os) as type (type)}
-        <button type="button" class="small" onclick={() => add(type)}>
-          + {t(`detect.type.${type}`)}
+        </small>
+        {#if problem}<p role="alert">{t(problem)}</p>{/if}
+        <button type="button" class="link" onclick={() => remove(index)}>
+          {t('detect.remove')}
         </button>
-      {/each}
-    </div>
-  {/if}
-</fieldset>
+      </fieldset>
+    {/each}
+
+    {#if rules.length < MAX_RULES}
+      <label>
+        {t('detect.add')}
+        <select
+          value=""
+          onchange={(event) => {
+            const type = event.currentTarget.value as RuleType | '';
+            event.currentTarget.value = '';
+            if (type !== '') {
+              add(type);
+            }
+          }}
+        >
+          <option value="">{t('candidate.choose')}</option>
+          {#each ruleTypes(os) as type (type)}
+            <option value={type}>{t(`detect.type.${type}`)}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+  </div>
+</details>
 
 <style>
+  details {
+    margin-top: 14px;
+  }
+  .stack {
+    padding: 8px 0 6px;
+  }
   fieldset {
-    grid-column: 1 / -1;
-    display: grid;
-    gap: 0.6rem;
-    margin: 0;
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    justify-items: start;
+    width: 100%;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
   }
-  legend {
-    padding: 0 0.35rem;
-    font-weight: 550;
-  }
-  .rule {
-    display: flex;
-    align-items: start;
-    gap: 0.75rem;
-    padding-top: 0.6rem;
-    border-top: 1px solid var(--border);
-  }
-  .fields {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-    gap: 0.5rem;
-  }
-  .inline {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 450;
-  }
-  .problem {
-    color: var(--bad);
-  }
-  .add {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+  fieldset .fields {
+    width: 100%;
   }
 </style>

@@ -196,7 +196,9 @@ The others are shown as **Pas sûr**. A freed file has no line any more, a damag
 
 **What the server cannot know.** A file that a workstation has not published yet: the page says so. A file deleted by hand on a workstation counts until that workstation announces it. The copies of the workstations are never read again, only those of the depot.
 
-**The cost.** One look streams the files and the locations in the order of their content, and keeps one page of 50 results, worst first. It follows the indexes and sorts nothing, so it needs no temporary file. It runs on a read-only connection of its own, one at a time, so agents never wait for it ([measurements](measurements.md)). The page asks when it opens, on **Actualiser**, and when somebody comes back to it after 5 minutes. Nothing is computed while nobody looks.
+**The cost.** One look streams the files and the locations in the order of their content, and keeps one page of 50 results, worst first. It follows the indexes and sorts nothing, so it needs no temporary file. It runs on a read-only connection of its own, one at a time, so agents never wait for it ([measurements](measurements.md)). The web admin asks once when it opens, on any page, since its menu says how many things there are to see. Then only the pages that show copies ask again, after 5 minutes, while their tab is visible. Nothing is computed while nobody looks.
+
+**The rest of the pages** follow by themselves: the lists are read again every minute while the tab is visible, but not while a person fills in a form, answers a question or sends a file (`ui/src/admin/Shell.svelte`).
 
 **The disks.** The agent puts the space of the disk of the Banc volume, or of the store of a depot, in its inventory. See [the workstation](workstation.md#inventory).
 
@@ -252,7 +254,7 @@ The cache is not a depot. Its files are not in the [backup of the server](#backu
 
 Four files are received and eight sent at once. A file is never in memory, nor its outboard ([measurements](measurements.md)).
 
-The first page of the web admin shows the space used, the quota, the files that wait for the depot, and for each month what went direct, through the relay or from the cache, and what the server sent. `banc_server::traffic::by_project` gives the detail per project.
+The first page of the web admin shows, under "Transferts et cache du serveur", the space used, the quota, the files that wait for the depot, and for each month what went direct, through the relay or from the cache, and what the server sent. `banc_server::traffic::by_project` gives the detail per project.
 
 ## HTTP API
 
@@ -326,7 +328,7 @@ The full setup on the VPS is step 1 of `docs/phase1-checklist.md`. `packaging/se
 
 ### Second factor
 
-Optional, per admin, in the "Sécurité" page of the web admin: one-time codes of RFC 6238 (SHA-1, 6 digits, 30 seconds). It is on only once the admin has typed a first code back. A code of the previous or the next step is accepted, for clocks that drift, and the last step used is stored, so a code never works twice. Ten recovery codes, each good for one sign-in, replace a lost telephone.
+Optional, per admin, in the web admin, under "Réglages" then "Connexion": one-time codes of RFC 6238 (SHA-1, 6 digits, 30 seconds). It is on only once the admin has typed a first code back. A code of the previous or the next step is accepted, for clocks that drift, and the last step used is stored, so a code never works twice. Ten recovery codes, each good for one sign-in, replace a lost telephone.
 
 What this protects: someone who learns the password, through a leak elsewhere or over a shoulder, cannot sign in. What it does not: **the server has to read the secret to compute the codes, so the secret is in the database as it is.** Whoever reads the database or the container's volume can make valid codes, and so can whoever opens a [backup](#backups-on-the-depot), which takes the admin key. Encrypting it with a key kept next to it would change nothing. Passwords (argon2id), recovery codes and session cookies (BLAKE3 of random values) are stored hashed. The second factor does not protect the admin key either, which stays on the admin's workstation: a stolen session still cannot sign a manifest.
 

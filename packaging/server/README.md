@@ -99,7 +99,7 @@ The files are in the custom format of `pg_dump`, the one Resolve restores.
 A newer Resolve upgrades the shared library for good: an older one can no longer open it. So the whole team changes on one day. You need an admin key and a [depot](../depot/README.md), connected on that day: **without a backup confirmed by the depot, the change does not start.**
 
 1. Try the new version and its installer on a machine that does not matter, on a copy of a project.
-2. On the page **Paquets**, upload the installers. Under **Prochaine version de Resolve**, give the version, the date and the installers, save, then sign in the application. Leave the current version as it is.
+2. On the page **Logiciels**, click **Prévoir un changement de version de Resolve**. Give the version, the date and the installers, save, then click **Publier** on **Logiciels** and sign in the application. Leave the current version as it is.
 3. Until the date, nothing changes, and the workstations download the installer. The page shows which ones have it. You can postpone or cancel, up to the moment a workstation opens the library in the new version.
 4. At the date, Banc asks everyone to quit Resolve, waits for the last one, backs the library up and waits for the depot. The page shows who is still there. Banc cuts nobody: call them.
 5. Then each person clicks to install. The first one who opens Resolve upgrades the library, and the others wait. If Resolve has finished and the page does not notice it, click **La bibliothèque est à jour**.
@@ -148,7 +148,7 @@ It does not hold:
 
 | Left out | What to do |
 |---|---|
-| The files of the packages, installers of Resolve included | They weigh gigabytes. The restore lists the missing ones: add the same files again on the page **Paquets**, and the published manifest works as before |
+| The files of the packages, installers of Resolve included | They weigh gigabytes. The restore lists the missing ones: add the same files again on the page **Logiciels**, and the published manifest works as before |
 | The environment variables (`BANC_DOMAIN`, `COMPOSE_PROFILES`…) | Set them again. Write down the ones you use |
 | The files of the projects | They are on the depot already |
 | Logs, and the backups themselves | Nothing |

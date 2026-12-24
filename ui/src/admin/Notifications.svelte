@@ -2,13 +2,12 @@
   import { onMount } from 'svelte';
 
   import { api, WEBHOOK_SERVICES, type Webhook, type WebhookService } from '../lib/api';
-  import { relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
+  import { whenText } from '../lib/when';
+  import Head from './Head.svelte';
+  import type { Team } from './team.svelte';
 
-  let {
-    now,
-    attempt,
-  }: { now: number; attempt: (action: () => Promise<void>) => Promise<boolean> } = $props();
+  let { team }: { team: Team } = $props();
 
   // `undefined`: on its way. `null`: turned off.
   let webhook = $state<Webhook | null | undefined>(undefined);
@@ -34,7 +33,7 @@
   async function act(action: () => Promise<void>) {
     busy = true;
     done = '';
-    await attempt(action);
+    await team.attempt(action);
     busy = false;
   }
 
@@ -68,31 +67,37 @@
   onMount(() => act(async () => show(await api.webhook())));
 </script>
 
-<section>
-  <h2>{t('webhook.title')}</h2>
-  <p>{t('webhook.intro')}</p>
+<Head
+  title={t('nav.notifications')}
+  intro={t('webhook.intro')}
+  back={{ page: 'settings', text: t('nav.settings') }}
+/>
 
-  {#if webhook !== undefined}
+{#if webhook === undefined}
+  {#if busy}<p class="muted" aria-live="polite">{t('common.loading')}</p>{/if}
+{:else}
+  <div class="stack standing">
     {#if webhook}
       <p>
-        <span class="pill ok">{t('webhook.on')}</span>
-        {t(`webhook.service.${webhook.service}`)} (<span translate="no">{webhook.host}</span>).
-        {t(webhook.names ? 'webhook.with_names' : 'webhook.without_names')}
+        {t('webhook.on', { service: t(`webhook.service.${webhook.service}`) })}
+        <span class="muted" translate="no">{webhook.host}</span>
         {#if webhook.sent_at !== null}
-          {t('webhook.sent', { when: relativeTime(webhook.sent_at, now) })}
+          <br />{t('webhook.sent', { when: whenText(webhook.sent_at, team.now) })}
         {/if}
       </p>
       {#if webhook.failed_at !== null && webhook.failure}
-        <p class="banner">
-          {t('webhook.failed', { when: relativeTime(webhook.failed_at, now) })}
+        <p class="bad">
+          {t('webhook.failed', { when: whenText(webhook.failed_at, team.now) })}
           {failure(webhook.failure)}
         </p>
       {/if}
     {:else}
       <p>{t('webhook.off')}</p>
     {/if}
+  </div>
 
-    <form onsubmit={save}>
+  <form class="page" onsubmit={save}>
+    <div class="fields">
       <label>
         {t('webhook.service')}
         <select bind:value={service}>
@@ -101,7 +106,7 @@
           {/each}
         </select>
       </label>
-      <label class="address">
+      <label>
         {t('webhook.address')}
         <input
           type="password"
@@ -113,68 +118,37 @@
           spellcheck="false"
         />
       </label>
-      <p class="muted">{t(`webhook.help.${service}`)}</p>
-
-      <div class="leaves">
-        <p><strong>{t('webhook.leaves')}</strong> {t('webhook.leaves_little')}</p>
-        <label class="choice">
-          <input type="checkbox" bind:checked={names} />
-          {t('webhook.names')}
-        </label>
-        <p>{t('webhook.names_help')}</p>
-      </div>
-
-      <div class="actions">
-        <button type="submit" disabled={busy}>
-          {t(webhook ? 'webhook.save' : 'webhook.turn_on')}
+      <p class="muted whole wide">{t(`webhook.help.${service}`)}</p>
+    </div>
+    <div class="stack">
+      <label class="check">
+        <input type="checkbox" bind:checked={names} />
+        <span>{t('webhook.names')}<br /><small>{t('webhook.names_help')}</small></span>
+      </label>
+      <p class="muted">{t('webhook.leaves')}</p>
+    </div>
+    <div class="actions">
+      <button type="submit" class="primary" disabled={busy} aria-busy={busy}>
+        {t(webhook ? 'common.save' : 'webhook.turn_on')}
+      </button>
+      <button type="button" disabled={busy || (!isKept && url.trim() === '')} onclick={test}>
+        {t('webhook.test')}
+      </button>
+      {#if webhook}
+        <button type="button" class="link" disabled={busy} onclick={turnOff}>
+          {t('webhook.turn_off')}
         </button>
-        <button
-          type="button"
-          class="ghost"
-          disabled={busy || (!isKept && url.trim() === '')}
-          onclick={test}
-        >
-          {t('webhook.test')}
-        </button>
-        {#if webhook}
-          <button type="button" class="ghost" disabled={busy} onclick={turnOff}>
-            {t('webhook.turn_off')}
-          </button>
-        {/if}
-        <span class="muted" aria-live="polite">{done}</span>
-      </div>
-    </form>
-  {/if}
-</section>
+      {/if}
+      <span class="muted" aria-live="polite">{done}</span>
+    </div>
+  </form>
+{/if}
 
-<section>
-  <h2>{t('webhook.stations_title')}</h2>
-  <p>{t('webhook.stations')}</p>
-</section>
+<h2 class="part">{t('webhook.stations_title')}</h2>
+<p class="wide">{t('webhook.stations')}</p>
 
 <style>
-  .address {
-    flex: 1 1 22rem;
-  }
-  form > p,
-  .leaves,
-  .actions {
-    flex: 1 0 100%;
-  }
-  .leaves {
-    padding: 0.2rem 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-  }
-  .choice {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.6rem;
+  .standing {
+    margin-bottom: 22px;
   }
 </style>

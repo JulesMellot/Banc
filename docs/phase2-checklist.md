@@ -2,7 +2,7 @@
 
 CI proves the rules with a real server and a real agent on Linux, macOS and Windows, in temporary folders. This checklist covers what only a real workstation can show. Record the results here, with the date and the versions.
 
-In the web admin, section "Paquets de l'équipe": upload the files, then click "Enregistrer et publier". The Banc application of the workstation that holds the admin key opens on what is about to be published, and "Signer et publier" sends it.
+In the web admin, page "Logiciels": drop the files, answer what Banc asks, then click "Publier". The Banc application of the workstation that holds the admin key opens on what is about to be published, and "Signer et publier" sends it.
 
 ## Updates
 
@@ -20,7 +20,7 @@ In the web admin, section "Paquets de l'équipe": upload the files, then click "
 - [ ] With Resolve open, the package stays "En attente", and installs within 5 minutes after Resolve closes.
 - [ ] A package dropped from the manifest disappears from the workstation.
 - [ ] A plugin already installed by hand is reported as a failure and stays untouched.
-- [ ] The same plugin, once its package says how to recognize it ("Déjà installé ?" in the web admin), becomes "Déjà installé", and projects open.
+- [ ] The same plugin, once its package says how to recognize it ("Déjà installé sans Banc ?" on its page in the web admin), becomes "Déjà installé", and projects open.
 - [ ] Another version installed by hand is shown as "Une autre version est installée", never as installed.
 - [ ] Removed by hand, the plugin is noticed within 5 minutes.
 - [ ] Note for each plugin which rule recognizes it, and the version it gives (`Info.plist` on macOS, registry on Windows).

@@ -8,7 +8,7 @@ import type {
   PackageState,
   Safety,
 } from './api';
-import { activeMachines, attention, compliance, share, verdict } from './overview';
+import { activeMachines, attention, share, verdict } from './overview';
 
 function machine(id: number, name: string, revoked = false): Machine {
   return {
@@ -86,19 +86,6 @@ function backups(change: Partial<BackupStatus> = {}): BackupStatus {
     ...change,
   };
 }
-
-describe('compliance', () => {
-  it('is unknown until the machine reports', () => {
-    expect(compliance(undefined)).toBeNull();
-  });
-
-  it('leaves out the packages a machine cannot have', () => {
-    const summary = compliance(
-      line(1, 3, { a: 'installed', b: 'failed', c: 'unavailable', d: 'manual', e: 'pending' }),
-    );
-    expect(summary).toEqual({ total: 4, installed: 1, failed: 1, pending: 1, manual: 1 });
-  });
-});
 
 describe('attention', () => {
   it('has nothing to say about a machine in step', () => {

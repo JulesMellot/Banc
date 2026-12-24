@@ -102,3 +102,8 @@ export function machineState(change: SwitchoverChange, machine: SwitchoverMachin
   }
   return machine.ready ? 'ready' : 'not_ready';
 }
+
+/** Whether a change is still to come or going on. */
+export function isLive(change: SwitchoverChange): boolean {
+  return change.step !== 'done' && change.step !== 'cancelled';
+}

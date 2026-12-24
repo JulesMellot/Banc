@@ -37,6 +37,20 @@ export interface Agreed {
   without_version: boolean;
 }
 
+/** The same, as the server reads it. */
+export interface Agreement {
+  /** How many old contents were announced as lost: with one more, it refuses. */
+  lost: number;
+  without_version: boolean;
+}
+
+export function agreement(standing: ArchiveStanding, agreed: Agreed): Agreement {
+  return {
+    lost: agreed.lost ? standing.lost.files : 0,
+    without_version: agreed.without_version,
+  };
+}
+
 export interface Note extends Message {
   names: string[];
 }

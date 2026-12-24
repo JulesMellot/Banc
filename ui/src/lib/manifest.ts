@@ -2,8 +2,6 @@
 // the server and the signing application check them again.
 import type {
   Found,
-  MachinePackages,
-  Manifest,
   Os,
   Package,
   PackageBuild,
@@ -16,7 +14,7 @@ import { rulesFor } from './detect';
 import type { MessageKey as Key } from './i18n';
 
 export const SYSTEMS: Os[] = ['macos', 'windows', 'linux'];
-export const ARCHES = ['x86_64', 'aarch64'];
+export const ARCHES = ['x86_64', 'aarch64'] as const;
 export const PLACES: Place[] = ['ofx', 'lut', 'fusion_templates', 'scripts'];
 
 const KINDS: Record<Os, PackageKind[]> = {
@@ -50,27 +48,6 @@ export function blankPackage(): Package {
   return { id: '', version: '1.0', required: true, builds: [blankBuild()] };
 }
 
-const PLACE_OF_EXTENSION: Record<string, Place> = {
-  cube: 'lut',
-  '3dl': 'lut',
-  dat: 'lut',
-  ilut: 'lut',
-  olut: 'lut',
-  setting: 'fusion_templates',
-  drfx: 'fusion_templates',
-  py: 'scripts',
-  lua: 'scripts',
-};
-const FONT_EXTENSIONS = ['ttf', 'otf', 'ttc'];
-const INSTALLERS: Record<string, { os: Os; kind: PackageKind }> = {
-  pkg: { os: 'macos', kind: 'pkg' },
-  msi: { os: 'windows', kind: 'msi' },
-  exe: { os: 'windows', kind: 'exe' },
-  deb: { os: 'linux', kind: 'deb' },
-  rpm: { os: 'linux', kind: 'rpm' },
-  run: { os: 'linux', kind: 'run' },
-};
-
 /** An identifier for a file name, different from those already taken. */
 export function packageId(name: string, taken: string[]): string {
   const base =
@@ -82,36 +59,12 @@ export function packageId(name: string, taken: string[]): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 56)
-      .replace(/-+$/, '') || 'paquet';
+      .replace(/-+$/, '') || 'logiciel';
   let id = base;
   for (let number = 2; taken.includes(id); number += 1) {
     id = `${base}-${number}`;
   }
   return id;
-}
-
-/** A package ready to publish from an uploaded file: what the file is decides
- * where it goes. An archive of LUTs says so in its name, others are plugins. */
-export function packageFromFile(stored: PackageFile, taken: string[]): Package {
-  const extension = stored.name.split('.').pop()?.toLowerCase() ?? '';
-  const file = { blake3: stored.blake3, size: stored.size, name: stored.name };
-  const installer = INSTALLERS[extension];
-  const builds = installer
-    ? [{ ...blankBuild(installer.os), kind: installer.kind }]
-    : SYSTEMS.map((os) => {
-        if (FONT_EXTENSIONS.includes(extension)) {
-          return { ...blankBuild(os), kind: 'font' as const };
-        }
-        const archiveOfLuts = extension === 'zip' && /lut/i.test(stored.name);
-        const place = archiveOfLuts ? 'lut' : (PLACE_OF_EXTENSION[extension] ?? 'ofx');
-        return { ...blankBuild(os), place };
-      });
-  return {
-    id: packageId(stored.name, taken),
-    version: '1.0',
-    required: true,
-    builds: builds.map((build) => tidyBuild({ ...build, file })),
-  };
 }
 
 /** What an installer of Resolve is on each system, and how it stays silent.
@@ -196,20 +149,6 @@ export function fileSize(bytes: number): string {
   // Three figures are enough: "4,2 Go", "38 Go", "212 Go".
   const rounded = value.toFixed(unit === 0 || value >= 100 ? 0 : 1).replace(/\.0$/, '');
   return `${rounded.replace('.', ',')} ${units[unit]}`;
-}
-
-/** The packages shown as columns of the grid. */
-export function gridColumns(manifest: Manifest | null): string[] {
-  return manifest ? manifest.packages.map((item) => item.id) : [];
-}
-
-/** What a machine says about a package. `null`: nothing to show. */
-export function gridCell(
-  line: MachinePackages | undefined,
-  id: string,
-): { state: PackageState; error: string | null; found: Found | null } | null {
-  const item = line?.report.packages.find((entry) => entry.id === id);
-  return item ? { state: item.state, error: item.error, found: item.found ?? null } : null;
 }
 
 /** The text of a package's state. A package that someone else installed as asked says so. */

@@ -2,10 +2,10 @@
 
 ## Send one report
 
-1. Sign in to the web admin and open **Diagnostics**. The first page refreshes every five seconds. Expand an event to see its fields.
+1. Sign in to the web admin and open **Réglages**, then **Journal**. The first page refreshes every five seconds. Expand an event to see its fields.
 2. Reproduce the problem. After a network outage, let the agent reconnect and check that its latest events have arrived.
-3. Choose **Réinitialiser** to clear any filters, then **Tout télécharger en JSON**. Share `banc-diagnostics.json` privately with the person investigating, along with the approximate time, time zone and what you expected.
-4. To narrow a report, select a machine, component or exact level and use **Exporter la sélection en JSON**. The download includes every matching retained event, even when viewing an older page. Filtering by machine also narrows the machine snapshot. Team storage totals always cover the whole catalog.
+3. Choose **Tout afficher** to clear any filters, then **Tout télécharger en JSON**. Share `banc-diagnostics.json` privately with the person investigating, along with the approximate time, time zone and what you expected.
+4. To narrow a report, select a machine, component or exact level and use **Télécharger la sélection**. The download includes every matching retained event, even when viewing an older page. Filtering by machine also narrows the machine snapshot. Team storage totals always cover the whole catalog.
 
 The web view uses machine names from the admin's existing machine list. The report uses numeric machine IDs. Review the report before sharing. Timings, versions, sizes and correlated activity can still identify a workstation or a project.
 
