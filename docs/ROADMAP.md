@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-24, with lot 8.5.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-24, with lot 8.6.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.17.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above except the `banc` command (8.5), which comes with the next version. It is the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**38 lots of 39 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**39 lots of 40 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -424,6 +424,10 @@ Plan: section 5, "NAS depot".
 - **Built**: [`banc`](workstation.md#the-banc-command), a front to `banc-agent` and `banc-session`, put in the `PATH` by the service at its start. Readable by a person, `--json` for a script, fixed exit codes.
 - **Left out**: the list of the machines of the team and how this one reaches them. The agent does not know it, and the window does not show it to an editor: it would take a new request to the server. `banc who` says who has a project open.
 
+### 8.6 Changing the admin password
+
+- **Built**: a chosen password, [in the web admin](server.md#changing-the-password) with the current one, or in the container with `banc-reset-password --choose` once it is forgotten.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -467,6 +471,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.3 User and admin guides
 - [x] 8.4 Redesign of the window and of the web admin
 - [x] 8.5 The `banc` command in a terminal
+- [x] 8.6 Changing the admin password
 
 ## 7. What only a person can do
 

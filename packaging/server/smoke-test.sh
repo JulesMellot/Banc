@@ -26,6 +26,7 @@ alone=banc-smoke-alone
 
 # The platforms' file, with the images under test instead of the published ones.
 platform_images=$(mktemp)
+terminal=$(mktemp)
 cat >"$platform_images" <<YAML
 services:
   banc: { image: "$BANC_IMAGE" }
@@ -41,7 +42,7 @@ cleanup() {
   $compose down -v --timeout 10 >/dev/null 2>&1 || true
   $platform down -v --timeout 10 >/dev/null 2>&1 || true
   docker rm -f -v "$alone" >/dev/null 2>&1 || true
-  rm -f "$platform_images" "$loopback"
+  rm -f "$platform_images" "$loopback" "$terminal"
 }
 trap cleanup EXIT
 
@@ -335,5 +336,41 @@ login() {
 password=$(docker exec "$alone" banc-reset-password | sed -n 's/^New password: //p')
 [ "$(login "$password")" = 200 ] || fail "the reset password is refused"
 [ "$(login "correct horse battery")" = 401 ] || fail "the forgotten password still works"
+
+# One that a person chooses, typed twice in a terminal, which `script` gives.
+shown() {
+  tries=0
+  until grep -q "$1" "$terminal"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || return 1
+    sleep 0.2
+  done
+}
+choose() {
+  : >"$terminal"
+  {
+    shown "New password for smoke" && echo "$1"
+    shown "same password again" && echo "$2"
+    shown "$3"
+  } | docker exec -i "$alone" script -qec "banc-reset-password --choose smoke" /dev/null \
+    >"$terminal" 2>&1
+}
+if docker exec -i "$alone" banc-reset-password --choose </dev/null 2>"$terminal"; then
+  fail "a password is chosen without a terminal"
+fi
+grep -q "needs a terminal" "$terminal" || fail "no word about the terminal: $(cat "$terminal")"
+if docker exec "$alone" banc-reset-password --choose smoke "in the arguments" 2>/dev/null; then
+  fail "a password is taken from the command line"
+fi
+if choose "chosen in a terminal" "chosen in a terminaL" "nothing was changed"; then
+  fail "two different passwords are accepted"
+fi
+[ "$(login "$password")" = 200 ] || fail "a refused choice changed the password"
+choose "chosen in a terminal" "chosen in a terminal" "two-step sign-in is off" ||
+  fail "the chosen password is refused: $(cat "$terminal")"
+if grep -q "chosen in a" "$terminal"; then fail "the password typed is shown"; fi
+[ "$(login "chosen in a terminal")" = 200 ] || fail "the chosen password does not sign in"
+[ "$(login "$password")" = 401 ] || fail "the password before the chosen one still works"
+if docker logs "$alone" 2>&1 | grep -q "chosen in a"; then fail "the password is in the logs"; fi
 
 echo "server and PostgreSQL images: all checks passed"

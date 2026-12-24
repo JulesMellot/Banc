@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import { api, type NewSecondFactor, type SecondFactor } from '../lib/api';
+  import { api, type Admin, type NewSecondFactor, type SecondFactor } from '../lib/api';
   import { t } from '../lib/i18n';
   import Head from './Head.svelte';
+  import Password from './Password.svelte';
   import type { Team } from './team.svelte';
 
-  let { team }: { team: Team } = $props();
+  let { team, admin }: { team: Team; admin: Admin } = $props();
 
   let factor = $state<SecondFactor | null>(null);
   let started = $state<NewSecondFactor | null>(null);
@@ -77,14 +78,15 @@
   </label>
 {/snippet}
 
-<Head
-  title={t('nav.security')}
-  intro={t('security.intro')}
-  back={{ page: 'settings', text: t('nav.settings') }}
-/>
+<Head title={t('nav.security')} back={{ page: 'settings', text: t('nav.settings') }} />
+
+{#if factor}
+  <Password {team} {admin} withCode={factor.enabled} onChanged={() => act(async () => undefined)} />
+{/if}
 
 <div class="stack">
   <h2>{t('security.title')}</h2>
+  <p class="muted">{t('security.intro')}</p>
   {#if recoveryCodes.length > 0}
     <h3>{t('security.codes_title')}</h3>
     <p>{t('security.codes_help')}</p>

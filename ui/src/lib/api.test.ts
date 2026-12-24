@@ -98,6 +98,21 @@ describe('client', () => {
     });
   });
 
+  it('changes the password, with a code only when there is one', async () => {
+    const seen: unknown[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      seen.push([String(input), JSON.parse(String(init?.body))]);
+      return new Response(null, { status: 204 });
+    };
+    const path = '/api/v1/admin/password';
+    await client(fetcher).changePassword('before', 'after');
+    await client(fetcher).changePassword('before', 'after', '123456');
+    expect(seen).toEqual([
+      [path, { password: 'before', new_password: 'after' }],
+      [path, { password: 'before', new_password: 'after', code: '123456' }],
+    ]);
+  });
+
   it('keeps the webhook address it already has when none is typed', async () => {
     const seen: [string, unknown][] = [];
     const fetcher: typeof fetch = async (input, init) => {

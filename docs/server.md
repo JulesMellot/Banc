@@ -270,6 +270,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/totp/start` | yes | Asks for the password. Answers the secret and the `otpauth://` link, once |
 | `POST /api/v1/admin/totp/enable` | yes | Asks for a first code. Answers the recovery codes, once |
 | `POST /api/v1/admin/totp/disable`, `.../recovery-codes` | yes | Ask for the password and a code. Turn it off, or replace the recovery codes |
+| `POST /api/v1/admin/password` | yes | Changes the password: the current one, the new one, and a code when the second factor is on |
 | `POST /api/v1/admin/logout` | yes | Ends the session |
 | `GET /api/v1/admin/me` | yes | Current admin |
 | `GET /api/v1/admin/cache` | yes | Space, quota and files of the cache, bytes received this month by each way, and what the server sent |
@@ -336,13 +337,19 @@ Registering the admin key from the Banc window signs in too, so it has a field f
 
 A wrong password gets the same answer, `bad_credentials`, whether the account exists and whether it has a second factor. `code_required` and `bad_code` only come after the right password.
 
+### Changing the password
+
+In the web admin, under "Réglages" then "Connexion". It takes the current password and, when the second factor is on, a code: an open session is not enough. The new one has 12 characters at least and is not the current one. The second factor and its recovery codes stay. The server writes an `admin_password_changed` event, without the password.
+
+The other sessions of this admin are closed, and the one that made the change stays. Their known browsers (below) are forgotten, except the one in use, which gets a new cookie. People change a password because someone else may have it, and a browser that signed in with it would keep a count of attempts of its own, out of the common delay. The cost is small: the admin's other browsers count as unknown ones until they sign in again.
+
 ### Slower after failures
 
 Wrong passwords and wrong codes count alike (`banc_server::throttle`). The first four cost nothing, since anyone mistypes. The fifth starts a delay of 2 seconds, which doubles at each new failure, up to 15 minutes. During the delay the answer is `too_many_attempts` (429, with `Retry-After`), without checking the password. An hour without a failure forgets them. The counts live in memory, in a table of fixed size, and a restart clears them.
 
 - **Per account name**, existing or not, and **per address** (per /64 in IPv6), for browsers the server does not know.
 - **A browser that has already signed in** is recognized by the `banc_browser` cookie, which opens nothing by itself. It has its own count: someone who fails on purpose does not slow the admin down there. The last 20 browsers of each admin are kept, for 400 days.
-- **The password printed by `--reset-password`** skips the delay as long as the second factor is off: its 120 random bits cannot be guessed. Under a constant attack, that is the way in from a new browser.
+- **The password printed by `--reset-password`** skips the delay as long as the second factor is off: its 120 random bits cannot be guessed. Under a constant attack, that is the way in from a new browser. A password that a person chose, in the web admin or with `--choose`, never skips it.
 
 A password check takes 19 MiB and a processor for some tens of milliseconds. One runs at a time for strangers and one for known browsers, with 8 waiting at most in each line. Past that, the answer is `too_many_attempts` at once.
 
@@ -354,4 +361,8 @@ In Docker, `BANC_TRUSTED_PROXIES` fills the setting, separated by commas. `packa
 
 ## Forgotten admin password
 
-`banc-server --config <file> --reset-password [--admin <name>]` gives an admin a new random password, turns off their second factor, closes their sessions, forgets their known browsers and writes an `admin_password_reset` event. It works next to a running server. In the Docker image, `banc-reset-password [name]` is the short form (`packaging/server/README.md`). Access to the container is the only proof asked for: it already gives access to the database. Nothing in the HTTP API leads to it.
+`banc-server --config <file> --reset-password [--admin <name>]` gives an admin a new random password, turns off their second factor, closes their sessions, forgets their known browsers and writes an `admin_password_reset` event. It works next to a running server. In the Docker image, `banc-reset-password [name]` is the short form (`packaging/server/README.md`). What it prints says where to choose another password.
+
+With `--choose` (`banc-reset-password --choose [name]`), it asks for the new password twice in the terminal instead (`banc_platform::terminal`), without showing it, and does the rest in the same way. There is no argument and no variable for the password, which would stay in the history of the shell and in the list of processes. Without a terminal, and on Windows, it refuses and changes nothing. The delay after failures still applies to a chosen password, 15 minutes at most.
+
+Access to the container is the only proof asked for: it already gives access to the database. Nothing in the HTTP API leads to it.

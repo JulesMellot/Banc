@@ -11,7 +11,7 @@ Banc n'a pas encore servi avec DaVinci Resolve en conditions réelles. Commencez
 Dans cet ordre. Il vous faut un serveur, un nom de domaine et un NAS qui fait tourner Docker. Une fois votre compte créé, l'accueil de l'administration web rappelle les étapes 3 à 5.
 
 1. _Le serveur._ Suivez [son guide d'installation](../../packaging/server/README.md). Activez aussi [la bibliothèque partagée](../../packaging/server/README.md#the-shared-resolve-library) : sans elle, personne ne peut ouvrir un projet depuis Banc.
-2. _Votre compte._ Ouvrez l'adresse du serveur en `https://`, saisissez le code d'installation, votre nom et un mot de passe. C'est le seul compte de l'administration web. Dans **Réglages**, puis **Connexion**, vous pouvez activer la **Double authentification**.
+2. _Votre compte._ Ouvrez l'adresse du serveur en `https://`, saisissez le code d'installation, votre nom et un mot de passe. C'est le seul compte de l'administration web. Dans **Réglages**, puis **Connexion**, vous pouvez activer la **Double authentification** et **Changer le mot de passe**.
 3. _La clé d'administration._ Installez Banc sur votre poste ([les avertissements à passer](monteur.md#installer-et-rejoindre-léquipe)). Dans **Ce poste** (ou en bas de la fenêtre, avant de rejoindre l'équipe), cliquez sur **Clé d'administration**, puis **Créer la clé**. Recopiez le code de secours. Enregistrez ensuite la clé sur le serveur, avec votre compte web.
 4. _Le NAS._ Cliquez sur **Inviter le NAS**, puis suivez [le guide du NAS](../../packaging/depot/README.md). Prévoyez de la place pour tous les fichiers de l'équipe.
 5. _Votre poste._ Invitez-vous, avec le rôle **Administrateur**, et rejoignez l'équipe.
@@ -118,7 +118,7 @@ Par exemple l'administrateur qui part. Révoquer son poste ne suffit pas : la cl
 3. _Ne révoquez pas le NAS_ : en rejoignant l'équipe, il repartirait d'un stock vide. Il continue de recevoir les fichiers et les sauvegardes, mais refusera de supprimer un projet archivé.
 4. Gardez l'ancien code de secours : il ouvre les anciennes sauvegardes.
 
-Changez aussi le mot de passe de l'administration web, avec la commande [Forgotten admin password](../../packaging/server/README.md#forgotten-admin-password). Le nom du compte, lui, reste.
+Changez aussi le mot de passe de l'administration web : dans **Réglages**, puis **Connexion**, cliquez sur **Changer le mot de passe**. Les autres sessions ouvertes sont fermées. Si la **Double authentification** est sur le téléphone de cette personne, un code de secours permet de la désactiver, puis de l'activer sur le vôtre. Le nom du compte, lui, reste.
 
 ### Le NAS est perdu
 
@@ -136,5 +136,6 @@ S'il est vraiment perdu, révoquez-le, puis installez-en un nouveau. Laissez les
 - L'**Accueil** liste ce qui demande votre attention, sous **À faire**.
 - Dans **Réglages**, le **Journal** garde les événements des 14 derniers jours. **Tout télécharger en JSON** prépare un fichier sans noms ni chemins, à joindre à une demande d'aide.
 - _Le projet a été supprimé dans Resolve_ : ouvrez-le dans **Projets** et cliquez sur **Supprimé dans Resolve ?** L'ouverture suivante en crée un autre, vide. S'il a déjà été archivé, il repart de sa dernière version.
+- _Mot de passe de l'administration web oublié_ : une [commande sur le serveur](../../packaging/server/README.md#forgotten-admin-password) en donne un nouveau, ou vous laisse le choisir.
 - _Un disque est presque plein_ : libérez de l'espace dans Banc, sur ce poste.
 - Dans **Réglages**, **Notifications** peut aussi écrire dans Discord, Slack ou ntfy. Les noms ne partent que si vous cochez **Envoyer aussi les noms**.

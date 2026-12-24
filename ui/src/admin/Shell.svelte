@@ -201,7 +201,7 @@
       {:else if route.page === 'notifications'}
         <Notifications {team} />
       {:else if route.page === 'security'}
-        <Security {team} />
+        <Security {team} {admin} />
       {:else if route.page === 'journal'}
         <Journal {team} />
       {/if}

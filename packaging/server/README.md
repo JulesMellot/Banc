@@ -49,7 +49,17 @@ banc-reset-password
 
 On a plain VPS, run `docker compose exec banc-server banc-reset-password` instead.
 
-The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin and turns off their two-step sign-in ("Sécurité" page of the web admin), so it also helps after losing the telephone and the recovery codes. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
+The command prints the admin's name and a new random password, which works at once without a restart. It closes every open session of that admin and turns off their two-step sign-in, so it also helps after losing the telephone and the recovery codes. With several admins, add the name: `banc-reset-password jules`. The team's admin key and the enrolled machines do not change.
+
+To choose the password yourself, add `--choose`: the command asks for it twice, without showing what you type, and does everything else in the same way.
+
+```sh
+banc-reset-password --choose
+```
+
+On a plain VPS: `docker compose exec banc-server banc-reset-password --choose`. Never write the password on the command line. After many failed attempts, signing in with a chosen password may have to wait up to 15 minutes.
+
+If you still know your password, you do not need the terminal: change it in the web admin, under "Réglages", then "Connexion", then "Changer le mot de passe".
 
 ## The file cache
 

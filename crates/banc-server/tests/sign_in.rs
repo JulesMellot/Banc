@@ -152,7 +152,11 @@ impl Harness {
 
     /// Turns the second factor on; returns the secret and recovery codes.
     async fn protect(&self, session: &str) -> (Vec<u8>, Vec<String>) {
-        let body = json!({ "password": PASSWORD });
+        self.protect_with(PASSWORD, session).await
+    }
+
+    async fn protect_with(&self, password: &str, session: &str) -> (Vec<u8>, Vec<String>) {
+        let body = json!({ "password": password });
         let started = self.post("/api/v1/admin/totp/start", body, session).await;
         assert_eq!(started.status, StatusCode::OK, "{}", started.json);
         let text = started.json["secret"].as_str().unwrap();
@@ -424,5 +428,191 @@ async fn the_listener_serves_the_sign_in() {
     let mut answer = String::new();
     stream.read_to_string(&mut answer).await.unwrap();
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    harness.server.shutdown().await.unwrap();
+}
+
+const CHANGE: &str = "/api/v1/admin/password";
+const CHOSEN: &str = "a better horse battery";
+
+impl Harness {
+    async fn change(&self, body: Value, session: &str) -> Answer {
+        self.post(CHANGE, body, session).await
+    }
+
+    async fn is_open(&self, session: &str) -> bool {
+        let me = "/api/v1/admin/me";
+        let answer = self.send(Method::GET, me, Value::Null, session, (PROXY, ""));
+        answer.await.status == StatusCode::OK
+    }
+
+    fn count(&self, query: &str) -> i64 {
+        let db = self.server.state.db();
+        db.query_row(query, [], |row| row.get(0)).unwrap()
+    }
+
+    /// Another admin, with the same password. Returns their session.
+    async fn second_admin(&self) -> String {
+        let hash = banc_server::auth::hash_password(PASSWORD).unwrap();
+        banc_server::store::create_admin(&self.server.state.db(), "lea", &hash, self.now())
+            .unwrap()
+            .unwrap();
+        let answer = self.login("lea", PASSWORD, None).await;
+        answer.cookie("banc_session").unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_admin_chooses_a_password() {
+    let harness = Harness::start("").await;
+    let created = harness.first_admin().await;
+    let session = created.cookie("banc_session").unwrap();
+    let old_browser = created.cookie("banc_browser").unwrap();
+    let other = harness.login("jules", PASSWORD, None).await;
+    let other = other.cookie("banc_session").unwrap();
+    let lea = harness.second_admin().await;
+
+    let body = json!({ "password": PASSWORD, "new_password": CHOSEN });
+    assert_eq!(harness.change(body.clone(), "").await.status, 401);
+    for (password, new, expected) in [
+        (WRONG, CHOSEN, (403, "bad_password")),
+        (PASSWORD, "elevenchars", (400, "weak_password")),
+        (PASSWORD, PASSWORD, (400, "same_password")),
+    ] {
+        let body = json!({ "password": password, "new_password": new });
+        assert_eq!(harness.change(body, &session).await.error(), expected);
+    }
+    assert!(harness.is_open(&other).await);
+    let answer = harness.login("jules", PASSWORD, None).await;
+    assert_eq!(answer.status, StatusCode::OK);
+
+    let changed = harness.change(body, &session).await;
+    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.json);
+    // This session stays, the others are closed, another admin's is not.
+    assert!(harness.is_open(&session).await);
+    assert!(!harness.is_open(&other).await);
+    assert!(harness.is_open(&lea).await);
+    let answer = harness.login("jules", PASSWORD, None).await;
+    assert_eq!(answer.error(), (401, "bad_credentials"));
+    for (name, password) in [("jules", CHOSEN), ("lea", PASSWORD)] {
+        let answer = harness.login(name, password, None).await;
+        assert_eq!(answer.status, StatusCode::OK);
+    }
+
+    // Under attack, only the browser that made the change is still known.
+    harness.attack().await;
+    let new_browser = changed.cookie("banc_browser").unwrap();
+    assert!(changed.cookies[0].contains(&format!("Path={LOGIN};")));
+    for (browser, status) in [(&old_browser, 429), (&new_browser, 200)] {
+        let body = json!({ "name": "jules", "password": CHOSEN });
+        assert_eq!(harness.post(LOGIN, body, browser).await.status, status);
+    }
+
+    let event = "SELECT count(*) FROM events
+                 WHERE kind = 'admin_password_changed' AND actor = 'admin:1' AND detail = '{}'";
+    assert_eq!(harness.count(event), 1);
+    // The journal names it too, instead of "other".
+    let code = banc_proto::diagnostics::classify("admin_password_changed");
+    assert_eq!(
+        code,
+        Some(banc_proto::diagnostics::Code::AdminPasswordChanged)
+    );
+    harness.server.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changing_the_password_asks_for_the_second_factor() {
+    let harness = Harness::start("").await;
+    let session = harness.first_admin().await.cookie("banc_session").unwrap();
+    let (secret, recovery) = harness.protect(&session).await;
+
+    for (code, error) in [
+        (Value::Null, "code_required"),
+        (json!(" "), "code_required"),
+        (json!("12345x"), "bad_code"),
+    ] {
+        let body = json!({ "password": PASSWORD, "new_password": CHOSEN, "code": code });
+        let refused = harness.change(body, &session).await;
+        // Not a 401, which would mean an expired session.
+        assert_eq!(refused.error(), (403, error));
+    }
+    let answer = harness.login("jules", CHOSEN, None).await;
+    assert_eq!(answer.error(), (401, "bad_credentials"));
+
+    let good = code(&secret, harness.now());
+    // Neither refusal uses the code up.
+    for (password, new) in [(WRONG, CHOSEN), (PASSWORD, PASSWORD)] {
+        let body = json!({ "password": password, "new_password": new, "code": good });
+        assert!(harness
+            .change(body, &session)
+            .await
+            .status
+            .is_client_error());
+    }
+    let body = json!({ "password": PASSWORD, "new_password": CHOSEN, "code": good });
+    let changed = harness.change(body, &session).await;
+    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.json);
+
+    // The second factor and its recovery codes stay.
+    let answer = harness.login("jules", CHOSEN, None).await;
+    assert_eq!(answer.error(), (401, "code_required"));
+    let answer = harness.login("jules", CHOSEN, Some(&recovery[0])).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    harness.server.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guessing_the_current_password_is_slowed_down() {
+    let harness = Harness::start("").await;
+    let session = harness.first_admin().await.cookie("banc_session").unwrap();
+    let lea = harness.second_admin().await;
+    for _ in 0..5 {
+        let body = json!({ "password": WRONG, "new_password": CHOSEN });
+        let refused = harness.change(body, &session).await;
+        assert_eq!(refused.error(), (403, "bad_password"));
+    }
+    let body = json!({ "password": PASSWORD, "new_password": CHOSEN });
+    let refused = harness.change(body.clone(), &session).await;
+    assert_eq!(refused.error(), (429, "too_many_attempts"));
+    assert_eq!(refused.retry_after, Some(2));
+    // Each admin has their own count.
+    assert_eq!(harness.change(body.clone(), &lea).await.status, 204);
+
+    harness.advance(2);
+    assert_eq!(harness.change(body, &session).await.status, 204);
+    harness.server.shutdown().await.unwrap();
+}
+
+/// A printed password signs in whatever the delay. The one that replaces it,
+/// from either place, can be guessed and does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_printed_then_replaced() {
+    let harness = Harness::start("").await;
+    let created = harness.first_admin().await;
+    let before = created.cookie("banc_session").unwrap();
+    harness.protect(&before).await;
+    let database = harness.dir.path().join("data/banc.sqlite");
+    let reset = banc_server::recovery::reset_password(&database, None, harness.now()).unwrap();
+    let answer = harness.login("jules", &reset.password, None).await;
+    let session = answer.cookie("banc_session").unwrap();
+    let body = json!({ "password": reset.password, "new_password": CHOSEN });
+    assert_eq!(harness.change(body, &session).await.status, 204);
+    harness.attack().await;
+    for password in [&reset.password, CHOSEN] {
+        let answer = harness.login("jules", password, None).await;
+        assert_eq!(answer.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    // Chosen in the container: what the reset does, with this password.
+    harness.advance(15 * 60);
+    harness.protect_with(CHOSEN, &session).await;
+    let typed = "typed in the container";
+    let now = harness.now();
+    banc_server::recovery::choose_password(&database, None, now, |_| Ok(typed.into())).unwrap();
+    assert!(!harness.is_open(&session).await);
+    assert_eq!(harness.count("SELECT count(*) FROM admin_browsers"), 0);
+    let answer = harness.login("jules", typed, None).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.json);
+    let answer = harness.login("jules", CHOSEN, None).await;
+    assert_eq!(answer.error(), (401, "bad_credentials"));
     harness.server.shutdown().await.unwrap();
 }

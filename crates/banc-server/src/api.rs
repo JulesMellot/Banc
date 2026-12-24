@@ -320,7 +320,7 @@ impl FromRequestParts<Arc<AppState>> for AdminSession {
 }
 
 /// The session token of the cookie, decoded.
-fn session_token(headers: &HeaderMap) -> Option<Vec<u8>> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<Vec<u8>> {
     cookie_token(headers, SESSION_COOKIE)
 }
 
