@@ -1079,6 +1079,7 @@ export function commands(call: Invoke = invoke) {
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),
     pendingErase: () => run<boolean>('pending_erase'),
+    pendingPublish: () => run<boolean>('pending_publish'),
     eraseList: (server: string) => run<Erasable[]>('erase_list', { server }),
     erasePrepare: (server: string, project: string) =>
       run<Erasable>('erase_prepare', { server, project }),

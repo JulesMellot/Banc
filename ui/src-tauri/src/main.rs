@@ -87,6 +87,7 @@ fn main() {
             erase::erase_confirm,
             erase::erase_cancel,
             links::pending_erase,
+            links::pending_publish,
             ingest::ingest_choose,
             ingest::ingest_plan,
             ingest::ingest_copy,

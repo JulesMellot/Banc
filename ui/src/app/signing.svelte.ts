@@ -15,6 +15,8 @@ export class Signing {
   /** Said "later": not proposed again until someone asks. */
   private postponed = false;
   private looking = false;
+  /** Someone waits for the answer, even of a look already started. */
+  private asked = false;
 
   constructor(banc: Commands) {
     this.banc = banc;
@@ -22,6 +24,7 @@ export class Signing {
 
   /** Background looks stay silent: a server out of reach is shown elsewhere. */
   look = async (server: string, asked: boolean): Promise<void> => {
+    this.asked ||= asked;
     if (this.looking || this.busy || (this.manifest && !asked)) {
       return;
     }
@@ -37,10 +40,11 @@ export class Signing {
       this.manifest = proposal.changed && !this.postponed ? proposal.manifest : null;
       this.error = '';
     } catch (e) {
-      if (asked) {
+      if (this.asked) {
         this.error = errorMessage(e);
       }
     }
+    this.asked = false;
     this.looked = true;
     this.looking = false;
   };

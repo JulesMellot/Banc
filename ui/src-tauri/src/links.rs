@@ -7,10 +7,14 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
 
-/// The last invitation received, and whether the web admin asked to delete the
-/// content of a project, until the interface takes them.
+/// What the links received ask for, until the interface takes it: it may not
+/// listen yet when the link is the one that opened the window.
 #[derive(Default)]
-pub struct Links(Mutex<Option<String>>, AtomicBool);
+pub struct Links {
+    invitation: Mutex<Option<String>>,
+    erase: AtomicBool,
+    publish: AtomicBool,
+}
 
 /// Event sent to the interface when a link arrives while it runs.
 pub const EVENT: &str = "banc-link";
@@ -40,6 +44,7 @@ pub fn watch(app: &tauri::App) {
     }
     app.deep_link().on_open_url(move |event| {
         if let Some(url) = event.urls().first() {
+            remember(&handle, url.to_string());
             if url.as_str().starts_with(PUBLISH_LINK) {
                 if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.set_focus();
@@ -47,7 +52,6 @@ pub fn watch(app: &tauri::App) {
                 let _ = handle.emit(PUBLISH_EVENT, ());
                 return;
             }
-            remember(&handle, url.to_string());
             if url.as_str().starts_with(ERASE_LINK) {
                 if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.set_focus();
@@ -61,25 +65,39 @@ pub fn watch(app: &tauri::App) {
 }
 
 fn remember(app: &AppHandle, url: String) {
+    let links = app.state::<Links>();
     if url.starts_with(ERASE_LINK) {
-        app.state::<Links>().1.store(true, Ordering::Relaxed);
+        links.erase.store(true, Ordering::Relaxed);
+        return;
+    }
+    if url.starts_with(PUBLISH_LINK) {
+        links.publish.store(true, Ordering::Relaxed);
         return;
     }
     if !url.starts_with(banc_proto::invite::LINK_PREFIX) {
         return;
     }
-    let links = app.state::<Links>();
-    *links.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
+    *links.invitation.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
 }
 
 /// The link not yet handled by the interface, if any.
 #[tauri::command]
 pub fn pending_link(links: tauri::State<'_, Links>) -> Option<String> {
-    links.0.lock().unwrap_or_else(|p| p.into_inner()).take()
+    links
+        .invitation
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take()
 }
 
 /// Whether the web admin asked to delete the content of a project, said once.
 #[tauri::command]
 pub fn pending_erase(links: tauri::State<'_, Links>) -> bool {
-    links.1.swap(false, Ordering::Relaxed)
+    links.erase.swap(false, Ordering::Relaxed)
+}
+
+/// Whether the web admin asked for the draft to be signed, said once.
+#[tauri::command]
+pub fn pending_publish(links: tauri::State<'_, Links>) -> bool {
+    links.publish.swap(false, Ordering::Relaxed)
 }

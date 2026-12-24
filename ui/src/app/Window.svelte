@@ -192,6 +192,13 @@
     }
   }
 
+  /** A click on "Enregistrer et publier" in the web admin. */
+  async function lookForPublish() {
+    if (await banc.pendingPublish().catch(() => false)) {
+      go({ name: 'sign' });
+    }
+  }
+
   function onJoined(next: AgentStatus) {
     status = next;
     link = null;
@@ -209,13 +216,15 @@
         link = url;
         screen = null;
       });
-      await on('banc-publish', () => go({ name: 'sign' }));
+      await on('banc-publish', () => void lookForPublish());
       await on('banc-erase', () => void lookForErase());
       await on<OpenProgress>('banc-open', (step) => (projects.opening = step));
       await on<SyncProgress>('banc-sync', (step) => (projects.progress = step));
       await lookForErase();
       await lookForAdminKey();
       await refresh();
+      // Once the server to ask is known.
+      await lookForPublish();
     })();
     // The state shown follows the agent while the window is open.
     const timer = setInterval(refresh, STATUS_EVERY_MS);
@@ -483,9 +492,8 @@
   }
   .alone {
     height: 100%;
-    max-width: 560px;
-    margin: 0 auto;
-    padding: clamp(24px, 9vh, 88px) 26px 32px;
+    /* A column of 508 px, and the scroll bar at the side of the window. */
+    padding: clamp(24px, 9vh, 88px) max(26px, calc(50% - 254px)) 32px;
   }
   footer {
     margin-top: 40px;
