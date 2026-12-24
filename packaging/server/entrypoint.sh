@@ -83,6 +83,7 @@ public_addrs = [$public_addrs]
 postgres = "banc-postgres:5432"
 password_file = "/var/lib/banc-postgres/password"
 backups_dir = "/var/lib/banc-backups"
+dump_request = "/var/lib/banc-backup-requests/library"
 
 [relay]
 enabled = true

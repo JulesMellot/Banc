@@ -94,6 +94,42 @@ Times are in UTC. Ask the editors to close their projects first: the command cut
 
 The files are in the custom format of `pg_dump`, the one Resolve restores.
 
+### Changing the version of Resolve
+
+A newer Resolve upgrades the shared library for good: an older one can no longer open it. So the whole team changes on one day. You need an admin key and a [depot](../depot/README.md), connected on that day: **without a backup confirmed by the depot, the change does not start.**
+
+1. Try the new version and its installer on a machine that does not matter, on a copy of a project.
+2. On the page **Paquets**, upload the installers. Under **Prochaine version de Resolve**, give the version, the date and the installers, save, then sign in the application. Leave the current version as it is.
+3. Until the date, nothing changes, and the workstations download the installer. The page shows which ones have it. You can postpone or cancel, up to the moment a workstation opens the library in the new version.
+4. At the date, Banc asks everyone to quit Resolve, waits for the last one, backs the library up and waits for the depot. The page shows who is still there. Banc cuts nobody: call them.
+5. Then each person clicks to install. The first one who opens Resolve upgrades the library, and the others wait. If Resolve has finished and the page does not notice it, click **La bibliothèque est à jour**.
+6. On an updated workstation, with Resolve open, run `banc-session bridge-check` ([how](../../docs/resolve-bridge.md#the-self-test)). Then publish the packages once more: the new version is already filled in as the required one.
+
+A server deployed before this feature needs the new Compose file for the backup to be made at once. With the old one, step 4 can wait for the hourly backup, up to an hour.
+
+#### Going back
+
+**Before the library is upgraded**, cancel on the page. The library has not changed. A workstation that already installed the new version stays out of it, and needs the old one again: put the installers of the old version under **Installateurs de Resolve**, tick **Remplacer aussi une version plus récente**, and publish.
+
+**After it**, the work done since the change is lost for the library: export what matters from Resolve first (File > Export Project), although an older version may refuse it. Then:
+
+1. If the page still says that a workstation upgrades the library, click **La bibliothèque est à jour**. That only ends the change.
+2. Plan a change to the **old** version, as above: its number, a date in a few minutes, its installers, and **Remplacer aussi une version plus récente** ticked. Sign it. Ask everyone to quit Resolve, and **not to open it again before you say so**.
+3. Wait until the page says that the library is saved and that the version can be installed.
+4. Restore the library as it was before the first change, in the **Terminal** of `banc-postgres-backup`. The page gave the name of the file, and the list shows it, the last three being kept:
+
+   ```sh
+   banc-postgres-restore                                              # the list
+   banc-postgres-restore 20270115T190412Z-before-switchover.backup    # the one of the first change, not of this one
+   ```
+
+   On a plain VPS, put `docker compose exec banc-postgres-backup` in front of both. The library in the new version is kept too, in a file ending in `-before-restore.backup`.
+5. Install the old version on each workstation, from Banc. Open Resolve on one of them and check the projects. Then tell the others.
+
+If that file is gone, the depot has it: take the backup of the server of that day (`banc-latest-backup --list`), open it as in steps 1 and 2 of [Restoring a lost server](#restoring-a-lost-server), and give `library.backup` to `banc-postgres-restore -`. Leave the rest of the backup alone.
+
+A server rebuilt from a backup made during a change starts again at the step it was at. If the library stays closed for nothing, cancel or postpone on the page.
+
 ## Backup on the depot
 
 Every night after 02:00 UTC, the server makes one encrypted file of what a new server cannot make again, and the [depot](../depot/README.md) fetches it. There is nothing to set up. It needs an admin key and a depot in the team. The page **Sauvegardes** of the web admin shows the last good backup: one that the depot wrote, read again from its disk and confirmed. It warns when that one is more than 48 hours old, and has a button to make one now.

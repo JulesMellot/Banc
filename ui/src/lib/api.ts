@@ -148,8 +148,17 @@ export interface RequiredResolve {
   allow_downgrade?: boolean;
 }
 
+/** The version the team changes to at a date (`banc_proto::manifest::NextResolve`). */
+export interface NextResolve {
+  /** Unix seconds. */
+  at: number;
+  resolve: RequiredResolve;
+}
+
 export interface ManifestDraft {
   resolve: RequiredResolve | null;
+  /** Left out when no change is planned. */
+  resolve_next?: NextResolve;
   packages: Package[];
   /** Left out when nobody set any. */
   limits?: { consolidation_ask_above_gb?: number | null };
@@ -214,8 +223,72 @@ export interface WorkstationReport {
   resolve_required: string | null;
   /** Absent when the version fits, and from an older agent. */
   resolve_installer?: ResolveInstaller | null;
+  /** Absent without a change of version, and from an older agent. */
+  switchover?: Standing | null;
   packages: PackageReport[];
 }
+
+/** How far a change of version is (`banc_proto::switchover::Step`). */
+export type SwitchoverStep =
+  'planned' | 'closing' | 'backing_up' | 'open' | 'upgrading' | 'done' | 'cancelled' | 'unknown';
+
+/** Where a workstation stands in it. */
+export interface Standing {
+  version: string;
+  starts_at: number;
+  step: SwitchoverStep;
+  ready?: boolean;
+  /** The workstation that upgrades the library, while this one waits. */
+  waits_for?: string | null;
+  clock_off?: boolean;
+}
+
+export type SwitchoverFailure =
+  | 'no_admin_key'
+  | 'no_depot'
+  | 'depot_offline'
+  | 'no_dump'
+  | 'backup_failed'
+  | 'refused'
+  | 'timed_out';
+
+export interface SwitchoverChange {
+  version: string;
+  from: string | null;
+  at: number;
+  starts_at: number;
+  step: SwitchoverStep;
+  failure: SwitchoverFailure | null;
+  /** What keeps it from beginning, at this moment. */
+  missing: SwitchoverFailure | null;
+  closed_at: number | null;
+  dump: string | null;
+  opened_at: number | null;
+  upgrader: string | null;
+  turn_lost: boolean;
+  upgraded_at: number | null;
+  can_be_undone: boolean;
+}
+
+export interface SwitchoverMachine {
+  id: number;
+  name: string;
+  user: string;
+  connected: boolean;
+  resolve: string | null;
+  updated: boolean;
+  ready: boolean;
+  in_library: boolean;
+}
+
+export interface SwitchoverStatus {
+  library: boolean;
+  change: SwitchoverChange | null;
+  machines: SwitchoverMachine[];
+}
+
+export type SwitchoverAction =
+  { action: 'postpone'; to: number } | { action: 'cancel' | 'retry' | 'confirm' };
 
 export interface MachinePackages {
   machine_id: number;
@@ -520,6 +593,9 @@ export function client(
       return (await request<{ revisions: FileRevision[] }>('GET', path)).revisions;
     },
     backups: () => request<BackupStatus>('GET', '/api/v1/admin/backups'),
+    switchover: () => request<SwitchoverStatus>('GET', '/api/v1/admin/switchover'),
+    changeSwitchover: (action: SwitchoverAction) =>
+      request<SwitchoverStatus>('POST', '/api/v1/admin/switchover', action),
     backUp: () => request<BackupStatus>('POST', '/api/v1/admin/backups'),
     templates: () => request<ProjectTemplate[]>('GET', '/api/v1/admin/templates'),
     saveTemplate: (template: NewTemplate) =>

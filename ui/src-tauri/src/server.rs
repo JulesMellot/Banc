@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use banc_proto::keys::SecretKey;
 use banc_proto::manifest::{
-    DraftRequest, Limits, Manifest, Package, RequiredResolve, SignedManifest, DRAFT_PATH,
-    PUBLISH_PATH,
+    DraftRequest, Limits, Manifest, NextResolve, Package, RequiredResolve, SignedManifest,
+    DRAFT_PATH, PUBLISH_PATH,
 };
 use reqwest::header::{COOKIE, SET_COOKIE};
 use serde::Deserialize;
@@ -122,6 +122,8 @@ pub struct Draft {
     #[serde(default)]
     pub resolve: Option<RequiredResolve>,
     #[serde(default)]
+    pub resolve_next: Option<NextResolve>,
+    #[serde(default)]
     pub packages: Vec<Package>,
     #[serde(default)]
     pub limits: Limits,
@@ -133,6 +135,7 @@ pub fn manifest_to_sign(view: ManifestView) -> CommandResult<Manifest> {
     let manifest = Manifest {
         version: view.next_version,
         resolve: view.draft.resolve,
+        resolve_next: view.draft.resolve_next,
         packages: view.draft.packages,
         limits: view.draft.limits,
     };

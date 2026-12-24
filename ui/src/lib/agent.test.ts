@@ -428,6 +428,7 @@ describe('opening in Resolve', () => {
       'not_allowed',
       'rendering',
       'in_use',
+      'switchover',
     ]) {
       expect(machineState(machine(obstacle), 2)).toBe(`queue.machine.${obstacle}`);
     }

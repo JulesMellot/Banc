@@ -145,6 +145,7 @@ mod tests {
             postgres: Some("banc-postgres:5432".to_owned()),
             password_file: file,
             backups_dir: None,
+            dump_request: None,
         })
         .unwrap()
     }

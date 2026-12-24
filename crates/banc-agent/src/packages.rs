@@ -277,6 +277,7 @@ pub fn report(
         resolve_required: manifest.resolve.as_ref().map(|r| r.version.clone()),
         consolidation_ask_above: Some(manifest.limits.consolidation_ask_above()),
         resolve_installer: None,
+        switchover: None,
         packages,
     }
 }
@@ -357,6 +358,7 @@ mod tests {
         Manifest {
             version: 1,
             resolve: None,
+            resolve_next: None,
             packages,
             limits: banc_proto::manifest::Limits::default(),
         }

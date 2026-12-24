@@ -73,6 +73,16 @@ async fn follow_resolve(
     shared.set_tunnel(TunnelState::WaitingForResolve);
     loop {
         until_resolve(settings, true).await;
+        if is_ahead(shared).await {
+            if shared.set_tunnel(TunnelState::Held) != TunnelState::Held {
+                tracing::warn!(name: "library_held", "this Resolve is ahead of the shared library: tunnel closed until the change of version");
+            }
+            tokio::time::sleep(settings.check).await;
+            if resolve(settings).await == Some(false) {
+                shared.set_tunnel(TunnelState::WaitingForResolve);
+            }
+            continue;
+        }
         let listener = match listen(settings.address).await {
             Ok(listener) => listener,
             Err(error) => {
@@ -111,6 +121,18 @@ async fn resolve(settings: &Settings) -> Option<bool> {
         .await
         .ok()
         .flatten()
+}
+
+/// Looks at the Resolve installed at this moment, which also tells the
+/// server about another one.
+async fn is_ahead(shared: &Arc<Shared>) -> bool {
+    let shared = shared.clone();
+    tokio::task::spawn_blocking(move || {
+        let resolve = shared.inventory().resolve;
+        resolve.is_some_and(|resolve| shared.resolve.is_ahead(&resolve.version))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 async fn listen(address: SocketAddr) -> std::io::Result<TcpListener> {
@@ -167,6 +189,7 @@ async fn carry(
             Ok(()) => TunnelState::Open,
             Err(Failure::Server(_)) => TunnelState::ServerUnreachable,
             Err(Failure::Database) => TunnelState::DatabaseUnreachable,
+            Err(Failure::Held) => TunnelState::Held,
             // Says nothing about the next connection.
             Err(Failure::Busy | Failure::Cut(_)) => return,
         };
@@ -177,6 +200,9 @@ async fn carry(
         match result {
             Ok(()) => {
                 tracing::info!(name: "tunnel_opened", "the shared library answers again");
+            }
+            Err(Failure::Held) => {
+                tracing::info!(name: "library_held", "the server keeps the shared library closed for now");
             }
             Err(error) => {
                 let fault = match error {

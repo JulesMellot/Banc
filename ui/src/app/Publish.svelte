@@ -2,11 +2,12 @@
   import { onMount, untrack } from 'svelte';
 
   import type { Commands } from '../lib/agent';
-  import type { Manifest } from '../lib/api';
+  import type { Manifest, RequiredResolve } from '../lib/api';
   import { ruleText } from '../lib/detect';
-  import { errorMessage } from '../lib/format';
+  import { errorMessage, nowSeconds } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { dateText } from '../lib/switchover';
 
   /** How often an open window looks for a draft saved in the web admin. */
   const LOOK_EVERY_MS = 15000;
@@ -74,6 +75,30 @@
   }
 </script>
 
+{#snippet installers(resolve: RequiredResolve)}
+  {#if resolve.builds?.length}
+    <ul>
+      {#each resolve.builds as build, index (index)}
+        <li>
+          {t(`os.${build.os}`)}
+          {build.arch ?? t('packages.arch_any')}, {t(`package_kind.${build.kind}`)}
+          {#if build.file}
+            <br />{build.file.name} ({fileSize(build.file.size)})
+            <br /><small>{t('publish.hash')} <code>{build.file.blake3}</code></small>
+          {/if}
+          {#if build.args.length > 0}<br /><code>{build.args.join(' ')}</code>{/if}
+        </li>
+      {/each}
+    </ul>
+    <p>{t('publish.resolve_installers')}</p>
+  {/if}
+  {#if resolve.allow_downgrade}
+    <p role="alert">
+      {t('publish.allow_downgrade', { version: resolve.version })}
+    </p>
+  {/if}
+{/snippet}
+
 {#if error}<p role="alert">{error}</p>{/if}
 {#if published !== null}<p class="done">{t('publish.done', { version: published })}</p>{/if}
 
@@ -86,26 +111,13 @@
         ? t('publish.resolve', { version: manifest.resolve.version })
         : t('publish.resolve_none')}
     </p>
-    {#if manifest.resolve?.builds?.length}
-      <ul>
-        {#each manifest.resolve.builds as build, index (index)}
-          <li>
-            {t(`os.${build.os}`)}
-            {build.arch ?? t('packages.arch_any')}, {t(`package_kind.${build.kind}`)}
-            {#if build.file}
-              <br />{build.file.name} ({fileSize(build.file.size)})
-              <br /><small>{t('publish.hash')} <code>{build.file.blake3}</code></small>
-            {/if}
-            {#if build.args.length > 0}<br /><code>{build.args.join(' ')}</code>{/if}
-          </li>
-        {/each}
-      </ul>
-      <p>{t('publish.resolve_installers')}</p>
-    {/if}
-    {#if manifest.resolve?.allow_downgrade}
-      <p role="alert">
-        {t('publish.allow_downgrade', { version: manifest.resolve.version })}
-      </p>
+    {#if manifest.resolve}{@render installers(manifest.resolve)}{/if}
+    {#if manifest.resolve_next}
+      {@const { at, resolve } = manifest.resolve_next}
+      <h4>{t('publish.next', { version: resolve.version, date: dateText(at) })}</h4>
+      <p>{t('publish.next_hint')}</p>
+      {#if at <= nowSeconds()}<p role="alert">{t('publish.next_past')}</p>{/if}
+      {@render installers(resolve)}
     {/if}
     {#if manifest.limits?.consolidation_ask_above_gb != null}
       <p>{t('publish.ask_above', { size: manifest.limits.consolidation_ask_above_gb })}</p>

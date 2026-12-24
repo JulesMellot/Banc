@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context};
+use banc_backup::dates;
 use banc_backup::seal;
 use banc_blobs::Hash;
 use banc_proto::backup::{Offer, Refusal, Reply, Request, MAX_SIZE};
@@ -25,7 +26,6 @@ use tokio::time::timeout;
 
 use super::{unix_now, Files, HANDSHAKE, RETRY};
 
-pub(super) mod dates;
 mod retention;
 
 const EXTENSION: &str = "backup";

@@ -37,6 +37,8 @@ pub struct Registry {
     pub(crate) renders: watch::Sender<()>,
     /// Told when a backup of the server waits for the depots.
     pub(crate) backups: watch::Sender<()>,
+    /// Told when the change of the version of Resolve went further.
+    pub(crate) switchover: watch::Sender<()>,
 }
 
 #[derive(Debug)]
@@ -274,6 +276,7 @@ async fn announce(
     let mut permissions = registry.permissions.subscribe();
     let mut renders = registry.renders.subscribe();
     let mut backups = registry.backups.subscribe();
+    let mut switchover = registry.switchover.subscribe();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
@@ -281,6 +284,7 @@ async fn announce(
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
             _ = renders.changed(), if !depot => ServerMessage::RendersWaiting,
             _ = backups.changed(), if depot => ServerMessage::BackupReady,
+            _ = switchover.changed(), if !depot => ServerMessage::SwitchoverChanged,
             // The depot follows the catalog instead.
             changes = notices::next(&mut projects, seen, quiet_until), if !depot => {
                 let Some(changes) = changes else { return };

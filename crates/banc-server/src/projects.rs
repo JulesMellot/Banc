@@ -67,7 +67,7 @@ pub fn answer(
         Request::Templates => Ok(Reply::Templates {
             templates: templates::all(db)?,
         }),
-        Request::Present { resolve } => present.report(db, machine, resolve.as_deref(), now),
+        Request::Present { resolve, .. } => present.report(db, machine, resolve.as_deref(), now),
         Request::Presence => present.list(db, machine, None, now),
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),

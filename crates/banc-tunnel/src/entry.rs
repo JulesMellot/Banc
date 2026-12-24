@@ -25,6 +25,8 @@ pub enum Failure {
     Database,
     #[error("too many connections from this workstation")]
     Busy,
+    #[error("the server keeps the library closed for this workstation")]
+    Held,
     /// The connection worked, then was cut.
     #[error("connection cut: {0}")]
     Cut(#[from] std::io::Error),
@@ -131,6 +133,7 @@ where
             Some(Status::Connected) => report(Ok(())),
             Some(Status::DatabaseUnreachable) => return Err(Failure::Database),
             Some(Status::Busy) => return Err(Failure::Busy),
+            Some(Status::Held) => return Err(Failure::Held),
             None => return Err(Failure::Server("unknown answer".to_owned())),
         }
         Ok(download(&mut recv, &mut write).await?)

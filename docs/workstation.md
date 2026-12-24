@@ -97,6 +97,7 @@ Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per conne
 | `open` | The port is open and nothing has failed since |
 | `port_taken` | Another program listens on this port. The agent tries again every 10 seconds |
 | `port_failed` | The port could not be opened for another reason, written in the log |
+| `held` | The library is closed to this workstation by a [change of version](#the-day-the-version-changes) |
 | `server_unreachable` | The last connection did not reach the server |
 | `database_unreachable` | The server answers, its PostgreSQL does not |
 
@@ -185,6 +186,16 @@ The folder is removed once the version fits, or when the manifest no longer asks
 - A restart asked by a macOS package or by the Linux installer is not noticed.
 
 **Known limits.** The download has no speed limit. A person can still open Resolve once the installer has started. An installation that lasts more than an hour is stopped and is a failure.
+
+### The day the version changes
+
+With a shared library, the version changes on a date signed by the admin. The steps and the cases are in [the server](server.md#changing-the-version-of-resolve). On the workstation:
+
+- **Before the date**, the version required does not move. The next installer is downloaded and checked in advance (`Board::want`). A failure of that download stays silent until the day.
+- **The agent asks the server for the step** when it applies a manifest that has a date, and when the server says that the step changed. It asks nothing in a loop. The last answer is kept with the manifest, for a workstation that starts without a network.
+- **The window and the tray icon** say what to do: save and quit Resolve, wait for the backup, install, open Resolve first, or wait for the workstation that upgrades the library, by its name. Banc closes nothing.
+- **A Resolve that is ahead** of the library never reaches it: the agent closes the tunnel, and the server refuses it too.
+- **After the change**, the session helper checks the format of [Resolve's preferences](resolve-preferences.md) again, since the installed version is another one.
 
 ## Packages installed without Banc
 

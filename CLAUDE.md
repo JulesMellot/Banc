@@ -190,6 +190,7 @@ Phase 5 decisions:
 - **Joining the shared library** (`banc-session library`, `Bridge::join`): Banc never closes a project unasked, and never reports the other libraries. The password goes from the server to the window through the agent, on request, in `banc_proto::library::Password`. Never log it or store it. See [joining](docs/workstation.md#joining-the-library).
 
 - **Presence is information, never a lock** (`banc_session::presence`, `banc_server::presence`): in memory on the server, expires after 3 minutes. It holds the one background observation of Resolve a minute: add to that call, do not start another. The folders of another system are kept (`Setup::keep`). See [projects](docs/projects.md#several-people-in-one-project).
+- **Changing the version of Resolve** (`banc_server::switchover`, `banc_proto::switchover`): a shared library only changes at the date of `Manifest::resolve_next`, which older agents ignore; `resolve` stays the version of today. The step the server gives is not signed: it may only hold a workstation back, never bring a version forward. Whoever opens a connection to the library passes `switchover::enter`. Nothing starts Resolve by itself during a change. See [the server](docs/server.md#changing-the-version-of-resolve).
 
 Phase 6 decisions:
 

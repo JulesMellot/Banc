@@ -16,6 +16,7 @@ use crate::control::Registry;
 use crate::library::Library;
 use crate::presence::Present;
 use crate::renders::Board;
+use crate::switchover::Switchover;
 use crate::throttle::Throttle;
 
 /// Current time in Unix seconds. Replaced in tests.
@@ -49,6 +50,8 @@ pub struct AppState {
     /// Who offers to render, and who is at it.
     pub renders: Board,
     pub backups: Backups,
+    /// The change of the version of Resolve.
+    pub switchover: Switchover,
     /// Built web admin, served on every path outside the API.
     pub admin_ui: Option<PathBuf>,
     /// Local address of the relay, once it has started.
@@ -94,6 +97,7 @@ impl AppState {
             .ok()
             .flatten()
             .map_or(0, |manifest| manifest.version);
+        let started = clock();
         Ok(Self {
             db: Mutex::new(db),
             clock,
@@ -107,6 +111,7 @@ impl AppState {
             present: Present::default(),
             renders: Board::default(),
             backups: Backups::default(),
+            switchover: Switchover::new(started),
             admin_ui,
             relay_addr: OnceLock::new(),
             uploads: crate::uploads::Uploads::new(packages_dir.clone()),

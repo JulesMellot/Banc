@@ -446,6 +446,9 @@ pub enum TunnelState {
     ServerUnreachable,
     /// The port is open, but the server cannot reach its database.
     DatabaseUnreachable,
+    /// The library is kept closed while the team changes its version of
+    /// Resolve, or this one is not the version of the library.
+    Held,
     /// From a newer agent.
     #[serde(other)]
     Unknown,

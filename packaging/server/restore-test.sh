@@ -22,7 +22,7 @@ lose_server() {
   for name in server postgres dumps; do
     docker rm -f -v "$(service "$name")" >/dev/null 2>&1 || true
   done
-  for name in data secret backups socket library; do
+  for name in data secret backups requests socket library; do
     docker volume rm "$(service "$name")" >/dev/null 2>&1 || true
   done
 }
@@ -66,6 +66,7 @@ start_server() {
     -v "$(service data):/var/lib/banc" \
     -v "$(service secret):/var/lib/banc-postgres:ro" \
     -v "$(service backups):/var/lib/banc-backups:ro" \
+    -v "$(service requests):/var/lib/banc-backup-requests" \
     --entrypoint sh "$server_image" \
     -c 'BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
   answers

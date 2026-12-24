@@ -62,6 +62,8 @@ pub struct Board {
     asked: AtomicBool,
     state: Mutex<Option<ResolveInstaller>>,
     percent: AtomicU8,
+    /// The next version is here, or its installer.
+    ready: AtomicBool,
     installing: AtomicBool,
     /// Held while packages are being worked on, and during the installation.
     pub(crate) work: tokio::sync::Mutex<()>,
@@ -71,7 +73,11 @@ pub struct Board {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Wanted(Option<RequiredResolve>);
+struct Wanted {
+    now: Option<RequiredResolve>,
+    /// Only downloaded in advance: a click never installs it.
+    next: Option<RequiredResolve>,
+}
 
 impl Board {
     pub fn new(launch: Launcher) -> Self {
@@ -81,6 +87,7 @@ impl Board {
             asked: AtomicBool::new(false),
             state: Mutex::new(None),
             percent: AtomicU8::new(0),
+            ready: AtomicBool::new(false),
             installing: AtomicBool::new(false),
             work: tokio::sync::Mutex::new(()),
             seen: Mutex::new(None),
@@ -94,13 +101,31 @@ impl Board {
         *lock(&self.state) = None;
     }
 
-    pub(crate) fn want(&self, resolve: Option<RequiredResolve>) {
-        let wanted = Some(Wanted(resolve));
+    pub(crate) fn want(&self, now: Option<RequiredResolve>, next: Option<RequiredResolve>) {
+        let wanted = Some(Wanted { now, next });
         self.wanted.send_if_modified(|current| {
             let changed = *current != wanted;
             *current = wanted;
             changed
         });
+    }
+
+    /// Whether this Resolve is the next version before its time: it would
+    /// upgrade the shared library.
+    pub(crate) fn is_ahead(&self, installed: &str) -> bool {
+        let accepts = |wanted: &Option<RequiredResolve>| {
+            wanted
+                .as_ref()
+                .is_some_and(|wanted| wanted.accepts(installed))
+        };
+        self.wanted
+            .borrow()
+            .as_ref()
+            .is_some_and(|wanted| accepts(&wanted.next) && !accepts(&wanted.now))
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Relaxed)
     }
 
     /// For the report to the server.
@@ -290,8 +315,8 @@ pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>)
             };
         }
         let mut pause = None;
-        if let Some(Wanted(wanted)) = &wanted {
-            let look = step(endpoint, enrolled, shared, os, wanted.as_ref(), &mut memory);
+        if let Some(wanted) = &wanted {
+            let look = step(endpoint, enrolled, shared, os, wanted, &mut memory);
             // A download stops for any news, and carries on from there.
             tokio::select! {
                 again = look => pause = again,
@@ -337,6 +362,16 @@ fn set(shared: &Shared, state: Option<ResolveInstaller>) {
     });
 }
 
+fn set_ready(shared: &Shared, ready: bool) {
+    shared.resolve.ready.store(ready, Ordering::Relaxed);
+    shared.report.send_if_modified(|report| {
+        let standing = report
+            .as_mut()
+            .and_then(|report| report.switchover.as_mut());
+        standing.is_some_and(|standing| std::mem::replace(&mut standing.ready, ready) != ready)
+    });
+}
+
 fn set_phase(shared: &Shared, phase: InstallerPhase) {
     set(shared, Some(ResolveInstaller::new(phase)));
 }
@@ -347,23 +382,26 @@ async fn step(
     enrolled: &Enrolled,
     shared: &Arc<Shared>,
     os: Os,
-    wanted: Option<&RequiredResolve>,
+    wanted: &Wanted,
     memory: &mut Memory,
 ) -> Option<Duration> {
     let board = &shared.resolve;
     let asked = board.asked.swap(false, Ordering::Relaxed);
     let installed = shared.inventory().resolve.map(|install| install.version);
-    let phase = match aim(wanted, installed.as_deref(), os, machine::ARCH) {
+    let phase = match aim(wanted.now.as_ref(), installed.as_deref(), os, machine::ARCH) {
         Aim::Rest => memory.restart.then_some(InstallerPhase::RestartNeeded),
         Aim::NoInstaller => Some(InstallerPhase::NoInstaller),
         Aim::Newer => Some(InstallerPhase::Newer),
         Aim::Reach(build) => {
             let target = Target {
-                wanted: wanted?,
+                wanted: wanted.now.as_ref()?,
                 build,
                 file: build.file.as_ref()?,
                 dir: shared.state_dir.join(DIR),
+                ahead: false,
             };
+            // The version to have now comes first.
+            set_ready(shared, false);
             return target
                 .pursue(endpoint, enrolled, shared, memory, asked)
                 .await;
@@ -371,6 +409,19 @@ async fn step(
     };
     memory.agreed = false;
     set(shared, phase.map(ResolveInstaller::new));
+    let next = wanted.next.as_ref();
+    let aimed = aim(next, installed.as_deref(), os, machine::ARCH);
+    if let (Some(next), Aim::Reach(build)) = (next, &aimed) {
+        let target = Target {
+            wanted: next,
+            build,
+            file: build.file.as_ref()?,
+            dir: shared.state_dir.join(DIR),
+            ahead: true,
+        };
+        return target.prepare_ahead(endpoint, enrolled, shared).await;
+    }
+    set_ready(shared, aimed == Aim::Rest);
     // A person may still have the installer open.
     let clean =
         clean(&shared.state_dir.join(DIR), None).and_then(|()| forget_attempt(&shared.state_dir));
@@ -413,6 +464,8 @@ struct Target<'a> {
     file: &'a PackageFile,
     /// The folder of the installers.
     dir: PathBuf,
+    /// Not the version to have yet: nothing is shown nor installed.
+    ahead: bool,
 }
 
 impl Target<'_> {
@@ -482,6 +535,36 @@ impl Target<'_> {
         }
     }
 
+    /// Brings the installer here before its day. What goes wrong is told
+    /// that day, to the person who can do something about it.
+    async fn prepare_ahead(
+        &self,
+        endpoint: &Endpoint,
+        enrolled: &Enrolled,
+        shared: &Shared,
+    ) -> Option<Duration> {
+        if let Err(error) = self.make_folder() {
+            return self.fail(shared, &error.into(), false);
+        }
+        let whole = self.own_dir().join(&self.file.name).is_file();
+        set_ready(shared, whole);
+        if whole || Attempt::load(&shared.state_dir, self.wanted, self.build).is_some() {
+            return None;
+        }
+        match self.download(endpoint, enrolled, shared).await {
+            Ok(()) => {
+                tracing::info!(name: "resolve_installer_ready", version = %self.wanted.version, "installer of the next Resolve ready");
+                set_ready(shared, true);
+                None
+            }
+            Err(SyncError::Network(reason)) => {
+                tracing::info!(name: "resolve_installer_delayed", fault = "network", "installer of the next Resolve delayed: {reason}");
+                Some(shared.package_retry)
+            }
+            Err(error) => self.fail(shared, &error, false),
+        }
+    }
+
     /// The folder must be the one the service made, not one that a local
     /// user prepared: what is inside runs with the rights of the system.
     fn make_folder(&self) -> std::io::Result<()> {
@@ -515,7 +598,9 @@ impl Target<'_> {
         if let Err(error) = attempt.save(&shared.state_dir) {
             tracing::error!(name: "storage_failed", fault = "io", "recording the failure: {error}");
         }
-        set(shared, Some(attempt.report()));
+        if !self.ahead {
+            set(shared, Some(attempt.report()));
+        }
     }
 
     /// Continues where it stopped, and leaves the line to the packages as
@@ -868,9 +953,8 @@ impl Shared {
             .map_err(|_| ByHandError::Busy)?;
         let offered = self.resolve.state().is_some_and(|state| state.by_hand);
         let wanted = self.resolve.wanted.borrow().clone();
-        let (Some(Wanted(Some(wanted))), Ok(os), true) =
-            (wanted, Os::from_str(machine::OS), offered)
-        else {
+        let wanted = wanted.and_then(|wanted| wanted.now);
+        let (Some(wanted), Ok(os), true) = (wanted, Os::from_str(machine::OS), offered) else {
             return Err(ByHandError::Nothing);
         };
         let build = wanted

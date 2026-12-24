@@ -47,6 +47,7 @@ fn wanted() -> Wanted<'static> {
         own_only: false,
         resolve: Some("21.1"),
         manifest: MANIFEST,
+        held: false,
     }
 }
 
@@ -184,6 +185,20 @@ fn each_obstacle_has_its_name() {
         report(m).packages = vec![package(false, PackageState::Failed)];
     });
     assert_eq!(obstacle(&wanted(), &optional), None);
+}
+
+#[test]
+fn nothing_renders_while_the_team_changes_its_version() {
+    let held = Wanted {
+        held: true,
+        ..wanted()
+    };
+    let machines = [machine(PAUL), machine(2)];
+    assert!(choose(&wanted(), &machines).is_some());
+    assert_eq!(choose(&held, &machines), None);
+    assert_eq!(obstacle(&held, &machines[1]), Some(Obstacle::Switchover));
+    let away = with(2, |m| m.connected = false);
+    assert_eq!(obstacle(&held, &away), Some(Obstacle::Offline));
 }
 
 #[test]

@@ -21,10 +21,10 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Diagnostics | Team journal and JSON export | |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
-| Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4) | Never run on a real Resolve; collaboration mode is turned on by hand |
+| Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); renders asked from the window, for later or for another machine, with the permission of each machine (6.2), done on a workstation that nobody uses and published in `Exports/` (6.3) | Never run on a real Resolve; renders in several files are only listed; a plugin outside the manifest is not noticed; notifications (6.4) |
 
-**Released.** 0.13.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.2, 3.9, 6.2, 6.3 and 7.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 30 lots of 37 are done.
+**Released.** 0.13.0 (2026-12-23), with installers for macOS and Windows, has everything in the table above except lots 2.2, 3.9, 6.2, 6.3 and 7.1, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 31 lots of 37 are done.
 
 ## 2. Order
 
@@ -439,7 +439,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 5.2 PostgreSQL tunnel
 - [x] 5.3 Joining the shared library
 - [x] 5.4 Several people in one project
-- [ ] 5.5 Changing the Resolve version
+- [x] 5.5 Changing the Resolve version
 - [x] 6.1 Renders made in Resolve
 - [x] 6.2 Render queue, server side
 - [x] 6.3 Deferred and delegated renders
@@ -472,6 +472,7 @@ An AI session has no Resolve. These do not block other lots, but a failure found
 | After 4.8 | Mac and PC | On a copy of a project with two jobs waiting in Deliver: import a card, make the proxies, stop in the middle, start again. The two jobs, the render settings and the target folder are as before, no `Banc proxy` is left, and the other machine edits from the proxies. Then quit Resolve during a render, and press **Retirer maintenant**. |
 | After 6.1 | Mac and PC | In a project opened once from the window, render a timeline to the Desktop, on a Resolve in French. Within a few minutes it is under **Exports** on the other machine, with its timeline. Then cancel one halfway: it is not. During a long render, fetch a rush that only this machine has: the window says that it renders. |
 | After 6.3 | Mac, PC, Linux | Allow the renders on a second machine, close Resolve there and leave it for 5 minutes. Ask for a render from the first one: it comes back in **Exports**, no `Banc render` project is left, and Resolve is closed. Ask again with a preset that the second machine does not have: its name is shown. Move the mouse before the render starts, then during it, then open a project during it: yours stays open. End `banc-session` during a render and start it again. Lock the screen, and ask once more. |
+| After 5.5 | Mac, PC and a NAS, on a server for tests | Plan a change of version ten minutes ahead, with real installers. Leave one Resolve open: the page names it, and nothing goes on until it quits. Note what Resolve asks before it upgrades the library, how long it takes, and whether the page notices the end by itself. A machine that was off is held, then installs. Run `bridge-check`. Then go back with the steps of `packaging/server/README.md`. |
 | After 5.4 | Two homes | Two hours of shared editing, noting the latency shown. |
 
 The remaining boxes of [`phase1-checklist.md`](phase1-checklist.md) and [`phase2-checklist.md`](phase2-checklist.md) can be done in the same sessions.

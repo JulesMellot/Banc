@@ -240,6 +240,15 @@ async fn session(
             changed = reports.changed(), if delivers_packages => {
                 changed?;
                 let report = reports.borrow_and_update().clone();
+                // Another Resolve changes the report: the server needs to
+                // know which one before it opens the library.
+                let current = shared.inventory();
+                if current.resolve != inventory.resolve {
+                    record_resolve(&current);
+                    let message = next_message(&inventory, &current);
+                    inventory = current;
+                    control::write_frame(&mut send, &message).await?;
+                }
                 if let Some(report) = report {
                     control::write_frame(&mut send, &AgentMessage::Packages { report }).await?;
                 }
@@ -259,6 +268,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
                 tracing::info!(name: "manifest_available", version, "a new manifest is available");
                 shared.package_wake.notify_one();
             }
+            Ok(Some(ServerMessage::SwitchoverChanged)) => shared.package_wake.notify_one(),
             Ok(Some(ServerMessage::CatalogChanged)) => link.catalog.notify_one(),
             Ok(Some(ServerMessage::BackupReady)) => link.backup_ready.notify_one(),
             Ok(Some(ServerMessage::PermissionsChanged)) => {

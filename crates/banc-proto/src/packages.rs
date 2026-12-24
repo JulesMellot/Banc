@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::Fault;
 use crate::hash::Hash;
+use crate::switchover::{Standing, Step};
 
 /// iroh protocol identifier of the package delivery.
 pub const ALPN: &[u8] = b"banc/packages/1";
@@ -33,6 +34,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_zero")]
         from: u64,
     },
+    /// The word of the server on the dated change of the manifest: a
+    /// [`crate::switchover::Notice`], in JSON. An older server cuts the
+    /// connection instead of answering.
+    Switchover,
     /// The latest backup of the server, sealed, from this byte on. For a
     /// depot only.
     Backup { hash: Hash, from: u64 },
@@ -125,6 +130,9 @@ impl PackageReport {
 pub enum Block {
     /// The version of Resolve the team requires, when it is known.
     ResolveVersion(Option<String>),
+    /// The team changes its version of Resolve at this moment. The other
+    /// machine to wait for, if it is one's turn.
+    Switchover(Step, Option<String>),
     /// The required packages that are not in their place.
     Packages(Vec<String>),
 }
@@ -202,6 +210,10 @@ pub struct WorkstationReport {
     /// `None` when the version fits, and from an older agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolve_installer: Option<ResolveInstaller>,
+    /// The change of version under way. `None` once this workstation is
+    /// through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switchover: Option<Standing>,
     pub packages: Vec<PackageReport>,
 }
 
@@ -215,6 +227,12 @@ impl WorkstationReport {
     pub fn block(&self) -> Option<Block> {
         if self.resolve_mismatch {
             return Some(Block::ResolveVersion(self.resolve_required.clone()));
+        }
+        if let Some(change) = &self.switchover {
+            let waits = change.waits_for.is_some();
+            if matches!(change.step, Step::Closing | Step::BackingUp) || waits {
+                return Some(Block::Switchover(change.step, change.waits_for.clone()));
+            }
         }
         let missing: Vec<_> = self
             .packages
@@ -258,6 +276,38 @@ mod tests {
         };
         assert!(!report.can_open_projects());
         assert!(WorkstationReport::default().can_open_projects());
+    }
+
+    #[test]
+    fn a_change_under_way_keeps_projects_closed() {
+        let report = |step, waits_for: Option<&str>| WorkstationReport {
+            switchover: Some(Standing {
+                version: "21.2".to_owned(),
+                starts_at: 1,
+                step,
+                ready: true,
+                waits_for: waits_for.map(str::to_owned),
+                clock_off: false,
+            }),
+            ..WorkstationReport::default()
+        };
+        for step in [Step::Closing, Step::BackingUp] {
+            assert_eq!(
+                report(step, None).block(),
+                Some(Block::Switchover(step, None))
+            );
+        }
+        let turn = report(Step::Upgrading, Some("station-3"));
+        assert!(
+            !turn.can_open_projects(),
+            "someone else upgrades the library"
+        );
+        for step in [Step::Planned, Step::Open, Step::Upgrading, Step::Done] {
+            assert!(report(step, None).can_open_projects(), "{step:?}");
+        }
+        // What an older server or window reads.
+        let json = serde_json::to_string(&WorkstationReport::default()).unwrap();
+        assert!(!json.contains("switchover"), "{json}");
     }
 
     #[test]
@@ -354,6 +404,14 @@ mod tests {
                 number: Some(i32::MIN),
                 by_hand: true,
                 percent: Some(100),
+            }),
+            switchover: Some(Standing {
+                version: "21.2.10".to_owned(),
+                starts_at: i64::MIN,
+                step: Step::BackingUp,
+                ready: true,
+                waits_for: Some("x".repeat(64)),
+                clock_off: true,
             }),
             packages,
         };

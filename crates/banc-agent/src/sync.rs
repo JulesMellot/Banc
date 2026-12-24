@@ -19,6 +19,7 @@ use banc_proto::manifest::{
     Manifest, Package, PackageBuild, PackageFile, PackageKind, SignedManifest,
 };
 use banc_proto::packages::{short_error, Answer, Request, WorkstationReport, ALPN, MAX_MANIFEST};
+use banc_proto::switchover::{self, Notice, Standing, Step};
 use iroh::endpoint::{Connection, Endpoint, RecvStream};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A package that failed is tried again after this time, or with a new
 /// manifest.
 const FAILURE_PAUSE: Duration = Duration::from_secs(3600);
+/// Between two looks at a clock that is late.
+const LONGEST_WAIT: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
@@ -93,6 +96,9 @@ pub struct Stored {
     pub manifest: Option<SignedManifest>,
     /// What Banc installed here.
     pub local: LocalState,
+    /// The last word of the server on the dated change of the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
 }
 
 impl Stored {
@@ -101,6 +107,7 @@ impl Stored {
             admin_key,
             manifest: None,
             local: LocalState::new(),
+            notice: None,
         }
     }
 
@@ -110,6 +117,7 @@ impl Stored {
         if self.admin_key != admin_key {
             self.admin_key = admin_key;
             self.manifest = None;
+            self.notice = None;
         }
         self
     }
@@ -169,6 +177,8 @@ struct Attempts {
     failures: HashMap<String, (String, Instant)>,
     /// What the detection rules found last time.
     found: Detections,
+    /// The date of a change that only this clock holds back.
+    date_in: Option<Duration>,
 }
 
 impl Attempts {
@@ -206,13 +216,15 @@ pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>)
                 true
             }
         };
-        if unfinished {
-            tokio::select! {
+        let retry = unfinished.then_some(shared.package_retry);
+        // The clock may be put right meanwhile.
+        let date = attempts.date_in.map(|date| date.min(LONGEST_WAIT));
+        match retry.into_iter().chain(date).min() {
+            Some(pause) => tokio::select! {
                 () = shared.package_wake.notified() => {}
-                () = tokio::time::sleep(shared.package_retry) => {}
-            }
-        } else {
-            shared.package_wake.notified().await;
+                () = tokio::time::sleep(pause) => {}
+            },
+            None => shared.package_wake.notified().await,
         }
     }
 }
@@ -276,17 +288,41 @@ async fn pass(
             }
         }
     }
+    let mut manifest = stored.applied();
+    if manifest.as_ref().is_some_and(|m| m.resolve_next.is_some()) {
+        // On a connection of its own: an older server cuts it.
+        match fetch_notice(endpoint, enrolled).await {
+            Ok(notice) => stored.notice = notice,
+            Err(error) => {
+                tracing::info!(name: "manifest_fetch_failed", fault = error.fault(), number = error.number(), "asking about the change of version: {error}");
+            }
+        }
+    } else {
+        stored.notice = None;
+    }
     save(dir, &stored)?;
+
+    let installed = shared.inventory().resolve.map(|install| install.version);
+    attempts.date_in = None;
+    let mut standing = None;
+    let mut next = None;
+    if let Some(manifest) = &mut manifest {
+        let found = switchover::in_force(manifest, stored.notice.as_ref(), now());
+        attempts.date_in = found.again_in.map(Duration::from_secs);
+        standing = found.standing;
+        next = found.next;
+        // From here on, the manifest says what counts at this moment.
+        manifest.resolve = found.now;
+    }
 
     let Ok(os) = Os::from_str(banc_platform::machine::OS) else {
         return Ok(false);
     };
-    let manifest = stored.applied();
     let found = detect(manifest.as_ref(), os, &stored.local, shared).await?;
     attempts.after_look(&found);
     if reachable || manifest.is_some() {
         let resolve = manifest.as_ref().and_then(|found| found.resolve.clone());
-        shared.resolve.want(resolve);
+        shared.resolve.want(resolve, next);
     }
     let Some(manifest) = manifest else {
         publish(
@@ -299,16 +335,16 @@ async fn pass(
         return Ok(!reachable);
     };
 
-    let resolve = shared.inventory().resolve.map(|install| install.version);
     let machine = Machine {
         os,
         arch: banc_platform::machine::ARCH,
-        resolve: resolve.as_deref(),
+        resolve: installed.as_deref(),
         found: &found,
     };
     let report = |stored: &Stored, attempts: &Attempts| {
         let mut report = packages::report(&manifest, machine, &stored.local, &attempts.errors());
         report.refused.clone_from(&refused);
+        report.switchover = standing_of(standing.as_ref(), report.resolve_mismatch, &stored.notice);
         report
     };
     publish(shared, report(&stored, attempts));
@@ -359,8 +395,34 @@ async fn pass(
         .any(|action| !matches!(action, Action::Manual { .. })))
 }
 
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+        .unwrap_or_default()
+}
+
+/// What to say of the change. Nothing once it is over for this workstation.
+fn standing_of(
+    standing: Option<&Standing>,
+    mismatch: bool,
+    notice: &Option<Notice>,
+) -> Option<Standing> {
+    let mut standing = standing
+        .filter(|standing| mismatch || standing.step != Step::Done)?
+        .clone();
+    standing.clock_off |= notice
+        .as_ref()
+        .is_some_and(|notice| notice.now.abs_diff(now()) > switchover::CLOCK_SKEW.unsigned_abs());
+    Some(standing)
+}
+
 fn publish(shared: &Shared, mut report: WorkstationReport) {
     report.resolve_installer = shared.resolve.state();
+    if let Some(standing) = &mut report.switchover {
+        standing.ready = shared.resolve.is_ready();
+    }
     shared.report.send_if_modified(|current| {
         let changed = current.as_ref() != Some(&report);
         *current = Some(report);
@@ -525,6 +587,26 @@ async fn fetch_manifest(connection: &Connection) -> Result<Option<SignedManifest
     Ok(Some(serde_json::from_slice(&body)?))
 }
 
+/// The largest word of the server on a change of version.
+const MAX_NOTICE: u64 = 16 * 1024;
+
+async fn fetch_notice(
+    endpoint: &Endpoint,
+    enrolled: &Enrolled,
+) -> Result<Option<Notice>, SyncError> {
+    let connection = connect(endpoint, enrolled).await?;
+    let Some((size, mut recv)) = ask(&connection, &Request::Switchover).await? else {
+        return Ok(None);
+    };
+    if size > MAX_NOTICE {
+        return Err(network("answer too large"));
+    }
+    let mut body = vec![0; usize::try_from(size).map_err(network)?];
+    recv.read_exact(&mut body).await.map_err(network)?;
+    connection.close(0u32.into(), b"done");
+    Ok(Some(serde_json::from_slice(&body)?))
+}
+
 /// Downloads a file. It only gets its real name, which installers rely on,
 /// once its hash matches the signed manifest; anything else is deleted.
 async fn download(
@@ -598,6 +680,7 @@ mod tests {
         let manifest = Manifest {
             version,
             resolve: None,
+            resolve_next: None,
             packages: Vec::new(),
             limits: banc_proto::manifest::Limits::default(),
         };

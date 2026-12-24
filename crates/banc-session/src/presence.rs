@@ -2,7 +2,9 @@
 //! Resolve is open. The server forgets it by itself when nothing comes any
 //! more. It only informs people: Resolve does the locking.
 //!
-//! Only a project of the team's library is told, by Resolve's identifier.
+//! Only a project of the team's library is told, by Resolve's identifier. So
+//! is the version of Resolve that has this library open: after a change of
+//! version, it tells the server that the library is upgraded.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -36,7 +38,8 @@ trait Station {
     /// Whether the server knows about presence. An older one does not.
     async fn server_listens(&mut self) -> bool;
     async fn observe(&mut self) -> Result<Observation, BridgeError>;
-    async fn tell(&mut self, resolve: Option<String>) -> bool;
+    /// The open project, and the version of the Resolve on the library.
+    async fn tell(&mut self, resolve: Option<String>, library: Option<String>) -> bool;
     /// Resolve is on the team's library, with this project open. The
     /// versions follow from it.
     async fn keep_versions(&mut self, open: Option<Project>);
@@ -90,8 +93,9 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
                 let ours = ours.filter(|o| is_ours(o) && !renders_for_someone(o));
                 let ours = ours.cloned();
                 let now = seen(told.clone(), observed);
-                if now.is_some() || told.is_some() {
-                    listens = here.tell(now.clone()).await;
+                let library = ours.as_ref().map(|seen| seen.resolve.version.clone());
+                if now.is_some() || told.is_some() || library.is_some() {
+                    listens = here.tell(now.clone(), library).await;
                     told = now;
                 }
                 if let Some(seen) = ours {
@@ -108,7 +112,7 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
         }
         here.pause(None).await;
         if told.is_some() {
-            here.tell(None).await;
+            here.tell(None, None).await;
         }
         if on_library {
             here.send_versions().await;
@@ -279,8 +283,9 @@ impl Station for Here {
             .await;
     }
 
-    async fn tell(&mut self, resolve: Option<String>) -> bool {
-        self.project(project::Request::Present { resolve }).await
+    async fn tell(&mut self, resolve: Option<String>, library: Option<String>) -> bool {
+        self.project(project::Request::Present { resolve, library })
+            .await
     }
 }
 
@@ -299,6 +304,7 @@ mod tests {
         library: bool,
         server: bool,
         told: Vec<Option<String>>,
+        libraries: Vec<Option<String>>,
         asked: usize,
         /// The open project at each look, and how often Resolve closed.
         looks: Vec<Option<String>>,
@@ -339,8 +345,9 @@ mod tests {
             });
         }
 
-        async fn tell(&mut self, resolve: Option<String>) -> bool {
+        async fn tell(&mut self, resolve: Option<String>, library: Option<String>) -> bool {
             self.told.push(resolve);
+            self.libraries.push(library);
             self.server
         }
 
@@ -365,6 +372,7 @@ mod tests {
             library: true,
             server: true,
             told: Vec::new(),
+            libraries: Vec::new(),
             asked: 0,
             looks: Vec::new(),
             brought: Vec::new(),
@@ -404,6 +412,27 @@ mod tests {
         assert_eq!(here.followed, here.looks.len());
         assert!(here.said.is_empty(), "nothing renders");
         assert_eq!(here.closings, 1);
+    }
+
+    #[tokio::test]
+    async fn the_version_that_opened_the_library_is_told_without_a_project() {
+        let mut here = station();
+        here.bridge.world.current_project = None;
+        let version = here.observe().await.unwrap().resolve.version;
+        let open = watch::Sender::new(true);
+        for_a_while(&mut here, &open).await;
+        assert!(!here.told.is_empty());
+        assert!(here.told.iter().all(Option::is_none));
+        assert!(here
+            .libraries
+            .iter()
+            .all(|told| *told == Some(version.clone())));
+
+        // Another library says nothing of the team's.
+        let mut here = station();
+        here.bridge.world.database.address = Some("192.168.1.10".to_owned());
+        for_a_while(&mut here, &open).await;
+        assert!(here.libraries.is_empty());
     }
 
     #[tokio::test]

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use banc_platform::logging::capture;
-use banc_proto::local::{AgentStatus, Connection};
+use banc_proto::local::{AgentStatus, Connection, TunnelState};
 use banc_proto::machine::MachineRole;
 use banc_resolve::preferences::{Outcome, Preferences};
 
@@ -21,6 +21,38 @@ pub fn wanted(status: &AgentStatus) -> bool {
         enrollment.connection != Connection::Revoked
             && enrollment.machine_role != MachineRole::Depot
     })
+}
+
+/// When the running helper checks the preferences: once at first, after a
+/// change of the version of Resolve, and when the new one is first opened. It
+/// may write another format when it closes, and [`start`] waits for that.
+#[derive(Debug, Default)]
+pub struct Checks {
+    /// The version seen last, `None` before the first look.
+    version: Option<Option<String>>,
+    first_use: bool,
+}
+
+impl Checks {
+    pub fn is_due(&mut self, status: &AgentStatus) -> bool {
+        let version = status.inventory.resolve.as_ref();
+        let version = Some(version.map(|resolve| resolve.version.clone()));
+        let open = matches!(
+            status.tunnel,
+            TunnelState::Open
+                | TunnelState::ServerUnreachable
+                | TunnelState::DatabaseUnreachable
+                | TunnelState::Held
+        );
+        let before = std::mem::replace(&mut self.version, version.clone());
+        if before != version {
+            self.first_use = before.is_some() && !open;
+            return true;
+        }
+        let due = self.first_use && open;
+        self.first_use &= !open;
+        due
+    }
 }
 
 /// In the running helper, on a thread that ends when there is nothing left
@@ -100,13 +132,37 @@ fn log(outcome: &Outcome) {
 mod tests {
     use banc_proto::keys::{Fingerprint, SecretKey};
     use banc_proto::local::Enrollment;
-    use banc_proto::machine::{Inventory, PersonRole};
+    use banc_proto::machine::{Inventory, PersonRole, ResolveInstall};
 
     use super::*;
 
     #[test]
-    fn only_for_the_workstation_of_a_team() {
-        let mut status = AgentStatus {
+    fn checked_again_after_a_change_of_version_and_its_first_use() {
+        let mut checks = Checks::default();
+        let mut status = status();
+        let mut look = |version: &str, tunnel| {
+            status.tunnel = tunnel;
+            status.inventory.resolve = Some(ResolveInstall {
+                edition: None,
+                version: version.to_owned(),
+            });
+            checks.is_due(&status)
+        };
+        assert!(look("21.1", TunnelState::WaitingForResolve), "at the start");
+        assert!(!look("21.1", TunnelState::WaitingForResolve));
+        assert!(!look("21.1", TunnelState::Open), "the same version");
+        assert!(look("21.2", TunnelState::WaitingForResolve), "installed");
+        assert!(!look("21.2", TunnelState::WaitingForResolve));
+        assert!(look("21.2", TunnelState::Open), "opened for the first time");
+        assert!(!look("21.2", TunnelState::Open));
+        assert!(!look("21.2", TunnelState::WaitingForResolve));
+        assert!(!look("21.2", TunnelState::Open));
+        assert!(look("21.3", TunnelState::Open), "waits for it to close");
+        assert!(!look("21.3", TunnelState::Open));
+    }
+
+    fn status() -> AgentStatus {
+        AgentStatus {
             version: "0".to_owned(),
             enrollment: None,
             inventory: Inventory::default(),
@@ -115,7 +171,12 @@ mod tests {
             tunnel: banc_proto::local::TunnelState::default(),
             latency_ms: None,
             volume: banc_proto::local::VolumeStatus::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn only_for_the_workstation_of_a_team() {
+        let mut status = status();
         assert!(!wanted(&status));
         for (machine_role, connection, expected) in [
             (MachineRole::Workstation, Connection::Connected, true),

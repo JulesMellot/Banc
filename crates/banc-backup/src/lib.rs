@@ -6,6 +6,7 @@
 //! the parts follow one another ([`bundle`]).
 
 pub mod bundle;
+pub mod dates;
 pub mod seal;
 
 pub use bundle::{About, Library, Part};

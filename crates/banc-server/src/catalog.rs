@@ -240,6 +240,13 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 Some(project) => crate::projects::last_change(db, project),
                 None => Ok(None),
             };
+            if let project::Request::Present {
+                library: Some(version),
+                ..
+            } = &request
+            {
+                crate::switchover::seen_open(state, &db, id, version)?;
+            }
             let before = position(&db)?;
             let reply =
                 crate::projects::answer(&mut db, &state.present, &machine, request, &uid, now)?;
@@ -287,6 +294,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             let context = crate::renders::Context {
                 board: &state.renders,
                 manifest: *state.manifest_version.borrow(),
+                held: crate::switchover::holds_renders(&db)?,
                 connected: &|key| state.connections.is_connected(key),
             };
             let now = crate::renders::Moment {

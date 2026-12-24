@@ -58,7 +58,8 @@ RUN groupadd --gid 10001 banc \
 # The volumes of the library's password and of its backups take their rights
 # from the first container that mounts them, this one or PostgreSQL's: the same
 # in both images. The owner is PostgreSQL's account there.
-RUN install -d -o 999 -g banc -m 2750 /var/lib/banc-postgres /var/lib/banc-backups
+RUN install -d -o 999 -g banc -m 2750 /var/lib/banc-postgres /var/lib/banc-backups \
+    && install -d -o banc -g banc -m 0755 /var/lib/banc-backup-requests
 COPY --from=server /src/target/release/banc-server /usr/local/bin/banc-server
 COPY --from=admin /src/ui/dist/ /usr/share/banc/admin/
 COPY packaging/server/entrypoint.sh /usr/local/bin/banc-entrypoint

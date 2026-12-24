@@ -59,6 +59,7 @@ export type TunnelState =
   | 'port_failed'
   | 'server_unreachable'
   | 'database_unreachable'
+  | 'held'
   | 'unknown';
 
 export interface AgentStatus {
