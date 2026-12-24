@@ -472,6 +472,9 @@ async fn erasing_a_project_keeps_what_the_others_use() {
     studio.sync(0, false).await;
     let old: &[(&str, &[u8])] = &[(MUSIC, b"shared"), ("Audio/x.wav", b"old elsewhere")];
     let other = studio.other("Other", old).await;
+    // The service serves a content from the last place it was found at, and
+    // this one is about to change.
+    studio.wait_depot(4).await;
     let changed: &[u8] = b"changed since";
     std::fs::write(studio.volume(0).join("Other/Audio/x.wav"), changed).unwrap();
     let socket = &studio.agents[0].socket;
