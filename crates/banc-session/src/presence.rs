@@ -18,6 +18,7 @@ use banc_resolve::script::ScriptBridge;
 use tokio::sync::watch;
 
 use crate::consolidation::Consolidator;
+use crate::notify::Teller;
 use crate::renders::{Follower, Pause};
 use crate::sync::ask;
 use crate::versions::{Keeper, Workstation};
@@ -64,8 +65,10 @@ pub async fn run(
     agent: PathBuf,
     settings: PathBuf,
     open: watch::Receiver<bool>,
+    teller: Teller,
 ) {
     let mut here = Here {
+        teller,
         socket,
         volume,
         agent,
@@ -150,6 +153,7 @@ fn now() -> i64 {
 
 /// This workstation.
 struct Here {
+    teller: Teller,
     socket: PathBuf,
     volume: PathBuf,
     /// `banc-agent`.
@@ -184,7 +188,7 @@ impl Here {
                     station,
                     keeper: Keeper::default(),
                     consolidator: Consolidator::new(self.settings.clone()),
-                    follower: Follower::default(),
+                    follower: Follower::telling(self.teller.clone()),
                 }
             }
         };

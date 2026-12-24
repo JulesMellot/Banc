@@ -14,6 +14,7 @@ pub mod local_media;
 pub mod logging;
 pub mod loopback;
 pub mod machine;
+pub mod notify;
 pub mod paths;
 pub mod plist;
 pub mod process;

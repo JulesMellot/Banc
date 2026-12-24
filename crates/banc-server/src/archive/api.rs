@@ -12,6 +12,7 @@ use banc_proto::keys::PublicKey;
 use super::rules::{Agreed, Refused, Standing};
 use super::{archive, reopen, standing, Context, Failed};
 use crate::api::{AdminSession, ApiError, AppResult, Body};
+use crate::news;
 use crate::state::AppState;
 
 pub(crate) fn routes() -> Router<Arc<AppState>> {
@@ -50,7 +51,11 @@ async fn put_away(
         connected: &connected,
     };
     let now = state.now();
-    let done = archive(&mut state.db(), &context, admin.id, id, agreed, now)?;
+    let mut db = state.db();
+    let done = archive(&mut db, &context, admin.id, id, agreed, now)?;
+    // Whoever waited for a render of this project.
+    news::announce(&state, &db)?;
+    drop(db);
     answer(&state, id, done)
 }
 

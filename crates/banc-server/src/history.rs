@@ -138,6 +138,7 @@ pub(crate) fn restore(
         restored_from: Some(revision),
         // An export has a single revision.
         timeline: None,
+        by_hand: true,
     };
     commit(db, machine, &asked, now)
 }

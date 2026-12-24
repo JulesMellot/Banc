@@ -215,6 +215,16 @@ CREATE TABLE manifests (
     published_at INTEGER NOT NULL
 );
 
+CREATE TABLE news (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    -- JSON, see `banc_proto::news::Event`.
+    event TEXT NOT NULL
+);
+
+CREATE INDEX news_machine ON news (machine_id, id);
+
 CREATE TABLE package_files (
     blake3 TEXT PRIMARY KEY,
     -- Name of the file when it was uploaded.
@@ -370,3 +380,23 @@ CREATE TABLE traffic (
     cached INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (month, project_id)
 ) WITHOUT ROWID;
+
+CREATE TABLE webhook (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    service TEXT NOT NULL,
+    url TEXT NOT NULL,
+    -- Whether the names of people, projects and files go with it.
+    names INTEGER NOT NULL,
+    sent_at INTEGER,
+    -- The last failure, forgotten once a message arrives.
+    failed_at INTEGER,
+    failure TEXT
+);
+
+CREATE TABLE webhook_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    -- On its way. After a restart nobody knows whether it arrived.
+    sending INTEGER NOT NULL DEFAULT 0
+);

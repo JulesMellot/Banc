@@ -106,6 +106,16 @@ pub enum Request {
         #[serde(default)]
         after: Option<Position>,
     },
+    /// Waits until this machine may have news. Works like
+    /// [`Request::NextRender`].
+    NextNews {
+        #[serde(default)]
+        after: Option<Position>,
+    },
+    /// The news that the server keeps for this machine, after this one.
+    News {
+        after: i64,
+    },
     /// Whether the depot holds these contents at this very moment. It is
     /// asked for a proof: what the server believes is not enough to format a
     /// card. [`DEPOT_PAGE`] files at most. Answers after `wait_ms`, or
@@ -400,6 +410,10 @@ pub enum Response {
     },
     HandOver {
         standing: crate::cache::HandOver,
+    },
+    News {
+        latest: i64,
+        news: Vec<crate::news::News>,
     },
 }
 

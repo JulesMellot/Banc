@@ -99,6 +99,11 @@ pub enum Request {
     Erase {
         request: crate::erase::Request,
     },
+    /// The news of this machine after this one, the oldest first. An older
+    /// server closes the stream without a reply.
+    News {
+        after: i64,
+    },
 }
 
 /// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
@@ -170,5 +175,10 @@ pub enum Reply {
     },
     Erase {
         reply: crate::erase::Reply,
+    },
+    News {
+        /// Up to where the server looked, even if nothing is left to tell.
+        latest: i64,
+        news: Vec<crate::news::News>,
     },
 }

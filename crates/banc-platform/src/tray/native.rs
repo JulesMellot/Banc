@@ -71,7 +71,11 @@ where
                         .with_tooltip("Banc")
                         .build()
                     {
-                        Ok(created) => icon_slot = Some(created),
+                        Ok(created) => {
+                            #[cfg(windows)]
+                            crate::notify::set_window(created.window_handle());
+                            icon_slot = Some(created);
+                        }
                         Err(e) => {
                             error = Some(failed(&e));
                             *control_flow = ControlFlow::Exit;
@@ -99,6 +103,8 @@ where
             _ => {}
         }
     });
+    #[cfg(windows)]
+    crate::notify::set_window(std::ptr::null_mut());
     drop(icon_slot);
     error.map_or(Ok(()), Err)
 }

@@ -74,10 +74,10 @@ describe('commands', () => {
       return Promise.resolve([] as T);
     });
     await client.copyCard('Film', { source: '/card', day: 3, camera: 'A' });
-    await client.checkCards('Film');
+    await client.checkCards('Film', true);
     expect(calls).toEqual([
       ['ingest_copy', { project: 'Film', source: '/card', day: 3, camera: 'A' }],
-      ['ingest_check', { project: 'Film' }],
+      ['ingest_check', { project: 'Film', seen: true }],
     ]);
   });
 

@@ -50,8 +50,11 @@ iroh-relay = { version = "1.4.1", default-features = false, features = ["server"
 keyring-core = "1.0.1"
 lexopt = "0.3.2"
 positioned-io = { version = "0.3.5", default-features = false }
-# HTTPS client of the agent, with rustls and the crypto provider iroh already
-# brings (`iroh::tls::default_provider`, installed by the agent).
+# Certificates of the fake services in tests. iroh's relay already brings it.
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+# HTTPS client of the agent, and of the server for its webhook, with rustls
+# and the crypto provider iroh already brings (`iroh::tls::default_provider`,
+# installed by the agent).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 # HMAC-SHA-1 of the one-time codes. iroh's TLS already brings it.
 ring = "0.17.14"
@@ -67,6 +70,8 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tao = { version = "0.38.0", default-features = false }
 tokio = { version = "1.54.1", default-features = false }
+# Only in tests, for the fake services. `reqwest` already brings it.
+tokio-rustls = { version = "0.26.6", default-features = false }
 toml = "1.2.1"
 tower = { version = "0.5.3", default-features = false }
 # Without the `#[instrument]` macro, which pulls in a second version of `syn`.

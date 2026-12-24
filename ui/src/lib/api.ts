@@ -482,6 +482,27 @@ export function diagnosticsUrl(filter: DiagnosticFilter, download = false): stri
   return '/api/v1/admin/diagnostics' + (query ? '?' + query : '');
 }
 
+export const WEBHOOK_SERVICES = ['discord', 'slack', 'ntfy'] as const;
+export type WebhookService = (typeof WEBHOOK_SERVICES)[number];
+
+/** Where the server also sends the notifications. Never its whole address. */
+export interface Webhook {
+  service: WebhookService;
+  host: string;
+  /** Whether the names of people, projects and files leave the server. */
+  names: boolean;
+  sent_at: number | null;
+  failed_at: number | null;
+  failure: string | null;
+  waiting: number;
+}
+
+/** Without `url`, the address already kept for this service. */
+export interface WebhookTarget {
+  service: WebhookService;
+  url?: string;
+}
+
 /** The server's backups on the depots, and the check of the files they hold. */
 export interface BackupStatus {
   alert: 'no_admin_key' | 'no_depot' | 'never' | 'late' | null;
@@ -668,6 +689,12 @@ export function client(
     changeSwitchover: (action: SwitchoverAction) =>
       request<SwitchoverStatus>('POST', '/api/v1/admin/switchover', action),
     backUp: () => request<BackupStatus>('POST', '/api/v1/admin/backups'),
+    webhook: () => request<Webhook | null>('GET', '/api/v1/admin/webhook'),
+    saveWebhook: (webhook: WebhookTarget & { names: boolean }) =>
+      request<Webhook>('PUT', '/api/v1/admin/webhook', webhook),
+    testWebhook: (target: WebhookTarget) =>
+      request<void>('POST', '/api/v1/admin/webhook/test', target),
+    turnWebhookOff: () => request<void>('DELETE', '/api/v1/admin/webhook'),
     templates: () => request<ProjectTemplate[]>('GET', '/api/v1/admin/templates'),
     saveTemplate: (template: NewTemplate) =>
       request<void>('POST', '/api/v1/admin/templates', template),

@@ -518,6 +518,10 @@ async fn the_package_routes_need_a_session() {
         (Method::GET, "/api/v1/admin/templates"),
         (Method::POST, "/api/v1/admin/templates"),
         (Method::DELETE, "/api/v1/admin/templates/1"),
+        (Method::GET, "/api/v1/admin/webhook"),
+        (Method::PUT, "/api/v1/admin/webhook"),
+        (Method::DELETE, "/api/v1/admin/webhook"),
+        (Method::POST, "/api/v1/admin/webhook/test"),
     ] {
         let request = Request::builder().method(method).uri(path);
         let (status, _, _) = send(&harness.server, request, Body::empty()).await;

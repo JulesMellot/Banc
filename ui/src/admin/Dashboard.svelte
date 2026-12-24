@@ -28,6 +28,7 @@
   import Diagnostics from './Diagnostics.svelte';
   import Invites from './Invites.svelte';
   import Machines from './Machines.svelte';
+  import Notifications from './Notifications.svelte';
   import Overview from './Overview.svelte';
   import PackageGrid from './PackageGrid.svelte';
   import Packages from './Packages.svelte';
@@ -49,6 +50,7 @@
     | 'packages'
     | 'invites'
     | 'backups'
+    | 'notifications'
     | 'security'
     | 'diagnostics';
   const PAGES: { page: Page; hash: string }[] = [
@@ -58,6 +60,7 @@
     { page: 'packages', hash: '#/paquets' },
     { page: 'invites', hash: '#/invitations' },
     { page: 'backups', hash: '#/sauvegardes' },
+    { page: 'notifications', hash: '#/notifications' },
     { page: 'security', hash: '#/securite' },
     { page: 'diagnostics', hash: '#/diagnostics' },
   ];
@@ -92,6 +95,7 @@
   const counts = $derived({
     diagnostics: 0,
     security: 0,
+    notifications: 0,
     backups: 0,
     overview: items.length,
     projects: projects.filter((project) => project.archived_at == null).length,
@@ -350,6 +354,8 @@
       {#if backups}
         <Backups status={backups} {now} {attempt} onChanged={(status) => (backups = status)} />
       {/if}
+    {:else if page === 'notifications'}
+      <Notifications {now} {attempt} />
     {:else if page === 'security'}
       <Security {attempt} />
     {:else if page === 'diagnostics'}

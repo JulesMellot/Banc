@@ -46,6 +46,10 @@ An upgraded agent negotiates extra streams on its authenticated `banc/control/1`
 
 On the server, `backup_made` then `backup_stored` (with the depot) every night. `backup_failed`, `backup_refused` and `backup_lost` are errors, and `backup_restored` marks the first start of a rebuilt server. On the depot, `files_checked` sums up a round of the [monthly check](peer-files.md#monthly-check-of-the-depot), `file_damaged` is an error and `file_repaired` its end. None of them names a file or a project: the page "Sauvegardes" of the web admin does.
 
+## Notifications
+
+`notification_failed` on a workstation: the system took no notification. `webhook_failed` on the server: a message was not delivered, with the kind of failure and never the address. `webhook_changed`: an admin changed the setting.
+
 ## Coverage and limits
 
 Banc captures its own structured events from debug through error independently of the rotating text logs. A fixed schema excludes free-form messages, stack traces, hostnames, file paths, file content, addresses, full file hashes, credentials and personal names. OS logs, third-party library output, Resolve's own logs and reverse proxy logs are outside this journal.

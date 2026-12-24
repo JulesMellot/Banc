@@ -100,6 +100,10 @@ pub enum ServerMessage {
     /// for a depot: it asks for the order with [`crate::erase::Request::Next`]
     /// and checks its signature.
     ErasureReady,
+    /// Something happened that the person here may want to know. Only a
+    /// notice: the session helper asks with [`crate::services::Request::News`],
+    /// and looks again at the cards that waited for the depot.
+    NewsWaiting,
 }
 
 /// Close codes of the control connection.

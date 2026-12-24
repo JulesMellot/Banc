@@ -220,6 +220,32 @@ fn a_finished_render_is_sent_once() {
 }
 
 #[test]
+fn a_published_render_is_told_once() {
+    let mut fake = Fake::new();
+    let (teller, mut told) = crate::notify::channel();
+    let telling = || Follower {
+        wait: Duration::ZERO,
+        ..Follower::telling(teller.clone())
+    };
+    let mut follower = telling();
+    fake.job("j1", "film.mov", 0);
+    fake.minute(&mut follower);
+    fake.write(&fake.out("film.mov"), "whole", 0);
+    fake.job("j1", "film.mov", 100);
+    for _ in 0..3 {
+        fake.minute(&mut follower);
+    }
+    let event = told.try_recv().unwrap();
+    assert!(
+        matches!(&event, banc_proto::news::Event::RenderDone { project, .. } if project == "Film"),
+        "{event:?}"
+    );
+    // The session helper starts again.
+    fake.minute(&mut telling());
+    assert!(told.try_recv().is_err());
+}
+
+#[test]
 fn a_render_between_two_looks_is_seen_by_its_new_file() {
     let mut fake = Fake::new();
     let mut follower = fake.follower();

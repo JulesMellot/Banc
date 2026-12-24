@@ -45,6 +45,9 @@ const MAX_SHOWN: usize = 5;
 /// Time to ask the depot, for all the cards of a look. Someone waits for the
 /// answer: what is not known by then is asked at the next look.
 const BUDGET: Duration = Duration::from_secs(5);
+/// A card that the depot confirmed this long ago is no news, in seconds: this
+/// version of Banc has just been installed, or the computer was off.
+const NO_NEWS: i64 = 2 * 24 * 3600;
 
 /// What a person asks.
 #[derive(Debug, Clone)]
@@ -652,10 +655,28 @@ fn is_unchanged(root: &Path, index: &Index, file: &Copied) -> bool {
     })
 }
 
+/// Who reads an answer of [`check`], and what it changes. A card is told to
+/// be safe once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Telling {
+    /// Only a look.
+    Nothing,
+    /// A person has the answer in front of them.
+    Seen,
+    /// For a notification: only the safe cards that nobody was told about,
+    /// and those that only wait for the depot's proof.
+    News,
+}
+
 /// The last cards copied into a project, the newest first. Asks the depot
 /// about the files it did not confirm yet, for a few seconds.
-pub async fn check(socket: &Path, volume: &Path, name: &str) -> Result<Vec<Summary>> {
-    check_within(socket, volume, name, BUDGET).await
+pub async fn check(
+    socket: &Path,
+    volume: &Path,
+    name: &str,
+    telling: Telling,
+) -> Result<Vec<Summary>> {
+    check_within(socket, volume, name, BUDGET, telling).await
 }
 
 /// [`check`], with the time to ask the depot.
@@ -664,6 +685,7 @@ pub async fn check_within(
     volume: &Path,
     name: &str,
     budget: Duration,
+    telling: Telling,
 ) -> Result<Vec<Summary>> {
     let root = folder_of(volume, name)?;
     let reports = folder_of_reports(&root);
@@ -683,11 +705,11 @@ pub async fn check_within(
     };
     let mut shown: Vec<Ingest> = Vec::new();
     for ingest in ingests.into_iter().rev() {
-        if shown.len() == MAX_SHOWN {
-            break;
-        }
-        if !shown.iter().any(|later| ingest.is_covered_by(later)) {
+        if shown.len() < MAX_SHOWN && !shown.iter().any(|later| ingest.is_covered_by(later)) {
             shown.push(ingest);
+        } else if telling == Telling::News && !ingest.told {
+            // Copied again since, or too far behind.
+            tell(&ingest)?;
         }
     }
     confirm(socket, &mut shown, published, budget).await?;
@@ -696,9 +718,28 @@ pub async fn check_within(
         // After the depot answered, which may have taken a while.
         let unchanged = |file: &Copied| is_unchanged(&root, &index, file);
         let running = running && newest.as_ref() == Some(&ingest.file);
-        summaries.push(judge(ingest, running, unchanged, published));
+        let summary = judge(ingest, running, unchanged, published);
+        let mut wanted = telling != Telling::News;
+        if telling != Telling::Nothing && summary.state == State::Safe && !ingest.told {
+            // Written first: said once at most, whatever stops.
+            tell(ingest)?;
+            let since = now() - summary.confirmed_at.unwrap_or_default();
+            wanted |= since < NO_NEWS;
+        }
+        wanted |= summary.state == State::Waiting && summary.published == summary.files;
+        if wanted {
+            summaries.push(summary);
+        }
     }
     Ok(summaries)
+}
+
+fn tell(ingest: &Ingest) -> Result<()> {
+    let mut journal = Journal::open(&ingest.file).context("writing the report")?;
+    let told = Line::Told { at: now() };
+    journal.add(&told).context("writing the report")?;
+    journal.sync().context("writing the report")?;
+    Ok(())
 }
 
 /// Asks the depot about the files that it did not confirm yet, and writes
