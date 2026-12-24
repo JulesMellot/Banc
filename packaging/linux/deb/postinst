@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+# Also after a removal that was given up: the programs come back.
+/opt/banc/package/banc-agent package-setup

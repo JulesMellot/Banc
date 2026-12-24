@@ -16,6 +16,7 @@ on:
       - .github/workflows/bundles.yml
       - crates/xtask/src/dist.rs
       - crates/xtask/src/release.rs
+      - packaging/linux/**
       - ui/src-tauri/bundle.conf.json
       - ui/src-tauri/installer-hooks.nsh
       - ui/src-tauri/tauri.conf.json
@@ -50,6 +51,13 @@ jobs:
             os: windows-latest
             files: |
               ui/src-tauri/target/release/bundle/nsis/*.exe
+          # Built in containers: the runner only needs Docker. Resolve for
+          # Linux only exists on x86_64.
+          - name: linux-x86_64
+            os: ubuntu-latest
+            files: |
+              dist/linux/*.deb
+              dist/linux/*.rpm
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -59,6 +67,9 @@ jobs:
           workspaces: |
             . -> target
             ui/src-tauri -> target
+            . -> target/linux/el8
+            . -> target/linux/webkit40
+            . -> target/linux/webkit41
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: ui/package.json
@@ -89,3 +100,37 @@ jobs:
           path: payload
           if-no-files-found: error
           retention-days: 30
+      # For the job below. Never published: see the names in release.yml.
+      - name: Test versions of the Linux packages
+        if: runner.os == 'Linux'
+        run: packaging/linux/smoke-test.sh --build
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: linux-packages-to-test
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.rpm
+            dist/linux/test/*.deb
+            dist/linux/test/*.rpm
+            dist/linux/test/site
+          if-no-files-found: error
+          retention-days: 3
+
+  # Installed, updated and removed on every system that Banc claims. A
+  # release waits for it, as for the bundles.
+  linux-packages:
+    name: Linux packages (${{ matrix.system }})
+    needs: bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [el8, el9, fedora, ubuntu, debian]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-packages-to-test
+          path: dist/linux
+      - run: packaging/linux/smoke-test.sh ${{ matrix.system }}

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts the window built for the WebKitGTK of this system: Rocky Linux 8 and
+# 9 only have the 4.0 interface, the recent systems only the 4.1 one.
+dir=$(dirname -- "$(readlink -f -- "$0")")
+for interface in 4.1.so.0 4.0.so.37; do
+  if /sbin/ldconfig -p | grep -q "libwebkit2gtk-$interface .*x86-64"; then
+    exec "$dir/banc-app-webkit${interface%%.so*}" "$@"
+  fi
+done
+echo "banc-app: WebKitGTK is missing (webkit2gtk3, webkit2gtk4.1 or libwebkit2gtk-4.1-0)" >&2
+exit 1

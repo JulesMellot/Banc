@@ -1,8 +1,7 @@
 //! The tray icon of the session helper (`tray` feature).
 //!
-//! macOS and Windows: `tray-icon` and `tao`, no web view. Linux: none yet,
-//! `tray-icon` needs GTK there; [`run`] answers [`TrayError::Unsupported`]
-//! and the session helper simply waits.
+//! macOS and Windows: `tray-icon` and `tao`, no web view. Linux:
+//! StatusNotifierItem over D-Bus, without GTK.
 
 use std::future::Future;
 use std::time::Duration;
@@ -12,9 +11,16 @@ mod native;
 #[cfg(all(feature = "tray", any(target_os = "macos", target_os = "windows")))]
 use native as os;
 
-#[cfg(not(all(feature = "tray", any(target_os = "macos", target_os = "windows"))))]
+#[cfg(all(feature = "tray", target_os = "linux"))]
+mod linux;
+#[cfg(all(feature = "tray", target_os = "linux"))]
+use linux as os;
+#[cfg(all(feature = "tray", target_os = "linux"))]
+pub use linux::Desktop;
+
+#[cfg(not(feature = "tray"))]
 mod none;
-#[cfg(not(all(feature = "tray", any(target_os = "macos", target_os = "windows"))))]
+#[cfg(not(feature = "tray"))]
 use none as os;
 
 /// What the icon shows. The texts come from the caller (French interface
@@ -49,8 +55,11 @@ pub enum TrayError {
 /// be the main thread, until the user quits or the OS asks the process to
 /// stop.
 ///
-/// Every `interval`, `status` runs on a background thread. `open` runs when
+/// Every `interval`, `status` runs next to the event loop. `open` runs when
 /// the user picks the first action, or the line while there is a notice.
+///
+/// On Linux, a desktop that shows no icons is not an error: this returns when
+/// the OS asks the process to stop, and the icon appears if a host starts.
 pub fn run<S, F>(
     tray: Tray,
     interval: Duration,

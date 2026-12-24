@@ -17,6 +17,8 @@ The versions in this table are those of `.github/workflows/ci.yml`. Change both 
 
 To build the Linux arm64 target from an amd64 machine, you also need `gcc-aarch64-linux-gnu`.
 
+The test of the tray icon and `idle-bench` need `dbus-daemon` and `dbus-send` on Linux (`dbus` package): they start a private bus.
+
 The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian or Ubuntu: `sudo apt-get install libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev`. Nothing more on macOS (Xcode command line tools) and Windows (WebView2 is part of Windows 11). On a Linux machine without them, run the other steps: `cargo xtask check fmt architecture clippy tests migrations frontend python deny secrets commits`.
 
 ## Commands
@@ -31,14 +33,15 @@ The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian
 | `cargo xtask dev-agent` | Agent in the foreground, data in `.dev/agent`, endpoint `.dev/agent.sock` |
 | `cargo xtask dev-ui` | Frontend in development mode, `/api` proxied to the dev server |
 | `cargo xtask dev-app` | The window, connected to the development agent; needs `dev-ui` running |
-| `cargo xtask bundle-app` | The window with the agent and the session helper beside it, as an installer |
+| `cargo xtask bundle-app` | The window with the agent and the session helper beside it, as an installer. On Linux, the `.deb` and the `.rpm` in `dist/linux`, built in containers by `packaging/linux/build.sh` (needs Docker) |
+| `packaging/linux/smoke-test.sh --build`, then with `el8`, `el9`, `fedora`, `ubuntu` or `debian` | Installs, updates and removes the Linux packages in a container with systemd, after `bundle-app` |
 | `cargo xtask next-version` | The version the commits since the last tag call for |
 | `cargo xtask update-e2e --build`, then `--run` as administrator | A real update of this machine through the system service |
 | `cargo xtask dist` | Release binaries for the current machine in `dist/<target>/` |
 | `cargo xtask dist --target <target>` | Same for another target, option can be repeated |
 | `packaging/server/smoke-test.sh` | Starts the Compose setup locally and checks it, database included (ports 80 and 443 free, images built as in `pr.yml`) |
 | `packaging/depot/smoke-test.sh` | Starts a server and a depot in containers and finds a published file in the depot (images `banc-server:latest` and `banc-server:depot`, built as in `pr.yml`, no fixed port) |
-| `cargo xtask idle-bench` | Memory and CPU at rest, on Linux: agent alone, agent enrolled, session helper |
+| `cargo xtask idle-bench` | Memory and CPU at rest, on Linux: agent alone, agent enrolled, session helper with its icon (needs `dbus-daemon`) |
 | `cargo run --release -p banc-server --example safety_bench <new file>` | Fills a new database with 200 projects, 300,000 files and 1,000,000 locations, and times the first page of the web admin |
 | `cargo xtask pr-title "<title>"` | Checks a PR title |
 

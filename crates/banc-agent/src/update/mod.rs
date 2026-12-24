@@ -9,6 +9,9 @@
 //!
 //! [`Monitor`] tells the window where this stands, and lets a person ask for
 //! a check or agree to the installation.
+//!
+//! On Linux, a version may also come from the package manager while Resolve is
+//! open. It waits here, and is installed the same way.
 
 pub mod apply;
 
@@ -18,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context};
+use banc_platform::package::{self, Layout};
 use banc_proto::keys::PublicKey;
 use banc_proto::local::{UpdatePhase, UpdateStatus};
 use banc_proto::machine::MachineRole;
@@ -57,11 +61,14 @@ pub struct Settings {
     pub site: String,
     /// This agent's program.
     pub program: PathBuf,
+    /// The Linux package it comes from.
+    pub package: Option<Layout>,
     pub state_dir: PathBuf,
     /// `macos-aarch64`, `windows-x86_64`.
     pub platform: String,
     pub first_check: Duration,
     pub every: Duration,
+    pub resolve_poll: Duration,
     /// How long the copy of the agent is given to finish an update.
     pub takeover: Duration,
 }
@@ -76,11 +83,13 @@ impl Settings {
         let test_interval = CHECK_SECS
             .and_then(|secs| secs.parse().ok())
             .map(Duration::from_secs);
+        let program = banc_platform::process::program().context("locating the agent binary")?;
         Ok(Some(Self {
             current,
             key: update::release_key()?,
             site: SITE.to_owned(),
-            program: std::env::current_exe().context("locating the agent binary")?,
+            package: package::of_program(&program),
+            program,
             state_dir,
             platform: format!(
                 "{}-{}",
@@ -89,6 +98,7 @@ impl Settings {
             ),
             first_check: test_interval.unwrap_or(FIRST_CHECK),
             every: test_interval.unwrap_or(CHECK_EVERY),
+            resolve_poll: test_interval.unwrap_or(RESOLVE_POLL),
             takeover: UPDATE_TIMEOUT,
         }))
     }
@@ -241,6 +251,13 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
         return Ok(Checked::UpToDate);
     }
     remove_leftovers(&work)?;
+    if let Some(version) = packaged(settings) {
+        // Whoever installed the package agreed.
+        let layout = settings.package.as_ref().context("no package")?;
+        let files = crate::package::stage(layout, &work).context("reading the package")?;
+        install_once_closed(settings, monitor, &root, &work, version, &files).await?;
+        return Ok(Checked::HandedOver(version));
+    }
 
     let client = http_client()?;
     let Some(signed) = fetch_description(&client, &settings.site).await? else {
@@ -268,15 +285,36 @@ async fn check(settings: &Settings, monitor: &Monitor) -> anyhow::Result<Checked
     monitor.set(UpdatePhase::Downloading, Some(version), None);
     download_all(&client, settings, &release, files, &work).await?;
 
+    install_once_closed(settings, monitor, &root, &work, version, files).await?;
+    Ok(Checked::HandedOver(version))
+}
+
+/// The version that the package manager brought and that waits, if it is still
+/// news and did not fail here.
+fn packaged(settings: &Settings) -> Option<Version> {
+    let version = crate::package::waiting(settings.package.as_ref()?)?;
+    let failed = read_failed(&settings.failed_file());
+    update::should_install(settings.current, version, failed).then_some(version)
+}
+
+/// Hands the prepared files over as soon as nobody works in Resolve.
+async fn install_once_closed(
+    settings: &Settings,
+    monitor: &Monitor,
+    root: &Path,
+    work: &Work,
+    version: Version,
+    files: &[ReleaseFile],
+) -> anyhow::Result<()> {
     while banc_platform::machine::resolve_running() || monitor.held.load(Ordering::Relaxed) {
         monitor.set(UpdatePhase::WaitingForResolve, Some(version), None);
         tracing::debug!(name: "update_waiting", "update waiting for Resolve to close");
-        tokio::time::sleep(RESOLVE_POLL).await;
+        tokio::time::sleep(settings.resolve_poll).await;
     }
     monitor.set(UpdatePhase::Installing, Some(version), None);
-    hand_over(settings, &root, &work, version, files)?;
+    hand_over(settings, root, work, version, files)?;
     tracing::info!(name: "update_installing", %version, "installing the update");
-    Ok(Checked::HandedOver(version))
+    Ok(())
 }
 
 /// A depot runs in a cupboard: nobody would ever agree to its updates.
@@ -601,10 +639,12 @@ mod tests {
             key: SecretKey::from_bytes(&[9; 32]).public(),
             site,
             program: tmp.join("Banc/banc-agent"),
+            package: None,
             state_dir: tmp.to_path_buf(),
             platform: "linux-x86_64".to_owned(),
             first_check: Duration::from_secs(3600),
             every: Duration::from_secs(3600),
+            resolve_poll: Duration::from_secs(3600),
             takeover: Duration::from_secs(3600),
         }
     }
@@ -659,6 +699,25 @@ mod tests {
         }
         let work = Work::for_root(&tmp.path().join("Banc"));
         assert!(!work.dir().exists(), "nothing is downloaded before");
+    }
+
+    #[test]
+    fn the_package_that_waits_is_taken_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut settings = settings(tmp.path(), String::new(), "1.1.0");
+        assert_eq!(packaged(&settings), None, "no package on this machine");
+        let layout = Layout {
+            root: tmp.path().to_path_buf(),
+        };
+        settings.package = Some(layout.clone());
+        assert_eq!(packaged(&settings), None, "nothing waits");
+        for (waiting, expected) in [("1.2.0", true), ("1.1.0", false), ("1.0.0", false)] {
+            std::fs::write(layout.waiting(), waiting).unwrap();
+            assert_eq!(packaged(&settings).is_some(), expected, "{waiting}");
+        }
+        std::fs::write(layout.waiting(), "1.2.0").unwrap();
+        std::fs::write(settings.failed_file(), "1.2.0").unwrap();
+        assert_eq!(packaged(&settings), None, "it was put back once");
     }
 
     #[tokio::test]

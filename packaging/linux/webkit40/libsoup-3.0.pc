@@ -1,0 +1,4 @@
+Name: libsoup-3.0
+Description: libsoup 2.4 under the name that wry asks for, with missing.c
+Version: 3.0.0
+Requires: libsoup-2.4

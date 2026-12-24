@@ -32,6 +32,8 @@ use banc_proto::diagnostics::Component;
 use tauri::Manager;
 
 fn main() {
+    // Before an update can move this program.
+    let _ = banc_platform::process::program();
     let (tx, rx) = capture::channel();
     let _guard = paths::log_dir(Scope::User).ok().and_then(|dir| {
         capture::init(&LogConfig::new(dir, "banc-app"), Component::Window, tx).ok()

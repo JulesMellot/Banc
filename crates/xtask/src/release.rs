@@ -116,7 +116,7 @@ fn or_none(text: &str) -> &str {
     }
 }
 
-/// `macos-aarch64`, `windows-x86_64`.
+/// `macos-aarch64`, `windows-x86_64`, `linux-x86_64`.
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -146,6 +146,13 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<(String, PathBuf)>) -> anyhow:
         }
     }
     Ok(())
+}
+
+/// Every file of a folder of programs, with its place in the installation.
+pub fn files_under(dir: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    let mut files = Vec::new();
+    walk(dir, "", &mut files)?;
+    Ok(files)
 }
 
 /// Copies the files of this platform into `out/assets`, named after their
@@ -186,6 +193,10 @@ pub fn bundled_files(root: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
         let mut files = Vec::new();
         walk(&release.join("bundle/macos/Banc.app"), "", &mut files)?;
         return Ok(files);
+    }
+    if cfg!(target_os = "linux") {
+        // Exactly the programs that the packages carry.
+        return files_under(&root.join("dist/linux/programs"));
     }
     let suffix = std::env::consts::EXE_SUFFIX;
     Ok(vec![

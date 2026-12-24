@@ -12,14 +12,17 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use banc_agent::package;
 use banc_agent::project::{self, consolidate, free, hand_over, ingest, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::logging::{capture, LogConfig};
+use banc_platform::package::Layout;
 use banc_platform::paths::{self, Scope};
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{Creation, InviteInput, Request, Response};
+use banc_proto::update::Version;
 
 const NAME: &str = env!("CARGO_PKG_NAME");
 const VERSION: &str = banc_proto::VERSION;
@@ -102,7 +105,7 @@ fn start() -> anyhow::Result<u32> {
         }
         args::Command::OpenBackup { file, folder } => open_backup(&file, &folder),
         args::Command::InstallService => {
-            let program = std::env::current_exe().context("locating the agent binary")?;
+            let program = banc_platform::process::program().context("locating the agent binary")?;
             banc_platform::service::install(&program).context("installing the service")?;
             print("service installed and started\n")?;
             Ok(0)
@@ -113,6 +116,12 @@ fn start() -> anyhow::Result<u32> {
             Ok(0)
         }
         args::Command::ApplyUpdate(pending) => apply_update(&pending),
+        args::Command::SetUpPackage => set_up_package(),
+        args::Command::RemovePackage => {
+            package::tear_down(&package_layout()?, &ThisMachine)?;
+            print("Banc: the service and the programs are removed. This machine keeps its place in the team (/var/lib/banc) and its projects.\n")
+                .map(|()| 0)
+        }
         args::Command::Help => print(args::HELP).map(|()| 0),
         args::Command::Version => print(&format!("{NAME} {VERSION}\n")).map(|()| 0),
     }
@@ -140,7 +149,10 @@ fn run(options: args::Options) -> anyhow::Result<()> {
     let monitor = options
         .service
         .then(|| std::sync::Arc::new(update::Monitor::default()));
-    let program = options.service.then(std::env::current_exe).transpose()?;
+    let program = options
+        .service
+        .then(banc_platform::process::program)
+        .transpose()?;
     let mut config = banc_agent::Config {
         state_dir,
         secrets,
@@ -191,7 +203,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
 /// Restart after a failure, tray icon at login. A machine works without
 /// them: a problem here is only logged.
 fn keep_running() {
-    let session = std::env::current_exe().map(|program| {
+    let session = banc_platform::process::program().map(|program| {
         program.with_file_name(format!("banc-session{}", std::env::consts::EXE_SUFFIX))
     });
     match session {
@@ -225,29 +237,109 @@ impl apply::Supervisor for SystemService {
     }
 
     fn running_version(&self) -> Option<String> {
-        self.runtime.block_on(async {
-            let ask = async {
-                let mut stream = banc_platform::local::connect(&self.socket).await.ok()?;
-                control::write_frame(&mut stream, &Request::Status)
-                    .await
-                    .ok()?;
-                match control::read_frame::<_, Response>(&mut stream)
-                    .await
-                    .ok()??
-                {
-                    Response::Status(status) => Some(status.version),
-                    _ => None,
-                }
-            };
-            tokio::time::timeout(Duration::from_secs(5), ask)
-                .await
-                .ok()
-                .flatten()
-        })
+        match self
+            .runtime
+            .block_on(ask_agent(&self.socket, &Request::Status))?
+        {
+            Response::Status(status) => Some(status.version),
+            _ => None,
+        }
     }
 
     fn wait(&self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+}
+
+/// The answer of the running agent, `None` if it does not answer at once.
+async fn ask_agent(socket: &Path, request: &Request) -> Option<Response> {
+    let ask = async {
+        let mut stream = banc_platform::local::connect(socket).await.ok()?;
+        control::write_frame(&mut stream, request).await.ok()?;
+        control::read_frame(&mut stream).await.ok()?
+    };
+    tokio::time::timeout(Duration::from_secs(5), ask)
+        .await
+        .ok()
+        .flatten()
+}
+
+fn package_layout() -> anyhow::Result<Layout> {
+    let program = banc_platform::process::program()?;
+    banc_platform::package::of_program(&program)
+        .context("only the scripts of the Linux package run this command")
+}
+
+/// Run by the package manager once the files of the package are there.
+fn set_up_package() -> anyhow::Result<u32> {
+    let version: Version = VERSION.parse()?;
+    let text = match package::set_up(&package_layout()?, version, &ThisMachine)? {
+        package::Step::Install => format!("Banc {VERSION} is installed.\n"),
+        package::Step::Keep => {
+            format!("Banc: the version in place is kept, it is not older than {VERSION}.\n")
+        }
+        package::Step::Wait => {
+            format!("Banc {VERSION} will be installed once DaVinci Resolve is closed.\n")
+        }
+    };
+    print(&text).map(|()| 0)
+}
+
+/// The machine, for the scripts of the package.
+struct ThisMachine;
+
+impl ThisMachine {
+    fn ask(request: &Request) -> Option<Response> {
+        client_runtime()
+            .ok()?
+            .block_on(ask_agent(&paths::agent_socket(), request))
+    }
+}
+
+impl package::Machine for ThisMachine {
+    fn version_of(&self, program: &Path) -> Option<Version> {
+        let output = std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .ok()?;
+        let text = String::from_utf8(output.stdout).ok()?;
+        text.trim().strip_prefix(NAME)?.trim().parse().ok()
+    }
+
+    fn resolve_open(&self) -> bool {
+        banc_platform::machine::resolve_running()
+    }
+
+    fn agent_answers(&self) -> bool {
+        Self::ask(&Request::Status).is_some()
+    }
+
+    fn stop_update(&self) {
+        banc_platform::service::stop_updater();
+    }
+
+    fn install_service(&self, program: &Path) -> std::io::Result<()> {
+        if let Some(dir) = program.parent() {
+            banc_platform::package::relabel(dir);
+        }
+        banc_platform::service::install(program)
+    }
+
+    fn restart_service(&self) -> std::io::Result<()> {
+        banc_platform::package::relabel(Path::new(banc_platform::package::ROOT));
+        banc_platform::service::restart_if_enabled()
+    }
+
+    fn remove_service(&self) -> std::io::Result<()> {
+        banc_platform::service::uninstall()
+    }
+
+    fn stop_programs(&self, dir: &Path) {
+        banc_platform::package::stop_programs(dir);
+    }
+
+    fn tell_agent(&self) {
+        let _ = Self::ask(&Request::CheckUpdate);
     }
 }
 

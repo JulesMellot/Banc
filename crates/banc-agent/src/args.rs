@@ -71,6 +71,9 @@ Usage:
   banc-agent update                        install the latest version now
   banc-agent service install|uninstall     register or remove the system service
   banc-agent update-apply <file>           install a downloaded update (started by the agent)
+  banc-agent package-setup|package-remove  put the programs of the Linux package in
+                                           place, or remove them (run by its
+                                           scripts)
 
 Options:
   --volume <dir>     folder of the projects (default: the Banc volume)
@@ -206,6 +209,9 @@ pub enum Command {
     InstallService,
     UninstallService,
     ApplyUpdate(PathBuf),
+    /// Run by the scripts of the Linux package.
+    SetUpPackage,
+    RemovePackage,
     Help,
     Version,
 }
@@ -463,6 +469,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         (Some(banc_agent::update::APPLY_COMMAND), [file]) => {
             Ok(Command::ApplyUpdate(PathBuf::from(file)))
         }
+        (Some(banc_agent::package::SETUP_COMMAND), []) => Ok(Command::SetUpPackage),
+        (Some(banc_agent::package::REMOVE_COMMAND), []) => Ok(Command::RemovePackage),
         (Some(other), _) => Err(format!("unknown command or arguments: {other}").into()),
         (None, _) => Err("unexpected arguments".into()),
     }
@@ -648,6 +656,15 @@ mod tests {
             parse_args(&["update-apply", "/a/pending.json"]).unwrap(),
             Command::ApplyUpdate(PathBuf::from("/a/pending.json"))
         );
+        assert_eq!(
+            parse_args(&["package-setup"]).unwrap(),
+            Command::SetUpPackage
+        );
+        assert_eq!(
+            parse_args(&["package-remove"]).unwrap(),
+            Command::RemovePackage
+        );
+        assert!(parse_args(&["package-remove", "x"]).is_err());
         assert_eq!(parse_args(&["--version"]).unwrap(), Command::Version);
         assert_eq!(parse_args(&["--help"]).unwrap(), Command::Help);
     }

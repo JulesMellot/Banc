@@ -56,7 +56,7 @@ Phases 1 and 2 pass in CI and are waiting for their hand test on real machines. 
 
 The server is a prebuilt image, `ghcr.io/julesmellot/banc-server` (amd64, arm64), that runs comfortably on a 2 GB VPS. On Coolify or Dokploy, point it at this repository's `docker-compose.yml` and give it a domain: there is nothing else to fill in. Step by step, including a plain VPS with Caddy: [`packaging/server/README.md`](packaging/server/README.md).
 
-The workstation app for macOS (`.dmg`, Apple silicon and Intel) and Windows (`.exe`) is attached to each [release](https://github.com/JulesMellot/Banc/releases). Linux packages arrive with phase 7; until then, `cargo xtask dist` builds the binaries.
+The workstation app for macOS (`.dmg`, Apple silicon and Intel), Windows (`.exe`) and Linux (`.deb`, `.rpm`, x86_64) is attached to each [release](https://github.com/JulesMellot/Banc/releases). Linux packages arrive with phase 7; until then, `cargo xtask dist` builds the binaries.
 
 ## Build it
 

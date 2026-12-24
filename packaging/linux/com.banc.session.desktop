@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Banc
+Exec=/opt/banc/bin/banc-session
+TryExec=/opt/banc/bin/banc-session
+Icon=com.banc.app
+NoDisplay=true
+Terminal=false
+X-GNOME-Autostart-enabled=true

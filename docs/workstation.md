@@ -8,7 +8,7 @@ The agent, window and session helper work together on the workstation. See [the 
 |---|---|---|---|
 | `banc-agent` | system service (root, LocalSystem) | always | Machine key, enrollment, connection to the server, inventory |
 | `banc-app` (the window) | the user | while the window is open | `banc://` links, joining a team, the workstation's state, the admin key |
-| `banc-session` | the user | the whole session | Tray icon with the agent's state (macOS, Windows), automatic synchronization while Resolve is open |
+| `banc-session` | the user | the whole session | Tray icon with the agent's state, automatic synchronization while Resolve is open |
 
 The window and the tray icon never talk to the server about the workstation: they ask the agent, over its local endpoint. The one exception is the admin key, which belongs to a person, not to the machine: the window registers it on the server itself.
 
@@ -107,7 +107,7 @@ A cut network is only noticed when a connection fails, after iroh's 30 seconds o
 
 The agent's status carries `latency_ms`, the round trip to the server on the path in use. The connection measures it for its own needs: Banc sends nothing for this. Above 40 ms, the window warns above the projects, before anyone opens one. The limit is fixed (`MAX_LATENCY_MS` in `ui/src/lib/agent.ts`).
 
-When Resolve cannot reach the library any more, the window says so within 5 seconds of the agent knowing it, and the tray icon within a minute (macOS and Windows). The agent knows it when a new connection of Resolve fails, or when its own connection to the server is lost, after 30 seconds of silence. A cut shorter than that goes unnoticed.
+When Resolve cannot reach the library any more, the window says so within 5 seconds of the agent knowing it, and the tray icon within a minute. The agent knows it when a new connection of Resolve fails, or when its own connection to the server is lost, after 30 seconds of silence. A cut shorter than that goes unnoticed.
 
 ### Joining the library
 
@@ -251,7 +251,9 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 ## Tray icon
 
-`banc-session` shows an icon in the menu bar (macOS, no Dock icon) or the notification area (Windows). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. A conflict between two versions of a file takes the place of the state until the icon is used, and so does a [notification](notifications.md) that the system may not have shown. On Linux there is no icon yet: `tray-icon` needs GTK there; the helper waits for the end of the session. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
+`banc-session` shows an icon in the menu bar (macOS, no Dock icon), the notification area (Windows) or the system tray (Linux). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. A conflict between two versions of a file takes the place of the state until the icon is used, and so does a [notification](notifications.md) that the system may not have shown. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. On Linux, the package brings the file in `/etc/xdg/autostart`. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
+
+On Linux the icon follows the StatusNotifierItem and `com.canonical.dbusmenu` protocols (`banc_platform::tray`), spoken directly over the session bus: `tray-icon` needs GTK there, and the D-Bus libraries bring more code than the few messages used. The desktop draws the icon and the menu. KDE Plasma and Ubuntu show it as they are; **GNOME elsewhere (Rocky, Fedora, Debian) needs the extension "AppIndicator and KStatusNotifierItem Support"**. Without it, without a session bus, or while the desktop restarts, the helper does all the rest and shows its icon as soon as something can draw it. It tries a missing bus again once a minute, never more.
 
 ## Automatic synchronization
 
@@ -265,7 +267,7 @@ It also sets the Banc volume and local scripting in Resolve's preferences, with 
 
 ## Staying on
 
-The service starts with the machine, before anyone logs in, and restarts after a failure: `KeepAlive` on macOS, `Restart=always` on Linux, failure actions on Windows. The window is not meant to stay open: it ends when it closes, and opens from the tray icon.
+The service starts with the machine, before anyone logs in, and restarts after a failure: `KeepAlive` on macOS, `Restart=always` on Linux, failure actions on Windows. On Linux, a service that an administrator disabled stays disabled when the package is upgraded. The window is not meant to stay open: it ends when it closes, and opens from the tray icon.
 
 ## Updates
 
@@ -293,6 +295,41 @@ The download site is not trusted: the release key decides, and its private half 
 
 A window left open during an update is still the old program: it offers to reopen itself.
 
+## Linux packages
+
+Each release has a `.deb` and an `.rpm`, for x86_64 like Resolve. The package brings the service, enabled and started, the window in the applications menu, the `banc://` links and the helper that starts at login. The person opens Banc and pastes the address and the key.
+
+| System | Package | Window |
+|---|---|---|
+| Rocky Linux, AlmaLinux, RHEL 8 and 9 | `.rpm` | WebKitGTK 4.0 |
+| Fedora | `.rpm` | WebKitGTK 4.1 |
+| Ubuntu 22.04 and later, Debian 12 and later | `.deb` | WebKitGTK 4.1 |
+
+`packaging/linux/smoke-test.sh` tries Rocky 8 and 9, Fedora, Ubuntu 22.04 and Debian 12. The package has two builds of the window, one per interface of WebKitGTK, and `banc-app` starts the one that the system can run. The agent and the helper only need glibc 2.28. RHEL 10 and its relatives have WebKitGTK in EPEL only: `dnf install epel-release` first, not tried.
+
+### Who writes which file
+
+| Folder | Written by |
+|---|---|
+| `/opt/banc/package` | The package manager only. Nothing runs from there but the scripts of the package |
+| `/opt/banc/bin` | Banc only: the programs that run. The package manager does not know this folder |
+| `/etc/systemd`, `/usr/lib/systemd/system/banc-agent.service` | The unit belongs to the package. Banc writes no second one, and removes the one that `banc-agent service install` made before the package |
+
+So the automatic update stays the same as on macOS and Windows: signed, agreed by a person, put back when the new version does not answer. The package is only another way to bring a version. After an installation or an upgrade, its script runs `banc-agent package-setup`, which compares the two folders:
+
+| The package brings | What happens |
+|---|---|
+| A newer version, or nothing is installed | Installed at once, and the service restarts |
+| A newer version while Resolve is open | The agent installs it once Resolve is closed, with the same way back as an update |
+| The same version | Installed again, for a damaged file |
+| An older version than the one Banc installed | Kept as it is, and the package manager shows it: "is kept". An `apt upgrade` or a `dnf reinstall` never brings an old program back |
+
+Only the updates that the agent installs are put back by themselves. A package installed while Resolve is closed replaces the programs directly, as package managers do: if that version does not start, install the previous package after removing this one.
+
+To really go back to an older version, remove the package, then install the older one.
+
+Removing the package stops the service, the helper and the window, and deletes the programs. It never deletes the state and the key of the machine (`/var/lib/banc`), the logs, nor a file of a project: installed again, the workstation is still in its team. `apt purge` does the same, and prints where these files are. To delete them, first revoke the machine in the web admin, then delete `/var/lib/banc` by hand.
+
 ## Resource use at rest
 
-See [measurements](measurements.md). The latest Linux run measured the agent at 5.7 MB alone and 11.3 MB connected, and the session helper at 3.6 MB.
+See [measurements](measurements.md). The latest Linux run measured the agent at 6.6 MB alone and 12.7 MB connected, and the session helper at 6.0 MB with its icon.

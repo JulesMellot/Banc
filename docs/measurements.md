@@ -29,7 +29,7 @@ macOS and Windows measurements: to be done by hand in phase 1, once `idle-bench`
 
 **Phase 1, workstation side.** Not enrolled, the agent waits on its local endpoint: 5.2 MB, more than phase 0 only because its binary grew (iroh, rustls, reqwest). Enrolled, it keeps an iroh connection to the server and to the relay: 10.2 MB, of which about 2 MB are its own memory and 8 MB the code pages of its binary. That is why the release profile is optimized for size: with `opt-level = 3` and thin LTO the binary was 13 MB and the enrolled agent 14.1 MB, against a 15 MB target. The two ticks a minute are iroh's keep-alives (QUIC every 5 seconds per path, relay every 15 seconds), kept for NAT traversal.
 
-macOS and Windows: by hand, step 6 of `docs/phase1-checklist.md`. On those OSes the session helper carries a tray icon and an event loop, which Linux does not have yet: its 10 MB target is to be checked there.
+macOS and Windows: by hand, step 6 of `docs/phase1-checklist.md`. On those OSes the session helper carries a tray icon and an event loop, which Linux did not have then: its 10 MB target is to be checked there.
 
 **Phase 1, server side.** The agent is unchanged since phase 0, so its measurement stands. The server runs the API, the iroh endpoint (connected to its own relay) and the relay, with a database holding one admin. The release binary is 17.6 MB. With the size profile of the workstation side: 10.2 MB and 13.4 MB at rest.
 
@@ -333,3 +333,15 @@ At rest, `cargo xtask idle-bench`. A depot with nothing to erase waits for a not
 | Session helper | 5.5 MB | 1 |
 
 The helper holds one more wait on the agent, answered every 5 minutes at most. The HTTP client of the webhook is in the server only.
+
+## Lot 7.3, icon on Linux, 2026-12-24
+
+`cargo xtask idle-bench`, release build, same machine. The helper now has its icon, shown by a fake desktop on a private bus.
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.6 MB | 0 |
+| Agent, enrolled and connected | 12.7 MB | 2 |
+| Session helper, with its icon | 6.0 MB | 1 |
+
+A first run, while containers were running, gave 13.3 MB for the connected agent and the same figures for the rest.

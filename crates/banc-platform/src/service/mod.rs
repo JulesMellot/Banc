@@ -48,6 +48,17 @@ pub fn is_installed() -> bool {
     os::is_installed()
 }
 
+/// After a package replaced the programs: restarts the agent, unless an
+/// administrator turned the service off.
+pub fn restart_if_enabled() -> std::io::Result<()> {
+    os::restart_if_enabled()
+}
+
+/// Ends an update being applied by [`launch_updater`], if there is one.
+pub fn stop_updater() {
+    os::stop_updater();
+}
+
 /// Stops the agent and removes its registration. Its data stays.
 pub fn uninstall() -> std::io::Result<()> {
     os::uninstall()
@@ -112,6 +123,15 @@ WantedBy=multi-user.target
 ",
         program.display()
     )
+}
+
+/// Whether `text` is a unit that Banc wrote, for whatever program: one that an
+/// administrator changed is not.
+pub fn is_own_unit(text: &str) -> bool {
+    text.lines()
+        .find_map(|line| line.strip_prefix("ExecStart=\""))
+        .and_then(|rest| rest.strip_suffix(&format!("\" {SERVICE_ARG}")))
+        .is_some_and(|program| systemd_unit(Path::new(program)) == text)
 }
 
 /// launchd property list of the agent.
@@ -232,6 +252,21 @@ mod tests {
         );
         assert!(unit.contains("WantedBy=multi-user.target"));
         assert!(unit.contains("RuntimeDirectory=banc"));
+    }
+
+    #[test]
+    fn the_package_has_the_same_unit() {
+        let packaged = include_str!("../../../../packaging/linux/banc-agent.service");
+        let programs = Path::new(crate::package::ROOT).join("bin/banc-agent");
+        assert_eq!(packaged, systemd_unit(&programs));
+    }
+
+    #[test]
+    fn a_unit_changed_by_hand_is_recognized() {
+        let unit = systemd_unit(Path::new("/usr/local/bin/banc-agent"));
+        assert!(is_own_unit(&unit));
+        assert!(!is_own_unit(&unit.replace("RestartSec=5", "RestartSec=9")));
+        assert!(!is_own_unit(""));
     }
 
     #[test]

@@ -561,7 +561,7 @@ Acceptance:
 ### Phase 7. Distribution and updates
 
 - Signed automatic update, rollback if the new version does not start. Done.
-- Installers: signed and notarized `.pkg`, signed `.msi`, `.deb`, `.rpm`, AppImage.
+- Installers: signed and notarized `.pkg`, signed `.msi`; `.deb` and `.rpm`: done, `packaging/linux/`. No AppImage: it cannot install a service.
 - Depot as a Docker image for Synology and QNAP: done, `packaging/depot/`. (The server's Docker Compose setup: `packaging/server/`.)
 - Nightly SQLite backup to the depot.
 
