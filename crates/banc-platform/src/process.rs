@@ -1,14 +1,29 @@
 //! The current process.
 
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
 /// Exit code of a program that started its replacement. Not a success, so
 /// that launchd starts the program again if the replacement did not survive
 /// the end of the job.
 const RESTARTING: i32 = 75;
 
+/// Where this program is installed. Asked once, early: after an update moved
+/// or deleted its file, Linux answers with the old file, not with the new one
+/// that took its place.
+pub fn program() -> std::io::Result<PathBuf> {
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(known) = PROGRAM.get() {
+        return Ok(known.clone());
+    }
+    let found = std::env::current_exe()?;
+    Ok(PROGRAM.get_or_init(|| found).clone())
+}
+
 /// Starts the program on disk again with the same arguments, then ends this
 /// process. Returns only if the new process could not be started.
 pub fn restart() -> std::io::Result<()> {
-    let program = std::env::current_exe()?;
+    let program = program()?;
     let mut command = std::process::Command::new(program);
     command.args(std::env::args_os().skip(1));
     detach(&mut command);

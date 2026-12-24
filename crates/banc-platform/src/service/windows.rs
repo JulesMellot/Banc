@@ -105,6 +105,14 @@ fn open(access: ServiceAccess) -> std::io::Result<windows_service::service::Serv
         .map_err(error)
 }
 
+/// Only a Linux package needs these two: the installers of this system do the
+/// work themselves.
+pub(super) fn restart_if_enabled() -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub(super) fn stop_updater() {}
+
 pub(super) fn stop() -> std::io::Result<()> {
     let service = open(ServiceAccess::QUERY_STATUS | ServiceAccess::STOP)?;
     // Already stopped: the wait below ends at once.

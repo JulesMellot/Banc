@@ -47,6 +47,14 @@ pub(super) fn uninstall() -> std::io::Result<()> {
     }
 }
 
+/// Only a Linux package needs these two: the installers of this system do the
+/// work themselves.
+pub(super) fn restart_if_enabled() -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub(super) fn stop_updater() {}
+
 /// `bootout` may return while the agent is still closing its connections,
 /// and launchd refuses to start a job that has not left yet: waits until it
 /// is gone. Already stopped is fine.

@@ -17,6 +17,7 @@ pub mod files;
 pub mod install;
 mod library;
 pub mod local;
+pub mod package;
 pub mod packages;
 pub mod project;
 mod renders;

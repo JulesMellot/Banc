@@ -31,9 +31,9 @@ The server writes the event in the table `news`, for a machine, in the same tran
 |---|---|---|
 | macOS | `osascript`, with a fixed script and the texts as arguments | Under the name of the script editor. macOS says nothing if the person turned these off |
 | Windows | A balloon of the tray icon | None without the icon |
-| Linux | `notify-send` | None without this program: the log says so |
+| Linux | `notify-send` | The packages recommend the package that brings it (`libnotify-bin`, `libnotify`). Without it, the text is on the tray icon only |
 
-Names are data: they are arguments of a program or fields of a structure, never part of a script, a command line or XML. When the system may not have shown a notification, its text stays on the tray icon until someone clicks it (macOS and Windows).
+Names are data: they are arguments of a program or fields of a structure, never part of a script, a command line or XML. When the system may not have shown a notification, its text stays on the tray icon until someone clicks it.
 
 None of the three has been seen on a real desktop yet.
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Banc
+Comment=Les postes DaVinci Resolve de l'équipe, prêts à monter.
+Exec=/opt/banc/bin/banc-app %u
+TryExec=/opt/banc/bin/banc-app
+Icon=com.banc.app
+Categories=AudioVideo;Video;
+MimeType=x-scheme-handler/banc;
+Terminal=false
+StartupNotify=true

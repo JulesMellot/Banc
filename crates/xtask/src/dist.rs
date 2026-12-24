@@ -1,6 +1,7 @@
 //! `cargo xtask dist`: release binaries, sorted by target.
 //! `cargo xtask bundle-app`: the window with the agent and the session
-//! helper beside it, as an installer and as the files of an update.
+//! helper beside it, as an installer (a `.deb` and a `.rpm` on Linux) and as
+//! the files of an update.
 
 use std::path::Path;
 
@@ -21,13 +22,37 @@ pub fn dist(root: &Path, targets: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Builds the agent and the session helper, places them where Tauri
-/// expects its side programs, then bundles the window for this machine.
+/// The installer of this machine's system, and the files of an update.
 pub fn bundle_app(
     root: &Path,
     version: Option<&str>,
     payload: Option<&Path>,
 ) -> anyhow::Result<()> {
+    let ui = root.join("ui");
+    for args in [&["install", "--frozen-lockfile"][..], &["build"]] {
+        run(tool("pnpm").args(args).current_dir(&ui))?;
+    }
+    if cfg!(target_os = "linux") {
+        // In containers: a program only runs on systems at least as recent
+        // as the one it was built on.
+        run(
+            std::process::Command::new(root.join("packaging/linux/build.sh"))
+                .args(version)
+                .current_dir(root),
+        )?;
+    } else {
+        tauri_bundle(root, &ui, version)?;
+    }
+    if let Some(payload) = payload {
+        let files = release::bundled_files(root)?;
+        release::write_payload(&files, &release::platform(), payload)?;
+    }
+    Ok(())
+}
+
+/// Builds the agent and the session helper, places them where Tauri
+/// expects its side programs, then bundles the window for this machine.
+fn tauri_bundle(root: &Path, ui: &Path, version: Option<&str>) -> anyhow::Result<()> {
     let target = host_target()?;
     let mut build = cargo(&[
         "build",
@@ -46,7 +71,6 @@ pub fn bundle_app(
         build.env("BANC_VERSION", version);
     }
     run(build.current_dir(root))?;
-    let ui = root.join("ui");
     let binaries = ui.join("src-tauri/binaries");
     std::fs::create_dir_all(&binaries)?;
     let suffix = std::env::consts::EXE_SUFFIX;
@@ -55,9 +79,6 @@ pub fn bundle_app(
         let to = binaries.join(format!("{binary}-{target}{suffix}"));
         std::fs::copy(&from, &to)
             .with_context(|| format!("copying {} to {}", from.display(), to.display()))?;
-    }
-    for args in [&["install", "--frozen-lockfile"][..], &["build"]] {
-        run(tool("pnpm").args(args).current_dir(&ui))?;
     }
     let mut tauri = tool("pnpm");
     tauri.args(["tauri", "build", "--config", "src-tauri/bundle.conf.json"]);
@@ -68,11 +89,7 @@ pub fn bundle_app(
         std::fs::write(&config, format!("{{\"version\":\"{version}\"}}"))?;
         tauri.arg("--config").arg(&config);
     }
-    run(tauri.current_dir(&ui))?;
-    if let Some(payload) = payload {
-        let files = release::bundled_files(root)?;
-        release::write_payload(&files, &release::platform(), payload)?;
-    }
+    run(tauri.current_dir(ui))?;
     say(&format!(
         "\nBundles in {}",
         ui.join("src-tauri/target/release/bundle").display()

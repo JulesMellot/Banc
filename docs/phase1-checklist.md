@@ -18,11 +18,11 @@ Follow `packaging/server/README.md`: Coolify, or a plain VPS with Docker. Then c
 
 ## 3. One machine of each OS enrolls with a link
 
-For each OS, after installing the bundle (`.app` or `.dmg` on macOS, the NSIS installer on Windows, the `.deb` on Linux: not the AppImage, whose path changes at each start):
+For each OS, after installing the bundle (`.app` or `.dmg` on macOS, the NSIS installer on Windows, the `.deb` or the `.rpm` on Linux):
 
 1. In the web admin, create an invitation (role of your choice). Copy the link.
 2. On the machine, click the link (send it to yourself by mail or chat). Expected: the Banc window opens on "Rejoindre l'équipe" with the server and the fingerprint of step 2.
-3. The first time, the window says the service is not installed: "Installer". Expected: the OS's own administrator prompt, once.
+3. The first time, the window says the service is not installed: "Installer". Expected: the OS's own administrator prompt, once. On Linux the package has already installed it: no such question.
 4. "Rejoindre". Expected: the window shows the workstation, "Relié au serveur" within a few seconds.
 5. In the web admin: the machine is "En ligne", with its OS and Resolve version.
 
@@ -54,9 +54,9 @@ Leave each enrolled machine 5 minutes without touching Banc, Resolve closed, the
 
 Targets: agent under 15 MB, session helper under 10 MB, CPU time not moving between the two readings (or by a few hundredths of a second). Write the figures into `docs/measurements.md`.
 
-## 7. Tray icon (macOS, Windows)
+## 7. Tray icon
 
-Start `banc-session` (next to the application; phase 7 starts it at login). Expected: an icon in the menu bar or the notification area, its menu with the agent's state, "Ouvrir Banc" opens the window, "Quitter" ends it.
+Log out and in again. Expected: an icon in the menu bar or the notification area (GNOME outside Ubuntu: only with the extension of [the workstation](workstation.md#tray-icon)), its menu with the agent's state, "Ouvrir Banc" opens the window, "Quitter" ends it.
 
 ## Recording
 

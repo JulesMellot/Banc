@@ -151,7 +151,7 @@ pub fn agent_binary() -> CommandResult<PathBuf> {
     if let Some(path) = std::env::var_os("BANC_AGENT_BIN") {
         return Ok(PathBuf::from(path));
     }
-    let exe = std::env::current_exe().map_err(|e| CommandError::new("internal", e))?;
+    let exe = banc_platform::process::program().map_err(|e| CommandError::new("internal", e))?;
     let name = format!("banc-agent{}", std::env::consts::EXE_SUFFIX);
     let path = exe
         .parent()
@@ -169,7 +169,7 @@ pub fn session_binary() -> CommandResult<PathBuf> {
     if let Some(path) = std::env::var_os("BANC_SESSION_BIN") {
         return Ok(PathBuf::from(path));
     }
-    let exe = std::env::current_exe().map_err(|e| CommandError::new("internal", e))?;
+    let exe = banc_platform::process::program().map_err(|e| CommandError::new("internal", e))?;
     Ok(exe.with_file_name(format!("banc-session{}", std::env::consts::EXE_SUFFIX)))
 }
 

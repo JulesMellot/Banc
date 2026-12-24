@@ -1,9 +1,8 @@
 //! Banc session helper: system tray icon and Resolve bridge.
 //!
-//! Phase 1: the tray icon on macOS and Windows, with the agent's state and
-//! a way to open the window. On Linux there is no tray icon yet: the helper
-//! waits for the end of the session. `bridge-check` tries the bridge to Resolve
-//! by hand.
+//! The tray icon, with the agent's state and a way to open the window, and
+//! what runs behind it during the whole session. `bridge-check` tries the
+//! bridge to Resolve by hand.
 
 mod args;
 mod bridge_check;
@@ -103,6 +102,8 @@ fn main() -> ExitCode {
 }
 
 fn run() -> anyhow::Result<ExitCode> {
+    // Before an update can move this program.
+    let _ = banc_platform::process::program();
     // `lexopt` repeats the message in the error's cause: keep only the
     // text.
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -540,7 +541,7 @@ fn single_instance() -> anyhow::Result<Option<std::fs::File>> {
 
 /// When the program on disk was written.
 fn program_date() -> Option<SystemTime> {
-    std::fs::metadata(std::env::current_exe().ok()?)
+    std::fs::metadata(banc_platform::process::program().ok()?)
         .ok()?
         .modified()
         .ok()
@@ -571,7 +572,7 @@ async fn agent_status(socket: &std::path::Path) -> Option<AgentStatus> {
 /// The program that `variable` names, or `name` next to this one.
 fn program(variable: &str, name: &str) -> Option<PathBuf> {
     std::env::var_os(variable).map(PathBuf::from).or_else(|| {
-        let exe = std::env::current_exe().ok()?;
+        let exe = banc_platform::process::program().ok()?;
         Some(exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
     })
 }
@@ -592,8 +593,12 @@ fn open_window() {
     let Some(program) = program("BANC_APP_BIN", "banc-app") else {
         return;
     };
-    if let Err(error) = std::process::Command::new(&program).spawn() {
-        tracing::error!(name: "window_start_failed", program = %program.display(), "cannot open the window: {error}");
+    match std::process::Command::new(&program).spawn() {
+        // Waited for, or Linux keeps a trace of every closed window.
+        Ok(mut window) => drop(std::thread::spawn(move || window.wait())),
+        Err(error) => {
+            tracing::error!(name: "window_start_failed", program = %program.display(), "cannot open the window: {error}");
+        }
     }
 }
 

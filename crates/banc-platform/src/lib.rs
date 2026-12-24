@@ -15,6 +15,7 @@ pub mod logging;
 pub mod loopback;
 pub mod machine;
 pub mod notify;
+pub mod package;
 pub mod paths;
 pub mod plist;
 pub mod process;

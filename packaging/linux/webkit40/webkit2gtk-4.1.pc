@@ -1,0 +1,4 @@
+Name: webkit2gtk-4.1
+Description: The 4.0 interface under the name that wry asks for
+Version: 2.54.0
+Requires: webkit2gtk-4.0
