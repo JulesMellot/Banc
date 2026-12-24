@@ -257,8 +257,8 @@ mod tests {
     #[test]
     fn the_package_has_the_same_unit() {
         let packaged = include_str!("../../../../packaging/linux/banc-agent.service");
-        let programs = Path::new(crate::package::ROOT).join("bin/banc-agent");
-        assert_eq!(packaged, systemd_unit(&programs));
+        let program = format!("{}/bin/banc-agent", crate::package::ROOT);
+        assert_eq!(packaged, systemd_unit(Path::new(&program)));
     }
 
     #[test]
