@@ -216,7 +216,7 @@ describe('a machine', () => {
   it('is off or never came, but not "off since"', () => {
     expect(presenceOf(machine(1), NOW).text.key).toBe('machine.online');
     expect(presenceOf(machine(1, { online: false }), NOW).text.values).toEqual({
-      when: 'il y a 1 min',
+      when: 'il y a 1\u00a0min',
     });
     const never = machine(1, { online: false, last_seen_at: null });
     expect(presenceOf(never, NOW).text.key).toBe('machine.never_seen');
@@ -307,6 +307,6 @@ describe('the backup line', () => {
     const status = { last_good: null, failed_at: NOW } as BackupStatus;
     expect(backupLine(status, NOW)).toBeNull();
     const good = { last_good: { made_at: NOW - 60, library: { state: 'off' } } } as BackupStatus;
-    expect(backupLine(good, NOW)?.values).toEqual({ when: 'il y a 1 min' });
+    expect(backupLine(good, NOW)?.values).toEqual({ when: 'il y a 1\u00a0min' });
   });
 });

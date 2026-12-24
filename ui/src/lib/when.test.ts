@@ -23,6 +23,13 @@ describe('whenText', () => {
     expect(at('2026-12-24T12:05:00+01:00', now)).toBe("aujourd'hui à 12 h 05");
   });
 
+  it('never cuts an hour in two lines', () => {
+    const text = (then: string) => whenText(seconds(then), seconds(now), ZONE);
+    expect(text('2026-12-23T15:15:00+01:00')).toBe('hier à 15\u00a0h\u00a015');
+    expect(text('2026-12-23T15:00:00+01:00')).toBe('hier à 15\u00a0h');
+    expect(text('2026-12-24T13:00:00+01:00')).toBe('il y a 5\u00a0min');
+  });
+
   it('names the days nearby', () => {
     expect(at('2026-12-24T00:00:00+01:00', now)).toBe("aujourd'hui à 0 h");
     expect(at('2026-12-23T23:59:00+01:00', now)).toBe('hier à 23 h 59');
