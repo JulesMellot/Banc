@@ -121,7 +121,9 @@ Changez aussi le mot de passe de l'administration web, avec la commande [Forgott
 
 ### Le NAS est perdu
 
-Révoquez-le, puis installez un nouveau dépôt. Laissez les postes allumés : il reprend ce qu'ils ont encore. Ce qui n'était que sur lui est perdu : anciennes révisions, fichiers libérés partout ailleurs, projets archivés. Les sauvegardes du serveur aussi : une fois le nouveau dépôt en ligne, cliquez sur **Sauvegarder maintenant**.
+S'il est seulement éteint ou déconnecté, rallumez-le et ne le révoquez pas : un NAS révoqué repart de zéro, même s'il rejoint de nouveau l'équipe.
+
+S'il est vraiment perdu, révoquez-le, puis installez un nouveau dépôt. Laissez les postes allumés : il reprend ce qu'ils ont encore. Ce qui n'était que sur lui est perdu : anciennes révisions, fichiers libérés partout ailleurs, projets archivés. Les sauvegardes du serveur aussi : une fois le nouveau dépôt en ligne, cliquez sur **Sauvegarder maintenant**.
 
 ## Mettre à jour
 
