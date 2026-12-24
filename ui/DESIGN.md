@@ -1,0 +1,122 @@
+# Design of the Banc interface
+
+One Svelte frontend shows two interfaces: the window on a workstation
+(`src/app`) and the web admin (`src/admin`). They share this base. `App.svelte`
+loads one or the other, each with its own CSS.
+
+## Intent
+
+An editor opens Banc for ten seconds, between two things to do in Resolve. The
+screen answers at once: is my project up to date, who is in it, may I format
+this card, does something wait for me. So:
+
+- One thing at a time. A list on the left, what is chosen on the right.
+- One main action per screen, in orange. For a project it is "Ouvrir dans
+  Resolve". Everything else is quieter.
+- What goes well takes one line. What needs a person comes first, with its
+  action, from any screen (`lib/notices.ts`, `app/Notices.svelte`).
+- What Banc does by itself has no button. A button for it appears only when it
+  failed, or when clicking is the only way out.
+- Banc shows what it knows. A value it does not have is not shown, and never
+  guessed.
+- Rare things are folded away or in "Ce poste", but nothing is out of reach.
+
+The look comes from the tool next to it: dark, dense, flat, thin lines, and
+the tracks of a timeline for the media of a project.
+
+## Tokens
+
+All in `src/styles.css`, and no color is written anywhere else. They are in
+OKLCH, and the build adds plain values for older engines. The window is dark
+(`data-theme="dark"` on the root), the web admin follows the system.
+
+| Token                                      | For                                                         |
+| ------------------------------------------ | ----------------------------------------------------------- |
+| `--bg`, `--side`, `--raised`               | the page, the side bar and fields, a surface above the page |
+| `--line`, `--edge`                         | lines that separate, borders of fields                      |
+| `--fg`, `--muted`                          | text, quieter text                                          |
+| `--accent`, `--accent-over`, `--on-accent` | the main action and the focus ring, nothing else            |
+| `--ok`, `--warn`, `--bad`                  | a state, always with words                                  |
+| `--clip-a`, `--clip-b`                     | clips of the tracks: picture, then sound and graphics       |
+| `--radius`, `--radius-large`               | 6 px and 10 px                                              |
+
+`lib/colors.test.ts` checks the contrast of both themes (WCAG AA). A new token
+that carries text goes in it.
+
+## Type
+
+Archivo, variable in weight and width, bundled (`@fontsource-variable/archivo`,
+license in `public/licenses`). Never from the network. Titles are wider
+(`font-stretch` 106 to 118%), not only bigger.
+
+|                          | Size  | Weight                          |
+| ------------------------ | ----- | ------------------------------- |
+| Title of a screen (`h1`) | 26 px | 650                             |
+| Part (`h2`)              | 17 px | 650                             |
+| Text                     | 14 px | 400, 600 for what one looks for |
+| Detail (`small`)         | 13 px | 400                             |
+| Head of a table          | 12 px | 400                             |
+
+Digits have a fixed width. The monospace font is for what is copied or
+compared: codes, paths, hashes.
+
+## Components
+
+- `button`: the common one. `.primary`: the main action, once per screen.
+  `.link`: a quiet action in a line. `.danger`: deletes something, after a
+  question on the same screen.
+- `label.check`: a box and its text, one target.
+- `table`: thin lines, no frame, numbers on the right (`.n`).
+- `progress`: 4 px, always beside the figure in words.
+- `[role='alert']`: a failure. `.ok`, `.warn`, `.bad`, `.muted`: tones of text.
+- In the window (`app/app.css`): `.head` (name, one line, main action), `.part`
+  (a part and its action), `.note` (what needs a person: one surface, no
+  frame), `.stack`, `.actions`.
+- `app/Row.svelte`: a line of "Ce poste": what, how it stands, what can be
+  done. `app/Fold.svelte`: folded away, starts its content once opened.
+  `app/Help.svelte`: a longer explanation, behind the question it answers.
+  `app/Tracks.svelte`: media as tracks. Filled is here, outlined is only on the
+  NAS, and the text beside says the same thing.
+
+Every control shows hover, focus, disabled and busy. While something goes on,
+its button says what ("Ouverture…") and cannot be clicked again. Targets are at
+least 24 px high. Everything works with the keyboard, tabs with the arrows.
+Motion is limited to short color changes, and off with reduced motion.
+
+Not here: decorative gradients, glows, shadows, colored side borders, a card in
+a card, icons in tiles, pills. The one gradient of the window says that the
+page goes on below.
+
+The window opens at 1000 × 680 and goes down to 640 × 460. Check both, a very
+long project name and twenty projects.
+
+## Words
+
+In French, in `src/lib/i18n/fr.json`, with these rules:
+
+- Short, direct, "vous". One idea per sentence. Say what happened, then what to
+  do.
+- Words of the trade: poste, NAS, rush, proxy (des proxys), timeline, carte,
+  export, rendu. Not "dépôt", "manifeste", "paquet", "pair" or "révision".
+- A button says what it does: "Copier une carte", never "OK" or "Valider".
+- Dates as people say them, through `lib/when.ts`: "il y a 5 min", "hier à
+  18 h 40", "ce soir à 21 h".
+- A word agrees with its number: `{n} {n|fichier|fichiers}`, never
+  "fichier(s)". Not in the texts that Rust reads (`notice.*`, `tray.*`,
+  `queue.failed*`), which only replace `{name}`.
+- No em dash. No non-breaking space to type: `t()` puts them.
+- A help text over two lines goes behind its question (`Help`).
+- A warning that protects files is never softened, shortened out of its meaning
+  or folded away. "Vous pouvez la formater" is only for a card in the state
+  `safe`. Everything else, even unknown, says "Ne formatez pas".
+
+A change of a text quoted in `docs/guides/` changes the guide in the same PR:
+`lib/i18n/guides.test.ts` compares them.
+
+## Where decisions live
+
+A component shows. What it shows is decided by pure functions in `src/lib`,
+with their tests: `project.ts` (where a project stands, tracks), `cards.ts` (may
+a card be formatted), `notices.ts` (what is announced, and in which order),
+`when.ts`, `tabs.ts`. What several screens share is in the `*.svelte.ts` files
+of `src/app`.
