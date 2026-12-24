@@ -4,7 +4,7 @@ A project is a folder that has the same content on every workstation, at the sam
 
 ## Using it
 
-In the window of a connected workstation: **Créer le projet**, then **Synchroniser**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them and synchronize again. To copy a camera card, use [**Ajouter des rushes**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
+In the window of a connected workstation: **Nouveau projet**, then **Ouvrir dans Resolve**, or **Récupérer sans ouvrir Resolve**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them: they leave at the next synchronization. To copy a camera card, use [**Copier une carte**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
 
 The same from a terminal, as the editor:
 
@@ -48,7 +48,7 @@ The class follows from the path.
 
 ## Without anyone asking
 
-While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. The first synchronization is a click, on **Synchroniser** or **Ouvrir dans Resolve**.
+While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. The first synchronization is a click, on **Ouvrir dans Resolve** or **Récupérer sans ouvrir Resolve**. The window has no button to synchronize as long as this works. It offers one after a failure, when nothing came for 15 minutes with Resolve open, or when files wait and Resolve is closed (`syncOffer` in `ui/src/lib/project.ts`).
 
 | When | What |
 |---|---|
@@ -68,7 +68,7 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 
 ## Before turning a computer off
 
-**Publier et éteindre**, in the window, publishes every project of the workstation, then sends to [the cache of the VPS](peer-files.md#the-cache-of-the-vps) the proxies and media that no depot has yet. It then says one of two things: this computer can be turned off, or not yet and why. **Banc never turns it off itself.**
+**Vérifier avant d'éteindre**, in **Ce poste**, publishes every project of the workstation, then sends to [the cache of the VPS](peer-files.md#the-cache-of-the-vps) the proxies and media that no depot has yet. It then says one of two things: this computer can be turned off, or not yet and why. **Banc never turns it off itself.**
 
 | State | Meaning |
 |---|---|
@@ -86,7 +86,7 @@ Rushes, exports and versions never go to the cache. They wait for the depot on t
 
 ## Originals of a timeline
 
-**Récupérer les originaux de cette timeline**, under each project of the window, fetches the files that the timeline shown in Resolve uses, and no other rush. The project must be open in Resolve, on the team's library, and have been opened once from Banc on this workstation: that is how Banc knows its identifier.
+**Récupérer ceux de la timeline**, beside the rushes under **Médias**, fetches the files that the timeline shown in Resolve uses, and no other rush. The project must be open in Resolve, on the team's library, and have been opened once from Banc on this workstation: that is how Banc knows its identifier.
 
 1. `banc-session originals` asks Resolve for [the files of the timeline](resolve-bridge.md#the-files-of-a-timeline), then `banc-agent project originals` finds them among those of the project. Nothing is fetched yet: the window shows the number of files, their size and the free space.
 2. A second click runs `banc-agent project sync --listed`. It is an ordinary synchronization, as the user, that also fetches the files shown, whatever the timeline became in between.
@@ -113,7 +113,7 @@ Limits: what a cut download already took on the disk is not deducted if the wind
 
 ## History, restoring, retired files
 
-**Fichiers et historique**, under each project of the window, finds a file by a part of its path and lists its revisions: who published each one, from which machine, when, and whether somebody still holds it. The web admin shows the same lists, to read only. Both come from the server by pages of 32.
+**Tous les fichiers**, under **Fichiers** in each project of the window, finds a file by a part of its path and lists its revisions: who published each one, from which machine, when, and whether somebody still holds it. The web admin shows the same lists, to read only. Both come from the server by pages of 32.
 
 ### Restoring
 
@@ -210,7 +210,7 @@ Resolve does the sharing and the locking. Banc adds four things around it.
 
 **Turning collaboration on.** Resolve's documented scripting interface has no function for it, nor any to read whether it is on. The window gives the instruction once, to the person who created the project: File > Multiple User Collaboration. If Resolve refuses a project that someone else has open, the window names that person and gives the same instruction (`in_use`).
 
-**Who has it open.** The window shows it under each project, before anyone clicks.
+**Who has it open.** The window shows it beside the name of each project in the list, before anyone clicks.
 
 - While Resolve is open and the tunnel too, the session helper [observes Resolve](resolve-bridge.md#the-interface) once a minute and tells the server the identifier of the open project (`Request::Present`). An opening from Banc tells it at once. When Resolve closes, it says so once.
 - A project of another library is never told. One of the team's library that Banc does not know counts as none.
@@ -442,7 +442,7 @@ The server looks at every content of the project: current files, old revisions, 
 
 ### The final version
 
-The archive keeps the project of Resolve as its last [version](#versions). The server cannot make one, and never asks a workstation to: a person closes the project, or presses **Créer une version maintenant**.
+The archive keeps the project of Resolve as its last [version](#versions). The server cannot make one, and never asks a workstation to: a person closes the project, or presses **Garder une version maintenant**.
 
 A workstation that exports the project and finds it equal to the newest version, or that has just published it, tells the server (`VersionMatches`). It counts until somebody opens the project again. So no other version is asked for if the last one is right. If nobody can tell, or if there is no version at all, the page says how to make one, and the admin may tick that they archive without it. A project never opened in Resolve needs none.
 
@@ -494,7 +494,7 @@ A project takes its own size plus less than 1%: the service [holds the files in 
 
 ### Freeing space
 
-**Libérer de l'espace** removes files of a project from this workstation, and from nowhere else. Nothing is ever freed without a person: the window looks first and shows, per class, what is here against the whole project, the exact list with its sizes, and what stays with the reason. A second click deletes that list.
+**Libérer de la place sur ce poste**, under **Fichiers**, removes files of a project from this workstation, and from nowhere else. Nothing is ever freed without a person: the window looks first and shows, per class, what is here against the whole project, the exact list with its sizes, and what stays with the reason. A second click deletes that list.
 
 A file is deleted only if all of this is true. In doubt, it stays.
 

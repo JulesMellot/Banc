@@ -4,7 +4,7 @@ Copies a camera card, a disk or a folder into a project, checks the copy, and sa
 
 ## Using it
 
-In the window, under the project: **Ajouter des rushes**, then the folder, the shoot day and the camera, then **Copier et vérifier**. Each card has its own folder, `Rushes/D03/CamA/Carte01/`, then `Carte02`, with the folders of the card in it. Banc chooses the number and shows the folder before the copy. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Deux copies vérifiées, vous pouvez formater la carte".
+In the window, under **Médias** in the project: **Copier une carte**, then the folder, the shoot day and the camera, then **Copier et vérifier**. Each card has its own folder, `Rushes/D03/CamA/Carte01/`, then `Carte02`, with the folders of the card in it. Banc chooses the number and shows the folder before the copy. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Vous pouvez la formater" beside the card.
 
 The same from a terminal, as the editor. Each command prints JSON, one object per line.
 
@@ -116,7 +116,7 @@ The synchronization takes the hashes of these reports for the files whose size a
 
 ## Into Resolve
 
-Under the cards, **Rushes dans Resolve** has two buttons. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
+Under the cards, **Dans Resolve** has two buttons, **Importer les rushes** and **Faire les proxys**. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
 
 ```sh
 banc-session rushes "Film"            # what became of the last import and proxies
@@ -138,7 +138,7 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 
 ### The proxies
 
-"Préparer les proxies" lists first what there is to do: the number of clips, their duration, an estimate of the space (never less than DNxHR needs) and the clips left out. Nothing starts before a second click. **Resolve cannot be used while it renders.** Banc renders one clip after the other, so a stop loses one proxy at most. The window can be closed.
+**Faire les proxys** lists first what there is to do: the number of clips, their duration, an estimate of the space (never less than DNxHR needs) and the clips left out. Nothing starts before a second click. **Resolve cannot be used while it renders.** Banc renders one clip after the other, so a stop loses one proxy at most. The window can be closed.
 
 For each clip:
 

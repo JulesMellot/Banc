@@ -163,7 +163,7 @@ A project whose name starts with `Banc render ` is not told as present, gets no 
 2. the files of the timeline can reach the other machines. One that is not published yet, retired, or outside the project is named, and nothing is asked. With **Seulement sur ce poste**, a file that is here is enough;
 3. a version is published now, and the order carries its number.
 
-**Rendus de l'équipe** lists the queue, cancels, and says what stops each machine. That question also sends a notice when the last one is more than 2 minutes old. The machines then say again whether they are free, so the window asks a second time 5 seconds later. The switch that allows renders for the others is there too, also on a render machine, with a reminder as long as it is off.
+**Rendus** lists the queue, cancels, and says what stops each machine. That question also sends a notice when the last one is more than 2 minutes old. The machines then say again whether they are free, so the window asks a second time 5 seconds later. The switch that allows renders for the others is there too, also on a render machine, with a reminder as long as it is off.
 
 What the interface says, because Banc cannot change it: a session must be open, the machine awake, Resolve closed. The presets belong to each workstation, and the machine that renders needs one with the same name.
 

@@ -9,7 +9,7 @@ These steps have not been tried on a real NAS yet. The names of the menus may di
 ## Before you start
 
 - The Banc server runs, and the admin key exists.
-- In the web admin, create an invitation with the machine type **Dépôt (NAS)** and copy its link. It works once, for 7 days.
+- In the web admin, create an invitation with the machine type **NAS** and copy its link. It works once, for 7 days.
 - The NAS has room for the whole catalog: the depot never deletes a file, and there is no quota.
 
 ## On Synology (DSM 7.2 or later)
@@ -33,7 +33,7 @@ Put the link in `compose.yaml`, then run `docker compose up -d` next to it.
 
 ## Check that it works
 
-The container's log says `joined the team`, and the web admin shows the machine online with the type **Dépôt (NAS)**. The depot then fetches by itself what the team has already published.
+The container's log says `joined the team`, and the web admin shows the machine online with the type **NAS**. The depot then fetches by itself what the team has already published.
 
 The log says `invitation refused` when the link is wrong, already used or expired: create another invitation. If it says `NOT as a depot`, the invitation was for another type of machine: follow what the log says.
 
