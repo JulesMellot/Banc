@@ -1,95 +1,127 @@
-# Banc
+<p align="center"><img src="ui/src-tauri/icons/128x128.png" alt="" width="96"></p>
 
-**Every DaVinci Resolve workstation in your team, set up the same way. No VPN, no shared drive to mount, no "it works on my machine".**
+<h1 align="center">Banc</h1>
 
-An editor installs Banc, clicks an invitation link, and that's it. Banc checks their workstation, installs the plugins, fonts, LUTs and Fusion templates the team uses, fetches the media of the project they open, and launches Resolve on it. Everything they add to the project, rushes, music, graphics, renders, reaches the rest of the team without them thinking about it.
+<p align="center"><b>A team of editors on DaVinci Resolve, each at home, working as if they shared one edit suite.</b></p>
 
-Mac, Windows and Linux. One small server on a VPS. A NAS as the permanent depot.
+<p align="center">
+<a href="https://github.com/JulesMellot/Banc/releases/latest">Download</a> ·
+<a href="docs/guides/monteur.md">Guide du monteur</a> ·
+<a href="docs/guides/administrateur.md">Guide de l'administrateur</a>
+</p>
 
-> Internal tool, built in the open. Banc is in active development: see [where it stands](#where-it-stands).
+Banc sets up every Resolve workstation the same way, sends the media to the people who need it, and keeps a copy of everything on your NAS. It runs on macOS, Windows and Linux, with one small server and no VPN.
 
-**Guides, in French:** [pour les monteurs](docs/guides/monteur.md) · [pour l'administrateur](docs/guides/administrateur.md)
+> [!WARNING]
+> **Banc has not been used yet with a real DaVinci Resolve, nor by a real team.** Its features are written and pass automatic tests. The [tests on real machines](docs/ROADMAP.md#7-what-only-a-person-can-do) are next. Until then, use copies of projects and keep your usual backups.
 
-## Why it's different
+![A project in the Banc window: open it in Resolve, add rushes, ask for a render](docs/guides/images/projet.png)
 
-- **One click to join.** Install, type the computer's administrator password once, click the link. No terminal, no config file. The installers are not signed yet, so macOS and Windows show a warning the first time: the [guide](docs/guides/monteur.md) gives the steps.
-- **Peer to peer first.** Machines connect directly to each other over [iroh](https://iroh.computer), across NATs, on the LAN or across the world. The VPS coordinates and only carries media as a last resort.
-- **No VPN, no open port.** Every machine dials out. The server exposes one port, 443. Workstations and the NAS expose nothing.
-- **The server cannot take over your machines.** What a workstation installs is described in a manifest signed with the admin's key, which never leaves the admin's computer. A compromised VPS can't get a single command run.
-- **Banc follows you, not the other way around.** Drag a file into the timeline however you like: Banc notices, publishes it, and catches up behind you.
-- **Nothing ever disappears on its own.** Published files are only deleted by an admin. A local file is only freed once the depot has confirmed its copy.
-- **Light enough to forget.** Under 15 MB of RAM and 0% CPU at rest for the agent. Nothing happens while Resolve is closed, unless you asked for it.
-- **Real disks.** No virtual drive, no kernel extension, no FUSE: a normal local volume, at the same path on every machine.
+<sub>The interface is in French.</sub>
+
+## What it does
+
+**For editors**
+
+- **Join with a link.** Install Banc, click the invitation. It installs the plugins, fonts, LUTs and templates of the team.
+- **Open a project in one click.** Banc fetches the proxies, sounds and graphics, then starts Resolve on the shared project. Several people can work in it at the same time.
+- **Copy a camera card safely.** Every file is read back and compared. Banc says when the card can be formatted, and only once the NAS has proved that it holds every file.
+- **Import from anywhere.** A sound dragged from Downloads is copied into the project and reaches the team.
+- **Fetch the originals of one timeline** for the grade, instead of all the rushes.
+- **Ask for a render**, for tonight or on another machine.
+- **Go back** to an earlier version of the edit, or of any file.
+
+**For the admin**
+
+- **One page answers "can we lose something today?"**, and names the files that exist in one place only.
+- **Encrypted backups** of the server, every night, on the NAS.
+- **A new version of Resolve on a date you choose**, for everyone, after a confirmed backup.
+- **Archive a finished project**, free the disks, reopen it complete later.
+
+![The first page of the web admin: "Can something be lost today? No"](docs/guides/images/vue-d-ensemble.png)
 
 ## How it works
 
 ```
-                   VPS · banc-server (port 443 only)
-          API · web admin · iroh relay · cache · coordination
-                               │
-                 outbound connections only (QUIC)
-     ┌────────────┬────────────┼────────────┬────────────┐
-   Mac         Windows       Linux       Render       NAS depot
- workstation  workstation  workstation  (optional)
-     └──────────── direct peer-to-peer when possible ────┘
+                      your server (port 443 only)
+                 coordinates, web admin, shared library
+                                  │
+        ┌──────────────┬──────────┴───┬──────────────┐
+      Paul            Léa        render machine     NAS
+      (Mac)          (PC)          (optional)    (the depot)
+        └────────── files, directly between them ────┘
 ```
 
-- **`banc-server`** on the VPS: invitations, machines, the team's manifest, the relay, the render queue. One Docker image, deployable on Coolify or Dokploy in a few clicks.
-- **The agent**, a system service on each machine: checks the workstation, installs what is missing, moves files, installs signed updates once someone agrees, with automatic rollback.
-- **The tray icon and the window**: what the editor sees. The window only runs while it is open.
-- **The depot** on the NAS: keeps a copy of everything that has been published. A Docker image for Synology and QNAP: [`packaging/depot/README.md`](packaging/depot/README.md).
+- **The server** says who is in the team and what each project contains. Files only go through it when two machines cannot reach each other.
+- **The NAS**, or depot, keeps a copy of every published file.
+- **Each workstation** runs a small service, an icon, and a window that you open when you need it.
 
-Every file is identified by its BLAKE3 hash and verified before it is used. Every package and every update is signed.
+### What you can count on
 
-## Where it stands
+- **Nothing published is deleted without the admin.** A file only leaves a workstation when someone asks, once the depot has proved its copy.
+- **The server cannot install anything on a workstation.** Every package is signed on the admin's computer, with a key that never leaves it.
+- **No open port** on the workstations or the NAS. Every machine connects outwards.
+- **Ordinary disks.** No virtual drive, no kernel extension.
+- **It stays out of the way.** The service takes less than 15 MB of memory at rest, and nothing is published by itself while Resolve is closed.
 
-Every lot of the roadmap is written and passes in CI, except the signed installers for macOS and Windows. **Nothing has been tested yet with a real DaVinci Resolve, nor by a real team**: try it on projects that do not matter, and keep your usual backups.
+## Get started
 
-| | |
-|---|---|
-| Joining a team | Invitation link, machine identity, inventory, `.dmg`, `.exe`, `.deb` and `.rpm` |
-| The workstation | Plugins, fonts, templates and the installer of Resolve, from a manifest signed by the admin |
-| Projects | Shared folders, history, versions of the edit, opening in Resolve, the shared Resolve library |
-| Media | Verified copy of camera cards, proxies, originals on demand, freeing space once the depot has proved its copy |
-| Renders | Finished renders published, renders asked for later or on another machine |
-| Looking after it | Encrypted backups, archiving, a page that says whether something can be lost today, signed updates that a person agrees to |
+You need a domain name, a server with 2 GB of memory, a NAS that runs Docker, and Resolve Studio on each workstation.
 
-What is left, and the tests to do by hand, are in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+1. **Server.** On Coolify or Dokploy, deploy this repository's `docker-compose.yml` and give it your domain. [All the steps](packaging/server/README.md), plain VPS included. Turn on the [shared library](packaging/server/README.md#the-shared-resolve-library): opening projects needs it.
+2. **Your workstation.** Install Banc from the [latest release](https://github.com/JulesMellot/Banc/releases/latest), then create the admin key.
+3. **NAS.** Install the depot: see [below](#install-the-nas).
+4. **Team.** Send each person an invitation link.
 
-## Install the server
+The [admin's guide](docs/guides/administrateur.md) goes through all of it. The installers are not signed yet, so macOS and Windows show a warning the first time: the [editors' guide](docs/guides/monteur.md#installer-et-rejoindre-léquipe) says what to click.
 
-The server is a prebuilt image, `ghcr.io/julesmellot/banc-server` (amd64, arm64), that runs comfortably on a 2 GB VPS. On Coolify or Dokploy, point it at this repository's `docker-compose.yml` and give it a domain: there is nothing else to fill in. Step by step, including a plain VPS with Caddy: [`packaging/server/README.md`](packaging/server/README.md).
+### Install the NAS
 
-The workstation app for macOS (`.dmg`, Apple silicon and Intel), Windows (`.exe`) and Linux (`.deb`, `.rpm`, x86_64) is attached to each [release](https://github.com/JulesMellot/Banc/releases). `cargo xtask dist` builds the binaries alone.
+The depot is one container, `ghcr.io/julesmellot/banc-server:latest-depot`, for 64-bit Synology, QNAP or any machine with Docker. It opens no port, and there is nothing to change on the router.
 
-## Build it
+1. In the web admin, create an invitation of type **Dépôt (NAS)** and copy its link.
+2. On the NAS, create a project named `banc-depot` and paste the content of [`compose.yaml`](packaging/depot/compose.yaml) into it:
+   - **Synology** (DSM 7.2 or later): Container Manager > Project > Create;
+   - **QNAP**: Container Station 3 > Applications > Create.
+3. Put the link between the quotes of `BANC_INVITE`, then start the project.
 
-Rust (stable, pinned in `rust-toolchain.toml`), Tokio, iroh, axum and SQLite on the back; Svelte and Tauri 2 for the interface.
+The web admin then shows the NAS online, and it fetches by itself what the team has already published. Leave room for all the files of the team: the depot keeps everything. The [depot's guide](packaging/depot/README.md) covers the choice of the folder, which is to be made before the first start, updates and backups.
+
+### Know before you start
+
+- Banc only sees the projects of the team's shared library, never those of a local Resolve library.
+- Collaboration has to be turned on by hand, once per project, in Resolve.
+- The disk that holds the projects is chosen once and cannot be changed yet.
+
+## For developers
+
+Rust, [iroh](https://iroh.computer) and SQLite, with Svelte and Tauri for the interface.
 
 ```bash
-cargo xtask hooks   # enable the commit message check
-cargo xtask check   # run everything CI runs
+cargo xtask hooks   # check commit messages
+cargo xtask check   # everything CI runs on a pull request
 ```
 
-| To read | For |
+Start with [`CLAUDE.md`](CLAUDE.md) for the principles and decisions, and [`docs/development.md`](docs/development.md) for the tools. The specification is [`docs/PLAN.md`](docs/PLAN.md), and the status [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+<details>
+<summary>Technical notes, by subject</summary>
+
+| Subject | Notes |
 |---|---|
-| [`docs/guides/monteur.md`](docs/guides/monteur.md) | Editors: use Banc every day (in French) |
-| [`docs/guides/administrateur.md`](docs/guides/administrateur.md) | The admin: set up and look after a team (in French) |
-| [`docs/PLAN.md`](docs/PLAN.md) | The specification |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | The current status and the work left, lot by lot |
-| [`CLAUDE.md`](CLAUDE.md) | Principles, stack, decisions and code rules |
-| [`docs/development.md`](docs/development.md) | Tools to install, dev servers, checks |
-| [`docs/server.md`](docs/server.md) | The server, enrollment, the HTTP API |
-| [`docs/workstation.md`](docs/workstation.md) | The agent, the window, the tray icon |
-| [`docs/diagnostics.md`](docs/diagnostics.md) | Collect and share a report from the VPS |
-| [`docs/peer-files.md`](docs/peer-files.md) | Publish, replicate and fetch files |
-| [`docs/ingest.md`](docs/ingest.md) | Copy a camera card, and when it can be formatted |
-| [`docs/notifications.md`](docs/notifications.md) | Who is told what, and the messages to Discord, Slack or ntfy |
-| [`docs/ci.md`](docs/ci.md) | Workflows, releases, GitHub settings |
-| [`docs/measurements.md`](docs/measurements.md) | Memory and CPU at rest, phase by phase |
-| [`docs/resolve-bridge.md`](docs/resolve-bridge.md) | How Banc talks to Resolve, and its self-test |
-| [`docs/resolve-behavior.md`](docs/resolve-behavior.md) | What Resolve does on real machines |
-| [`docs/prototypes.md`](docs/prototypes.md) | What we learned from Resolve itself |
+| Server, enrollment, HTTP API | [`server.md`](docs/server.md) |
+| Agent, window, tray icon | [`workstation.md`](docs/workstation.md) |
+| Projects, revisions, versions | [`projects.md`](docs/projects.md) |
+| Transfers, depot, cache | [`peer-files.md`](docs/peer-files.md) |
+| Camera cards and proxies | [`ingest.md`](docs/ingest.md) |
+| Render queue | [`render-queue.md`](docs/render-queue.md) |
+| Notifications | [`notifications.md`](docs/notifications.md) |
+| Talking to Resolve | [`resolve-bridge.md`](docs/resolve-bridge.md), [`resolve-behavior.md`](docs/resolve-behavior.md), [`resolve-preferences.md`](docs/resolve-preferences.md) |
+| Reports for support | [`diagnostics.md`](docs/diagnostics.md) |
+| CI and releases | [`ci.md`](docs/ci.md) |
+| Memory and CPU at rest | [`measurements.md`](docs/measurements.md) |
+
+</details>
 
 ## License
 
