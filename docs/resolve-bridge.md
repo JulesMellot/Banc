@@ -260,11 +260,11 @@ A test of another crate uses `FakeBridge` and arranges `FakeBridge::world`.
 1. Open Resolve on a saved project, on a local library. Nobody else should be working in the project. Run it once more with the shared library open: only that shows how Resolve writes its address.
 2. Run the command, and do not touch Resolve until it ends (six minutes at most):
 
-   | System | Command |
-   |---|---|
-   | macOS | `/Applications/Banc.app/Contents/MacOS/banc-session bridge-check > bridge-check.json` |
-   | Windows, in PowerShell | `& "C:\Program Files\Banc\banc-session.exe" bridge-check > bridge-check.json` |
-   | Linux | `/opt/banc/bin/banc-session bridge-check > bridge-check.json` |
+   ```sh
+   banc bridge-check --json > bridge-check.json
+   ```
+
+   It asks before it starts. Without `--json`, it prints one line per check. `banc report` also takes the last one made. In a terminal of the machine itself: over SSH, Resolve is not reached.
 
 3. Check that Resolve is back on the first project, and that no `Banc bridge-check ...` project is left. `cleanup` says so in the report. If the command was interrupted, delete that project by hand.
 4. Add the result to [`resolve-behavior.md`](resolve-behavior.md).

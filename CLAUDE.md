@@ -44,7 +44,8 @@ crates/
   banc-backup/      sealed backup of the server: encryption and content
   banc-resolve/     version detection, Python script calls, fake for tests
   banc-tunnel/      TCP tunnel over iroh (PostgreSQL)
-  banc-agent/       binary: system service (installs, transfers, tunnel)
+  banc-agent/       binaries: system service (installs, transfers, tunnel), and `banc`,
+                    the command for a terminal
   banc-session/     binary: system tray icon + Resolve bridge, in the user session
   banc-server/      binary: API, admin, iroh relay, cache, render queue
 ui/                 web admin and window frontend (Svelte); ui/src-tauri is the Tauri
@@ -208,6 +209,7 @@ Phase 7 decisions:
 - **Monthly check of the depot** (`banc_blobs::check`, `banc_agent::files::check`): a damaged file is marked first, withdrawn, then fetched again. Its data is never deleted: it may be the only copy. See [peer files](docs/peer-files.md#monthly-check-of-the-depot).
 - **Linux packages** (`packaging/linux`, `banc_agent::package`, `banc_platform::package`): the package manager writes `/opt/banc/package` and nothing runs from there; Banc runs `/opt/banc/bin`, which only `package-setup` and the signed update write. Never let one write the folder of the other, nor an older package replace a newer version. Removing or purging keeps `/var/lib/banc`. The unit is the package's: `service::install` writes no second one. The window is built twice, for WebKitGTK 4.0 (Rocky 8 and 9) and 4.1. See [the workstation](docs/workstation.md#linux-packages).
 - **Tray icon on Linux** (`banc_platform::tray::linux`): StatusNotifierItem and dbusmenu, with a small D-Bus client of our own, because `zbus` brings proc macros and more memory. A missing bus or tray is normal: one try a minute, and the helper goes on. Never use it in the agent. On Linux `current_exe()` names a deleted file after an update: use `banc_platform::process::program()`.
+- **The `banc` command** (`crates/banc-agent/src/bin/banc`, `banc_platform::command`): a front to the local endpoint, `banc-agent` and `banc-session`. It decides nothing and repeats every refusal; a new state or reason of the window gets its text there too. What deletes or installs asks, and without a terminal needs `--yes`. Its exit codes are fixed. The service puts it in place at each start, never over someone else's `banc`. See [the workstation](docs/workstation.md#the-banc-command).
 
 Phase 8 decisions:
 

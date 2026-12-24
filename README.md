@@ -87,6 +87,19 @@ The depot is one container, `ghcr.io/julesmellot/banc-server:latest-depot`, for 
 
 The web admin then shows the NAS online, and it fetches by itself what the team has already published. Leave room for all the files of the team: the depot keeps everything. The [depot's guide](packaging/depot/README.md) covers the choice of the folder, which is to be made before the first start, updates and backups.
 
+### From a terminal
+
+Banc installs the command `banc` with the application, on macOS, Windows and Linux. It helps to try things on several computers, or over SSH.
+
+```bash
+banc status          # where Banc stands on this machine
+banc doctor          # what does not work, and what to do about it
+banc sync Film       # publish and fetch the files of a project
+banc report          # one file to send for help, without keys nor passwords
+```
+
+`banc --help` lists the rest. It only acts on the machine where it is typed. [More about it](docs/workstation.md#the-banc-command).
+
 ### Know before you start
 
 - Banc only sees the projects of the team's shared library, never those of a local Resolve library.
