@@ -106,7 +106,7 @@ impl Media {
 }
 
 /// What stops a call before it starts, in the words of each answer.
-enum Elsewhere {
+pub(super) enum Elsewhere {
     Library,
     Project,
 }
@@ -185,7 +185,10 @@ impl Project {
 }
 
 impl World {
-    fn enter(&mut self, place: &Place) -> Result<Result<&mut Project, Elsewhere>, BridgeError> {
+    pub(super) fn enter(
+        &mut self,
+        place: &Place,
+    ) -> Result<Result<&mut Project, Elsewhere>, BridgeError> {
         self.answers()?;
         if !self.database.is(&place.library) {
             return Ok(Err(Elsewhere::Library));

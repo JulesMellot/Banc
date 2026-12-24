@@ -2,6 +2,7 @@
 //! Python interpreters.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -62,6 +63,13 @@ pub fn resolve_running() -> bool {
 /// through the process list: not for an async thread.
 pub fn resolve_state() -> Option<bool> {
     os::resolve_running()
+}
+
+/// Whether nobody has used this session for `after`, or it is locked. `false`
+/// when the OS cannot tell, and when the screen shows the session of someone
+/// else. May start a program: not for an async thread.
+pub fn is_unattended(after: Duration) -> bool {
+    os::unused_for().is_some_and(|unused| unused >= after)
 }
 
 /// Returns once the Resolve that is running now has closed, at once if there

@@ -1,8 +1,8 @@
 # The render queue
 
-Someone asks for a render, and a machine of the team makes it: a render machine, an idle workstation, or their own workstation later. This page describes the queue (lot 6.2). **Nothing runs a job yet**: the session helper will (lot 6.3), and until then neither the window nor the web admin shows any of this.
+Someone asks for a render, and a machine of the team makes it: a render machine, an idle workstation, or their own workstation later. The server keeps the queue and chooses the machine (lot 6.2), the session helper of that machine does the work (lot 6.3).
 
-Types and limits are in `banc_proto::render`, the queue in `banc_server::renders`, its rules in `banc_server::renders::rules`, the permission in `banc_agent::renders`.
+Types and limits are in `banc_proto::render`, the queue in `banc_server::renders`, its rules in `banc_server::renders::rules`, the permission in `banc_agent::renders`, the work in `banc_session::jobs`, the request in `banc_session::ask`.
 
 ## A job is data
 
@@ -62,9 +62,9 @@ The server never sends a job. It sends `renders_waiting` on the control channel,
 
 1. `next`, with the offer of this moment (`idle`, `for_others`). The answer is a job, or `nothing`.
 2. For 10 seconds after a notice, a job only goes to a render machine, so that a better one has the time to show up. The machine chosen meanwhile gets `nothing` with `again_secs`: it asks once more after that time. Without `again_secs`, it waits for the next notice.
-3. The job comes with a lease: its number and the attempt. `report` says every minute that the machine still works, then `done`, `failed` with a reason, or `given_back`. `lease_lost` means: stop, and publish nothing for this job.
+3. The job comes with a lease: its number and the attempt. `report` says every minute that the machine still works, then `done`, `failed` with a reason and up to 3 names of what is missing, or `given_back`. `lease_lost` means: stop, and publish nothing for this job.
 
-The notice goes out when a job is asked, when its time comes, when it returns to the queue, and every 5 minutes as long as one waits. A machine also asks once when it connects, since it may have missed one. Nothing is sent when nothing waits, and a workstation never asks in a loop.
+The notice goes out when a job is asked, when its time comes, when it returns to the queue, when someone asks which machine can take it, and every 5 minutes as long as one waits. A machine also asks once when it connects, since it may have missed one. Nothing is sent when nothing waits, and a workstation never asks in a loop.
 
 Each request is one transaction under the lock of the database, so two machines cannot take the same job.
 
@@ -89,11 +89,81 @@ The server looks at the times every 30 seconds, one query on a table of 300 rows
 
 An older server closes the stream without an answer, and the caller gets `server_unreachable`. An older agent skips the notice and shows as `silent`.
 
-## What lot 6.3 has to do
+## Doing a job
 
-- Send `render` and `render_consent` to the agent, never to the server directly.
-- Have the agent repeat `renders_waiting` to the session helper. The agent skips this notice today.
-- Offer the machine after a notice and at connection, with `idle` false while someone uses Resolve.
-- Check the names against what Resolve lists, fetch the version by its hash, then the originals, and report what is missing with a `Failure`.
-- Say `running` every minute (`RENEW_EVERY`), and stop on any refusal.
-- Show the switch, the queue and the obstacles. Progress and the name of the exported file are not stored yet.
+`banc_session::jobs`, in the session helper of the machine that renders. The queue only says what to render: every step below is decided there.
+
+1. **What must be right first**: the version of Resolve, the required packages and the declared library, with the same check as **Ouvrir dans Resolve**. A missing package ends the job with its name.
+2. Synchronizes the project as usual, so that music, graphics and proxies are there.
+3. Fetches the `.drp` by its hash and compares it once more.
+4. Starts Resolve normally (never `-nogui`), selects the team's library, and imports the version as a new project, `Banc render <job>-<attempt>-<16 random digits>`. It is linked to nothing.
+5. Compares the timeline and the preset with the names that Resolve lists. Fetches the originals that are missing. Anything that cannot come ends the job with its name, before any render.
+6. Renders the whole timeline into one file, in a folder of its own on the local disk, outside the Banc volume. The file is named `<project> v<version> (<job>)`.
+7. Waits until exactly one file, not empty, no longer changes. Asks the server whether the job is still its own, then publishes with `banc-agent project export`, like [a render made in Resolve](projects.md#renders-made-in-resolve).
+8. Closes and deletes the temporary project, deletes the local file, and closes Resolve if Banc started it.
+
+Resolve cannot list the plugins that a project uses. "Missing plugin" therefore means a required package of the manifest that is not installed. A plugin that nobody put in the manifest is not noticed, and Resolve may render without it.
+
+### Nobody there
+
+A machine offers itself as `idle` when both are true:
+
+- **Resolve is surely closed.** Banc never uses a Resolve that a person left open: it may hold unsaved work. The interface says to close it before leaving.
+- **Nobody is there** (`banc_platform::machine::is_unattended`): no key and no mouse for 5 minutes.
+
+| System | What is known | Unknown, so not idle |
+|---|---|---|
+| macOS | Time since the last input, for the session on screen | Another user is on screen |
+| Windows | Time since the last input, for the session on screen | Another user is on screen, or a remote session is cut |
+| Linux | `loginctl`: the session is locked, or its desktop says it is idle and since when | No systemd, or a desktop that says neither |
+
+The clock of the last input keeps running on a locked screen, so locking changes nothing on macOS and Windows.
+
+### Someone comes back
+
+| When | What happens |
+|---|---|
+| Before the render starts | The job goes back to the queue. The temporary project is deleted, Resolve stays open if it was started |
+| During the render, they only touch the mouse or the keyboard | The render goes on. They see it in Resolve |
+| During the render, they stop it, open another project or close Resolve | The job goes back. What they opened is never closed or changed |
+| At the end | Only the temporary project is closed and deleted. Resolve stays open |
+
+After giving a job back, the machine rests for 15 minutes, for the queue would give it the same one again, and the fifth time it fails.
+
+Closing the temporary project loses what someone changed in it. Its name says what it is, and the project of the team is untouched.
+
+### When something is cut
+
+`render-job.json`, in the user's Banc folder, is written before each action. The next start of the helper reads it.
+
+| Cut | What is left | What happens |
+|---|---|---|
+| Helper, before Resolve starts | Nothing, or the `.drp` | Given back at the next start, file deleted |
+| Helper, after the import | The temporary project, perhaps open | Given back. The project is deleted by its name and its identifier. If it is open, only if nobody is there |
+| Helper, during the render | The same, and a file on the local disk | The same. The file is deleted, never published |
+| Helper, between the publication and `done` | A published file | `done` at the next start, if the state had the time to be written. Otherwise the job may be rendered twice: the second file has another name |
+| Agent | Nothing | The lease is no longer renewed. After 5 minutes without an answer the helper stops, publishes nothing and cleans up. A shorter restart is not noticed |
+| Resolve | The temporary project, in the library | Given back. The project is deleted the next time Resolve is open |
+| Machine | All of the above | The queue takes the job back after 5 minutes. The rest is cleaned at the next session |
+| Server or network | Nothing | As for the agent |
+| Lease lost, job cancelled, permission withdrawn | Nothing | Stops at the next step or the next look, publishes nothing, cleans up |
+
+Leftovers are looked for every 5 minutes, only while the state names some, and 50 at most. Banc deletes a project only if it is in that state. One of another machine in the same library, or one that Resolve imported under another name, stays: nothing proves that it is ours.
+
+### What ignores the temporary project
+
+A project whose name starts with `Banc render ` is not told as present, gets no version, and is followed neither by consolidation nor by the watcher of renders. It is linked to no project of the team, so the synchronization does not know it. Only the pause of the uploads applies: Resolve renders.
+
+## Asking for a render
+
+**Demander un rendu**, under each project of the window, for the project open in Resolve. `banc-session ask-render "Film"` lists its timelines and presets, and the same command with `--timeline` and `--preset` asks. In this order:
+
+1. the preset exists here, and exactly one timeline has this name;
+2. the files of the timeline can reach the other machines. One that is not published yet, retired, or outside the project is named, and nothing is asked. With **Seulement sur ce poste**, a file that is here is enough;
+3. a version is published now, and the order carries its number.
+
+**Rendus de l'équipe** lists the queue, cancels, and says what stops each machine. That question also sends a notice when the last one is more than 2 minutes old. The machines then say again whether they are free, so the window asks a second time 5 seconds later. The switch that allows renders for the others is there too, also on a render machine, with a reminder as long as it is off.
+
+What the interface says, because Banc cannot change it: a session must be open, the machine awake, Resolve closed. The presets belong to each workstation, and the machine that renders needs one with the same name.
+
+The progress of a render and the name of the exported file are not stored. The web admin does not show the queue.

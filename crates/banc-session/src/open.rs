@@ -30,10 +30,10 @@ use banc_resolve::bridge::{
 use banc_resolve::preferences::{Outcome, Preferences};
 use banc_resolve::script::ScriptBridge;
 use banc_resolve::settings::{self, Key, LocalFolders};
+use banc_session::jobs::{Ask, Blocked};
 use serde::{Deserialize, Serialize};
-use tokio::runtime::Runtime;
 
-use crate::{agent_program, ask, library, preferences};
+use crate::{agent_program, ask_agent, library, preferences};
 
 /// Time given to the agent to take the events before this program ends.
 const REPORT_TIME: Duration = Duration::from_secs(2);
@@ -147,6 +147,44 @@ trait Station {
     fn now(&mut self) -> Duration;
 }
 
+/// What must be right before this workstation renders for the team.
+pub fn ready(ask: Ask<'_>) -> Result<(), Blocked> {
+    gate(&mut Here::new(ask)?).map_err(why)
+}
+
+/// Starts Resolve and selects the team's library, for a render that someone
+/// asked. It is closed, and never started twice.
+pub fn start(ask: Ask<'_>) -> Result<(), Blocked> {
+    let busy = || why(blocked("already_opening"));
+    let lock = lock().map_err(|_| busy())?;
+    lock.try_lock().map_err(|_| busy())?;
+    let mut here = Here::new(ask)?;
+    if here.resolve_running() != Some(false) {
+        return Err(why(blocked("project_open")));
+    }
+    reach_library(&mut here, false, &mut |_| {}).map_err(why)
+}
+
+fn why(state: State) -> Blocked {
+    match state {
+        State::Blocked { reason, detail } => Blocked {
+            reason: reason.to_owned(),
+            detail,
+        },
+        _ => Blocked {
+            reason: "error".to_owned(),
+            detail: vec!["internal".to_owned()],
+        },
+    }
+}
+
+/// One at a time: a second one could start Resolve twice.
+fn lock() -> anyhow::Result<fs::File> {
+    let dir = paths::state_dir(Scope::User)?;
+    fs::create_dir_all(&dir).context("creating the data folder")?;
+    fs::File::create(dir.join("open.lock")).context("creating the lock")
+}
+
 /// `banc-session open`: one state per line of JSON.
 pub fn run(
     name: &str,
@@ -160,9 +198,7 @@ pub fn run(
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    let dir = paths::state_dir(Scope::User)?;
-    fs::create_dir_all(&dir).context("creating the data folder")?;
-    let lock = fs::File::create(dir.join("open.lock")).context("creating the lock")?;
+    let lock = lock()?;
     // The window may be gone: that is no reason to stop half way.
     let mut say = |state: State| {
         if let Ok(line) = serde_json::to_string(&state) {
@@ -170,10 +206,10 @@ pub fn run(
             let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
         }
     };
-    // One at a time: a second one could start Resolve twice.
     let state = if lock.try_lock().is_ok() {
+        let request = |request: &Request| runtime.block_on(ask_agent(&socket, request));
         let mut here = Here {
-            runtime: &runtime,
+            ask: &request,
             socket: &socket,
             volume,
             bridge: ScriptBridge::new()?,
@@ -697,11 +733,25 @@ fn set_up(
 
 /// This workstation.
 struct Here<'a> {
-    runtime: &'a Runtime,
+    ask: Ask<'a>,
     socket: &'a Path,
     volume: Option<PathBuf>,
     bridge: ScriptBridge,
     started: Instant,
+}
+
+impl<'a> Here<'a> {
+    /// For what synchronizes nothing.
+    fn new(ask: Ask<'a>) -> Result<Self, Blocked> {
+        let bridge = ScriptBridge::new().map_err(|_| why(blocked("bridge_failed")))?;
+        Ok(Self {
+            ask,
+            socket: Path::new(""),
+            volume: None,
+            bridge,
+            started: Instant::now(),
+        })
+    }
 }
 
 /// The lines of `banc-agent project sync`.
@@ -783,7 +833,7 @@ fn refusal(reason: Refusal) -> String {
 
 impl Station for Here<'_> {
     fn status(&mut self) -> Option<AgentStatus> {
-        match self.runtime.block_on(ask(self.socket, &Request::Status)) {
+        match (self.ask)(&Request::Status) {
             Some(Response::Status(status)) => Some(status),
             _ => None,
         }
@@ -812,7 +862,7 @@ impl Station for Here<'_> {
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
         let request = Request::Project { request };
-        match self.runtime.block_on(ask(self.socket, &request)) {
+        match (self.ask)(&request) {
             Some(Response::Project {
                 reply: Reply::Refused { reason },
             }) => Err(refusal(reason)),

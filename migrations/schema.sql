@@ -285,7 +285,7 @@ CREATE TABLE render_jobs (
     losses INTEGER NOT NULL DEFAULT 0,
     failure TEXT,
     ended_at INTEGER
-);
+, missing TEXT);
 
 CREATE TABLE resolve_projects (
     project_id INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,

@@ -28,6 +28,9 @@ pub struct Plan {
     /// In the project's folder for Resolve, but neither here nor published,
     /// or only a part of an image sequence. As Resolve gives them.
     pub unpublished: Vec<String>,
+    /// Here, and not published yet: the other workstations cannot have them.
+    /// As paths of the project.
+    pub only_here: Vec<String>,
     /// Not here, and retired from the project: nobody receives them, until
     /// someone brings them back. As paths of the project.
     pub retired: Vec<String>,
@@ -118,6 +121,9 @@ fn sort(
     for path in found {
         if here.contains(path) {
             plan.here += 1;
+            if !team.contains_key(path) {
+                plan.only_here.push(path.to_owned());
+            }
         } else if retired.contains(path) {
             plan.retired.push(path.to_owned());
         } else if let Some(size) = team.get(path) {

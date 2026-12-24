@@ -81,7 +81,7 @@ async fn send(agent: &Agent, request: render::Request) -> Reply {
 
 async fn ask(agent: &Agent, order: Order) -> Job {
     match send(agent, render::Request::Ask { order }).await {
-        Reply::Job { job } => job,
+        Reply::Job { job } => *job,
         other => panic!("{other:?}"),
     }
 }
@@ -152,7 +152,13 @@ async fn the_server_cannot_pass_a_job_off_as_the_machines_own() {
     };
     assert_eq!(job.id, own.id);
     let reason = Failure::PresetMissing;
-    let failed = report(&job, Outcome::Failed { reason });
+    let failed = report(
+        &job,
+        Outcome::Failed {
+            reason,
+            missing: Vec::new(),
+        },
+    );
     assert_eq!(send(farm, failed).await, Reply::Noted);
 
     let row = |sql: &str| {
@@ -168,6 +174,25 @@ async fn the_server_cannot_pass_a_job_off_as_the_machines_own() {
     ask(farm, studio.order("H.264")).await;
     row("UPDATE render_jobs SET preset = 'Other' WHERE preset = 'H.264'");
     assert_eq!(next(farm).await, NOT_ALLOWED);
+    studio.close().await;
+}
+
+/// The notice of the server reaches the session helper, which asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_waiting_helper_learns_that_a_render_waits() {
+    let studio = Farm::open().await;
+    let farm = &studio.farm;
+    let wait = |after| async move {
+        match farm.ask(&Request::NextRender { after }).await {
+            Response::Changes { position, projects } => (position, projects),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (start, projects) = wait(None).await;
+    assert_eq!(projects, None, "once at connection");
+    let order = studio.order("ProRes");
+    let (_, (_, projects)) = tokio::join!(ask(&studio.paul, order), wait(Some(start)));
+    assert_eq!(projects, None);
     studio.close().await;
 }
 

@@ -23,6 +23,7 @@ use crate::bridge::{
     Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
     RENDERS_PER_CALL,
 };
+use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
     StartProxy, Starting, SweepProxy, Sweeping,
@@ -53,6 +54,10 @@ type Module = (&'static str, &'static str);
 
 const BRIDGE: Module = ("bridge", include_str!("../../../resolve-scripts/bridge.py"));
 const RUSHES: Module = ("rushes", include_str!("../../../resolve-scripts/rushes.py"));
+const RENDERS: Module = (
+    "renders",
+    include_str!("../../../resolve-scripts/renders.py"),
+);
 const BRIDGE_CHECK: Module = (
     "bridge_check",
     include_str!("../../../resolve-scripts/bridge_check.py"),
@@ -155,7 +160,11 @@ impl ScriptBridge {
     /// Resolve, and returns a report. It closes the open project, after
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
-        self.call(&[BRIDGE, RUSHES, BRIDGE_CHECK], &json!({}), CHECK_LIMIT)
+        self.call(
+            &[BRIDGE, RUSHES, RENDERS, BRIDGE_CHECK],
+            &json!({}),
+            CHECK_LIMIT,
+        )
     }
 
     /// One command of `bridge.py`.
@@ -182,6 +191,18 @@ impl ScriptBridge {
         request["command"] = json!(command);
         request["seconds"] = json!(RUSHES_LIMIT.as_secs());
         read(self.call(&[BRIDGE, RUSHES], &request, limit)?)
+    }
+
+    /// One command of `renders.py`.
+    fn ask_renders<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, RENDERS], &request, limit)?)
     }
 
     fn call(
@@ -432,6 +453,26 @@ impl Bridge for ScriptBridge {
 
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
         self.ask_rushes("attach_proxies", order, self.settings.open_limit)
+    }
+
+    fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError> {
+        self.ask_renders("look_at_renders", look)
+    }
+
+    fn start_render(&mut self, order: &StartRender) -> Result<RenderStart, BridgeError> {
+        self.ask_renders("start_render", order)
+    }
+
+    fn remove_project(&mut self, order: &RemoveProject) -> Result<Removing, BridgeError> {
+        self.ask_renders("remove_project", order)
+    }
+
+    fn quit(&mut self) -> Result<Quitting, BridgeError> {
+        match self.ask_renders("quit", &json!({})) {
+            // Closed before the script could answer.
+            Err(BridgeError::ResolveClosed) => Ok(Quitting::Quitting),
+            answer => answer,
+        }
     }
 }
 

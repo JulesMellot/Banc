@@ -25,6 +25,7 @@
   import { errorMessage, nowSeconds, relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import AskRender from './AskRender.svelte';
   import Consolidation from './Consolidation.svelte';
   import DiskChoice from './DiskChoice.svelte';
   import Space from './Space.svelte';
@@ -380,6 +381,9 @@
         {#if last}<Consolidation {banc} project={project.name} {resolveOpen} />{/if}
         <Ingest {banc} project={project.name} {now} {withDisk} onPublished={load} />
         {#if last}<Rushes {banc} project={project.name} {resolveOpen} {now} />{/if}
+        {#if last}
+          <AskRender {banc} project={project.name} {resolveOpen} disabled={busy} />
+        {/if}
         <Exports
           files={(search, retired, before) =>
             banc.projectFiles(project.id, search, retired, before)}

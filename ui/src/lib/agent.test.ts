@@ -22,6 +22,9 @@ import {
   openProgress,
   notReceived,
   consolidationGroups,
+  jobState,
+  machineState,
+  renderBlock,
   renderGroups,
   originalsBlock,
   originalsLeft,
@@ -38,6 +41,7 @@ import {
   type Disk,
   type Enrollment,
   type HandOverReport,
+  type RenderJob,
   type TunnelState,
   RESTART_MS,
   silence,
@@ -377,6 +381,75 @@ describe('opening in Resolve', () => {
       { key: 'renders.waiting', renders: [first] },
       { key: 'renders.old', renders: [old, older] },
     ]);
+  });
+
+  it('says where a render of the queue stands', () => {
+    const job: RenderJob = {
+      id: 1,
+      order: { project: 7, version: 3, timeline: 'Film', preset: 'ProRes', not_before: 500 },
+      asked_by: 2,
+      user: 'Léa',
+      machine: 'mac-lea',
+      asked_at: 100,
+      state: 'waiting',
+      renderer: null,
+      failure: null,
+      ended_at: null,
+    };
+    expect(jobState(job, 499).key).toBe('queue.state.later');
+    expect(jobState(job, 500).key).toBe('queue.state.waiting');
+    const renderer = { id: 4, name: 'rendu-1' };
+    expect(jobState({ ...job, state: 'running', renderer }, 600)).toEqual({
+      key: 'queue.state.running',
+      values: { machine: 'rendu-1' },
+    });
+    const failed = (failure: string, missing?: string[]) =>
+      jobState({ ...job, state: 'failed', failure, missing }, 600);
+    expect(failed('originals_missing', ['A001.mov', 'voix.wav'])).toEqual({
+      key: 'queue.failed.originals_missing',
+      values: { names: 'A001.mov, voix.wav' },
+    });
+    expect(failed('originals_missing').key).toBe('queue.failed.originals_missing.unnamed');
+    expect(failed('disk_full').key).toBe('queue.failed.disk_full');
+    expect(failed('invented_later').key).toBe('queue.failed');
+  });
+
+  it('says what stops each machine', () => {
+    const machine = (obstacle: string | null) => ({ id: 1, name: 'a', user: 'b', obstacle });
+    expect(machineState(machine(null), 1)).toBe('queue.machine.chosen');
+    expect(machineState(machine(null), 2)).toBe('queue.machine.free');
+    for (const obstacle of [
+      'offline',
+      'no_resolve',
+      'resolve_version',
+      'manifest_behind',
+      'packages',
+      'silent',
+      'not_allowed',
+      'rendering',
+      'in_use',
+    ]) {
+      expect(machineState(machine(obstacle), 2)).toBe(`queue.machine.${obstacle}`);
+    }
+    expect(machineState(machine('invented_later'), 2)).toBe('queue.machine.unknown');
+  });
+
+  it('has words for every render that is not asked', () => {
+    const key = (reason: string, detail: string[] = []) =>
+      renderBlock({ state: 'blocked', reason, detail }).key;
+    for (const reason of [
+      'other_project',
+      'preset_missing',
+      'timeline_missing',
+      'originals_missing',
+      'originals_not_sent',
+      'render_queue_full',
+    ]) {
+      expect(key(reason)).toBe(`queue.blocked.${reason}`);
+    }
+    expect(key('resolve_needed')).toBe('versions.blocked.resolve_needed');
+    expect(key('library_not_selected')).toBe('open.blocked.library_not_selected');
+    expect(key('error', ['server_unreachable'])).toBe('error.server_unreachable');
   });
 
   it('names what is left out of the originals', () => {

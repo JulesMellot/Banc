@@ -45,6 +45,7 @@ pub async fn serve(
     }
     // Nothing more to wait for.
     shared.changes.stop();
+    shared.render_notices.stop();
     for stream in listener.close().await {
         requests.spawn(answer_one(stream, shared.clone()));
     }
@@ -95,8 +96,14 @@ async fn handle(mut stream: ServerStream, shared: &Arc<Shared>) -> anyhow::Resul
             let files = crate::lock(&shared.files).clone();
             return crate::files::local_request(files, request, stream).await;
         }
-        Request::NextChange { after } if shared.enrolled().is_some() => {
-            let next = shared.changes.next(after, WAIT_LIMIT, &mut stream).await;
+        Request::NextChange { after } | Request::NextRender { after }
+            if shared.enrolled().is_some() =>
+        {
+            let notices = match request {
+                Request::NextRender { .. } => &shared.render_notices,
+                _ => &shared.changes,
+            };
+            let next = notices.next(after, WAIT_LIMIT, &mut stream).await;
             if let Some(response) = next {
                 control::write_frame(&mut stream, &response).await?;
             }
@@ -123,7 +130,9 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
         Request::Diagnostics { .. } | Request::Publish { .. } | Request::Fetch { .. } => {
             error("bad_request", "stream required")
         }
-        Request::NextChange { .. } => error("not_enrolled", "this machine has not joined a team"),
+        Request::NextChange { .. } | Request::NextRender { .. } => {
+            error("not_enrolled", "this machine has not joined a team")
+        }
         Request::Status => status(shared).await,
         Request::Project { request } => {
             let files = crate::lock(&shared.files).clone();

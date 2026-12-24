@@ -20,7 +20,7 @@ use banc_resolve::script::ScriptBridge;
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
-use crate::{ask, preferences};
+use crate::{ask_agent, preferences};
 
 /// Time given to the agent to take the events before this program ends.
 const REPORT_TIME: Duration = Duration::from_secs(2);
@@ -224,7 +224,10 @@ struct Here<'a> {
 
 impl Workstation for Here<'_> {
     fn status(&mut self) -> Option<AgentStatus> {
-        match self.runtime.block_on(ask(self.socket, &Request::Status)) {
+        match self
+            .runtime
+            .block_on(ask_agent(self.socket, &Request::Status))
+        {
             Some(Response::Status(status)) => Some(status),
             _ => None,
         }
@@ -239,7 +242,7 @@ impl Workstation for Here<'_> {
             disk: None,
             create: Creation::OnlyDisk,
         };
-        let answer = self.runtime.block_on(ask(self.socket, &request));
+        let answer = self.runtime.block_on(ask_agent(self.socket, &request));
         matches!(answer, Some(Response::Volume { .. }))
     }
 

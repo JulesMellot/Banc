@@ -19,6 +19,7 @@
   import Library from './Library.svelte';
   import Projects from './Projects.svelte';
   import Publish from './Publish.svelte';
+  import RenderQueue from './RenderQueue.svelte';
   import ResolveInstaller from './ResolveInstaller.svelte';
   import ResolveSettings from './ResolveSettings.svelte';
   import Silent from './Silent.svelte';
@@ -130,6 +131,12 @@
         mayRetire={status.enrollment.person_role !== 'colorist'}
         resolveOpen={(status.tunnel ?? 'off') === 'open'}
         onSynced={() => (synced += 1)}
+      />
+      <RenderQueue
+        {banc}
+        me={status.enrollment.machine_id}
+        admin={status.enrollment.person_role === 'admin'}
+        renderMachine={status.enrollment.machine_role === 'render'}
       />
     {/if}
     {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}

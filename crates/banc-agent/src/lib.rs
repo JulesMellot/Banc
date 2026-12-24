@@ -148,6 +148,8 @@ pub struct Shared {
     files: Mutex<Option<Arc<files::Files>>>,
     tunnel: Mutex<TunnelState>,
     changes: changes::Changes,
+    /// The notices of the render queue. They are about no project.
+    render_notices: changes::Changes,
     volume: Arc<volume::Keeper>,
     resolve: resolve_install::Board,
 }
@@ -197,6 +199,7 @@ impl Shared {
             files: Mutex::new(None),
             tunnel: Mutex::new(TunnelState::Off),
             changes: changes::Changes::default(),
+            render_notices: changes::Changes::default(),
             volume: Arc::new(volume::Keeper::new(
                 config.volume.clone(),
                 &config.state_dir,

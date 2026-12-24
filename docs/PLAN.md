@@ -376,7 +376,7 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 A render machine is a bonus. Everything works without one.
 
 - **Intercepted local render.** While Resolve is open, the session helper follows the render queue (`GetRenderJobList`, `GetRenderJobStatus`). When a render finishes, Banc publishes the file as class `export` with the timeline, author and date, and notifies the team. A render made outside `Exports/` is copied there. Renders in several files are listed, not copied (lot 6.1).
-- **Deferred render.** "Render later" queues the render on the user's workstation. It starts at a chosen time or when the workstation is idle.
+- **Deferred render.** "Render later" queues the render on the user's workstation. It starts at a chosen time, as soon as the workstation is idle: Resolve closed, and nobody at the keyboard for 5 minutes.
 - **Delegated render.** A workstation can declare itself available for other people's renders (at night, or when idle). Banc first fetches the timeline's originals there, then starts the render.
 - **Dedicated machine**, if there is one: same mechanism, always preferred.
 - **Originals first.** Resolve refuses to render from proxies (P2). Before any render, on any machine, Banc fetches the originals of the timeline.
@@ -384,7 +384,7 @@ A render machine is a bonus. Everything works without one.
 - Order of choice: free dedicated machine, idle volunteer workstation, otherwise the user's workstation.
 - Every machine that renders for others needs the permission of its owner, given on that machine, a dedicated one included: the role comes from the server, so it only sets the order. See [the render queue](render-queue.md).
 - A machine only receives a render if it has the right Resolve version and all required packages.
-- `render_job.py` script: open the project, `LoadRenderPreset`, `SetRenderSettings`, `AddRenderJob`, `StartRendering`, track progress.
+- The version is restored as a temporary project, rendered, then deleted (`renders.py`). Banc closes Resolve only if it started it, and gives the render back if someone needs the machine.
 - System notification, and optional webhook (Discord, Slack, ntfy).
 
 ## 10. What runs, and when
@@ -403,7 +403,9 @@ A render machine is a bonus. Everything works without one.
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |
 | Proxy generation, on a person's click | Resolve is asked every 5 seconds how the render goes, until the last proxy. One bridge call at a time, and the observation a minute goes on between them. |
-| Time of a deferred render | Starting Resolve and the render. |
+| A render waits in the queue | The server says so every 5 minutes at most. The session helper looks once whether Resolve is closed and nobody is there. |
+| A render of the queue on this machine | Synchronization of the project, Resolve and the render, looked at every 5 seconds. One word to the server a minute. Then Resolve is closed. |
+| A temporary project could not be deleted | A look every 5 minutes whether Resolve is open, until it is deleted. |
 
 Targets at rest: service under 15 MB of RAM, session helper under 10 MB, CPU at 0%.
 
@@ -436,6 +438,8 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Render settings of the person | There is no `GetRenderSettings`. A job that is never started and a temporary preset hold them; they are loaded again before our render starts, and compared by adding a second job | No other proxy on this version of Resolve until a person says so |
 | Following renders | Percentage, error field and a file that no longer changes, never the translated status. A queue that does not answer proves nothing | The user drops the file in `Exports/` |
 | Starting Resolve for a render | Normal start in an open user session, no `-nogui` | The job returns to the queue |
+| Rendering a version | Imported under a name that nobody else has, rendered, deleted. Found again by its name and identifier | A project that is not surely ours stays in the library, and the render fails |
+| Closing Resolve after a render | `Quit`, only with no project open and nobody there | Resolve stays open |
 | Modified file held open on Windows | Replace it when the project closes | "New version pending" stays shown |
 | Reloading a modified clip | `ReplaceClip` with the same path | Ask to reopen the project |
 | Shared library | `SetCurrentDatabase` when the library is already declared | Guided mode: four values to paste, once |

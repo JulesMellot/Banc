@@ -150,7 +150,9 @@ macro_rules! contract {
     };
 }
 
-// After the macro, which it uses.
+// After the macro, which they use.
+#[path = "contract/renders.rs"]
+mod renders;
 #[path = "contract/rushes.rs"]
 mod rushes;
 
@@ -1787,7 +1789,12 @@ fn the_self_test_leaves_resolve_as_it_was() {
                 "{check:#}"
             );
         }
-        for name in ["replace_clip", "media_storage", "proxy_command"] {
+        for name in [
+            "replace_clip",
+            "media_storage",
+            "proxy_command",
+            "render_command",
+        ] {
             assert_eq!(checked(&report, name)["status"], "works", "{report:#}");
         }
         let sources = &checked(&report, "timeline_sources")["facts"];

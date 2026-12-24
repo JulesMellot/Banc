@@ -17,8 +17,9 @@ use std::time::Duration;
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::{MachineRole, PersonRole};
 use banc_proto::render::{
-    Failure, Job, Lease, Machine, Offer, Order, Outcome, Refusal, Renderer, Reply, Request, State,
-    HISTORY, JOBS_PAGE, LEASE, MAX_AHEAD, MAX_MACHINES, MAX_OPEN, MAX_OPEN_EACH, OFFER_KEPT,
+    missing_names, Failure, Job, Lease, Machine, Offer, Order, Outcome, Refusal, Renderer, Reply,
+    Request, State, HISTORY, JOBS_PAGE, LEASE, MAX_AHEAD, MAX_MACHINES, MAX_OPEN, MAX_OPEN_EACH,
+    OFFER_KEPT,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use tokio::time::Instant;
@@ -35,6 +36,9 @@ use rules::{choose, obstacle, Candidate, Step, Wanted};
 const SETTLE: Duration = Duration::from_secs(10);
 /// How often the machines are told again that jobs still wait.
 const ROUND: Duration = Duration::from_secs(300);
+/// The same, when someone wants to know which machine is free: the offers
+/// that count are not older than that.
+const ASKED: Duration = OFFER_KEPT;
 /// How often the server looks at the times of the jobs.
 const LOOK: Duration = Duration::from_secs(30);
 /// A job given back this many times fails: something is wrong with it.
@@ -83,7 +87,11 @@ pub(crate) fn answer(
     }
     let mut memory = context.board.lock();
     let tx = db.transaction()?;
-    let before = review(&tx, &mut memory, now)?;
+    let round = match request {
+        Request::Machines { .. } => ASKED,
+        _ => ROUND,
+    };
+    let before = review(&tx, &mut memory, now, round)?;
     let reply = match request {
         Request::Ask { order } => ask(&tx, machine, &order, now)?,
         Request::List { before } => list(&tx, before)?,
@@ -94,7 +102,7 @@ pub(crate) fn answer(
             report(&tx, &mut memory, machine, lease, outcome, now)?
         }
     };
-    let after = review(&tx, &mut memory, now)?;
+    let after = review(&tx, &mut memory, now, ROUND)?;
     tx.commit()?;
     Ok((reply, before || after))
 }
@@ -124,7 +132,7 @@ pub(crate) async fn watch(state: Arc<AppState>) {
 fn tick(db: &mut Connection, board: &Board, now: Moment) -> Result<bool> {
     let mut memory = board.lock();
     let tx = db.transaction()?;
-    let news = review(&tx, &mut memory, now)?;
+    let news = review(&tx, &mut memory, now, ROUND)?;
     tx.commit()?;
     Ok(news)
 }
@@ -145,7 +153,7 @@ fn refused(reason: Refusal) -> Reply {
 
 const JOB: &str = "SELECT j.id, j.project_id, j.version, j.timeline, j.preset, j.not_before,
     j.own_only, b.hash, j.asked_by, a.user_name, a.name, j.asked_at, j.state, m.id, m.name,
-    j.attempt, j.failure, j.ended_at
+    j.attempt, j.failure, j.ended_at, j.missing
     FROM render_jobs j JOIN machines a ON a.id = j.asked_by
     LEFT JOIN machines m ON m.id = j.machine_id
     LEFT JOIN project_versions v ON v.project_id = j.project_id AND v.number = j.version
@@ -155,6 +163,7 @@ fn job_row(row: &Row<'_>) -> rusqlite::Result<Job> {
     let hash: Option<String> = row.get(7)?;
     let renderer: Option<i64> = row.get(13)?;
     let failure: Option<String> = row.get(16)?;
+    let missing: Option<String> = row.get(18)?;
     Ok(Job {
         id: row.get(0)?,
         order: Order {
@@ -181,6 +190,9 @@ fn job_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         attempt: row.get(15)?,
         failure: failure.map(|reason| reason.parse().unwrap_or(Failure::Unknown)),
         ended_at: row.get(17)?,
+        missing: missing
+            .and_then(|names| serde_json::from_str(&names).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -250,8 +262,9 @@ fn make(
 }
 
 /// What time and the other changes of the team do to the jobs. `true` if the
-/// machines are to be told that some wait.
-fn review(tx: &Transaction<'_>, memory: &mut Memory, now: Moment) -> Result<bool> {
+/// machines are to be told that some wait: after news, or `round` after the
+/// last notice.
+fn review(tx: &Transaction<'_>, memory: &mut Memory, now: Moment, round: Duration) -> Result<bool> {
     memory
         .offers
         .retain(|_, (_, at)| now.steady.saturating_duration_since(*at) < OFFER_KEPT);
@@ -296,7 +309,7 @@ fn review(tx: &Transaction<'_>, memory: &mut Memory, now: Moment) -> Result<bool
     }
     let quiet = memory
         .noticed
-        .is_none_or(|at| now.steady.saturating_duration_since(at) >= ROUND);
+        .is_none_or(|at| now.steady.saturating_duration_since(at) >= round);
     if !open.is_empty() && quiet {
         // Everyone is asked again, and has the time to answer.
         open.values_mut().for_each(|since| *since = now.steady);
@@ -351,7 +364,9 @@ fn ask(tx: &Transaction<'_>, machine: &MachineRow, order: &Order, now: Moment) -
     let own = open.iter().filter(|job| job.asked_by == machine.id);
     // The same request again, its answer lost on the way.
     if let Some(job) = own.clone().find(|job| job.order == *order) {
-        return Ok(Reply::Job { job: job.clone() });
+        return Ok(Reply::Job {
+            job: Box::new(job.clone()),
+        });
     }
     if open.len() >= MAX_OPEN || own.count() >= MAX_OPEN_EACH {
         return Ok(refused(Refusal::QueueFull));
@@ -378,7 +393,7 @@ fn ask(tx: &Transaction<'_>, machine: &MachineRow, order: &Order, now: Moment) -
 
 fn reply_with(tx: &Transaction<'_>, id: i64) -> Result<Reply> {
     Ok(match job(tx, id)? {
-        Some(job) => Reply::Job { job },
+        Some(job) => Reply::Job { job: Box::new(job) },
         None => refused(Refusal::UnknownJob),
     })
 }
@@ -585,7 +600,7 @@ fn report(
     // The same word again, its answer lost on the way.
     let said = match outcome {
         Outcome::Done => job.state == State::Done,
-        Outcome::Failed { reason } => job.state == State::Failed && job.failure == Some(reason),
+        Outcome::Failed { reason, .. } => job.state == State::Failed && job.failure == Some(reason),
         Outcome::Running | Outcome::GivenBack => false,
     };
     if said {
@@ -607,7 +622,14 @@ fn report(
             }
         }
         Outcome::Done => make(tx, &job, Step::Finish, None, now)?,
-        Outcome::Failed { reason } => {
+        Outcome::Failed { reason, missing } => {
+            let missing = missing_names(missing);
+            if !missing.is_empty() {
+                tx.execute(
+                    "UPDATE render_jobs SET missing = ?2 WHERE id = ?1 AND state = 'running'",
+                    params![job.id, serde_json::to_string(&missing).unwrap_or_default()],
+                )?;
+            }
             let reason = if reason.is_from_machine() {
                 reason
             } else {

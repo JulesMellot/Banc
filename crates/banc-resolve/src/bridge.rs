@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
     StartProxy, Starting, SweepProxy, Sweeping,
@@ -82,7 +83,8 @@ pub trait Bridge: Send {
     /// render.
     fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError>;
 
-    /// Where the job of [`Bridge::start_proxy`] stands.
+    /// Where the job of [`Bridge::start_proxy`], or of
+    /// [`Bridge::start_render`], stands.
     fn follow_proxy(&mut self, job: &FollowProxy) -> Result<Following, BridgeError>;
 
     /// Deletes what a tag left in Resolve, even after a call that was cut,
@@ -91,6 +93,20 @@ pub trait Bridge: Send {
 
     /// Compares files with the clips they are the proxies of, and links them.
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
+
+    /// The names of the timelines and of the render presets of the open
+    /// project, and the files of one of the timelines. Changes nothing.
+    fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError>;
+
+    /// Starts the render of a timeline in one file, in a temporary project
+    /// that Banc made, and returns. The other jobs of its queue stay there.
+    fn start_render(&mut self, order: &StartRender) -> Result<RenderStart, BridgeError>;
+
+    /// Deletes a temporary project that Banc made, and no other project.
+    fn remove_project(&mut self, order: &RemoveProject) -> Result<Removing, BridgeError>;
+
+    /// Closes Resolve if no project is open. Says the same if it was closed.
+    fn quit(&mut self) -> Result<Quitting, BridgeError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
