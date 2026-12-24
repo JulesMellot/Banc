@@ -16,7 +16,10 @@ if [ "${1:-}" = --build ]; then
   BANC_RELEASE_PUBLIC_KEY=197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61
   export BANC_RELEASE_KEY BANC_RELEASE_PUBLIC_KEY
   export BANC_UPDATE_SITE="http://127.0.0.1:$port" BANC_UPDATE_CHECK_SECS=3
-  for version in 1.0.0 1.1.0 1.2.0 1.3.0; do
+  for version in 1.0.0 1.1.0; do
+    BANC_WITHOUT_COMMAND=1 "$here/build.sh" "$version" --test
+  done
+  for version in 1.2.0 1.3.0; do
     "$here/build.sh" "$version" --test
   done
   site="$out/test/site"
@@ -99,6 +102,14 @@ untouched() {
     deb) [ -z "$(box dpkg -V banc)" ] ;;
   esac || fail "a file of the package was changed"
 }
+# The command of a person, in a new terminal and without its path.
+command_is() {
+  [ "$(box su - lea -c 'banc --version')" = "banc $1" ] && [ "$(lea banc --version)" = "banc $1" ]
+}
+# Not even a link that leads nowhere.
+no_command() {
+  box test ! -e /usr/local/bin/banc && box test ! -L /usr/local/bin/banc
+}
 no_program() {
   ! box sh -c 'ls -l /proc/[0-9]*/exe 2>/dev/null' | grep -q /opt/banc
 }
@@ -128,10 +139,22 @@ upgrades() {
   wait_for 60 "1.2.0 is not announced" sh -c \
     "docker exec $box /opt/banc/bin/banc-agent status | tr -d ' \n' | grep -q '\"phase\":\"available\",\"version\":\"1.2.0\"'"
   running 1.1.0 || fail "installed without anyone agreeing"
+  no_command || fail "these versions had no command"
   lea /opt/banc/bin/banc-agent update >/dev/null
   wait_for 90 "1.2.0 is not installed" running 1.2.0
   wait_for 60 "the update does not finish" box test ! -e /opt/banc/bin.update/pending.json
   untouched
+  # The update brings the command, though the agent that applied it had none.
+  command_is 1.2.0 || fail "no banc command after the update"
+  lea banc status | grep -q '^Banc *1\.2\.0' || fail "banc status: $(lea banc status 2>&1)"
+  said=$(lea banc doctor) && fail "banc doctor finds nothing wrong without a team"
+  echo "$said" | grep -q '^ok    Command' || fail "banc doctor: $said"
+  echo "$said" | grep -q '^ok    Service' || fail "banc doctor: $said"
+  echo "$said" | grep -q '^FAIL  Team' || fail "banc doctor: $said"
+  lea banc logs --lines 200 | grep -q 'agent started' || fail "banc logs shows nothing"
+  lea banc report --output /tmp/report.txt >/dev/null || fail "banc report"
+  box grep -q '^==== logs' /tmp/report.txt || fail "the report is not complete"
+  lea banc update >/dev/null || fail "banc update, with nothing to install"
 
   # Older packages do not come back over it.
   older=$(file 1.1.0 test)
@@ -157,6 +180,7 @@ upgrades() {
   box pkill -x resolve
   wait_for 60 "1.3.0 is not installed once Resolve is closed" running 1.3.0
   wait_for 60 "the update does not finish" box test ! -e /opt/banc/bin.update/pending.json
+  command_is 1.3.0 || fail "the banc command is not of the new version"
   untouched
 
   # An administrator who turned the service off is obeyed.
@@ -173,7 +197,16 @@ upgrades() {
   box grep -q secret /var/lib/banc/secrets-of-this-machine || fail "the state is gone"
   install "$(file 1.0.0 test)"
   wait_for 30 "installed again, the service does not start" running 1.0.0
-  remove
+  # Someone's own program of this name.
+  box sh -c 'printf "#!/bin/sh\necho mine\n" >/usr/local/bin/banc && chmod 755 /usr/local/bin/banc'
+  install "$(file 1.3.0 test)"
+  wait_for 30 "the package does not upgrade" running 1.3.0
+  [ "$(lea banc)" = mine ] || fail "someone's banc was replaced"
+  box sh -c 'grep -q "another program is at its place" /var/log/banc/banc-agent.*' ||
+    fail "nothing says that banc is not available"
+  remove "the one of someone"
+  [ "$(lea banc)" = mine ] || fail "someone's banc was removed"
+  box rm /usr/local/bin/banc
   if [ "$format" = deb ]; then
     box dpkg --purge banc
     box grep -q secret /var/lib/banc/secrets-of-this-machine || fail "the purge deletes the state"
@@ -189,6 +222,7 @@ remove() {
   box test ! -e /opt/banc || fail "something is left: $(box find /opt/banc)"
   box test ! -e /etc/xdg/autostart/com.banc.session.desktop || fail "the helper still starts at login"
   box systemctl cat banc-agent >/dev/null 2>&1 && fail "the service is still known"
+  [ -n "${1:-}" ] || no_command || fail "the banc command is still there"
   return 0
 }
 
@@ -199,6 +233,8 @@ release() {
   wait_for 30 "the service does not answer" lea /opt/banc/bin/banc-agent status
   [ "$(lea xdg-mime query default x-scheme-handler/banc)" = com.banc.app.desktop ] ||
     fail "banc:// links open nothing"
+  wait_for 10 "no banc command" lea banc --version
+  lea banc status || fail "banc status"
   box desktop-file-validate /usr/share/applications/com.banc.app.desktop
   docker exec -d -u lea "$box" sh -c 'dbus-run-session xvfb-run -a /opt/banc/bin/banc-app \
     "banc://join?u=https%3A%2F%2Fbanc.test&k=k&a=a" >/tmp/window.log 2>&1'

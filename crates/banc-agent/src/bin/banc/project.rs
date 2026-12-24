@@ -1,0 +1,716 @@
+//! The projects of the team, through `banc-agent`.
+
+use std::collections::BTreeMap;
+
+use banc_agent::project::free::{Freed, Kept, Plan, Reason};
+use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
+use banc_agent::project::media::Media;
+use banc_agent::project::{IssueKind, Report};
+use banc_proto::local::{Request, Response, VolumeState};
+use banc_proto::project::{self, Class, Presence, Project, Reply};
+use serde_json::{json, Value};
+
+use crate::args::{Card, Options};
+use crate::child::{part, Call, Ended, Program};
+use crate::out::{self, count, size, Exit};
+use crate::{service, text};
+
+fn agent(options: &Options, args: &[&str]) -> Call {
+    Call::new(Program::Agent, options).args(args)
+}
+
+/// Runs to the end, with its progress. `None` after an error, already told.
+fn finish(options: &Options, call: Call) -> anyhow::Result<Option<Value>> {
+    let mut progress = out::Progress::new();
+    let ended = call.run(options, &mut |line| {
+        if let Some(text) = progress_text(line) {
+            progress.show(&text);
+        }
+    })?;
+    progress.end();
+    let Ended { last, success } = ended;
+    if last["type"] == "error" {
+        let word = |key: &str| last[key].as_str().unwrap_or_default().to_owned();
+        out::complain(&text::error(&word("code"), &word("message")));
+        return Ok(None);
+    }
+    anyhow::ensure!(success, "banc-agent failed");
+    Ok(Some(last))
+}
+
+fn progress_text(line: &Value) -> Option<String> {
+    let progress = line.get("progress")?;
+    let step = match line["step"].as_str() {
+        Some("copy") => "copying",
+        Some("publish") => "publishing",
+        _ => "working",
+    };
+    let (done, total) = (progress["done"].as_u64()?, progress["total"].as_u64()?);
+    let percent = match progress["percent"].as_u64() {
+        Some(percent) => format!(", {percent}%"),
+        None => String::new(),
+    };
+    let path = progress["path"].as_str().unwrap_or_default();
+    Some(format!("{step}: {done} of {total}{percent}  {path}"))
+}
+
+fn title(project: &Project) -> String {
+    match &project.title {
+        Some(title) if *title != project.name => format!("{} ({title})", project.name),
+        _ => project.name.clone(),
+    }
+}
+
+pub fn list(options: &Options) -> anyhow::Result<Exit> {
+    let Some(answer) = finish(options, agent(options, &["project", "list"]))? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        out::line(&project_table(&part(&answer, "projects")?))?;
+    }
+    Ok(Exit::Good)
+}
+
+fn project_table(projects: &Vec<Project>) -> String {
+    if projects.is_empty() {
+        return "The team has no project yet. `banc new <name>` creates one.".to_owned();
+    }
+    let mut rows = vec![["PROJECT", "FILES", "SIZE", "ON THE DEPOT", ""]
+        .map(str::to_owned)
+        .to_vec()];
+    for project in projects {
+        let state = match (project.erased, project.archived_at) {
+            (true, _) => "erased",
+            (false, Some(_)) => "archived",
+            _ => "",
+        };
+        rows.push(vec![
+            title(project),
+            project.files.to_string(),
+            size(project.bytes),
+            format!("{} of {}", project.at_depot, project.files),
+            state.to_owned(),
+        ]);
+    }
+    out::table(&rows)
+}
+
+/// The machines that have a project open, as the window shows them.
+pub fn who(options: &Options) -> anyhow::Result<Exit> {
+    if service::status(options).is_none() {
+        anyhow::bail!("{}", service::silence(options));
+    }
+    let request = project::Request::Presence;
+    let present = match service::ask(options, &Request::Project { request })? {
+        Response::Project {
+            reply: Reply::Presence { present },
+        } => present,
+        Response::Error { code, message } => {
+            out::complain(&text::error(&code, &message));
+            return Ok(Exit::Failed);
+        }
+        _ => anyhow::bail!("this server does not say who is there"),
+    };
+    let list = agent(options, &["project", "list"]);
+    let (answer, _) = list.output()?;
+    let answer: Value = serde_json::from_str(&answer)?;
+    // Without the list, only the names are missing.
+    let projects: Vec<Project> = part(&answer, "projects").unwrap_or_default();
+    if options.json {
+        out::json(&json!({ "present": present, "projects": projects }))?;
+    } else {
+        out::line(&presence_table(&present, &projects))?;
+    }
+    Ok(Exit::Good)
+}
+
+fn presence_table(present: &[Presence], projects: &[Project]) -> String {
+    if present.is_empty() {
+        return "Nobody has a project open in DaVinci Resolve.".to_owned();
+    }
+    let mut rows = vec![["PROJECT", "PERSON", "MACHINE"].map(str::to_owned).to_vec()];
+    for one in present {
+        let found = projects.iter().find(|project| project.id == one.project);
+        let project = found.map_or_else(|| format!("project {}", one.project), title);
+        rows.push(vec![project, one.user.clone(), one.machine.clone()]);
+    }
+    out::table(&rows)
+}
+
+pub fn create(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let call = agent(options, &["project", "create", "--", name]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        let project: Project = part(&answer, "project")?;
+        out::line(&format!("The project \"{}\" is created.", project.name))?;
+    }
+    Ok(Exit::Good)
+}
+
+/// The first synchronization creates the volume. With several disks, the
+/// window lets a person choose; here Banc names the one it would take.
+fn disk_is_agreed(options: &Options) -> anyhow::Result<bool> {
+    if options.volume.is_some() {
+        return Ok(true);
+    }
+    let absent =
+        service::status(options).is_some_and(|status| status.volume.state == VolumeState::Absent);
+    if !absent {
+        return Ok(true);
+    }
+    let Ok(Response::Disks {
+        disks, preferred, ..
+    }) = service::ask(options, &Request::Disks)
+    else {
+        return Ok(true);
+    };
+    let chosen = disks
+        .iter()
+        .find(|disk| Some(&disk.id) == preferred.as_ref());
+    match chosen {
+        Some(disk) if disks.len() > 1 => out::agrees(
+            &format!(
+                "The projects of this machine will go on the disk \"{}\" ({} free), for good. To \
+                 choose another one, open a project in the Banc window first. Go on?",
+                disk.name,
+                size(disk.free)
+            ),
+            options.yes,
+        ),
+        _ => Ok(true),
+    }
+}
+
+pub fn sync(options: &Options, name: &str, originals: bool, freed: bool) -> anyhow::Result<Exit> {
+    if !disk_is_agreed(options)? {
+        return Ok(Exit::Declined);
+    }
+    let call = agent(options, &["project", "sync", "--by-hand"])
+        .flag(originals, "--originals")
+        .flag(freed, "--freed")
+        .volume(options)
+        .args(&["--", name]);
+    // `--freed` goes alone.
+    let call = if freed {
+        agent(options, &["project", "sync", "--freed"])
+            .volume(options)
+            .args(&["--", name])
+    } else {
+        call
+    };
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    let report: Report = part(&answer, "report")?;
+    if !options.json {
+        out::line(&sync_text(name, &report))?;
+    }
+    Ok(Exit::good_if(report.issues.iter().all(|issue| {
+        matches!(issue.kind, IssueKind::Busy | IssueKind::Unfinished)
+    })))
+}
+
+fn sync_text(name: &str, report: &Report) -> String {
+    let mut lines = vec![
+        format!(
+            "{name}: {} sent, {} received.",
+            count(report.published, "file"),
+            report.received
+        ),
+        format!("Folder: {}", report.folder.display()),
+    ];
+    if report.on_demand > report.freed {
+        lines.push(format!(
+            "Not here, fetched on demand: {} ({}). --originals fetches them all.",
+            count(report.on_demand, "file"),
+            size(report.on_demand_bytes)
+        ));
+    }
+    if report.freed > 0 {
+        lines.push(format!(
+            "Deleted here to free some space: {}. --freed fetches them again.",
+            count(report.freed, "file")
+        ));
+    }
+    for conflict in &report.conflicts {
+        lines.push(format!(
+            "Two versions of {}: the one of this machine is now {}.",
+            conflict.path, conflict.kept_as
+        ));
+    }
+    for issue in &report.issues {
+        let why = match issue.kind {
+            IssueKind::BadName => "this name does not exist on every system: rename it",
+            IssueKind::Damaged => "it is not the file of the team any more",
+            IssueKind::Busy => "it is still being written: seen next time",
+            IssueKind::Unfinished => "this render is not over",
+            IssueKind::SourceRenders => "the only machine that has it is rendering: try later",
+            IssueKind::Archived => "the project was archived before it was sent",
+            IssueKind::Failed => "it failed",
+        };
+        let detail = if issue.detail.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", issue.detail)
+        };
+        lines.push(format!("Not done: {}: {why}{detail}", issue.path));
+    }
+    lines.join("\n")
+}
+
+fn class_name(class: Class) -> &'static str {
+    match class {
+        Class::Original => "rushes",
+        Class::Proxy => "proxies",
+        Class::Media => "media",
+        Class::Export => "exports",
+    }
+}
+
+pub fn media(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let call = agent(options, &["project", "media"])
+        .volume(options)
+        .args(&["--", name]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        out::line(&media_text(&part(&answer, "media")?))?;
+    }
+    Ok(Exit::Good)
+}
+
+fn media_text(media: &Media) -> String {
+    let mut lines = Vec::new();
+    if media.groups.is_empty() {
+        lines.push("The team has no file in this project yet.".to_owned());
+    } else {
+        let mut rows = vec![["FOLDER", "KIND", "HERE", "NOT HERE"]
+            .map(str::to_owned)
+            .to_vec()];
+        let amount = |files: u64, bytes| match files {
+            0 => "-".to_owned(),
+            files => format!("{files} ({})", size(bytes)),
+        };
+        for group in &media.groups {
+            rows.push(vec![
+                group.folder.clone(),
+                class_name(group.class).to_owned(),
+                amount(group.here.files, group.here.bytes),
+                amount(group.away.files, group.away.bytes),
+            ]);
+        }
+        lines.push(out::table(&rows));
+    }
+    for (amount, what) in [
+        (&media.to_send, "to send"),
+        (&media.to_receive, "to receive"),
+    ] {
+        if amount.files > 0 {
+            let files = count(usize::try_from(amount.files).unwrap_or(usize::MAX), "file");
+            lines.push(format!(
+                "{files} {what} ({}): `banc sync` does it.",
+                size(amount.bytes)
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn ingest(options: &Options, name: &str, card: &Card, plan: bool) -> anyhow::Result<Exit> {
+    let command = |plan: bool| {
+        agent(options, &["ingest"])
+            .flag(plan, "--plan")
+            .arg("--day")
+            .arg(card.day.to_string())
+            .arg("--camera")
+            .arg(&card.camera)
+            .volume(options)
+            .args(&["--", name])
+            .arg(&card.folder)
+    };
+    let Some(answer) = finish(options, command(true))? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        let destination: Destination = part(&answer, "destination")?;
+        out::line(&destination_text(&destination))?;
+    }
+    if plan {
+        return Ok(Exit::Good);
+    }
+    if !disk_is_agreed(options)? {
+        return Ok(Exit::Declined);
+    }
+    let Some(answer) = finish(options, command(false))? else {
+        return Ok(Exit::Failed);
+    };
+    let (text, exit) = ingest_text(&answer["ingest"], name)?;
+    if !options.json {
+        out::line(&text)?;
+    }
+    Ok(exit)
+}
+
+fn destination_text(destination: &Destination) -> String {
+    if destination.again {
+        format!(
+            "This card seems to be in {} already: only what is missing is copied.",
+            destination.folder
+        )
+    } else {
+        format!("This card goes to {}.", destination.folder)
+    }
+}
+
+fn ingest_text(ingest: &Value, name: &str) -> anyhow::Result<(String, Exit)> {
+    let refused: Vec<Problem> = part(ingest, "refused")?;
+    if !refused.is_empty() {
+        let mut lines = vec!["Nothing was copied:".to_owned()];
+        lines.extend(refused.iter().map(|problem| {
+            let why = match problem.kind {
+                ProblemKind::BadName => "this name does not exist on every system",
+                ProblemKind::Twins => "another file differs only by its case",
+                ProblemKind::Taken => "the project has another file at this place",
+            };
+            format!("  {}: {why}", problem.path)
+        }));
+        return Ok((lines.join("\n"), Exit::Failed));
+    }
+    let look = format!("`banc cards {name}` says when the card can be formatted.");
+    if ingest["stopped"] == true {
+        let text = format!("The copy stopped before its end. DO NOT FORMAT THE CARD. {look}");
+        return Ok((text, Exit::Failed));
+    }
+    if let Some(code) = ingest["publish_error"].as_str() {
+        let why = text::error(code, "");
+        let text = format!("The card is copied, but not sent to the team yet: {why}\n{look}");
+        return Ok((text, Exit::Failed));
+    }
+    Ok((
+        format!("The card is copied and verified. {look}"),
+        Exit::Good,
+    ))
+}
+
+/// Never tells the service that a person saw it: the notification of the
+/// window has to come all the same.
+pub fn cards(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let call = agent(options, &["ingest", "--check"])
+        .volume(options)
+        .args(&["--", name]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        out::line(&cards_text(&part::<Vec<_>>(&answer, "ingests")?))?;
+    }
+    Ok(Exit::Good)
+}
+
+/// Only [`State::Safe`] says that a card can be formatted.
+fn cards_text(cards: &[Summary]) -> String {
+    if cards.is_empty() {
+        return "No card was copied on this machine for this project.".to_owned();
+    }
+    let lines = cards.iter().map(|card| {
+        let verdict = match card.state {
+            State::Safe => "SAFE, it can be formatted".to_owned(),
+            State::Copying => "DO NOT FORMAT, it is being copied".to_owned(),
+            State::Interrupted => "DO NOT FORMAT, the copy was cut: ask for it again".to_owned(),
+            State::Stopped => {
+                let why = card.stopped.as_ref().map(|stopped| stopped.message.clone());
+                let why = why.unwrap_or_default();
+                format!("DO NOT FORMAT, the copy stopped: {why}")
+            }
+            State::Changed => format!(
+                "DO NOT FORMAT, {} changed here since the copy: {}",
+                count(card.changed_total, "file"),
+                card.changed.join(", ")
+            ),
+            State::Waiting => format!(
+                "DO NOT FORMAT YET, {} of {} on the depot",
+                card.at_depot,
+                count(card.files, "file")
+            ),
+        };
+        let mut text = format!(
+            "{}  {} ({})\n  from {} on {}\n  {verdict}",
+            card.folder,
+            count(card.files, "file"),
+            size(card.bytes),
+            card.source.display(),
+            out::date(card.started_at)
+        );
+        if card.left_out_total > 0 {
+            text.push_str(&format!(
+                "\n  left out, hidden files or links: {}",
+                count(card.left_out_total, "file")
+            ));
+        }
+        text
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// What is deleted is the list that the person saw: `banc-agent` checks each
+/// file of it again, and asks the other machines for a proof.
+pub fn free(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let command = |look: bool| {
+        agent(options, &["project", "free"])
+            .flag(look, "--look")
+            .volume(options)
+            .args(&["--", name])
+    };
+    let Some(answer) = finish(options, command(true))? else {
+        return Ok(Exit::Failed);
+    };
+    let plan: Plan = part(&answer, "plan")?;
+    let files = &answer["plan"]["files"];
+    let sizes = files.as_array().into_iter().flatten();
+    let bytes: u64 = sizes.filter_map(|file| file["size"].as_u64()).sum();
+    if !options.json {
+        out::line(&plan_text(&plan, bytes))?;
+    }
+    if plan.files.is_empty() {
+        return Ok(Exit::Good);
+    }
+    let question = format!(
+        "Delete {} ({}) of \"{name}\" from this machine?",
+        count(plan.files.len(), "file"),
+        size(bytes)
+    );
+    if !out::agrees(&question, options.yes)? {
+        return Ok(Exit::Declined);
+    }
+    let list = serde_json::to_vec(files)?;
+    let Some(answer) = finish(options, command(false).input(list))? else {
+        return Ok(Exit::Failed);
+    };
+    let freed: Freed = part(&answer, "freed")?;
+    if !options.json {
+        let mut text = format!(
+            "{} deleted here, {} freed. `banc sync --freed` fetches them again.",
+            count(freed.files, "file"),
+            size(freed.bytes)
+        );
+        if !freed.kept.is_empty() {
+            text.push_str(&format!("\nKept after all:\n{}", kept_text(&freed.kept)));
+        }
+        out::line(&text)?;
+    }
+    Ok(Exit::Good)
+}
+
+/// Lines of files shown, so that the question stays on the screen.
+const SHOWN: usize = 20;
+
+fn plan_text(plan: &Plan, bytes: u64) -> String {
+    let mut lines = Vec::new();
+    let here = plan.usage.iter().filter(|usage| usage.here_files > 0);
+    for usage in here {
+        lines.push(format!(
+            "Here: {} of {}, {}",
+            size(usage.here_bytes),
+            class_name(usage.class),
+            count(usage.here_files, "file")
+        ));
+    }
+    if plan.files.is_empty() {
+        lines.push("Nothing can be deleted here.".to_owned());
+    } else {
+        lines.push(format!(
+            "Can be deleted here, because other machines have them: {} ({})",
+            count(plan.files.len(), "file"),
+            size(bytes)
+        ));
+        let shown = plan.files.iter().take(SHOWN);
+        lines.extend(shown.map(|file| format!("  {}", file.path)));
+        if plan.files.len() > SHOWN {
+            lines.push(format!("  and {} more", plan.files.len() - SHOWN));
+        }
+    }
+    if !plan.kept.is_empty() {
+        lines.push(format!("Stay here:\n{}", kept_text(&plan.kept)));
+    }
+    lines.join("\n")
+}
+
+/// One line per reason.
+fn kept_text(kept: &[Kept]) -> String {
+    let mut reasons: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    for file in kept {
+        let machine = file.machine.as_deref().unwrap_or("a machine");
+        let why = match file.reason {
+            Reason::NotPublished => "not sent to the team yet".to_owned(),
+            Reason::Changed => "changed since the last synchronization".to_owned(),
+            Reason::Busy => "written a moment ago".to_owned(),
+            Reason::Retired => "retired from the project: they would not come back".to_owned(),
+            Reason::Link => "not plain files".to_owned(),
+            Reason::NoDepot => "no depot has them".to_owned(),
+            Reason::DepotSilent => format!("the depot \"{machine}\" does not answer"),
+            Reason::OnlyCopy => "originals that only the depot has besides this one".to_owned(),
+            Reason::OtherSilent => {
+                format!("\"{machine}\", which has the other copy, does not answer")
+            }
+            Reason::Contested => "another machine gave up its copy at the same time".to_owned(),
+            Reason::Unknown => "nobody could tell whether they are safe".to_owned(),
+            Reason::InUse => "Resolve was opened meanwhile".to_owned(),
+            Reason::Failed => "they could not be read or deleted".to_owned(),
+        };
+        let sum = reasons.entry(why).or_default();
+        sum.0 += 1;
+        sum.1 += file.size;
+    }
+    let lines = reasons.iter().map(|(why, (files, bytes))| {
+        format!("  {} ({}): {why}", count(*files, "file"), size(*bytes))
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(state: &str) -> Summary {
+        let stopped = json!({ "code": "x", "path": "a", "message": "the card is gone" });
+        serde_json::from_value(json!({
+            "state": state, "started_at": 1_800_000_000, "source": "/media/card", "day": 3,
+            "camera": "A", "folder": "Rushes/D03/CamA/Carte01", "files": 4, "bytes": 2_000_000,
+            "copied": 4, "published": 4, "at_depot": 1, "confirmed_at": null, "stopped": stopped,
+            "changed": ["b.mov"], "changed_total": 1, "left_out": [], "left_out_total": 0
+        }))
+        .unwrap()
+    }
+
+    /// The words that make someone erase a card.
+    #[test]
+    fn only_a_safe_card_can_be_formatted() {
+        let safe = cards_text(&[card("safe")]);
+        assert!(safe.contains("SAFE, it can be formatted"), "{safe}");
+        assert!(!safe.contains("DO NOT"));
+        for state in ["copying", "interrupted", "stopped", "changed", "waiting"] {
+            let text = cards_text(&[card(state)]);
+            assert!(text.contains("DO NOT FORMAT"), "{text}");
+            assert!(!text.contains("SAFE"), "{text}");
+        }
+        assert!(cards_text(&[card("waiting")]).contains("1 of 4 files on the depot"));
+        assert!(cards_text(&[card("stopped")]).contains("the card is gone"));
+    }
+
+    #[test]
+    fn the_end_of_a_copy() {
+        let end = |ingest: Value| ingest_text(&ingest, "Film").unwrap();
+        let (text, exit) = end(json!({ "refused": [], "stopped": false, "publish_error": null }));
+        assert_eq!(exit, Exit::Good);
+        assert!(text.contains("copied and verified"));
+        let (text, exit) = end(json!({ "refused": [], "stopped": true, "publish_error": null }));
+        assert_eq!(exit, Exit::Failed);
+        assert!(text.contains("DO NOT FORMAT"));
+        let offline =
+            json!({ "refused": [], "stopped": false, "publish_error": "server_unreachable" });
+        let (text, exit) = end(offline);
+        assert_eq!(exit, Exit::Failed);
+        assert!(text.contains("not sent to the team"));
+        let (text, exit) = end(json!({ "refused": [{ "path": "a:b", "kind": "bad_name" }] }));
+        assert_eq!(exit, Exit::Failed);
+        assert!(text.contains("Nothing was copied") && text.contains("a:b"));
+        assert!(
+            ingest_text(&json!({}), "Film").is_err(),
+            "never good by default"
+        );
+    }
+
+    #[test]
+    fn a_synchronization() {
+        let report: Report = serde_json::from_value(json!({
+            "folder": "/Volumes/Banc/Film", "published": 1, "received": 2, "on_demand": 3,
+            "on_demand_bytes": 5_000_000_000u64, "freed": 1,
+            "conflicts": [{ "path": "a.wav", "kept_as": "a (lea).wav" }],
+            "issues": [{ "path": "b.mov", "kind": "damaged", "detail": "" }]
+        }))
+        .unwrap();
+        let text = sync_text("Film", &report);
+        for part in [
+            "Film: 1 file sent, 2 received.",
+            "3 files (5.0 GB). --originals",
+            "1 file. --freed",
+            "a.wav: the one of this machine is now a (lea).wav",
+            "Not done: b.mov: it is not the file of the team any more",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
+
+    #[test]
+    fn what_can_be_freed_is_shown_with_what_stays() {
+        let hash = banc_proto::hash::Hash::of(b"a");
+        let files: Vec<_> = (0..25)
+            .map(|n| json!({ "path": format!("Audio/{n}.wav"), "hash": hash, "size": 10, "modified": null }))
+            .collect();
+        let kept = json!([
+            { "path": "a", "size": 5, "reason": "depot_silent", "machine": "NAS" },
+            { "path": "b", "size": 5, "reason": "depot_silent", "machine": "NAS" },
+            { "path": "c", "size": 1, "reason": "not_published", "machine": null }
+        ]);
+        let plan: Plan = serde_json::from_value(json!({
+            "usage": [{ "class": "media", "here_files": 28, "here_bytes": 261, "team_files": 28, "team_bytes": 261 }],
+            "files": files, "kept": kept, "opened_at": null
+        }))
+        .unwrap();
+        let text = plan_text(&plan, 250);
+        assert!(text.contains("25 files (250 B)"), "{text}");
+        assert!(text.contains("  and 5 more"), "{text}");
+        assert!(
+            text.contains("2 files (10 B): the depot \"NAS\" does not answer"),
+            "{text}"
+        );
+        assert!(
+            text.contains("1 file (1 B): not sent to the team yet"),
+            "{text}"
+        );
+        let none = Plan {
+            files: Vec::new(),
+            ..plan
+        };
+        assert!(plan_text(&none, 0).contains("Nothing can be deleted here."));
+    }
+
+    #[test]
+    fn projects_and_people() {
+        let project: Project = serde_json::from_value(json!({
+            "id": 7, "uid": "u", "name": "Film", "title": "Le film", "files": 3, "bytes": 1000,
+            "at_depot": 2, "created_at": 0, "archived_at": 5
+        }))
+        .unwrap();
+        let projects = vec![project];
+        let text = project_table(&projects);
+        assert!(
+            text.contains("Film (Le film)") && text.contains("2 of 3"),
+            "{text}"
+        );
+        assert!(text.ends_with("archived"));
+        let one = |project| Presence {
+            project,
+            machine_id: 1,
+            user: "Lea".to_owned(),
+            machine: "MAC".to_owned(),
+        };
+        let text = presence_table(&[one(7), one(8)], &projects);
+        assert!(text.contains("Film (Le film)  Lea     MAC"), "{text}");
+        assert!(text.contains("project 8"));
+    }
+
+    #[test]
+    fn progress_of_each_program() {
+        let line = json!({ "type": "progress", "step": "copy",
+            "progress": { "done": 1, "total": 4, "percent": 30, "path": "a.mov" } });
+        assert_eq!(progress_text(&line).unwrap(), "copying: 1 of 4, 30%  a.mov");
+        let line =
+            json!({ "type": "progress", "progress": { "done": 1, "total": 4, "path": "a" } });
+        assert_eq!(progress_text(&line).unwrap(), "working: 1 of 4  a");
+        assert_eq!(progress_text(&json!({ "type": "done" })), None);
+    }
+}

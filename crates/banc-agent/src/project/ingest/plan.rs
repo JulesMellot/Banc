@@ -8,7 +8,7 @@ use std::path::Path;
 
 use banc_blobs::Hash;
 use banc_proto::project::{valid_path, Class};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::super::{is_clutter, Stamp};
 
@@ -80,7 +80,7 @@ pub fn bins(folder: &str) -> Vec<String> {
     folder.split('/').skip(1).map(str::to_owned).collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemKind {
     /// A name that does not exist on the three systems.
@@ -91,7 +91,7 @@ pub enum ProblemKind {
     Taken,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     /// On the card.
     pub path: String,

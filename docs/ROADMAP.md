@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-24, with lot 8.3.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-24, with lot 8.5.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -20,7 +20,8 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
 | Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1) | Never seen with the files of a real team |
 | Archiving | A finished project put away once the depot has everything, freed on each workstation on a click, reopened complete, from its last version if Resolve lost it; its content deleted for good by an order signed with the admin key (8.2) | Never run on a real Resolve nor a real NAS |
-| Window | One project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
+| Terminal | The command `banc` on every machine, brought by the installation and by the update: status, doctor, projects, cards, logs, and a report to send for help (8.5) | Tried for real on Linux only; the update to it on macOS and Windows runs in the full CI |
+| Window | Redesigned, like the web admin (8.4): one project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
 | Diagnostics | Team journal and JSON export | |
 | Guides | One page for [editors](guides/monteur.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
@@ -28,9 +29,9 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); renders asked from the window, for later or for another machine, with the permission of each machine (6.2), done on a workstation that nobody uses and published in `Exports/` (6.3); notifications of the system for a render, a conflict and a safe card, and an optional webhook for Discord, Slack and ntfy (6.4) | Never run on a real Resolve; renders in several files are only listed; a plugin outside the manifest is not noticed; no notification seen on a real desktop, nor a message sent to a real service |
 
-**Released.** 0.16.0 (2026-12-24), with installers for macOS and Windows, has everything in the table above except the Linux packages (7.3), which come with the next version.
+**Released.** 0.17.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above except the `banc` command (8.5), which comes with the next version. It is the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**36 lots of 37 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**38 lots of 39 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -80,6 +81,8 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.1 | Dashboard: copies, space, transfers | 3.6, 3.9 | M | web admin |
 | 8.2 | Archiving a project | 3.6, 3.7, 4.5 | M | server, agent |
 | 8.3 | User and admin guides | 5.4 | S | docs |
+| 8.4 | Redesign of the window and of the web admin | 8.1 | L | `ui` |
+| 8.5 | The `banc` command in a terminal | 7.3 | M | agent, platform, packaging |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -412,6 +415,15 @@ Plan: section 5, "NAS depot".
 
 - One page for editors, in French: join, open, add rushes, publish, what the messages mean. One page for the admin: server, depot, packages, backups, what to do when a machine is lost. With real screenshots.
 
+### 8.4 Redesign of the window and of the web admin
+
+- **Built** in #93 and #94, on [one design](../ui/DESIGN.md): one main action per screen, short texts, one plain answer per camera card.
+
+### 8.5 The `banc` command in a terminal
+
+- **Built**: [`banc`](workstation.md#the-banc-command), a front to `banc-agent` and `banc-session`, put in the `PATH` by the service at its start. Readable by a person, `--json` for a script, fixed exit codes.
+- **Left out**: the list of the machines of the team and how this one reaches them. The agent does not know it, and the window does not show it to an editor: it would take a new request to the server. `banc who` says who has a project open.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -453,6 +465,8 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.1 Dashboard: copies, space, transfers
 - [x] 8.2 Archiving a project
 - [x] 8.3 User and admin guides
+- [x] 8.4 Redesign of the window and of the web admin
+- [x] 8.5 The `banc` command in a terminal
 
 ## 7. What only a person can do
 
@@ -463,7 +477,8 @@ An AI session has no Resolve. One person can do almost all of this with a Mac, a
 Before you start:
 
 - Use a server for tests, projects made for the test, and copies of files. Sessions 4, 5 and 6 delete files, change clips and use the render queue.
-- For each step, note the date, the systems, the versions of Banc and Resolve, and what you saw. When something fails, take a picture of the message and use **Tout télécharger en JSON** in **Diagnostics**.
+- Keep a terminal open on each machine, on the screen or [over SSH](workstation.md#several-machines-over-ssh), with [`banc`](workstation.md#the-banc-command). `banc doctor` before each session says what is wrong, `banc logs --follow` shows what happens, and `--json` suits an AI that drives the terminals. The steps that test the window or a message are to be done in the window.
+- For each step, note the date, the systems, the versions of Banc and Resolve (`banc status`), and what you saw. When something fails, take a picture of the message, run `banc report` on each machine concerned, and use **Tout télécharger en JSON** in **Diagnostics**.
 - Stop at a failure that loses a file or changes a timeline. Note the others and go on.
 
 #### Session 1: install (half a day)
@@ -471,9 +486,9 @@ Before you start:
 | | Do | Expected |
 |---|---|---|
 | 1 | Server, first admin and admin key: steps 1 and 2 of [`phase1-checklist.md`](phase1-checklist.md). Turn the shared library on. | The key has the same fingerprint in the window and in the web admin. |
-| 2 | Install Banc on the Mac and on the PC as an editor would, and join with a link: steps 3 to 7 of the same list. Once with a standard account on the Mac. | No terminal. Note the exact words of the warnings of macOS and Windows: the guide relies on them. |
-| 3 | Install the depot with [its guide](../packaging/depot/README.md). Publish a file, then replace the container. | The web admin still shows one depot, online. |
-| 4 | Create a project from the window and synchronize it on both machines. | The Banc volume appears, on the disk you chose. A file put in `Audio` on one arrives on the other. |
+| 2 | Install Banc on the Mac and on the PC as an editor would, and join with a link: steps 3 to 7 of the same list. Once with a standard account on the Mac. Then type `banc doctor` in a new terminal of each. | No terminal is needed to install. `banc` is found, and the only problems are Resolve and the software still to install. Note the exact words of the warnings of macOS and Windows: the guide relies on them. |
+| 3 | Install the depot with [its guide](../packaging/depot/README.md). Publish a file, then replace the container. `banc status` in the terminal of the container shows where it stands. | The web admin still shows one depot, online. |
+| 4 | Create a project from the window and synchronize it on both machines. | The Banc volume appears, on the disk you chose. A file put in `Audio` on one arrives on the other, by itself with Resolve open, or with `banc sync <project>` on each. |
 | 5 | On a Linux workstation, if you have one (Rocky with Resolve, or KDE or Ubuntu): install the package by a double click, open Banc from the menu, click an invitation link. Agree to an update with Resolve open, then close it. | After the next login the icon is there with its menu, on GNOME with the extension. The update waits for Resolve to close. |
 
 #### Session 2: packages (one hour)
@@ -486,24 +501,24 @@ Before you start:
 
 | | Do | Expected |
 |---|---|---|
-| 1 | On each machine, with a project open on a local library, run the [self-test](resolve-bridge.md#the-self-test). | A report `bridge-check.json`. Keep it: it goes to the next AI session. |
+| 1 | On each machine, with a project open on a local library, run the [self-test](resolve-bridge.md#the-self-test): `banc bridge-check`. | A report `bridge-check.json`. Keep it: it goes to the next AI session. |
 | 2 | Join the shared library from the window, on both machines. Run the self-test once more. | **Ce poste est relié à la bibliothèque de l'équipe.** The settings of Resolve you had are untouched. |
 | 3 | Open a new project from the window on one machine, then on the other. Rename it in Resolve and open it again. Create another, and press the button on both machines at the same time. | One project in Resolve each time, never two. |
 | 4 | Import a clip from the Banc volume on one machine, open the project on the other. | The clip is online on both. |
-| 5 | Close a project in Resolve. Close it again unchanged. Restore the version on the other machine. | A version within two minutes, then none. The restored project has its timeline, media and proxies; the current one is untouched. |
+| 5 | Close a project in Resolve. Close it again unchanged. Restore the version on the other machine. `banc versions <project>` lists them. | A version within two minutes, then none. The restored project has its timeline, media and proxies; the current one is untouched. |
 
 #### Session 4: rushes and files (one day)
 
 | | Do | Expected |
 |---|---|---|
-| 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas, le NAS n'a pas encore tout** first. Then one notification, and **Vous pouvez la formater**. |
+| 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas, le NAS n'a pas encore tout** first. Then one notification, and **Vous pouvez la formater**. `banc cards <project>` never says SAFE before. |
 | 2 | Copy a second card of the same day and camera. Unplug it in the middle, plug it back, then press **Reprendre la copie**. Then add the first card again. | The window shows `Carte02` before the copy, and it goes on there. The first card goes back to `Carte01`, and no file is copied twice. |
 | 3 | On a copy of a project with two jobs waiting in Deliver: import the card, make the proxies, stop in the middle, start again. Another time, quit Resolve during a render, then press **Retirer maintenant**. | The two jobs, the render settings and the target folder are as before. No `Banc proxy` is left. The other machine edits from the proxies. |
 | 4 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
 | 5 | On a copy of a project, import files from Downloads and the Desktop, and edit with them. | The clips point to the copies in the project, and no timeline changed. |
 | 6 | Change the same file on both machines while one is offline, then connect it. | Two files, and both people are told. |
-| 7 | Free some space on one machine, on files that do not matter. Fetch them again. | Only files that the depot proved to have are deleted, and they all come back. |
-| 8 | Unplug the disk of the volume, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
+| 7 | Free some space on one machine, on files that do not matter: in the window, then with `banc free <project>`. Fetch them again (`banc sync <project> --freed`). | Only files that the depot proved to have are deleted, and they all come back. |
+| 8 | Unplug the disk of the volume, run `banc doctor`, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
 
 #### Session 5: renders and notifications (half a day)
 

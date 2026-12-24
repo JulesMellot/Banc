@@ -10,6 +10,8 @@ The agent, window and session helper work together on the workstation. See [the 
 | `banc-app` (the window) | the user | while the window is open | `banc://` links, joining a team, the workstation's state, the admin key |
 | `banc-session` | the user | the whole session | Tray icon with the agent's state, automatic synchronization while Resolve is open |
 
+`banc`, typed [in a terminal](#the-banc-command), is a front to these programs.
+
 The window and the tray icon never talk to the server about the workstation: they ask the agent, over its local endpoint. The one exception is the admin key, which belongs to a person, not to the machine: the window registers it on the server itself.
 
 ## Local endpoint
@@ -295,6 +297,59 @@ The download site is not trusted: the release key decides, and its private half 
 
 A window left open during an update is still the old program: it offers to reopen itself.
 
+## The banc command
+
+Banc's programs in a terminal: `banc status` on any machine that has Banc, without a path. `banc --help` lists the commands. It shows sentences by default, and what the programs answer with `--json`.
+
+`banc` is a front. It asks the service through its [local endpoint](#local-endpoint), or runs `banc-agent` and `banc-session` as the window does, and decides nothing itself: what is refused in the window is refused here. It runs as the person who types, does nothing more than they already could with the two programs, and never makes another machine do something. It is a program of its own (`crates/banc-agent/src/bin/banc`), so that the service at rest carries none of it.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | It is done, or all is well |
+| 1 | It failed, was refused, or `banc doctor` found a problem |
+| 2 | The command is not written correctly |
+| 3 | Nothing was done, because nobody agreed |
+
+`free`, `update` and `bridge-check` say what they will do, then ask. So do the first `sync` or `ingest` of a machine with several disks, because the volume stays on the disk it gets. Without a terminal they do nothing, unless `--yes` is there.
+
+### How it gets there
+
+The service puts it in place at each start (`banc_platform::command`), so a machine updated from a version without it gets it too, with no question asked.
+
+| System | Program | How a terminal finds it |
+|---|---|---|
+| macOS | `Banc.app/Contents/MacOS/banc` | Link `/usr/local/bin/banc`. The folder is made if it is missing. The link follows an application that was moved, at the next start of the service |
+| Linux | `/opt/banc/bin/banc` | Link `/usr/local/bin/banc`: `/usr/bin` belongs to the package manager |
+| Windows | `bin\banc.exe` in the folder of the application | That `bin` folder, and nothing else of Banc, at the end of the `Path` of the machine |
+
+- A terminal that was already open on Windows does not see it: open a new one.
+- A `banc` that Banc did not make stays where it is. The log of the service says so, and `banc doctor` shows which program answers.
+- A failure here is only logged. It never stops the service, nor makes an update go back.
+- Uninstalling takes it away: the Windows uninstaller, the removal of the Linux package and `banc-agent service uninstall` do it. Three cases leave something harmless behind: `Banc.app` put in the trash (the link leads nowhere), an uninstaller of 0.17.0 or older used after an update, and an update that brought the command and was put back (the link works again at the next version).
+
+### Several machines, over SSH
+
+Type the command on each machine, or send it there:
+
+```sh
+ssh lea@linux-lea banc status
+ssh lea@mac-lea /usr/local/bin/banc doctor --json
+ssh lea@pc-lea banc sync Film
+```
+
+- **macOS** gives a command sent this way a short `PATH`, without `/usr/local/bin`: write the whole path. In a session (`ssh lea@mac-lea`, then `banc`), it is found.
+- **Windows**: the SSH server keeps the `Path` of its own start. If it was running before Banc was installed, restart it once (`Restart-Service sshd`).
+- **`sudo`** has its own list of folders on some systems, Rocky among them: `sudo /usr/local/bin/banc logs`.
+- **What talks to Resolve needs the session of a person**, with a screen: `open`, `bridge-check`, `versions --publish` and `versions --restore`. From SSH, Resolve does not start or is not reached. Use a terminal on the machine itself, or its remote desktop. The others work from anywhere.
+- `banc doctor` warns about the icon for a user who has no session open. That is normal over SSH.
+- **On a NAS**, the container has it too: `docker compose exec depot banc status` in the folder of the project.
+
+### Asking for help
+
+`banc report` writes one file: `status`, `doctor`, the last 1,000 lines of the logs, and the last `bridge-check` made by this user. It takes out invitations, keys, tokens, passwords and recovery codes, and cuts hashes to their first characters. Names of people, machines, projects and files stay: read it before you send it.
+
+`banc logs` reads the logs of the service, of its updates and of the helper of this user, in the order of time (UTC). `--follow` goes on as they come.
+
 ## Linux packages
 
 Each release has a `.deb` and an `.rpm`, for x86_64 like Resolve. The package brings the service, enabled and started, the window in the applications menu, the `banc://` links and the helper that starts at login. The person opens Banc and pastes the address and the key.
@@ -312,7 +367,7 @@ Each release has a `.deb` and an `.rpm`, for x86_64 like Resolve. The package br
 | Folder | Written by |
 |---|---|
 | `/opt/banc/package` | The package manager only. Nothing runs from there but the scripts of the package |
-| `/opt/banc/bin` | Banc only: the programs that run. The package manager does not know this folder |
+| `/opt/banc/bin`, and the link `/usr/local/bin/banc` | Banc only: the programs that run, and [the command](#the-banc-command). The package manager does not know them |
 | `/etc/systemd`, `/usr/lib/systemd/system/banc-agent.service` | The unit belongs to the package. Banc writes no second one, and removes the one that `banc-agent service install` made before the package |
 
 So the automatic update stays the same as on macOS and Windows: signed, agreed by a person, put back when the new version does not answer. The package is only another way to bring a version. After an installation or an upgrade, its script runs `banc-agent package-setup`, which compares the two folders:

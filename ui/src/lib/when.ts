@@ -4,6 +4,9 @@ import { t } from './i18n';
 const DAY_MS = 86_400_000;
 const EVENING = 18;
 
+/** "15 h 15" stays on one line, even on a phone. */
+const unbroken = (text: string) => text.replaceAll(' ', '\u00a0');
+
 interface Local {
   year: number;
   /** Whole days, to compare two dates: a day of 23 or 25 hours counts for one. */
@@ -67,15 +70,17 @@ export function whenText(at: number | null, now: number, timeZone?: string): str
     return t('time.just_now');
   }
   if (ago >= 60 && ago < 3600) {
-    return t('time.minutes', { n: Math.floor(ago / 60) });
+    const n = Math.floor(ago / 60);
+    return t('time.minutes', { n }).replace(`${n} `, `${n}\u00a0`);
   }
   const { day, hour, minute } = local(at, timeZone);
   const tonight = ago < 0 && hour >= EVENING && day === local(now, timeZone).day;
   return t('time.day_at', {
     day: tonight ? t('time.tonight') : dayText(at, now, timeZone),
-    time:
+    time: unbroken(
       minute === 0
         ? t('time.hour', { h: hour })
         : t('time.hour_minutes', { h: hour, m: String(minute).padStart(2, '0') }),
+    ),
   });
 }

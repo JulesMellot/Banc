@@ -62,7 +62,7 @@ pub struct Shown {
 }
 
 /// Why a file stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     NotPublished,
@@ -88,7 +88,7 @@ pub enum Reason {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub path: String,
     pub size: u64,
@@ -97,7 +97,7 @@ pub struct Kept {
     pub machine: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub class: Class,
     pub here_files: usize,
@@ -108,7 +108,7 @@ pub struct Usage {
 }
 
 /// What can be freed, for a person to read before anything happens.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub usage: Vec<Usage>,
     pub files: Vec<Shown>,
@@ -117,7 +117,7 @@ pub struct Plan {
     pub opened_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Freed {
     pub files: usize,
     pub bytes: u64,

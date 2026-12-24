@@ -29,7 +29,7 @@ RUN cargo build --release --locked -p banc-server --bin banc-server
 # Only built for the depot target.
 FROM server AS agent
 COPY resolve-scripts/ resolve-scripts/
-RUN cargo build --release --locked -p banc-agent --bin banc-agent
+RUN cargo build --release --locked -p banc-agent --bin banc-agent --bin banc
 
 FROM debian:trixie-slim AS depot
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
@@ -44,6 +44,8 @@ RUN groupadd --gid 10001 banc \
     && install -d -o banc -g banc -m 0700 /var/lib/banc \
     && install -d -m 1777 /run/banc
 COPY --from=agent /src/target/release/banc-agent /usr/local/bin/banc-agent
+# For `docker exec`: banc status, banc doctor.
+COPY --from=agent /src/target/release/banc /usr/local/bin/banc
 COPY --chmod=0755 packaging/depot/entrypoint.sh /usr/local/bin/banc-depot
 COPY --chmod=0755 packaging/depot/latest-backup.sh /usr/local/bin/banc-latest-backup
 USER banc

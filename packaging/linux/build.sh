@@ -78,9 +78,11 @@ if [ "${2:-}" = --test ]; then
   # optimization, and no window.
   programs="$out/test/programs-$version"
   mkdir -p "$programs"
-  run el8 cargo build --locked -p banc-agent --bin banc-agent -p banc-session --bin banc-session \
+  run el8 cargo build --locked -p banc-agent --bin banc-agent --bin banc -p banc-session --bin banc-session \
     --config profile.dev.debug=false --target-dir "$root/target/linux/test"
   cp "$root/target/linux/test/debug/banc-agent" "$root/target/linux/test/debug/banc-session" "$programs/"
+  # As before 0.18.0, to see an update bring it.
+  [ -n "${BANC_WITHOUT_COMMAND:-}" ] || cp "$root/target/linux/test/debug/banc" "$programs/"
   cp "$here/banc-app" "$programs/"
   assemble "$version" "$programs" "$out/test"
   exit 0
@@ -95,11 +97,12 @@ window="cargo build --release --locked --features tauri/custom-protocol \
   --manifest-path ui/src-tauri/Cargo.toml --target-dir"
 run el8 sh -c "
   set -e
-  cargo build --release --locked -p banc-agent --bin banc-agent -p banc-session --bin banc-session \
+  cargo build --release --locked -p banc-agent --bin banc-agent --bin banc -p banc-session --bin banc-session \
     --target-dir target/linux/el8
   packaging/linux/webkit40/build.sh target/linux/webkit40 $window target/linux/webkit40"
 run webkit41 $window target/linux/webkit41
-cp target/linux/el8/release/banc-agent target/linux/el8/release/banc-session "$programs/"
+cp target/linux/el8/release/banc-agent target/linux/el8/release/banc-session \
+  target/linux/el8/release/banc "$programs/"
 cp target/linux/webkit40/x86_64-unknown-linux-gnu/release/banc-app "$programs/banc-app-webkit4.0"
 cp target/linux/webkit41/release/banc-app "$programs/banc-app-webkit4.1"
 cp "$here/banc-app" "$programs/"

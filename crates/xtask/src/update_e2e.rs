@@ -53,8 +53,54 @@ fn program_prefix() -> &'static str {
     }
 }
 
+/// Where a program is, in the installed application.
+fn place_of(name: &str) -> String {
+    let folder = if cfg!(windows) && name == "banc" {
+        "bin/"
+    } else {
+        program_prefix()
+    };
+    format!("{folder}{}", exe(name))
+}
+
 fn installed(name: &str) -> PathBuf {
-    install_root().join(format!("{}{}", program_prefix(), exe(name)))
+    install_root().join(place_of(name))
+}
+
+/// `banc` as a new terminal finds it: by the link, or by the `Path` of the
+/// machine. `None` if it is not there.
+fn command_in_terminal() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        let link = PathBuf::from("/usr/local/bin/banc");
+        return link.is_symlink().then_some(link);
+    }
+    let path = machine_path().ok()?;
+    let folder = install_root().join("bin");
+    let folder = folder.to_str()?;
+    let entries = path.split(';').filter(|entry| *entry == folder);
+    // Once, whatever the number of starts.
+    (entries.count() == 1).then(|| installed("banc"))
+}
+
+/// The `Path` of a Windows machine as it is stored, after its type.
+fn machine_path() -> anyhow::Result<String> {
+    const READ: &str = "$key = Get-Item 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'; \
+        \"$($key.GetValueKind('Path'));$($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))\"";
+    output(Command::new("powershell").args(["-NoProfile", "-Command", READ]))
+        .map(|text| text.trim().to_owned())
+}
+
+fn expect_command(version: &str) -> anyhow::Result<()> {
+    wait_for(
+        &format!("`banc` is in the terminals, version {version}"),
+        Duration::from_secs(30),
+        || {
+            command_in_terminal().is_some_and(|command| {
+                output(Command::new(command).arg("--version"))
+                    .is_ok_and(|text| text.trim() == format!("banc {version}"))
+            })
+        },
+    )
 }
 
 /// Builds the same programs under each version number.
@@ -79,7 +125,7 @@ pub fn build(root: &Path) -> anyhow::Result<()> {
         run(command.current_dir(root))?;
         let dir = work.join("builds").join(version);
         std::fs::create_dir_all(&dir)?;
-        for name in ["banc-agent", "banc-session"] {
+        for name in ["banc-agent", "banc-session", "banc"] {
             std::fs::copy(
                 work.join("target/debug").join(exe(name)),
                 dir.join(exe(name)),
@@ -132,12 +178,12 @@ fn answer(mut stream: std::net::TcpStream, site: &Path) -> std::io::Result<()> {
 fn publish(
     site: &Path,
     version: &str,
-    programs: [(&str, PathBuf); 2],
+    programs: Vec<(&str, PathBuf)>,
     key: &SecretKey,
 ) -> anyhow::Result<()> {
     let files: Vec<_> = programs
         .into_iter()
-        .map(|(name, source)| (format!("{}{}", program_prefix(), exe(name)), source))
+        .map(|(name, source)| (place_of(name), source))
         .collect();
     let payload = site.join("payload");
     let _ = std::fs::remove_dir_all(&payload);
@@ -163,7 +209,7 @@ fn running_version() -> Option<String> {
 }
 
 /// The new version is announced and left alone until a person agrees.
-fn agree_to(version: &str) -> anyhow::Result<()> {
+fn wait_announced(version: &str) -> anyhow::Result<()> {
     let before = running_version();
     wait_for(
         &format!("version {version} is announced"),
@@ -182,7 +228,7 @@ fn agree_to(version: &str) -> anyhow::Result<()> {
     if before.is_none() || running_version() != before {
         bail!("version {version} was installed without anyone agreeing");
     }
-    run(Command::new(installed("banc-agent")).arg("update"))
+    Ok(())
 }
 
 fn wait_for(what: &str, limit: Duration, done: impl Fn() -> bool) -> anyhow::Result<()> {
@@ -228,8 +274,14 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
     let key = SecretKey::from_bytes(&TEST_KEY);
     let build_of = |version: &str, name: &str| builds.join(version).join(exe(name));
     serve(site.clone())?;
+    let path_before = if cfg!(windows) {
+        machine_path()?
+    } else {
+        String::new()
+    };
 
-    // 1. A first version, as the installer leaves it.
+    // 1. A first version, as the installer leaves it, without the `banc`
+    // command: those before 0.18.0 did not have it.
     for name in ["banc-agent", "banc-session"] {
         let target = installed(name);
         std::fs::create_dir_all(target.parent().context("no parent")?)?;
@@ -250,13 +302,16 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
 
     // 2. A working version replaces it, once a person agrees.
     let programs = |version: &str| {
-        [
-            ("banc-agent", build_of(version, "banc-agent")),
-            ("banc-session", build_of(version, "banc-session")),
-        ]
+        ["banc-agent", "banc-session", "banc"]
+            .map(|name| (name, build_of(version, name)))
+            .to_vec()
     };
     publish(&site, WORKING, programs(WORKING), &key)?;
-    agree_to(WORKING)?;
+    wait_announced(WORKING)?;
+    if command_in_terminal().is_some() {
+        bail!("the first version has no `banc` command");
+    }
+    run(Command::new(installed("banc-agent")).arg("update"))?;
     wait_for("the update is installed", Duration::from_secs(240), || {
         running_version().as_deref() == Some(WORKING)
     })?;
@@ -264,6 +319,9 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
     wait_for("the update has finished", Duration::from_secs(90), || {
         !update_folder().join("pending.json").exists() && !update_folder().join("previous").exists()
     })?;
+
+    expect_command(WORKING)?;
+    run(Command::new(installed("banc")).arg("status"))?;
 
     // 3. A version signed with another key is ignored.
     let forger = SecretKey::from_bytes(&[7; 32]);
@@ -280,13 +338,21 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
     publish(
         &site,
         BROKEN,
-        [
+        vec![
             ("banc-agent", build_of(WORKING, "banc-session")),
             ("banc-session", build_of(WORKING, "banc-session")),
+            ("banc", build_of(WORKING, "banc")),
         ],
         &key,
     )?;
-    agree_to(BROKEN)?;
+    wait_announced(BROKEN)?;
+    // The command follows it to the end, while its own file is replaced.
+    let ended = Command::new(installed("banc"))
+        .args(["update", "--yes"])
+        .status()?;
+    if ended.code() != Some(1) {
+        bail!("`banc update` did not see that the version failed: {ended}");
+    }
     wait_for(
         "the broken version is refused",
         Duration::from_secs(420),
@@ -298,6 +364,20 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
         || running_version().as_deref() == Some(WORKING),
     )?;
     expect_on_disk(WORKING)?;
+    expect_command(WORKING)?;
+
+    // 5. Uninstalling takes it away, and leaves the rest of the `Path`.
+    run(Command::new(installed("banc-agent")).args(["service", "uninstall"]))?;
+    if command_in_terminal().is_some() {
+        bail!("`banc` is still there after the uninstallation");
+    }
+    if cfg!(windows) && machine_path()? != path_before {
+        bail!(
+            "the Path of the machine is not as before: {}",
+            machine_path()?
+        );
+    }
+    say("ok: `banc` is gone, and nothing else");
     Ok(())
 }
 
