@@ -386,7 +386,7 @@ A render machine is a bonus. Everything works without one.
 - Every machine that renders for others needs the permission of its owner, given on that machine, a dedicated one included: the role comes from the server, so it only sets the order. See [the render queue](render-queue.md).
 - A machine only receives a render if it has the right Resolve version and all required packages.
 - The version is restored as a temporary project, rendered, then deleted (`renders.py`). Banc closes Resolve only if it started it, and gives the render back if someone needs the machine.
-- System notification, and optional webhook (Discord, Slack, ntfy).
+- System notification, and optional webhook (Discord, Slack, ntfy). See [notifications](notifications.md).
 
 ## 10. What runs, and when
 
@@ -407,6 +407,8 @@ A render machine is a bonus. Everything works without one.
 | A render waits in the queue | The server says so every 5 minutes at most. The session helper looks once whether Resolve is closed and nobody is there. |
 | A render of the queue on this machine | Synchronization of the project, Resolve and the render, looked at every 5 seconds. One word to the server a minute. Then Resolve is closed. |
 | A change of version of Resolve is planned | One download of the next installer, behind the packages. The server says when the step changes; one timer until the signed date if this clock is behind. |
+| A render ended, a file has two versions, or the depot has every rush of a card | The server says so once. The session helper asks what it is, or asks the depot for the proof, at most four times, then shows one notification. |
+| The same, and the server has a webhook | One message from the server. If the service cannot be reached, a few more tries within 24 hours, from the server only. |
 | A temporary project could not be deleted | A look every 5 minutes whether Resolve is open, until it is deleted. |
 
 Targets at rest: service under 15 MB of RAM, session helper under 10 MB, CPU at 0%.

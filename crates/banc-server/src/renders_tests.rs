@@ -597,3 +597,49 @@ fn waiting_jobs_are_said_again_now_and_then() {
     );
     assert!(!queue.look());
 }
+
+#[test]
+fn the_one_who_asked_is_told_the_end_once() {
+    use banc_proto::news::Event;
+
+    let told = |queue: &Queue, who: u8| {
+        let machine = store::active_machine(&queue.studio.db, &key(who))
+            .unwrap()
+            .unwrap();
+        match crate::news::after(&queue.studio.db, &machine, 0).unwrap() {
+            banc_proto::services::Reply::News { news, .. } => {
+                news.into_iter().map(|news| news.event).collect::<Vec<_>>()
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut queue = Queue::new();
+    let job = queue.taken();
+    let reason = Failure::OriginalsMissing;
+    let failed = Outcome::Failed {
+        reason,
+        missing: vec!["Rushes/A001.mov".to_owned()],
+    };
+    queue.report(FARM, job.lease(), failed.clone());
+    // Its answer was lost on the way.
+    queue.report(FARM, job.lease(), failed);
+    let job = queue.taken();
+    queue.report(FARM, job.lease(), Outcome::Done);
+    queue.report(FARM, job.lease(), Outcome::Done);
+    let (project, timeline) = ("Film".to_owned(), "Montage".to_owned());
+    let expected = [
+        Event::RenderFailed {
+            project: project.clone(),
+            timeline: timeline.clone(),
+            reason,
+            missing: vec!["A001.mov".to_owned()],
+        },
+        Event::RenderDone { project, timeline },
+    ];
+    assert_eq!(told(&queue, PAUL), expected);
+    assert_eq!(told(&queue, FARM), []);
+    // A cancelled one is nobody's news.
+    let job = queue.ask(PAUL, queue.order());
+    queue.send(PAUL, Request::Cancel { job });
+    assert_eq!(told(&queue, PAUL), expected);
+}

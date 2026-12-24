@@ -20,16 +20,19 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use banc_platform::logging::{capture, LogConfig};
+use banc_platform::notify::Shown;
 use banc_platform::paths::{self, Scope};
 use banc_platform::tray::{self, Tray, TrayError};
 use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
+use banc_proto::news::{self, Notice};
 
 use banc_resolve::script::ScriptBridge;
 use banc_session::ask;
 use banc_session::consolidation;
 use banc_session::jobs;
+use banc_session::notify;
 use banc_session::originals;
 use banc_session::presence;
 use banc_session::renders;
@@ -222,7 +225,7 @@ fn run() -> anyhow::Result<ExitCode> {
         conflicts.clone(),
     );
     let target = socket.clone();
-    let (teller, open) = (socket.clone(), synchronization.open.subscribe());
+    let (agent, open) = (socket.clone(), synchronization.open.subscribe());
     let volume = synchronization.volume.clone();
     let settings = consolidation_settings()?;
     let renders = jobs::Settings {
@@ -233,6 +236,17 @@ fn run() -> anyhow::Result<ExitCode> {
         dir: paths::state_dir(Scope::User)?,
         ready: Arc::new(open::ready),
         start: Arc::new(open::start),
+    };
+    let kept: Arc<Mutex<Option<Notice>>> = Arc::default();
+    let (teller, told) = notify::channel();
+    let notifications = notify::Settings {
+        socket: socket.clone(),
+        volume: volume.clone(),
+        agent: agent_program(),
+        dir: paths::state_dir(Scope::User)?,
+        conflicts: conflicts.clone(),
+        say: say(Arc::clone(&kept)),
+        times: notify::Times::default(),
     };
     std::thread::Builder::new()
         .name("background".into())
@@ -246,7 +260,8 @@ fn run() -> anyhow::Result<ExitCode> {
                     tokio::join!(
                         capture::forward(rx, target),
                         sync::run(synchronization),
-                        presence::run(teller, volume, agent_program(), settings, open),
+                        presence::run(agent, volume, agent_program(), settings, open, teller),
+                        notify::run(notifications, told),
                         jobs::run(renders),
                     )
                 });
@@ -261,13 +276,14 @@ fn run() -> anyhow::Result<ExitCode> {
     };
     let started_from = program_date();
     let preference_checks = Arc::new(Mutex::new(preferences::Checks::default()));
-    let seen = conflicts.clone();
+    let (seen, read) = (conflicts.clone(), Arc::clone(&kept));
     let status = move || {
         restart_if_updated(started_from);
         let socket = socket.clone();
         let text = Text::load();
         let checks = Arc::clone(&preference_checks);
         let conflict = text.conflict(&conflicts.waiting());
+        let told = kept.lock().ok().and_then(|kept| kept.clone());
         async move {
             // Asked in any case: the agent counts on it to notice that its
             // program was replaced.
@@ -279,12 +295,19 @@ fn run() -> anyhow::Result<ExitCode> {
                     preferences::start();
                 }
             }
-            conflict.unwrap_or_else(|| text.status(status.as_ref()))
+            let state = conflict.unwrap_or_else(|| text.status(status.as_ref()));
+            match told {
+                Some(notice) if state.notice.is_none() => text.told(&notice),
+                _ => state,
+            }
         }
     };
     let open = move || {
         // The window shows them.
         seen.clear();
+        if let Ok(mut kept) = read.lock() {
+            *kept = None;
+        }
         open_window();
     };
     match tray::run(icon, REFRESH, status, open) {
@@ -303,6 +326,27 @@ fn run() -> anyhow::Result<ExitCode> {
     }
     tracing::info!(name: "stopped", "session helper stopped");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Shows events as one notification of the system. What the system may have
+/// dropped stays on the tray icon until someone opens the window.
+fn say(kept: Arc<Mutex<Option<Notice>>>) -> notify::Say {
+    Arc::new(move |events| {
+        let text = Text::load();
+        let Some(notice) = news::sum_up(events, &|key| text.get(key)) else {
+            return;
+        };
+        match banc_platform::notify::show(&notice.title, &notice.text) {
+            Ok(Shown::Yes) => return,
+            Ok(Shown::Unknown) => {}
+            Err(error) => {
+                tracing::warn!(name: "notification_failed", "showing a notification: {error}");
+            }
+        }
+        if let Ok(mut kept) = kept.lock() {
+            *kept = Some(notice);
+        }
+    })
 }
 
 /// Those of this workstation, for every project.

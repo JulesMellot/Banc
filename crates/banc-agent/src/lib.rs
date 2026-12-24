@@ -151,6 +151,8 @@ pub struct Shared {
     changes: changes::Changes,
     /// The notices of the render queue. They are about no project.
     render_notices: changes::Changes,
+    /// The same for the news of this machine.
+    news_notices: changes::Changes,
     volume: Arc<volume::Keeper>,
     resolve: resolve_install::Board,
 }
@@ -201,6 +203,7 @@ impl Shared {
             tunnel: Mutex::new(TunnelState::Off),
             changes: changes::Changes::default(),
             render_notices: changes::Changes::default(),
+            news_notices: changes::Changes::default(),
             volume: Arc::new(volume::Keeper::new(
                 config.volume.clone(),
                 &config.state_dir,

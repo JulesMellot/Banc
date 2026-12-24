@@ -48,7 +48,8 @@
     }
     looking = true;
     try {
-      cards = await banc.checkCards(project);
+      const watched = document.visibilityState === 'visible' && document.hasFocus();
+      cards = await banc.checkCards(project, watched);
     } catch {
       // Not shown as it was: it may tell to format a card.
       cards = [];

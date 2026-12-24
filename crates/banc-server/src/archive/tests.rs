@@ -95,6 +95,7 @@ fn an_archived_project_can_be_read_and_nothing_else() {
             hash,
             base: 1,
             timeline: None,
+            by_hand: false,
         },
         Request::Restore {
             project,
@@ -358,6 +359,17 @@ fn renders_that_wait_are_cancelled_and_one_in_progress_blocks() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
+    // Whoever asked for it waits for nothing any more.
+    let told: Vec<String> = team
+        .db
+        .prepare("SELECT event FROM news")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("project_archived"), "{told:?}");
     let reason = render::Failure::ProjectArchived.as_str().to_owned();
     assert_eq!(cancelled, ("cancelled".to_owned(), reason));
 }

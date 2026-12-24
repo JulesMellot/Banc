@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use banc_platform::tray::TrayStatus;
 use banc_proto::local::{AgentStatus, Connection, TunnelState, UpdatePhase};
+use banc_proto::news::Notice;
 use banc_proto::switchover::Step;
 
 static FR: &str = include_str!("../../../ui/src/lib/i18n/fr.json");
@@ -76,6 +77,15 @@ impl Text {
         })
     }
 
+    /// What a notification said, for a system that may not have shown it.
+    pub fn told(&self, notice: &Notice) -> TrayStatus {
+        let line = self.get("tray.told").replace("{title}", &notice.title);
+        TrayStatus {
+            line: line.replace("{text}", &notice.text),
+            notice: Some(self.get("tray.told_badge")),
+        }
+    }
+
     fn status_line(&self, status: Option<&AgentStatus>) -> String {
         let Some(status) = status else {
             return self.get("error.agent_unreachable");
@@ -144,6 +154,8 @@ mod tests {
             "tray.conflict_badge",
             "tray.library_lost",
             "tray.library_badge",
+            "tray.told",
+            "tray.told_badge",
             "tray.switchover_badge",
             "tray.switchover_close",
             "tray.switchover_install",
@@ -154,6 +166,16 @@ mod tests {
         ] {
             assert_ne!(text.get(key), key, "{key} missing from fr.json");
         }
+    }
+
+    #[test]
+    fn a_notification_that_nobody_may_have_seen_stays_on_the_icon() {
+        let shown = Text::load().told(&Notice {
+            title: "Rendu terminé".to_owned(),
+            text: "Film {title}".to_owned(),
+        });
+        assert_eq!(shown.line, "Rendu terminé : Film {title}");
+        assert!(shown.notice.is_some());
     }
 
     #[test]

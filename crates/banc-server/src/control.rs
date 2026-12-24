@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::library::{self, Library};
+use crate::news::{self, Calls};
 use crate::notices::{self, ProjectChanges};
 use crate::state::AppState;
 use crate::store;
@@ -41,6 +42,8 @@ pub struct Registry {
     pub(crate) erasures: watch::Sender<()>,
     /// Told when the change of the version of Resolve went further.
     pub(crate) switchover: watch::Sender<()>,
+    /// The machines that have news.
+    pub(crate) news: watch::Sender<Calls>,
 }
 
 #[derive(Debug)]
@@ -191,6 +194,8 @@ async fn serve(state: &AppState, connection: Connection) {
     let manifests = state.manifest_version.subscribe();
     let projects = state.connections.projects.subscribe();
     let seen = projects.borrow().latest();
+    let news = state.connections.news.subscribe();
+    let called = news.borrow().count();
     let library = state.library.as_ref().map(Library::subscribe);
     match handshake(state, &connection, machine.id).await {
         Ok((send, mut recv)) => {
@@ -206,7 +211,7 @@ async fn serve(state: &AppState, connection: Connection) {
             tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests, library, &state.connections, &machine, (projects, seen)) => End::Closed,
+                () = announce(send, manifests, library, &state.connections, &machine, (projects, seen), (news, called)) => End::Closed,
                 () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
@@ -279,6 +284,7 @@ async fn announce(
     registry: &Registry,
     machine: &store::MachineRow,
     (mut projects, mut seen): (watch::Receiver<ProjectChanges>, u64),
+    (mut calls, mut called): (watch::Receiver<Calls>, u64),
 ) {
     let depot = machine.role == banc_proto::machine::MachineRole::Depot;
     let mut quiet_until = Instant::now();
@@ -297,6 +303,10 @@ async fn announce(
             _ = backups.changed(), if depot => ServerMessage::BackupReady,
             _ = erasures.changed(), if depot => ServerMessage::ErasureReady,
             _ = switchover.changed(), if !depot => ServerMessage::SwitchoverChanged,
+            Some(count) = news::called(&mut calls, machine.id, called), if !depot => {
+                called = count;
+                ServerMessage::NewsWaiting
+            }
             // The depot follows the catalog instead.
             changes = notices::next(&mut projects, seen, quiet_until), if !depot => {
                 let Some(changes) = changes else { return };

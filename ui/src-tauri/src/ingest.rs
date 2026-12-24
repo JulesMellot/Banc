@@ -69,9 +69,14 @@ pub async fn ingest_copy(
     Ok(answer)
 }
 
-/// Where the last cards of a project stand. Asks the depot.
+/// Where the last cards of a project stand. Asks the depot. `seen`: someone
+/// has the answer in front of them, and needs no notification.
 #[tauri::command]
-pub async fn ingest_check(project: String) -> CommandResult<Value> {
-    let args = vec!["--check".to_owned(), "--".to_owned(), project];
+pub async fn ingest_check(project: String, seen: bool) -> CommandResult<Value> {
+    let mut args = vec!["--check".to_owned()];
+    if seen {
+        args.push("--seen".to_owned());
+    }
+    args.extend(["--".to_owned(), project]);
     run("ingest", args, "ingests", |_| {}).await
 }

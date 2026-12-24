@@ -122,7 +122,12 @@ pub(crate) async fn watch(state: Arc<AppState>) {
             date: state.now(),
             steady: Instant::now(),
         };
-        match tick(&mut state.db(), &state.renders, now) {
+        let mut db = state.db();
+        let looked = tick(&mut db, &state.renders, now);
+        let looked =
+            looked.and_then(|waiting| crate::news::announce(&state, &db).map(|()| waiting));
+        drop(db);
+        match looked {
             Ok(true) => state.connections.renders.send_replace(()),
             Ok(false) => {}
             Err(error) => {
@@ -260,6 +265,12 @@ fn make(
             tracing::info!(name: "render_job_cancelled", number = id, machine, "render {id} is cancelled");
         }
         State::Running => {}
+    }
+    if changed == 1 && state.is_over() {
+        // Read again, with what this step wrote.
+        if let Some(job) = self::job(tx, id)? {
+            crate::news::render_over(tx, &job, now.date)?;
+        }
     }
     Ok(changed == 1)
 }

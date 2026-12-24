@@ -570,6 +570,9 @@ pub struct Options {
     pub listed: BTreeSet<String>,
     /// Also fetch the automatic files that were freed here.
     pub freed: bool,
+    /// A person looks at the report in the window: the server does not have
+    /// to tell them.
+    pub by_hand: bool,
     /// Fetch nothing: this workstation is about to be turned off.
     pub publish_only: bool,
     /// Time between two looks at a new file, see [`SETTLE`].
@@ -606,6 +609,7 @@ impl Default for Options {
             originals: false,
             listed: BTreeSet::new(),
             freed: false,
+            by_hand: false,
             publish_only: false,
             settle: SETTLE,
             quiet: SETTLE,
@@ -1335,6 +1339,7 @@ impl Run<'_> {
             hash: file.hash,
             base,
             timeline: consolidate::timeline_of(&self.root, path, file.hash),
+            by_hand: self.options.by_hand,
         };
         let (kept_as, revision) = match ask_server(self.socket, request).await {
             Ok(Reply::Committed { path, revision }) => (path, revision),

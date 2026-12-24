@@ -163,5 +163,5 @@ If the render settings do not come back as they were, Banc says so and renders n
 
 - The server must answer when the copy starts, to know the project.
 - No button to stop a copy. Unplugging the card stops it, and nothing is lost.
-- Nothing tells that a card is safe while the window is closed (lot 6.4).
+- While the window is closed, a [notification](notifications.md) tells once that a card is safe. It does not come back if the word is taken back later: look in the window before formatting.
 - A rush moved on purpose shows as changed.

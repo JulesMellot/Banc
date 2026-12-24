@@ -321,10 +321,12 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             automatic,
             listed,
             freed,
+            by_hand,
         } => {
             let options = project::Options {
                 originals,
                 freed,
+                by_hand,
                 ..if automatic {
                     project::Options::automatic()
                 } else {
@@ -539,10 +541,10 @@ async fn run_ingest(
     action: args::IngestAction,
 ) -> anyhow::Result<u32> {
     let result = match action {
-        args::IngestAction::Check => {
+        args::IngestAction::Check { telling } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
-            ingest::check(socket, &volume, name)
+            ingest::check(socket, &volume, name, telling)
                 .await
                 .map(|ingests| serde_json::json!({ "type": "ingests", "ingests": ingests }))
         }
@@ -598,7 +600,10 @@ async fn ingest_card(
         return Ok(serde_json::json!({ "type": "done", "ingest": ingest }));
     }
     // What was copied before a stop goes to the team too.
-    let options = project::Options::default();
+    let options = project::Options {
+        by_hand: true,
+        ..project::Options::default()
+    };
     let synced = loop {
         let result = project::sync(socket, &volume, &found, &options, |progress| {
             say("publish", serde_json::json!(progress));

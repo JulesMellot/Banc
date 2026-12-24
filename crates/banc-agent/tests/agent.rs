@@ -46,6 +46,8 @@ mod archive;
 mod cache;
 #[path = "agent/ingest.rs"]
 mod ingest;
+#[path = "agent/news.rs"]
+mod news;
 #[path = "agent/render_queue.rs"]
 mod render_queue;
 #[path = "agent/resolve.rs"]

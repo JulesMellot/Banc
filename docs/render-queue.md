@@ -167,4 +167,6 @@ A project whose name starts with `Banc render ` is not told as present, gets no 
 
 What the interface says, because Banc cannot change it: a session must be open, the machine awake, Resolve closed. The presets belong to each workstation, and the machine that renders needs one with the same name.
 
+The person who asked gets a [notification](notifications.md) when the render is done or failed.
+
 The progress of a render and the name of the exported file are not stored. The web admin does not show the queue.

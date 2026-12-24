@@ -2,7 +2,7 @@
 //! depot. Someone formats a card on this word: most tests check that it does
 //! not come.
 
-use banc_agent::project::ingest::{self, Order, Outcome, State, Summary};
+use banc_agent::project::ingest::{self, Order, Outcome, State, Summary, Telling};
 
 use super::*;
 
@@ -41,9 +41,14 @@ impl Studio {
     /// What the window shows, asked the way it asks: from the disk, by a
     /// program that remembers nothing.
     async fn card_state(&self) -> Summary {
-        let mut found = ingest::check(&self.agents[0].socket, &self.volume(0), "Film")
-            .await
-            .unwrap();
+        let mut found = ingest::check(
+            &self.agents[0].socket,
+            &self.volume(0),
+            "Film",
+            Telling::Nothing,
+        )
+        .await
+        .unwrap();
         assert_eq!(found.len(), 1);
         found.remove(0)
     }
@@ -171,9 +176,14 @@ async fn a_copy_damaged_before_it_is_published_never_makes_a_card_safe() {
     studio.copy_card();
     assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
     for _ in 0..200 {
-        let cards = ingest::check(&studio.agents[0].socket, &studio.volume(0), "Film")
-            .await
-            .unwrap();
+        let cards = ingest::check(
+            &studio.agents[0].socket,
+            &studio.volume(0),
+            "Film",
+            Telling::Nothing,
+        )
+        .await
+        .unwrap();
         if cards[0].state == State::Safe {
             return studio.close().await;
         }
@@ -284,7 +294,7 @@ async fn a_card_of_many_files_is_confirmed_over_several_looks() {
     let look = async |budget| {
         let socket = &studio.agents[0].socket;
         let volume = studio.volume(0);
-        let cards = ingest::check_within(socket, &volume, "Film", budget).await;
+        let cards = ingest::check_within(socket, &volume, "Film", budget, Telling::Nothing).await;
         cards.unwrap().remove(0)
     };
     let found = look(Duration::ZERO).await;

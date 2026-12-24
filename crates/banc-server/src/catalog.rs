@@ -82,6 +82,19 @@ pub async fn serve(state: &AppState, connection: &Connection) {
     }
 }
 
+/// A rush that a depot may already hold has just been published.
+fn arrived(state: &AppState, db: &rusqlite::Connection, hash: &Hash) -> Result<()> {
+    let blob = db.query_row(
+        "SELECT id FROM blobs WHERE hash = ?1",
+        [hash.to_string()],
+        |row| row.get(0),
+    )?;
+    for depot in crate::news::holding_depots(db, blob)? {
+        crate::news::rushes_arrived(state, db, depot, blob)?;
+    }
+    Ok(())
+}
+
 fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) -> Result<Reply> {
     let now = state.now();
     let mut db = state.db();
@@ -118,6 +131,12 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             }
             let size = size as i64;
             let tx = db.transaction()?;
+            let held: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM blob_locations l JOIN blobs b ON b.id = l.blob_id
+                 WHERE b.hash = ?1 AND l.machine_id = ?2)",
+                params![hash.to_string(), id],
+                |row| row.get(0),
+            )?;
             tx.execute(
                 "INSERT INTO blobs(hash,size,published_at) VALUES (?1,?2,?3)
                 ON CONFLICT(hash) DO NOTHING",
@@ -137,6 +156,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             tx.commit()?;
             if machine.role != MachineRole::Depot {
                 state.connections.catalog.send_replace(());
+            } else if !held {
+                // Not at each announcement: a depot repeats them all.
+                let blob = db.query_row(
+                    "SELECT id FROM blobs WHERE hash = ?1",
+                    [hash.to_string()],
+                    |row| row.get(0),
+                )?;
+                crate::news::rushes_arrived(state, &db, id, blob)?;
             }
         }
         Request::Withdraw { hash } => {
@@ -247,6 +274,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             {
                 crate::switchover::seen_open(state, &db, id, version)?;
             }
+            let rush = match &request {
+                project::Request::Commit { path, hash, .. }
+                    if project::Class::of(path) == project::Class::Original =>
+                {
+                    Some(*hash)
+                }
+                _ => None,
+            };
             let before = position(&db)?;
             let reply =
                 crate::projects::answer(&mut db, &state.present, &machine, request, &uid, now)?;
@@ -256,6 +291,11 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                     .connections
                     .projects
                     .send_modify(|changes| changes.record(project, id));
+                // The depot may have copied it before it had a place.
+                if let Some(hash) = rush {
+                    arrived(state, &db, &hash)?;
+                }
+                crate::news::announce(state, &db)?;
             }
             return Ok(Reply::Project { reply });
         }
@@ -309,6 +349,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             if waiting {
                 state.connections.renders.send_replace(());
             }
+            crate::news::announce(state, &db)?;
             return Ok(Reply::Render { reply });
         }
         Request::ToCache { after } => return crate::cache::to_cache(state, &db, &machine, after),
@@ -319,6 +360,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             }
             crate::traffic::report(&mut db, &entries, now)?;
         }
+        Request::News { after } => return crate::news::after(&db, &machine, after),
         Request::LibraryPassword => {
             // Released first: this reads a file.
             drop(db);

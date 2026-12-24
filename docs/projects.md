@@ -64,7 +64,7 @@ While DaVinci Resolve is open, the session helper synchronizes every project alr
 - **A file left waiting when Resolve closes** goes at the next opening, or by hand.
 - **Rushes and exports of the others** are still fetched on request only.
 
-`.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it (macOS and Windows; Linux has no icon). Only the person whose version was renamed is told.
+`.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it (macOS and Windows; Linux has no icon). Both people also get a [notification](notifications.md), except whoever synchronizes from the window.
 
 ## Before turning a computer off
 

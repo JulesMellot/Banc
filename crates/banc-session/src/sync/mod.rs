@@ -87,9 +87,14 @@ impl Conflicts {
     }
 
     /// Without a tray icon nobody clears them: only the last ones stay.
-    fn add(&self, paths: Vec<String>) {
+    /// The server tells some that this workstation already knows.
+    pub(crate) fn add(&self, paths: Vec<String>) {
         let mut waiting = self.lock();
-        waiting.extend(paths);
+        for path in paths {
+            if !waiting.contains(&path) {
+                waiting.push(path);
+            }
+        }
         let extra = waiting.len().saturating_sub(MAX_CONFLICTS);
         waiting.drain(..extra);
     }

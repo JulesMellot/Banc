@@ -98,6 +98,23 @@ describe('client', () => {
     });
   });
 
+  it('keeps the webhook address it already has when none is typed', async () => {
+    const seen: [string, unknown][] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      seen.push([`${init?.method} ${String(input)}`, JSON.parse(String(init?.body))]);
+      return new Response(init?.method === 'PUT' ? 'null' : null, {
+        status: init?.method === 'PUT' ? 200 : 204,
+      });
+    };
+    const api = client(fetcher);
+    await api.saveWebhook({ service: 'slack', names: false });
+    await api.testWebhook({ service: 'ntfy', url: 'https://ntfy.sh/a' });
+    expect(seen).toEqual([
+      ['PUT /api/v1/admin/webhook', { service: 'slack', names: false }],
+      ['POST /api/v1/admin/webhook/test', { service: 'ntfy', url: 'https://ntfy.sh/a' }],
+    ]);
+  });
+
   it('returns nothing for 204', async () => {
     await expect(client(respond(204)).revokeMachine(3)).resolves.toBeUndefined();
   });

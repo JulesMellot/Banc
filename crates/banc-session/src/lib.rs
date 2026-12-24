@@ -3,6 +3,7 @@
 pub mod ask;
 pub mod consolidation;
 pub mod jobs;
+pub mod notify;
 pub mod originals;
 pub mod presence;
 pub mod renders;

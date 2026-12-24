@@ -68,6 +68,10 @@ pub enum Line {
         hash: Hash,
         at: i64,
     },
+    /// The person knows that this card is safe, or does not need to.
+    Told {
+        at: i64,
+    },
 }
 
 /// A report being written.
@@ -118,6 +122,7 @@ pub struct Ingest {
     pub at_depot: BTreeSet<Hash>,
     /// When the depot last confirmed a file.
     pub confirmed: Option<i64>,
+    pub told: bool,
 }
 
 impl Ingest {
@@ -137,6 +142,7 @@ impl Ingest {
             stopped: None,
             at_depot: BTreeSet::new(),
             confirmed: None,
+            told: false,
         };
         for line in lines {
             match line {
@@ -148,6 +154,7 @@ impl Ingest {
                     ingest.at_depot.insert(hash);
                     ingest.confirmed = ingest.confirmed.max(Some(at));
                 }
+                Line::Told { .. } => ingest.told = true,
             }
         }
         // A damaged line in the middle must not make a card look complete.

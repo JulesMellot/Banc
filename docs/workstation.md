@@ -251,7 +251,7 @@ The server never receives the private key. Phase 2 uses this key to sign the man
 
 ## Tray icon
 
-`banc-session` shows an icon in the menu bar (macOS, no Dock icon) or the notification area (Windows). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. A conflict between two versions of a file takes the place of the state until the icon is used. On Linux there is no icon yet: `tray-icon` needs GTK there; the helper waits for the end of the session. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
+`banc-session` shows an icon in the menu bar (macOS, no Dock icon) or the notification area (Windows). Its menu: the agent's state, "Ouvrir Banc", "Quitter". The state is asked every minute. A conflict between two versions of a file takes the place of the state until the icon is used, and so does a [notification](notifications.md) that the system may not have shown. On Linux there is no icon yet: `tray-icon` needs GTK there; the helper waits for the end of the session. The service registers it at every start: a launchd agent in `/Library/LaunchAgents` on macOS, the `Run` key of the machine on Windows. "Quitter" closes it until the next login. A second copy exits by itself, and a copy whose program was replaced by an update restarts.
 
 ## Automatic synchronization
 

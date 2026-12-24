@@ -1156,7 +1156,9 @@ export function commands(call: Invoke = invoke) {
     chooseSource: () => run<string | null>('ingest_choose'),
     copyCard: (project: string, card: Card) =>
       run<IngestAnswer>('ingest_copy', { project, ...card }),
-    checkCards: (project: string) => run<Ingest[]>('ingest_check', { project }),
+    /** `seen`: someone is looking, and needs no notification. */
+    checkCards: (project: string, seen: boolean) =>
+      run<Ingest[]>('ingest_check', { project, seen }),
     resolveSettings: () => run<ResolveSettings>('resolve_settings'),
     confirmResolveSettings: () => run<ResolveSettings>('resolve_settings_confirm'),
     projectStates: (names: string[]) => run<Record<string, SyncState>>('project_states', { names }),

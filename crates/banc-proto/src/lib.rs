@@ -19,6 +19,7 @@ pub mod library;
 pub mod local;
 pub mod machine;
 pub mod manifest;
+pub mod news;
 pub mod packages;
 pub mod project;
 pub mod render;

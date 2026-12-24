@@ -3,6 +3,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use banc_agent::project::ingest::Telling;
+
 pub const HELP: &str = "\
 banc-agent: Banc system service
 
@@ -58,8 +60,11 @@ Usage:
                                            this machine off
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            copy a card into its rushes
-  banc-agent ingest --check [--volume <dir>] <project>
-                                           show which cards can be formatted
+  banc-agent ingest --check [--seen | --news] [--volume <dir>] <project>
+                                           show which cards can be formatted;
+                                           --seen: a person reads it, --news:
+                                           only the safe ones that nobody was
+                                           told about
   banc-agent backup open <file> <folder>   open a backup of the server, with the
                                            recovery code of the admin key read
                                            from standard input, into a new folder
@@ -72,6 +77,8 @@ Options:
   --originals        also fetch the rushes and exports
   --automatic        nobody asked: leave a rush, a proxy or an export alone
                      until nothing was written to it for a minute
+  --by-hand          with `project sync`, someone reads the report: no
+                     notification for a conflict found here
   --state-dir <dir>  data folder (default: the system one; secrets go there too)
   --socket <path>    local endpoint of the agent
   --log-dir <dir>    write the logs to this folder
@@ -112,6 +119,8 @@ pub enum ProjectAction {
         /// Paths of the project come on standard input.
         listed: bool,
         freed: bool,
+        /// Someone reads the report.
+        by_hand: bool,
     },
     Free {
         name: String,
@@ -152,7 +161,9 @@ pub enum IngestAction {
         day: u16,
         camera: String,
     },
-    Check,
+    Check {
+        telling: Telling,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -217,10 +228,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut automatic = false;
     let mut listed = false;
     let mut freed = false;
+    let mut by_hand = false;
     let mut look = false;
     let mut day: Option<u16> = None;
     let mut camera = None;
     let mut check = false;
+    let mut seen = false;
+    let mut news = false;
     let mut template: Option<i64> = None;
     let mut revision: Option<u32> = None;
     let mut base: Option<u32> = None;
@@ -239,6 +253,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("automatic") => automatic = true,
             Long("listed") => listed = true,
             Long("freed") => freed = true,
+            Long("by-hand") => by_hand = true,
+            Long("seen") => seen = true,
+            Long("news") => news = true,
             Long("look") => look = true,
             Long("day") => day = Some(parser.value()?.parse()?),
             Long("camera") => camera = Some(text(parser.value()?)?),
@@ -267,6 +284,12 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
     if freed && (originals || automatic || listed || !project("sync")) {
         return Err("--freed goes with `project sync`, alone".into());
+    }
+    if by_hand && (automatic || !project("sync")) {
+        return Err("--by-hand goes with `project sync`, without --automatic".into());
+    }
+    if (seen || news) && !(check && seen != news) {
+        return Err("--seen or --news goes with `ingest --check`".into());
     }
     if look && !project("free") {
         return Err("--look goes with `project free`".into());
@@ -354,6 +377,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 automatic,
                 listed,
                 freed,
+                by_hand,
             },
             socket,
         }),
@@ -409,7 +433,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Ok(Command::Ingest {
                 project: project.clone(),
                 volume,
-                action: IngestAction::Check,
+                action: IngestAction::Check {
+                    telling: if news {
+                        Telling::News
+                    } else if seen {
+                        Telling::Seen
+                    } else {
+                        Telling::Nothing
+                    },
+                },
                 socket,
             })
         }
@@ -669,6 +701,7 @@ mod tests {
                     automatic: false,
                     listed: false,
                     freed: false,
+                    by_hand: false,
                 },
                 socket: None
             }
@@ -683,6 +716,7 @@ mod tests {
                     automatic: false,
                     listed: true,
                     freed: false,
+                    by_hand: false,
                 },
                 socket: None
             }
@@ -697,6 +731,16 @@ mod tests {
                 socket: None
             }
         );
+        let parsed = parse_args(&["project", "sync", "--by-hand", "Film"]).unwrap();
+        assert!(matches!(
+            parsed,
+            Command::Project {
+                action: ProjectAction::Sync { by_hand: true, .. },
+                ..
+            }
+        ));
+        assert!(parse_args(&["project", "sync", "--by-hand", "--automatic", "Film"]).is_err());
+        assert!(parse_args(&["project", "list", "--by-hand"]).is_err());
         assert!(parse_args(&["project", "sync", "--listed", "--originals", "Film"]).is_err());
         assert!(parse_args(&["project", "originals", "--listed", "Film"]).is_err());
         assert!(parse_args(&["project"]).is_err());
@@ -766,16 +810,28 @@ mod tests {
             Command::Ingest {
                 project: "Film".to_owned(),
                 volume: Some("/v".into()),
-                action: IngestAction::Check,
+                action: IngestAction::Check {
+                    telling: Telling::Nothing,
+                },
                 socket: None
             }
         );
+        for (option, expected) in [("--seen", Telling::Seen), ("--news", Telling::News)] {
+            let parsed = parse_args(&["ingest", "--check", option, "Film"]).unwrap();
+            assert!(
+                matches!(parsed, Command::Ingest { action: IngestAction::Check { telling }, .. } if telling == expected)
+            );
+        }
         for args in [
             &["ingest", "Film", "/card"][..],
             &["ingest", "--day", "3", "Film", "/card"],
             &["ingest", "--day", "x", "--camera", "A", "Film", "/card"],
             &["ingest", "--day", "3", "--camera", "A", "Film"],
             &["ingest", "--check", "--day", "3", "Film"],
+            &["ingest", "--check", "--seen", "--news", "Film"],
+            &[
+                "ingest", "--day", "3", "--camera", "A", "--seen", "Film", "/card",
+            ],
             &["ingest", "--check", "Film", "/card"],
             &["project", "list", "--check"],
             &["status", "--camera", "A"],

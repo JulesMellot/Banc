@@ -23,7 +23,7 @@ use crate::library::{self, Library};
 use crate::packages::PackagesProtocol;
 use crate::state::{AppState, Clock, SetupToken};
 use crate::tunnel::TunnelProtocol;
-use crate::{api, db, relay, renders, store, switchover};
+use crate::{api, db, relay, renders, store, switchover, webhook};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// File where the first-admin token is written, in `data_dir`.
@@ -45,6 +45,7 @@ pub struct Running {
     backups: tokio::task::JoinHandle<()>,
     switchover: tokio::task::JoinHandle<()>,
     cache: tokio::task::JoinHandle<()>,
+    webhook: tokio::task::JoinHandle<()>,
 }
 
 /// Starts everything. Listening addresses with port 0 get a free port,
@@ -159,6 +160,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let backups = tokio::spawn(backup::run(state.clone()));
     let switchover = tokio::spawn(switchover::run(state.clone()));
     let cache = tokio::spawn(cache::watch(state.clone()));
+    let webhook = tokio::spawn(webhook::run(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.http.listen)
         .await
@@ -195,6 +197,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         backups,
         switchover,
         cache,
+        webhook,
     })
 }
 
@@ -211,6 +214,7 @@ impl Running {
         self.backups.abort();
         self.switchover.abort();
         self.cache.abort();
+        self.webhook.abort();
         self.state.connections.close_all();
         self.iroh
             .shutdown()

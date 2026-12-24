@@ -108,6 +108,7 @@ pub enum Code {
     ManifestPublished,
     ManifestRefused,
     ManualConfirmed,
+    NotificationFailed,
     PackageDelayed,
     PackageDeliveryFailed,
     PackageDeliveryRefused,
@@ -237,6 +238,8 @@ pub enum Code {
     VolumeFailed,
     VolumeReady,
     WaitingForInvite,
+    WebhookChanged,
+    WebhookFailed,
     WindowOpened,
     WindowStartFailed,
     #[serde(other)]

@@ -62,7 +62,8 @@ pub async fn project_sync(
     name: String,
     originals: bool,
 ) -> CommandResult<Value> {
-    let mut args = vec!["sync".to_owned()];
+    // The person is in front of it: a conflict is shown there at once.
+    let mut args = vec!["sync".to_owned(), "--by-hand".to_owned()];
     if originals {
         args.push("--originals".to_owned());
     }
@@ -100,7 +101,7 @@ pub async fn project_fetch(
     name: String,
     files: Vec<String>,
 ) -> CommandResult<Value> {
-    let args = ["sync", "--listed", "--", &name].map(str::to_owned);
+    let args = ["sync", "--by-hand", "--listed", "--", &name].map(str::to_owned);
     let list = serde_json::json!(files).to_string();
     run_with(
         "project",

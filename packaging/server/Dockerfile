@@ -19,6 +19,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY .cargo/ .cargo/
 COPY crates/ crates/
 COPY migrations/ migrations/
+# The words of the notifications.
+COPY ui/src/lib/i18n/ ui/src/lib/i18n/
 ARG BANC_REVISION
 # Optional: fewer jobs on a small machine.
 ARG CARGO_BUILD_JOBS

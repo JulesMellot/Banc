@@ -30,6 +30,9 @@ pub const OPENED: &str = "opened";
 /// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
 /// being copied.
 pub const INGESTS: &str = "ingest";
+/// How the last line of a report starts once a person was told that the card
+/// is safe: the session helper reads nothing else of it.
+pub const INGEST_TOLD: &str = r#"{"type":"told""#;
 /// In [`LOCAL_DIR`], the project of Resolve that goes with this one.
 pub const RESOLVE_PROJECT: &str = "resolve.json";
 /// In [`LOCAL_DIR`], the files brought in by consolidation, and what is left
@@ -345,6 +348,10 @@ pub enum Request {
         /// not read it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeline: Option<String>,
+        /// A person synchronizes from the window, which shows what became of
+        /// the file: no need to tell them again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
     },
     /// Keeps a `.drp` this machine has announced, under the next number.
     /// `base` is the version it started from, when there is one. The exact

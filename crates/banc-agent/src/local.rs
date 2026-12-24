@@ -9,6 +9,7 @@ use banc_proto::control;
 use banc_proto::diagnostics::{Component, BATCH};
 use banc_proto::invite::Invite;
 use banc_proto::local::{Creation, InviteInput, Request, Response, WAIT_LIMIT};
+use banc_proto::services;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
@@ -46,6 +47,7 @@ pub async fn serve(
     // Nothing more to wait for.
     shared.changes.stop();
     shared.render_notices.stop();
+    shared.news_notices.stop();
     for stream in listener.close().await {
         requests.spawn(answer_one(stream, shared.clone()));
     }
@@ -96,11 +98,14 @@ async fn handle(mut stream: ServerStream, shared: &Arc<Shared>) -> anyhow::Resul
             let files = crate::lock(&shared.files).clone();
             return crate::files::local_request(files, request, stream).await;
         }
-        Request::NextChange { after } | Request::NextRender { after }
+        Request::NextChange { after }
+        | Request::NextRender { after }
+        | Request::NextNews { after }
             if shared.enrolled().is_some() =>
         {
             let notices = match request {
                 Request::NextRender { .. } => &shared.render_notices,
+                Request::NextNews { .. } => &shared.news_notices,
                 _ => &shared.changes,
             };
             let next = notices.next(after, WAIT_LIMIT, &mut stream).await;
@@ -130,7 +135,7 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
         Request::Diagnostics { .. } | Request::Publish { .. } | Request::Fetch { .. } => {
             error("bad_request", "stream required")
         }
-        Request::NextChange { .. } | Request::NextRender { .. } => {
+        Request::NextChange { .. } | Request::NextRender { .. } | Request::NextNews { .. } => {
             error("not_enrolled", "this machine has not joined a team")
         }
         Request::Status => status(shared).await,
@@ -179,6 +184,16 @@ pub async fn answer(request: Request, shared: &Arc<Shared>) -> Response {
                 Request::Render { request } => crate::renders::answer(files, request).await,
                 Request::RenderConsent { allow } => crate::renders::consent(&files, allow),
                 _ => error("bad_request", "not a render request"),
+            }
+        }
+        Request::News { after } => {
+            let Some(files) = crate::lock(&shared.files).clone() else {
+                return error("not_enrolled", "this machine has not joined a team");
+            };
+            match files.ask_server(services::Request::News { after }).await {
+                Ok(services::Reply::News { latest, news }) => Response::News { latest, news },
+                Ok(_) => error("server_unreachable", "the server refused this machine"),
+                Err(e) => error("server_unreachable", e.to_string()),
             }
         }
         Request::LibraryPassword => {

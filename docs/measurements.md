@@ -321,3 +321,15 @@ At rest, `cargo xtask idle-bench`. A depot with nothing to erase waits for a not
 | Agent, not enrolled | 6.5 MB | 0 |
 | Agent, enrolled and connected | 12.6 MB | 1 |
 | Session helper | 5.1 MB | 0 |
+
+## Lot 6.4, notifications, 2026-12-24
+
+`cargo xtask idle-bench`, release build, same machine:
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.4 MB | 0 |
+| Agent, enrolled and connected | 12.4 MB | 2 |
+| Session helper | 5.5 MB | 1 |
+
+The helper holds one more wait on the agent, answered every 5 minutes at most. The HTTP client of the webhook is in the server only.

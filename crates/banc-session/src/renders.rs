@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
 use banc_proto::local::BUSY_LIMIT;
+use banc_proto::news::Event;
 use banc_proto::project::{valid_name, LOCAL_DIR, RENDERS, UNFINISHED};
 use banc_resolve::bridge::{BridgeError, Observation, RenderJob, Renders};
 use banc_resolve::rushes::TAG;
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::consolidation::{
     folder_of, is_in_volume, read_json, spacing, write_json, Answered, Outcome,
 };
+use crate::notify::Teller;
 use crate::originals::run_listed;
 use crate::versions::{self, is_synchronized};
 
@@ -480,6 +482,8 @@ pub struct Follower {
     failures: u32,
     not_before: i64,
     wait: Duration,
+    /// Told of what is published.
+    teller: Option<Teller>,
 }
 
 impl Default for Follower {
@@ -491,11 +495,19 @@ impl Default for Follower {
             failures: 0,
             not_before: 0,
             wait: JOB_WAIT,
+            teller: None,
         }
     }
 }
 
 impl Follower {
+    pub fn telling(teller: Teller) -> Self {
+        Self {
+            teller: Some(teller),
+            ..Self::default()
+        }
+    }
+
     /// For the observation of each minute. Resolve lists its whole queue in
     /// one call, but is only asked about the jobs that are not settled.
     pub fn settled(&mut self) -> &BTreeSet<String> {
@@ -569,34 +581,47 @@ impl Follower {
                 });
             }
         }
-        self.collect(scene, &mut state, now);
-        if state != before {
-            let _ = save(&scene.folder, &before, &state);
+        let published = self.collect(scene, &mut state, now);
+        // Told once it is written: never twice.
+        if state == before || save(&scene.folder, &before, &state).is_err() {
+            return;
+        }
+        for timeline in published {
+            if let Some(teller) = &self.teller {
+                teller.tell(Event::RenderDone {
+                    project: scene.name.clone(),
+                    timeline,
+                });
+            }
         }
     }
 
-    /// What `banc-agent` answered, if it did.
-    fn collect(&mut self, scene: &Scene, state: &mut State, now: i64) {
+    /// What `banc-agent` answered, if it did. Gives the timelines of the
+    /// renders that the team now has.
+    fn collect(&mut self, scene: &Scene, state: &mut State, now: i64) -> Vec<String> {
+        let mut published = Vec::new();
         let Some(job) = self.job.take() else {
-            return;
+            return published;
         };
         let answer = match job.answer.recv_timeout(self.wait) {
             Err(RecvTimeoutError::Timeout) => {
                 // A long copy: looked at again in a minute.
                 self.job = Some(job);
-                return;
+                return published;
             }
             Err(RecvTimeoutError::Disconnected) => Err("internal".to_owned()),
             Ok(answer) => answer,
         };
         if job.project != scene.id {
             // `banc-agent` remembers its copies: asking again costs nothing.
-            return;
+            return published;
         }
         let found = match answer {
             Ok(found) => found,
             // Another program works on the project: it will end.
-            Err(code) if matches!(&*code, "project_syncing" | "ingest_running") => return,
+            Err(code) if matches!(&*code, "project_syncing" | "ingest_running") => {
+                return published
+            }
             Err(code) => {
                 if state.error.is_none() {
                     tracing::warn!(name: "render_waiting", fault = code, "finished renders are not published yet: {code}");
@@ -604,15 +629,16 @@ impl Follower {
                 self.not_before = now + spacing(self.failures);
                 self.failures += 1;
                 state.error = Some(code);
-                return;
+                return published;
             }
         };
         (self.failures, self.not_before, state.error) = (0, 0, None);
-        let mut published = 0_i64;
         for one in found {
             let stage = match one.outcome {
                 Outcome::Ready { target, .. } => {
-                    published += 1;
+                    let last = job.sent.get(&one.path).and_then(|ids| ids.last());
+                    let entry = last.and_then(|id| state.jobs.get(id));
+                    published.push(entry.map(|e| e.timeline.clone()).unwrap_or_default());
                     Stage::Done { target }
                 }
                 Outcome::Inside => skipped("inside"),
@@ -638,9 +664,11 @@ impl Follower {
                 entry.stage = stage.clone();
             }
         }
-        if published > 0 {
-            tracing::info!(name: "renders_published", number = published, "{published} finished renders are published");
+        let count = published.len();
+        if count > 0 {
+            tracing::info!(name: "renders_published", number = count, "{count} finished renders are published");
         }
+        published
     }
 }
 

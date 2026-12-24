@@ -18,6 +18,7 @@ use crate::presence::Present;
 use crate::renders::Board;
 use crate::switchover::Switchover;
 use crate::throttle::Throttle;
+use crate::webhook::Webhook;
 
 /// Current time in Unix seconds. Replaced in tests.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -53,6 +54,8 @@ pub struct AppState {
     pub backups: Backups,
     /// The change of the version of Resolve.
     pub switchover: Switchover,
+    /// Where the news of the team also go.
+    pub webhook: Webhook,
     /// Built web admin, served on every path outside the API.
     pub admin_ui: Option<PathBuf>,
     /// Local address of the relay, once it has started.
@@ -114,6 +117,7 @@ impl AppState {
             renders: Board::default(),
             backups: Backups::default(),
             switchover: Switchover::new(started),
+            webhook: Webhook::default(),
             admin_ui,
             relay_addr: OnceLock::new(),
             uploads: crate::uploads::Uploads::new(packages_dir.clone()),

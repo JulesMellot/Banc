@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::presence::Present;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{archive, history, resolve_link, templates, versions};
+use crate::{archive, history, news, resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
@@ -93,6 +93,7 @@ pub fn answer(
             hash,
             base,
             timeline,
+            by_hand,
         } => {
             if !valid_path(&path) {
                 return Ok(refused(Refusal::BadName));
@@ -111,6 +112,7 @@ pub fn answer(
                 timeline: timeline
                     .as_deref()
                     .filter(|name| Class::of(&path) == Class::Export && valid_timeline(name)),
+                by_hand,
             };
             commit(db, machine, &asked, now)
         }
@@ -312,6 +314,8 @@ pub(crate) struct Commit<'a> {
     pub restored_from: Option<u32>,
     /// The timeline an export was rendered from.
     pub timeline: Option<&'a str>,
+    /// Its author sees at this moment what becomes of the file.
+    pub by_hand: bool,
 }
 
 /// The first publication keeps the path. The second one, made without having
@@ -332,6 +336,7 @@ pub(crate) fn commit(
         base,
         restored_from,
         timeline,
+        by_hand,
     } = *asked;
     let tx = db.transaction()?;
     let Some(next) = next_change(&tx, project)? else {
@@ -340,6 +345,8 @@ pub(crate) fn commit(
     let mut target = path.to_owned();
     let mut copies = 0;
     let mut returned = false;
+    // The file that kept the name, and its revision.
+    let mut kept = None;
     // A workstation that has never seen this path.
     let is_new = base == 0 && restored_from.is_none();
     let (file, revision) = loop {
@@ -388,7 +395,8 @@ pub(crate) fn commit(
                 )?;
                 break (file.id, revision);
             }
-            Some(_) => {
+            Some(file) => {
+                kept = kept.or(Some((file.id, file.revision)));
                 copies += 1;
                 target = conflict_path(path, &machine.user_name, now, copies);
                 if !valid_path(&target) {
@@ -428,9 +436,22 @@ pub(crate) fn commit(
         log("project_file_returned", detail)?;
         tracing::info!(name: "project_file_returned", machine = machine.id, number = project, "a retired file of project {project} is used again");
     }
-    if copies > 0 {
+    if let Some((file, revision)) = kept {
         let detail = serde_json::json!({ "project": project, "path": path, "kept_as": target });
         log("project_conflict", detail)?;
+        let conflict = news::Conflict {
+            project,
+            path,
+            author: machine,
+            // A person restores from the window.
+            sees_it: by_hand || restored_from.is_some(),
+            file,
+            revision,
+        };
+        news::conflict(&tx, &conflict, now)?;
+    }
+    if let Some(timeline) = timeline {
+        news::export_published(&tx, machine.id, project, timeline, now)?;
     }
     tx.commit()?;
     Ok(Reply::Committed {
@@ -582,6 +603,7 @@ pub(crate) mod tests {
                     hash,
                     base,
                     timeline: None,
+                    by_hand: false,
                 },
             )
         }
@@ -679,6 +701,7 @@ pub(crate) mod tests {
             hash,
             base: 0,
             timeline: None,
+            by_hand: false,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::NotAnnounced));
         let hash = team.announce(1, b"mine");
@@ -688,6 +711,7 @@ pub(crate) mod tests {
             hash,
             base: 0,
             timeline: None,
+            by_hand: false,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::UnknownProject));
         for (name, reason) in [

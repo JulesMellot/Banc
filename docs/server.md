@@ -214,6 +214,10 @@ What the depots do is in [peer files](peer-files.md#erasing-on-the-depot).
 
 **In "Can something be lost today"**, an archived project counts like any other: its rushes still need two machines. An erased one has no file any more.
 
+## Notifications
+
+The server writes what each workstation has to tell (`banc_server::news`), and may send it to Discord, Slack or ntfy too (`banc_server::webhook`). See [notifications](notifications.md).
+
 ## File cache
 
 Off by default. With a quota, the server keeps the proxies and media of the workstations that cannot reach the depot, until the depot has them. What enters, and who reads it, is in [peer files](peer-files.md#the-cache-of-the-vps).
@@ -269,6 +273,8 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/cache` | yes | Space, quota and files of the cache, bytes received this month by each way, and what the server sent |
 | `GET /api/v1/admin/safety?after=` | yes | Copies per project, files that are not safe, 50 at a time and worst first (`next` gives `after`), disks of the machines. See [above](#can-something-be-lost-today) |
 | `GET /api/v1/admin/traffic` | yes | Bytes received each month by each way, and what the server sent |
+| `GET`, `PUT`, `DELETE /api/v1/admin/webhook` | yes | Where the notifications also go, without the address; sets it, turns it off |
+| `POST /api/v1/admin/webhook/test` | yes | Sends a test message to an address, kept or not yet |
 | `GET /api/v1/admin/diagnostics` | yes | Latest 100 events. Optional `machine_id`, `level`, `component`, `before` (exclusive event ID). `export=true` downloads all matching events with a technical snapshot. |
 | `POST /api/v1/admin/diagnostics` | yes | Report an uncaught web interface error with only `rejection` (boolean), `line` and `column` (unsigned integers). |
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |

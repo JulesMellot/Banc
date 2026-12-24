@@ -7,16 +7,16 @@ use super::*;
 
 /// Paul's workstation, and a machine enrolled for renders: it does not wait
 /// for a better one.
-struct Farm {
+pub(super) struct Farm {
     server: Server,
-    _dir: tempfile::TempDir,
-    paul: Agent,
-    farm: Agent,
+    pub dir: tempfile::TempDir,
+    pub paul: Agent,
+    pub farm: Agent,
     project: Project,
 }
 
 impl Farm {
-    async fn open() -> Self {
+    pub(super) async fn open() -> Self {
         let server = Server::start().await;
         let dir = tempfile::tempdir().unwrap();
         let mut agents = Vec::new();
@@ -47,14 +47,14 @@ impl Farm {
             .unwrap();
         Self {
             server,
-            _dir: dir,
+            dir,
             paul,
             farm,
             project,
         }
     }
 
-    fn order(&self, preset: &str) -> Order {
+    pub(super) fn order(&self, preset: &str) -> Order {
         Order {
             project: self.project.id,
             version: 1,
@@ -65,7 +65,7 @@ impl Farm {
         }
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         self.paul.stop().await;
         self.farm.stop().await;
         self.server.running.shutdown().await.unwrap();
@@ -79,7 +79,7 @@ async fn send(agent: &Agent, request: render::Request) -> Reply {
     }
 }
 
-async fn ask(agent: &Agent, order: Order) -> Job {
+pub(super) async fn ask(agent: &Agent, order: Order) -> Job {
     match send(agent, render::Request::Ask { order }).await {
         Reply::Job { job } => *job,
         other => panic!("{other:?}"),
@@ -87,7 +87,7 @@ async fn ask(agent: &Agent, order: Order) -> Job {
 }
 
 /// The helper always claims the permission: the agent knows better.
-async fn next(agent: &Agent) -> Reply {
+pub(super) async fn next(agent: &Agent) -> Reply {
     let offer = Offer {
         idle: true,
         for_others: true,
@@ -102,7 +102,7 @@ async fn consent(agent: &Agent, allow: Option<bool>) -> bool {
     }
 }
 
-fn report(job: &Job, outcome: Outcome) -> render::Request {
+pub(super) fn report(job: &Job, outcome: Outcome) -> render::Request {
     let lease = job.lease();
     render::Request::Report { lease, outcome }
 }
