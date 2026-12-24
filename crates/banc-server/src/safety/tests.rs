@@ -81,6 +81,22 @@ fn the_rush_that_one_machine_holds_comes_first() {
 }
 
 #[test]
+fn an_archived_project_can_still_lose_its_rushes() {
+    let mut team = team();
+    publish(&mut team, "Rushes/a.mov", b"rush", &[1, 3]);
+    let sql = "UPDATE projects SET archived_at = 1";
+    team.db.execute(sql, []).unwrap();
+    assert_eq!(listed(&see(&team)), []);
+    // The last workstation is gone: the depot is not enough for a rush.
+    let sql = "DELETE FROM blob_locations WHERE machine_id = 1";
+    team.db.execute(sql, []).unwrap();
+    assert_eq!(
+        listed(&see(&team)),
+        [("Rushes/a.mov", Standing::Alone, &[NAS][..])]
+    );
+}
+
+#[test]
 fn a_silent_or_revoked_machine_does_not_make_a_file_safe() {
     let mut team = team();
     publish(&mut team, "Rushes/a.mov", b"rush", &[1, 3]);

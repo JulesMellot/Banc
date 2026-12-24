@@ -82,8 +82,9 @@ pub async fn hand_over(
     };
     let mut unpublished = BTreeSet::new();
     for project in list(socket).await? {
+        // An erased one takes nothing any more: its files are the user's.
         // Never opened on this workstation: nothing of it is only here.
-        if !folder_of(volume, &project.name)?.is_dir() {
+        if project.erased || !folder_of(volume, &project.name)?.is_dir() {
             continue;
         }
         let start = Instant::now();

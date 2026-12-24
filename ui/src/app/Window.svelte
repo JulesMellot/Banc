@@ -14,6 +14,7 @@
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import AdminKey from './AdminKey.svelte';
+  import Erase from './Erase.svelte';
   import Install from './Install.svelte';
   import Join from './Join.svelte';
   import Library from './Library.svelte';
@@ -39,6 +40,7 @@
   let appVersion = $state('');
   let holdsAdminKey = $state(false);
   let publishWake = $state(0);
+  let eraseWake = $state(0);
   let synced = $state(0);
 
   async function refresh() {
@@ -69,9 +71,18 @@
     void lookForAdminKey();
   }
 
+  /** The web admin asked for it, maybe before this window was open. */
+  async function lookForErase() {
+    if (await banc.pendingErase().catch(() => false)) {
+      showAdmin = false;
+      eraseWake += 1;
+    }
+  }
+
   onMount(() => {
     let stop: (() => void) | undefined;
     let stopPublish: (() => void) | undefined;
+    let stopErase: (() => void) | undefined;
     void (async () => {
       link = await banc.pendingLink().catch(() => null);
       appVersion = await banc.appVersion().catch(() => '');
@@ -83,6 +94,8 @@
         showAdmin = false;
         publishWake += 1;
       });
+      stopErase = await listen('banc-erase', () => void lookForErase());
+      await lookForErase();
       await lookForAdminKey();
       await refresh();
     })();
@@ -92,6 +105,7 @@
       clearInterval(timer);
       stop?.();
       stopPublish?.();
+      stopErase?.();
     };
   });
 </script>
@@ -115,6 +129,7 @@
   {:else if status?.enrollment}
     {#if holdsAdminKey && status.enrollment.connection !== 'revoked'}
       <Publish {banc} server={status.enrollment.server} wake={publishWake} />
+      <Erase {banc} server={status.enrollment.server} wake={eraseWake} />
     {/if}
     {#if status.enrollment.connection !== 'revoked' && status.enrollment.machine_role !== 'depot'}
       {@const unplugged = volumeWarning(status.volume)}

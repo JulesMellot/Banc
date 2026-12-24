@@ -47,6 +47,8 @@ pub trait Desk {
     fn bridge(&mut self) -> &mut dyn Bridge;
     /// The number of a project.
     fn find(&mut self, name: &str) -> Result<i64, String>;
+    /// The same, to publish something in it: refused for an archived one.
+    fn find_open(&mut self, name: &str) -> Result<i64, String>;
     fn server(&mut self, request: project::Request) -> Result<Reply, String>;
     /// Shares a file with the team, and gives its hash.
     fn publish(&mut self, file: &Path) -> Result<Hash, String>;
@@ -85,6 +87,10 @@ struct Pending {
     base: Option<Base>,
     /// Unix time before which an automatic version waits.
     not_before: i64,
+    /// Unix time just before the export. 0 for one of an older version of
+    /// Banc, which did not write it.
+    #[serde(default)]
+    at: i64,
 }
 
 /// The newest version when this one was sent, if there was one.
@@ -155,7 +161,14 @@ impl Shelf {
 
     /// Keeps an exported file until it is published. It takes the place of an
     /// automatic one, which is older.
-    fn keep(&self, state: &mut State, file: &Path, comment: &str, asked: bool) -> io::Result<()> {
+    fn keep(
+        &self,
+        state: &mut State,
+        file: &Path,
+        comment: &str,
+        asked: bool,
+        at: i64,
+    ) -> io::Result<()> {
         let content = content(file)?;
         let free = (1u32..)
             .map(|number| format!("{number}.drp"))
@@ -173,6 +186,7 @@ impl Shelf {
             asked,
             base: None,
             not_before: 0,
+            at,
         });
         self.save(state)?;
         for old in replaced {
@@ -320,6 +334,21 @@ fn send_one(
     Ok(Sent::Published(version.number))
 }
 
+/// Lets the server know that this version was the state of the project at that
+/// time: an admin who archives the project then needs no other. An older
+/// server does not understand it, and another version tells it again.
+fn tell_match(desk: &mut dyn Desk, project: i64, version: u32, at: i64) {
+    let Some(ago) = (at > 0).then(|| desk.now().saturating_sub(at).max(0)) else {
+        return;
+    };
+    let ago = u32::try_from(ago).unwrap_or(u32::MAX);
+    let _ = desk.server(project::Request::VersionMatches {
+        project,
+        version,
+        ago,
+    });
+}
+
 /// Publishes what waits. Gives what became of the last one that a person
 /// asked for, or of the last one.
 fn send(
@@ -334,7 +363,7 @@ fn send(
     if !state.pending.iter().any(ready) {
         return Ok(sent);
     }
-    let project = desk.find(&shelf.name)?;
+    let project = desk.find_open(&shelf.name)?;
     let mut index = 0;
     while index < state.pending.len() {
         if !ready(&state.pending[index]) {
@@ -348,6 +377,9 @@ fn send(
         }
         let done = state.pending.remove(index);
         shelf.save(state).map_err(|_| "project_disk".to_owned())?;
+        if let Sent::Published(version) | Sent::Unchanged(version) = sent {
+            tell_match(desk, project, version, done.at);
+        }
         let _ = fs::remove_file(shelf.dir.join(done.file));
     }
     Ok(sent)
@@ -445,11 +477,11 @@ impl Keeper {
         let now = desk.now();
         let old = |one: &Pending| !one.asked && one.base.is_none() && one.not_before <= now;
         // Resolve is not disturbed while the server does not answer.
-        if !state.pending.iter().any(old) || desk.find(&shelf.name).is_err() {
+        if !state.pending.iter().any(old) || desk.find_open(&shelf.name).is_err() {
             return;
         }
         if let Ok((Exported::Exported { .. }, file)) = export(desk, shelf, closed, false) {
-            let kept = shelf.keep(state, &file, "", false);
+            let kept = shelf.keep(state, &file, "", false, now);
             self.disk(shelf, kept);
         }
     }
@@ -465,12 +497,13 @@ impl Keeper {
         if *tries >= TRIES {
             return;
         }
+        let now = desk.now();
         let exported = export(desk, shelf, closed, false);
         match exported {
             Ok((Exported::Exported { .. }, file)) => {
                 *tries = 0;
                 state.due = false;
-                let kept = shelf.keep(state, &file, "", false);
+                let kept = shelf.keep(state, &file, "", false, now);
                 self.disk(shelf, kept);
             }
             // Renamed or deleted since. The next opening starts again.
@@ -750,6 +783,7 @@ fn publish(
         // Perhaps renamed since it was last opened from Banc.
         project.name.clone_from(seen);
     }
+    let now = desk.now();
     let (exported, file) = export(desk, &shelf, &project, true).map_err(failed)?;
     match exported {
         Exported::Exported { .. } => {}
@@ -760,7 +794,7 @@ fn publish(
     }
     state.due &= open.is_some();
     shelf
-        .keep(&mut state, &file, comment, true)
+        .keep(&mut state, &file, comment, true, now)
         .map_err(|_| blocked_by("error", "project_disk"))?;
     Ok(match send(desk, &shelf, &mut state, Automatic::Wait) {
         Ok(Sent::Published(number)) => Answer::Published { number },
@@ -841,32 +875,64 @@ impl Workstation {
         }
     }
 
-    /// Runs `banc-agent` and gives what it prints, a line at most.
-    fn run(&self, command: &str, args: &[&std::ffi::OsStr]) -> anyhow::Result<String> {
-        let mut program = Command::new(&self.agent);
-        program
-            .arg(command)
-            .arg("--socket")
-            .arg(&self.socket)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        banc_platform::process::without_console(&mut program);
-        let mut child = program.spawn()?;
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if start.elapsed() >= TRANSFER {
-                let _ = child.kill();
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        anyhow::ensure!(status.success(), "banc-agent {command} failed");
-        let output = child.stdout.take().context("no output")?;
-        Ok(io::read_to_string(output)?)
+    fn project(&self, name: &str) -> Result<project::Project, String> {
+        let projects = self.runtime.block_on(sync::projects(&self.socket));
+        projects
+            .map_err(|_| "server_unreachable".to_owned())?
+            .into_iter()
+            .find(|one| one.name.to_lowercase() == name.to_lowercase())
+            .ok_or_else(|| "project_unknown".to_owned())
+    }
+}
+
+/// Runs `banc-agent` and gives what it prints, a line at most.
+fn run(
+    agent: &Path,
+    socket: &Path,
+    command: &str,
+    args: &[&std::ffi::OsStr],
+) -> anyhow::Result<String> {
+    let mut program = Command::new(agent);
+    program
+        .arg(command)
+        .arg("--socket")
+        .arg(socket)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    banc_platform::process::without_console(&mut program);
+    let mut child = program.spawn()?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= TRANSFER {
+            let _ = child.kill();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    anyhow::ensure!(status.success(), "banc-agent {command} failed");
+    let output = child.stdout.take().context("no output")?;
+    Ok(io::read_to_string(output)?)
+}
+
+/// Gets a file of the team, to a place where there is none.
+pub fn fetch(agent: &Path, socket: &Path, hash: Hash, to: &Path) -> Result<(), String> {
+    let hash = hash.to_string();
+    run(agent, socket, "fetch", &[hash.as_ref(), to.as_os_str()])
+        .map(|_| ())
+        .map_err(|_| "server_unreachable".to_owned())
+}
+
+/// The interface text for a refusal of the server.
+pub fn refused(reason: project::Refusal) -> &'static str {
+    match reason {
+        project::Refusal::UnknownProject => "project_unknown",
+        project::Refusal::Archived => "project_archived",
+        project::Refusal::Erased => "project_erased",
+        _ => "bad_request",
     }
 }
 
@@ -876,13 +942,19 @@ impl Desk for Workstation {
     }
 
     fn find(&mut self, name: &str) -> Result<i64, String> {
-        let projects = self.runtime.block_on(sync::projects(&self.socket));
-        projects
-            .map_err(|_| "server_unreachable".to_owned())?
-            .into_iter()
-            .find(|(_, one)| one.to_lowercase() == name.to_lowercase())
-            .map(|(number, _)| number)
-            .ok_or_else(|| "project_unknown".to_owned())
+        Ok(self.project(name)?.id)
+    }
+
+    fn find_open(&mut self, name: &str) -> Result<i64, String> {
+        let project = self.project(name)?;
+        let refusal = if project.erased {
+            project::Refusal::Erased
+        } else if project.archived_at.is_some() {
+            project::Refusal::Archived
+        } else {
+            return Ok(project.id);
+        };
+        Err(refused(refusal).to_owned())
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
@@ -890,11 +962,7 @@ impl Desk for Workstation {
         match self.runtime.block_on(sync::ask(&self.socket, &request)) {
             Ok(Response::Project {
                 reply: Reply::Refused { reason },
-            }) => Err(match reason {
-                project::Refusal::UnknownProject => "project_unknown",
-                _ => "bad_request",
-            }
-            .to_owned()),
+            }) => Err(refused(reason).to_owned()),
             Ok(Response::Project { reply }) => Ok(reply),
             Ok(Response::Error { code, .. }) => Err(code),
             Ok(_) => Err("bad_request".to_owned()),
@@ -903,7 +971,7 @@ impl Desk for Workstation {
     }
 
     fn publish(&mut self, file: &Path) -> Result<Hash, String> {
-        let output = self.run("publish", &[file.as_os_str()]);
+        let output = run(&self.agent, &self.socket, "publish", &[file.as_os_str()]);
         output
             .ok()
             .and_then(|hash| hash.trim().parse().ok())
@@ -911,10 +979,7 @@ impl Desk for Workstation {
     }
 
     fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String> {
-        let hash = hash.to_string();
-        self.run("fetch", &[hash.as_ref(), to.as_os_str()])
-            .map(|_| ())
-            .map_err(|_| "server_unreachable".to_owned())
+        fetch(&self.agent, &self.socket, hash, to)
     }
 
     fn now(&self) -> i64 {

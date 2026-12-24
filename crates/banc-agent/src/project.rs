@@ -84,7 +84,12 @@ impl ProjectError {
             Refusal::UnknownTemplate => "template_unknown",
             Refusal::UnknownFile => "project_file_unknown",
             Refusal::Changed => "project_file_changed",
-            Refusal::NotAnnounced | Refusal::NotAllowed | Refusal::BadComment => "bad_request",
+            Refusal::Archived => "project_archived",
+            Refusal::Erased => "project_erased",
+            Refusal::NotAnnounced
+            | Refusal::NotAllowed
+            | Refusal::BadComment
+            | Refusal::Unknown => "bad_request",
         };
         Self::new(code, format!("refused by the server: {reason:?}"))
     }
@@ -158,6 +163,18 @@ pub async fn find(socket: &Path, name: &str) -> Result<Project> {
         .ok_or_else(|| ProjectError::refused(Refusal::UnknownProject))
 }
 
+/// Refuses early what the server would refuse at the end, once a card is
+/// copied or a file fetched.
+fn check_open(project: &Project) -> Result<()> {
+    if project.erased {
+        return Err(ProjectError::refused(Refusal::Erased));
+    }
+    if project.archived_at.is_some() {
+        return Err(ProjectError::refused(Refusal::Archived));
+    }
+    Ok(())
+}
+
 pub async fn create(socket: &Path, name: &str, template: Option<i64>) -> Result<Project> {
     let name = name.to_owned();
     let request = project::Request::Create { name, template };
@@ -188,6 +205,7 @@ pub async fn restore(
     revision: u32,
     base: u32,
 ) -> Result<(String, u32)> {
+    check_open(project)?;
     // With its disk unplugged, what is here is not known: nothing starts.
     volume(socket, Creation::OnlyDisk).await?;
     let request = project::Request::History {
@@ -608,6 +626,9 @@ pub enum IssueKind {
     Unfinished,
     /// The only workstation that has it renders, and sends nothing meanwhile.
     SourceRenders,
+    /// Only here: the project was archived before it was published. It goes
+    /// to the team if an admin opens the project again.
+    Archived,
     Failed,
 }
 
@@ -677,6 +698,9 @@ fn lock(private: &Path) -> Result<fs::File> {
 }
 
 /// Publishes what is new here and fetches what is new elsewhere, once.
+///
+/// Of an archived project, nothing moves: it only says which files the team
+/// does not have.
 pub async fn sync(
     socket: &Path,
     volume: &Path,
@@ -685,6 +709,12 @@ pub async fn sync(
     mut progress: impl FnMut(Progress),
 ) -> Result<Report> {
     let root = folder_of(volume, &project.name)?;
+    // Nothing to fetch, so no folder to make either. A person who asks for
+    // files learns why none comes.
+    let asks = options.originals || options.freed || !options.listed.is_empty();
+    if project.erased || asks || !root.is_dir() {
+        check_open(project)?;
+    }
     let private = root.join(LOCAL_DIR);
     fs::create_dir_all(&private).context("creating the project folder")?;
     let _lock = lock(&private)?;
@@ -972,8 +1002,14 @@ impl Run<'_> {
             self.check_list(&files)?;
             self.check_space(&wanted)?;
         }
-        if self.options.publish_only {
+        let archived = self.project.archived_at.is_some();
+        if self.options.publish_only || archived {
             wanted.clear();
+        }
+        if archived {
+            for (path, ..) in std::mem::take(&mut publish) {
+                self.issue(&path, IssueKind::Archived, "the project is archived");
+            }
         }
         let unplaced = self.unplaced(settled).await?;
         let total = unplaced.len() + publish.len() + wanted.values().map(Vec::len).sum::<usize>();

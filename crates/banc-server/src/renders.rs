@@ -24,6 +24,7 @@ use banc_proto::render::{
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use tokio::time::Instant;
 
+use crate::archive;
 use crate::state::AppState;
 use crate::store::{self, parse, MachineRow, Result};
 
@@ -263,6 +264,37 @@ fn make(
     Ok(changed == 1)
 }
 
+/// How many jobs of a project wait, and how many are in progress.
+pub(crate) fn of_project(db: &Connection, project: i64) -> Result<(u64, u64)> {
+    Ok(db.query_row(
+        "SELECT count(*) FILTER (WHERE state = 'waiting'),
+             count(*) FILTER (WHERE state = 'running')
+         FROM render_jobs WHERE project_id = ?1",
+        [project],
+        |row| {
+            let count = |index| Ok::<_, rusqlite::Error>(row.get::<_, i64>(index)?.unsigned_abs());
+            Ok((count(0)?, count(1)?))
+        },
+    )?)
+}
+
+/// The project is being archived: its jobs that wait say why they never
+/// start. The board forgets them at its next look.
+pub(crate) fn cancel_of_project(tx: &Transaction<'_>, project: i64, date: i64) -> Result<u64> {
+    let now = Moment {
+        date,
+        steady: Instant::now(),
+    };
+    let mut cancelled = 0;
+    for job in unfinished(tx)? {
+        let waits = job.order.project == project && job.state == State::Waiting;
+        if waits && make(tx, &job, Step::Cancel, Some(Failure::ProjectArchived), now)? {
+            cancelled += 1;
+        }
+    }
+    Ok(cancelled)
+}
+
 /// What time and the other changes of the team do to the jobs. `true` if the
 /// machines are to be told that some wait: after news, or `round` after the
 /// last notice.
@@ -346,13 +378,10 @@ fn ask(tx: &Transaction<'_>, machine: &MachineRow, order: &Order, now: Moment) -
     if !order.is_valid() || order.not_before.is_some_and(|time| time > latest) {
         return Ok(refused(Refusal::BadOrder));
     }
-    let project: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
-        [order.project],
-        |row| row.get(0),
-    )?;
-    if !project {
-        return Ok(refused(Refusal::UnknownProject));
+    match archive::state(tx, order.project)? {
+        None => return Ok(refused(Refusal::UnknownProject)),
+        Some(archive::State::Active) => {}
+        Some(_) => return Ok(refused(Refusal::ProjectArchived)),
     }
     let version: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM project_versions WHERE project_id = ?1 AND number = ?2)",

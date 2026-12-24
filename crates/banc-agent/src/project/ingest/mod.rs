@@ -28,7 +28,7 @@ use banc_proto::local::{Content, Request, Response};
 use banc_proto::project::{Class, Project, INGESTS, LOCAL_DIR};
 use serde::Serialize;
 
-use super::{ask, folder_of, place, scan, Index, ProjectError, Result, Stamp};
+use super::{ask, check_open, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 use depot::Questions;
 use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
 use plan::{Card, Taken};
@@ -145,6 +145,7 @@ pub fn copy(
     order: &Order,
     progress: impl FnMut(Progress),
 ) -> Result<Outcome> {
+    check_open(project)?;
     let folder = plan::folder(order.day, &order.camera).ok_or_else(|| {
         ProjectError::new(
             "ingest_place",

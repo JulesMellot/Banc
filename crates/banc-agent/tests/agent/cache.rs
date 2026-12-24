@@ -18,7 +18,7 @@ const QUOTA: &str = "[cache]\nquota_gb = 1\n";
 const DAY: i64 = 24 * 3600;
 
 impl Studio {
-    async fn with_cache() -> Self {
+    pub(super) async fn with_cache() -> Self {
         Self::open_on(Server::start_with(QUOTA).await).await
     }
 
@@ -35,23 +35,28 @@ impl Studio {
             .unwrap()
     }
 
-    fn cached(&self) -> cache::Summary {
+    pub(super) fn cached(&self) -> cache::Summary {
         cache::summary(&self.server.running.state).unwrap()
     }
 
-    async fn sweep(&self) {
+    pub(super) async fn sweep(&self) {
         let state = &self.server.running.state;
         state.cache.as_ref().unwrap().sweep(state).await.unwrap();
     }
 
-    async fn start_depot(&mut self) {
+    pub(super) async fn start_depot(&mut self) {
         let agent = Agent::start(&self.depot());
         agent.wait_connection(Connection::Connected).await;
         self.agents.push(agent);
     }
 
     /// The server stops and starts again on the same data.
-    async fn restart_server(mut self) -> Self {
+    pub(super) async fn restart_server(self) -> Self {
+        self.restart_after(|| {}).await
+    }
+
+    /// The same, with something done while it is stopped.
+    pub(super) async fn restart_after(mut self, stopped: impl FnOnce()) -> Self {
         let Server {
             dir,
             running,
@@ -60,6 +65,7 @@ impl Studio {
             clock,
         } = self.server;
         running.shutdown().await.unwrap();
+        stopped();
         let running = run_server(&config, &clock).await;
         self.server = Server {
             dir,
@@ -74,7 +80,14 @@ impl Studio {
         self
     }
 
-    fn cache_files(&self) -> usize {
+    /// The project is archived: its files have no reason to stay here.
+    fn put_away(&self) {
+        let db = self.server.running.state.db();
+        db.execute("UPDATE projects SET archived_at = 1", [])
+            .unwrap();
+    }
+
+    pub(super) fn cache_files(&self) -> usize {
         let folder = self.server.dir.path().join("data").join("cache");
         ["blobs", "data", "partial"]
             .iter()
@@ -172,6 +185,10 @@ async fn the_cache_covers_a_workstation_that_leaves_until_the_depot_has_it() {
     studio.sweep().await;
     assert_eq!(studio.cached().files, 2);
     studio.start_depot().await;
+    // People work on this project: its files stay while there is room.
+    studio.sweep().await;
+    assert_eq!(studio.cached().files, 2);
+    studio.put_away();
     studio.sweep().await;
     assert_eq!((studio.cached().files, studio.cache_files()), (0, 0));
     // Two files for Léa and two for the depot, all from the VPS.
@@ -438,12 +455,13 @@ async fn a_damaged_file_of_the_depot_is_repaired_from_the_cache() {
     studio.agents.insert(0, other);
 
     let data = studio.damage_at_depot(b"music").await;
+    // Nothing keeps it here any more, but the proof of the depot is missing.
+    studio.put_away();
     studio.sweep().await;
     for _ in 0..200 {
         if std::fs::read(&data).is_ok_and(|content| content == b"music") {
             studio.wait_depot(1).await;
             // Asked again, the depot now proves it.
-            studio.server.clock.fetch_add(90 * DAY, Ordering::Relaxed);
             studio.sweep().await;
             assert_eq!(studio.cached().files, 0);
             return studio.close().await;

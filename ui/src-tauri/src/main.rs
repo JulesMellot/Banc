@@ -10,6 +10,7 @@
 mod admin;
 mod agent;
 mod consolidation;
+mod erase;
 mod error;
 mod history;
 mod ingest;
@@ -47,6 +48,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(admin::PendingKey::default())
         .manage(admin::PendingManifest::default())
+        .manage(erase::PendingErasure::default())
         .manage(links::Links::default())
         .setup(move |app| {
             tauri::async_runtime::spawn(capture::forward(rx, agent::endpoint()));
@@ -78,6 +80,11 @@ fn main() {
             admin::manifest_prepare,
             admin::manifest_publish,
             admin::manifest_cancel,
+            erase::erase_list,
+            erase::erase_prepare,
+            erase::erase_confirm,
+            erase::erase_cancel,
+            links::pending_erase,
             ingest::ingest_choose,
             ingest::ingest_copy,
             ingest::ingest_check,

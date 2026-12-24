@@ -17,6 +17,9 @@ struct Fake {
     answer_lost: bool,
     /// Nobody can give the published files.
     unavailable: bool,
+    archived: bool,
+    /// The versions said to be the state of the project, and how long ago.
+    matches: Vec<(u32, u32)>,
     fetched: usize,
     now: i64,
     dir: tempfile::TempDir,
@@ -31,6 +34,13 @@ impl Desk for Fake {
         self.answers()?;
         assert_eq!(name, "Film");
         Ok(7)
+    }
+
+    fn find_open(&mut self, name: &str) -> Result<i64, String> {
+        if self.archived {
+            return Err("project_archived".to_owned());
+        }
+        self.find(name)
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
@@ -73,6 +83,14 @@ impl Desk for Fake {
                     return Err("server_unreachable".to_owned());
                 }
                 Ok(Reply::Published { version })
+            }
+            project::Request::VersionMatches {
+                project: 7,
+                version,
+                ago,
+            } => {
+                self.matches.push((version, ago));
+                Ok(Reply::Noted)
             }
             other => panic!("{other:?}"),
         }
@@ -202,6 +220,8 @@ fn desk() -> Fake {
         cut: false,
         answer_lost: false,
         unavailable: false,
+        archived: false,
+        matches: Vec::new(),
         fetched: 0,
         now: NOW,
         dir,
@@ -263,6 +283,69 @@ fn closing_a_project_makes_a_version_if_something_changed() {
     let calls = desk.bridge.calls;
     desk.look(&mut keeper);
     assert_eq!(desk.bridge.calls, calls + 1);
+}
+
+/// What an admin needs to know before archiving a project.
+#[test]
+fn the_server_learns_which_version_is_the_state_of_the_project() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.session(&mut keeper);
+    assert_eq!(desk.matches, [(1, 0)]);
+    // Opened and closed without a change: it still is, and later.
+    desk.now += LONG;
+    desk.session(&mut keeper);
+    assert_eq!((desk.versions.len(), &*desk.matches), (1, &[(1, 0); 2][..]));
+    // Published long after its export: someone may have worked meanwhile.
+    desk.works("c1");
+    desk.now += LONG;
+    desk.cut = true;
+    desk.session(&mut keeper);
+    desk.now += 120;
+    desk.cut = false;
+    desk.closed(&mut keeper);
+    assert_eq!(desk.matches[2..], [(2, 120)]);
+
+    // Exported by a version of Banc that did not write when.
+    desk.works("c2");
+    desk.now += LONG;
+    desk.cut = true;
+    desk.session(&mut keeper);
+    desk.cut = false;
+    let file = desk
+        .folder()
+        .join(LOCAL_DIR)
+        .join(VERSIONS)
+        .join("state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    state["pending"][0].as_object_mut().unwrap().remove("at");
+    fs::write(&file, state.to_string()).unwrap();
+    desk.closed(&mut keeper);
+    assert_eq!((desk.versions.len(), desk.matches.len()), (3, 3));
+}
+
+#[test]
+fn a_version_of_an_archived_project_waits_and_is_not_lost() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.session(&mut keeper);
+    desk.archived = true;
+    desk.works("late");
+    desk.now += LONG;
+    desk.session(&mut keeper);
+    assert_eq!((desk.versions.len(), desk.left()), (1, 1));
+    let files = desk.files.len();
+    let reason = "project_archived".to_owned();
+    assert_eq!(desk.asked("mine"), Answer::Waiting { reason });
+    assert_eq!(desk.files.len(), files, "nothing is shared for nothing");
+    // Resolve is not asked again and again meanwhile.
+    desk.now += LONG;
+    let calls = desk.bridge.calls;
+    desk.look(&mut keeper);
+    assert_eq!(desk.bridge.calls, calls + 1);
+
+    desk.archived = false;
+    desk.look(&mut keeper);
+    assert_eq!((desk.versions.len(), desk.left()), (2, 0));
+    assert_eq!(desk.versions[1].comment, "mine");
 }
 
 #[test]

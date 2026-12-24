@@ -34,8 +34,8 @@ use serde::{Deserialize, Serialize};
 
 use super::originals::{fits, inside, same, Sequence};
 use super::{
-    ask, folder_of, ingest, is_clutter, is_settled, lock, place, scan, sync, Index, ProjectError,
-    Result, Stamp, QUIET, SETTLE,
+    ask, check_open, folder_of, ingest, is_clutter, is_settled, lock, place, scan, sync, Index,
+    ProjectError, Result, Stamp, QUIET, SETTLE,
 };
 
 const PIECE: usize = 1024 * 1024;
@@ -750,6 +750,7 @@ pub async fn consolidate(
     items: &[Item],
     options: &Options,
 ) -> Result<Vec<Found>> {
+    check_open(project)?;
     let root = folder_of(volume, &project.name)?;
     let private = root.join(LOCAL_DIR);
     if !private.join(INDEX).is_file() {

@@ -1,6 +1,8 @@
 // Client of the server's HTTP API (crates/banc-server/src/api.rs).
 // The session cookie is HttpOnly: the browser sends it, this code never sees it.
 
+import type { Agreed, ArchiveStanding } from './archive';
+
 export type Os = 'macos' | 'windows' | 'linux';
 export type MachineRole = 'workstation' | 'depot' | 'render';
 export type PersonRole = 'admin' | 'editor' | 'colorist';
@@ -359,12 +361,18 @@ export interface Project {
   bytes: number;
   at_depot: number;
   created_at: number;
+  /** Put away by an admin: read only. Older servers never say it. */
+  archived_at?: number | null;
+  /** Its content was deleted for good. */
+  erased?: boolean;
 }
 
 /** A project as the admin sees it. */
 export interface AdminProject extends Project {
   /** Name of its project in Resolve, once someone opened it. */
   resolve: string | null;
+  /** Depots that still have to delete its content. */
+  erasing?: string[];
 }
 
 /** Files or revisions per page (`banc_proto::project::HISTORY_PAGE`). */
@@ -638,6 +646,11 @@ export function client(
       request<void>('POST', `/api/v1/admin/projects/${id}/forget-resolve`),
     renameProject: (id: number, title: string) =>
       request<void>('PUT', `/api/v1/admin/projects/${id}/title`, { title }),
+    archiveStanding: (id: number) =>
+      request<ArchiveStanding>('GET', `/api/v1/admin/projects/${id}/archive`),
+    archiveProject: (id: number, agreed: Agreed) =>
+      request<void>('POST', `/api/v1/admin/projects/${id}/archive`, agreed),
+    reopenProject: (id: number) => request<void>('POST', `/api/v1/admin/projects/${id}/reopen`),
     projectFiles: async (id: number, search: string, retired: boolean, before: number | null) => {
       const query = new URLSearchParams({ search, retired: String(retired) });
       if (before !== null) query.set('before', String(before));

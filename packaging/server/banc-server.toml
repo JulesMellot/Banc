@@ -70,7 +70,9 @@ listen = "127.0.0.1:3340"
 # Disk space given to it, in GB. 0: no cache. Banc also leaves 1 GB of the
 # disk free, whatever the quota.
 # quota_gb = 50
-# Days without a request after which a file leaves, once the depot has it.
+# Days without a request after which a file that no project shows any more
+# leaves, once the depot has it. The files of the projects stay while there is
+# room, and those of archived projects leave at once.
 # expire_days = 30
 
 [logs]

@@ -1106,9 +1106,7 @@ impl Station for Here {
             .block_on(sync::projects(&self.settings.socket))
             .map_err(|_| "server_unreachable".to_owned())?;
         let mut projects = projects.into_iter();
-        Ok(projects
-            .find(|(number, _)| *number == project)
-            .map(|(_, name)| name))
+        Ok(projects.find(|one| one.id == project).map(|one| one.name))
     }
 
     fn sync(&mut self, name: &str, files: &[String]) -> Result<(), String> {

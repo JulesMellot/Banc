@@ -639,7 +639,8 @@ def set_up(resolve, request):
     if not is_open():
         return {"state": "other_project"}
     project = need(manager, "GetCurrentProject")
-    new = need(project, "GetName") == request["provisional"] and is_blank(project)
+    provisional = need(project, "GetName") == request["provisional"]
+    new = provisional and is_blank(project)
     results = []
     for setting in (request["first"] if new else []) + request["always"]:
         if not is_open():
@@ -651,7 +652,8 @@ def set_up(resolve, request):
             outcome = "refused"
         results.append({"key": setting["key"], "outcome": outcome})
     # Last: the provisional name says that the settings remain to be made.
-    if new and not is_in_library(manager, request["name"]):
+    named = new or (provisional and request["imported"])
+    if named and not is_in_library(manager, request["name"]):
         if not is_open():
             return {"state": "other_project"}
         call(project, "SetName", request["name"])

@@ -113,6 +113,30 @@ CREATE INDEX diagnostics_producer ON diagnostics (producer, id);
 
 CREATE INDEX diagnostics_received ON diagnostics (received_at);
 
+CREATE TABLE erasure_depots (
+    erasure_id INTEGER NOT NULL REFERENCES erasures (id) ON DELETE CASCADE,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    done_at INTEGER NOT NULL,
+    PRIMARY KEY (erasure_id, machine_id)
+) WITHOUT ROWID;
+
+CREATE TABLE erasure_files (
+    erasure_id INTEGER NOT NULL REFERENCES erasures (id) ON DELETE CASCADE,
+    hash TEXT NOT NULL CHECK (length(hash) = 64),
+    size INTEGER NOT NULL CHECK (size >= 0),
+    PRIMARY KEY (erasure_id, hash)
+) WITHOUT ROWID;
+
+CREATE TABLE erasures (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL UNIQUE REFERENCES projects (id) ON DELETE CASCADE,
+    -- The exact bytes that were signed.
+    payload TEXT NOT NULL,
+    -- JSON.
+    signature TEXT NOT NULL,
+    received_at INTEGER NOT NULL
+);
+
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,
@@ -209,6 +233,8 @@ CREATE TABLE project_file_revisions (
     PRIMARY KEY (file_id, revision)
 ) WITHOUT ROWID;
 
+CREATE INDEX project_file_revisions_blob ON project_file_revisions (blob_id);
+
 CREATE TABLE project_files (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -259,7 +285,7 @@ CREATE TABLE projects (
     created_at INTEGER NOT NULL,
     -- Position of the last change, the cursor of the machines.
     last_change INTEGER NOT NULL DEFAULT 0
-, template TEXT, title TEXT, title_key TEXT);
+, template TEXT, title TEXT, title_key TEXT, archived_at INTEGER, final_version INTEGER, erased_at INTEGER, opened_at INTEGER, matched_version INTEGER, matched_at INTEGER);
 
 CREATE UNIQUE INDEX projects_title ON projects (title_key);
 

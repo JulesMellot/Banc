@@ -42,6 +42,30 @@ fn unreachable(error: reqwest::Error) -> CommandError {
     CommandError::new("network", error)
 }
 
+/// Unix time, for what is signed.
+pub fn now() -> CommandResult<i64> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| CommandError::new("internal", e))?
+        .as_secs();
+    i64::try_from(now).map_err(|e| CommandError::new("internal", e))
+}
+
+/// Sends what the admin key signed: the signature is all the server asks for.
+pub async fn post(url: &str, body: &impl serde::Serialize) -> CommandResult<reqwest::Response> {
+    let response = client()?
+        .post(url)
+        .json(body)
+        .send()
+        .await
+        .map_err(unreachable)?;
+    if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(refusal(response, "internal").await)
+    }
+}
+
 /// Opens an admin session and returns its cookie.
 async fn login(
     client: &reqwest::Client,
@@ -158,21 +182,9 @@ pub async fn prepare_publication(
     server: &str,
     key: &SecretKey,
 ) -> CommandResult<(PublishSession, bool)> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| CommandError::new("internal", e))?
-        .as_secs();
-    let now = i64::try_from(now).map_err(|e| CommandError::new("internal", e))?;
-    let response = client()?
-        .post(format!("{server}{DRAFT_PATH}"))
-        .json(&DraftRequest::signed(key, now))
-        .send()
-        .await
-        .map_err(unreachable)?;
-    if !response.status().is_success() {
-        return Err(refusal(response, "internal").await);
-    }
-    let view: ManifestView = response
+    let request = DraftRequest::signed(key, now()?);
+    let view: ManifestView = post(&format!("{server}{DRAFT_PATH}"), &request)
+        .await?
         .json()
         .await
         .map_err(|e| CommandError::new("internal", e))?;
@@ -186,17 +198,8 @@ pub async fn prepare_publication(
 
 /// Sends the signed manifest. Its signature is all the server asks for.
 pub async fn publish(session: &PublishSession, signed: &SignedManifest) -> CommandResult<()> {
-    let response = client()?
-        .post(format!("{}{PUBLISH_PATH}", session.server))
-        .json(signed)
-        .send()
-        .await
-        .map_err(unreachable)?;
-    if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(refusal(response, "internal").await)
-    }
+    post(&format!("{}{PUBLISH_PATH}", session.server), signed).await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -178,6 +178,7 @@ contract!(
     a_new_project_gets_its_settings_then_its_name,
     a_name_already_taken_is_left_to_its_project,
     a_project_that_holds_something_keeps_its_own_settings,
+    an_imported_project_gets_its_name_and_keeps_its_settings,
     a_refused_setting_does_not_stop_the_others,
     a_folder_already_right_is_not_written,
     a_folder_of_another_system_is_kept_on_request,
@@ -1245,6 +1246,7 @@ fn setup(project: &str) -> Setup {
         project: project.to_owned(),
         provisional: PROVISIONAL.to_owned(),
         name: "Film".to_owned(),
+        imported: false,
         first: vec![setting(Key::FrameRate, "25"), setting(Key::Width, "3840")],
         always: vec![
             setting(Key::CacheFolder, "/Users/léa/Cache"),
@@ -1336,6 +1338,37 @@ fn a_project_that_holds_something_keeps_its_own_settings(case: &mut dyn Case) {
         assert_eq!(project.settings["timelineFrameRate"], "24");
         assert!(!project.settings.contains_key("timelineResolutionWidth"));
     }
+}
+
+fn an_imported_project_gets_its_name_and_keeps_its_settings(case: &mut dyn Case) {
+    let import = |case: &mut dyn Case| {
+        let project = world_with(case);
+        settle(
+            case,
+            &Setup {
+                imported: true,
+                ..setup(&project)
+            },
+        )
+    };
+    let (name, settings) = import(case);
+    assert_eq!(name, "Film");
+    let keys: Vec<_> = settings.iter().map(|(key, _)| *key).collect();
+    assert_eq!(keys, [Key::CacheFolder, Key::RenderFolder]);
+
+    // The name is another project's.
+    case.change(&|world| *world = World::default());
+    with_projects(case, &[("p2", "Film", "")]);
+    assert_eq!(import(case).0, PROVISIONAL);
+}
+
+/// An open project with its provisional name and a clip.
+fn world_with(case: &mut dyn Case) -> String {
+    case.change(&|world| {
+        let project = world.open_new("p1", PROVISIONAL);
+        project.root.add_clip("c1", "a.mov", Some(RUSH));
+    });
+    "p1".to_owned()
 }
 
 fn a_refused_setting_does_not_stop_the_others(case: &mut dyn Case) {

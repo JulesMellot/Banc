@@ -16,22 +16,24 @@ use banc_platform::local_media;
 use banc_platform::logging::capture;
 use banc_platform::machine;
 use banc_platform::paths::{self, Scope};
+use banc_proto::hash::Hash;
 use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
 use banc_proto::packages::Block;
 use banc_proto::project::{
-    self, provisional_name, valid_name, valid_path, Project, Refusal, Reply, ResolveLink,
-    ResolveProject, LOCAL_DIR, RESOLVE_PROJECT,
+    self, provisional_name, valid_name, valid_path, Project, Reply, ResolveLink, ResolveProject,
+    Version, LOCAL_DIR, RESOLVE_PROJECT,
 };
 use banc_proto::switchover::Step;
 use banc_proto::template::Template;
 use banc_resolve::bridge::{
-    Bridge, BridgeError, Join, Joining, Leave, Opening, Order, SettingOutcome, Settled, Setup,
-    Target,
+    Bridge, BridgeError, Import, Imported, Join, Joining, Leave, Opening, Order, SettingOutcome,
+    Settled, Setup, Target,
 };
 use banc_resolve::preferences::{Outcome, Preferences};
 use banc_resolve::script::ScriptBridge;
 use banc_resolve::settings::{self, Key, LocalFolders};
 use banc_session::jobs::{Ask, Blocked};
+use banc_session::versions;
 use serde::{Deserialize, Serialize};
 
 use crate::{agent_program, ask_agent, library, preferences};
@@ -81,6 +83,8 @@ enum State {
         duplicate: Option<String>,
         /// Folders left on another system's disk ([`Setup::keep`]).
         kept: Vec<&'static str>,
+        /// The version it was made from, for a project that was archived.
+        restored: Option<u32>,
     },
     /// `reason` is a key of the interface text, `detail` what goes with it:
     /// a code, names or paths.
@@ -143,6 +147,8 @@ trait Station {
     /// every machine of an OS.
     fn local_folders(&mut self) -> io::Result<LocalFolders>;
     fn bridge(&mut self) -> &mut dyn Bridge;
+    /// Gets a file of the team, to a place where there is none.
+    fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String>;
     fn pause(&mut self, time: Duration);
     /// Time since the program started.
     fn now(&mut self) -> Duration;
@@ -494,14 +500,20 @@ fn enter(
     let provisional = provisional_name(&project.name, &project.uid);
     let mut leave = if agreed { Leave::Agreed } else { Leave::Never };
     let mut duplicate = None;
+    let mut restored = None;
     // Once more after a project deleted in Resolve, and after one that
     // someone else recorded first.
     for _ in 0..3 {
         let (link, template) = turn(here, project.id, say)?;
         let (target, linked) = match link {
             ResolveLink::Linked { project } => (Some(project), true),
-            _ => {
+            link => {
                 let pending = Record::load(&file).filter(|record| !record.shared);
+                if let (None, ResolveLink::Restore { version }) = (&pending, link) {
+                    say(State::Opening);
+                    bring_back(here, folder, &provisional, &version)?;
+                    restored = Some(version.number);
+                }
                 (pending.map(|record| record.project), false)
             }
         };
@@ -567,7 +579,20 @@ fn enter(
             library: None,
         };
         let alone = others(here, project.id, request).is_some_and(|people| people.is_empty());
-        let ready = set_up(here, project, folder, &resolve, template.as_ref(), alone);
+        let setup = Setup {
+            imported: restored.is_some(),
+            first: template
+                .as_ref()
+                .map(settings::of_template)
+                .unwrap_or_default(),
+            keep: kept_folders(alone),
+            library: library::wanted(),
+            project: resolve.id.clone(),
+            provisional: provisional.clone(),
+            name: project.name.clone(),
+            always: Vec::new(),
+        };
+        let ready = set_up(here, project, folder, setup);
         let unchecked = ready.is_none();
         let Ready {
             name,
@@ -587,7 +612,7 @@ fn enter(
             let _ = share(here, project.id, &current);
             remember(&file, &current, true);
         }
-        banc_session::versions::opened(folder, &current.name);
+        versions::opened(folder, &current.name);
         tracing::info!(name: "resolve_project_opened", number = project.id, "project {} opened in Resolve", project.id);
         return Ok(State::Opened {
             name: current.name,
@@ -596,9 +621,48 @@ fn enter(
             refused,
             duplicate,
             kept,
+            restored,
         });
     }
     Err(blocked("resolve_busy"))
+}
+
+/// Puts an archived project back in the library, from its last version and
+/// under its provisional name. If a project has that name already, an earlier
+/// opening was cut after this: it is the one to open.
+fn bring_back(
+    here: &mut impl Station,
+    folder: &Path,
+    provisional: &str,
+    version: &Version,
+) -> Result<(), State> {
+    let error = |code: String| blocked_by("error", code);
+    let disk = |_: io::Error| error("project_disk".to_owned());
+    let file = folder.join(LOCAL_DIR).join("reopen.drp");
+    match fs::remove_file(&file) {
+        Err(missing) if missing.kind() == io::ErrorKind::NotFound => {}
+        removed => removed.map_err(disk)?,
+    }
+    here.fetch(version.hash, &file)
+        .map_err(|_| blocked("version_not_received"))?;
+    let imported = if Hash::of(&fs::read(&file).map_err(disk)?) == version.hash {
+        here.bridge().import(&Import {
+            library: library::wanted(),
+            file: file.clone(),
+            names: vec![provisional.to_owned()],
+        })
+    } else {
+        let _ = fs::remove_file(&file);
+        return Err(blocked("version_damaged"));
+    };
+    let _ = fs::remove_file(&file);
+    match imported.map_err(|error| failed(&error))? {
+        Imported::Imported { name } if name == provisional => Ok(()),
+        Imported::NoName => Ok(()),
+        Imported::OtherLibrary => Err(blocked("library_not_selected")),
+        // Under a name that Banc did not choose, it could not be found again.
+        Imported::Imported { .. } | Imported::NotImported => Err(blocked("not_imported")),
+    }
 }
 
 /// This machine's turn: what to open, or the right to create it.
@@ -709,9 +773,7 @@ fn set_up(
     here: &mut impl Station,
     project: &Project,
     folder: &Path,
-    resolve: &ResolveProject,
-    template: Option<&Template>,
-    alone: bool,
+    setup: Setup,
 ) -> Option<Ready> {
     let local = here
         .local_folders()
@@ -720,13 +782,8 @@ fn set_up(
         })
         .ok()?;
     let setup = Setup {
-        library: library::wanted(),
-        project: resolve.id.clone(),
-        provisional: provisional_name(&project.name, &project.uid),
-        name: project.name.clone(),
-        first: template.map(settings::of_template).unwrap_or_default(),
         always: settings::folders(folder, &local),
-        keep: kept_folders(alone),
+        ..setup
     };
     let settled = here.bridge().set_up(&setup);
     let Ok(Settled::Done { name, settings }) = settled else {
@@ -846,14 +903,6 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
     Err("internal".to_owned())
 }
 
-fn refusal(reason: Refusal) -> String {
-    match reason {
-        Refusal::UnknownProject => "project_unknown",
-        _ => "bad_request",
-    }
-    .to_owned()
-}
-
 impl Station for Here<'_> {
     fn status(&mut self) -> Option<AgentStatus> {
         match (self.ask)(&Request::Status) {
@@ -888,7 +937,7 @@ impl Station for Here<'_> {
         match (self.ask)(&request) {
             Some(Response::Project {
                 reply: Reply::Refused { reason },
-            }) => Err(refusal(reason)),
+            }) => Err(versions::refused(reason).to_owned()),
             Some(Response::Project { reply }) => Ok(reply),
             Some(Response::Error { code, .. }) => Err(code),
             Some(_) => Err("bad_request".to_owned()),
@@ -953,6 +1002,10 @@ impl Station for Here<'_> {
 
     fn bridge(&mut self) -> &mut dyn Bridge {
         &mut self.bridge
+    }
+
+    fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String> {
+        versions::fetch(&agent_program(), self.socket, hash, to)
     }
 
     fn pause(&mut self, time: Duration) {

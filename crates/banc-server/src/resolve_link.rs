@@ -5,13 +5,14 @@
 //! the first identifier it receives. A machine that comes second learns which
 //! project won; its own stays in the library, untouched.
 
-use banc_proto::project::{Refusal, Reply, ResolveLink, ResolveProject};
+use banc_proto::project::{Refusal, Reply, ResolveLink, ResolveProject, Version};
 use banc_proto::template::Template;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
 use crate::projects::refused;
 use crate::store::{log_event, Actor, MachineRow, Result};
+use crate::versions;
 
 /// How long a machine may take to create the project. Longer than
 /// `banc-session` waits for Resolve to do it.
@@ -64,6 +65,24 @@ fn template(db: &Connection, project: i64) -> Result<Option<Option<Template>>> {
     })
 }
 
+/// The version to start from, for a project that was archived once: its
+/// project of Resolve may have been deleted meanwhile. The newest one, since
+/// people may have worked after it was reopened.
+fn last_version(db: &Connection, project: i64) -> Result<Option<Version>> {
+    let archived: Option<u32> = db.query_row(
+        "SELECT final_version FROM projects WHERE id = ?1",
+        [project],
+        |row| row.get(0),
+    )?;
+    if archived.is_none() {
+        return Ok(None);
+    }
+    let Reply::Versions { versions } = versions::list(db, project, None)? else {
+        return Ok(None);
+    };
+    Ok(versions.into_iter().next())
+}
+
 /// What the machine has to do, and its turn to create the project if nobody
 /// did.
 pub(crate) fn open(
@@ -95,7 +114,10 @@ pub(crate) fn open(
                  ON CONFLICT (project_id) DO UPDATE SET machine_id = ?2, at = ?3",
                 params![project, machine.id, now],
             )?;
-            ResolveLink::Create
+            match last_version(&tx, project)? {
+                Some(version) => ResolveLink::Restore { version },
+                None => ResolveLink::Create,
+            }
         }
     };
     tx.commit()?;

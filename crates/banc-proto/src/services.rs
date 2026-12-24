@@ -95,6 +95,10 @@ pub enum Request {
     Traffic {
         entries: Vec<crate::cache::Traffic>,
     },
+    /// The deletions that the admin signed. For a depot only.
+    Erase {
+        request: crate::erase::Request,
+    },
 }
 
 /// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
@@ -163,5 +167,8 @@ pub enum Reply {
     },
     Backup {
         reply: crate::backup::Reply,
+    },
+    Erase {
+        reply: crate::erase::Reply,
     },
 }

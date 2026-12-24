@@ -10,7 +10,15 @@
     project,
     now,
     disabled,
-  }: { banc: Commands; project: string; now: number; disabled: boolean } = $props();
+    archived = false,
+  }: {
+    banc: Commands;
+    project: string;
+    now: number;
+    disabled: boolean;
+    /** Nothing new enters the project. */
+    archived?: boolean;
+  } = $props();
 
   let shown = $state(false);
   let versions = $state<Version[]>([]);
@@ -96,15 +104,15 @@
       <p role={succeeded ? 'status' : 'alert'}>{t(message.key, message.values)}</p>
     {/if}
     {#if left}<p>{t(`versions.left.${left}`)}</p>{/if}
-    <form onsubmit={publish}>
-      <label>
-        {t('versions.comment')}
-        <input bind:value={comment} maxlength="500" autocomplete="off" />
-      </label>
-      <button type="submit" disabled={disabled || working !== null}>
-        {t('versions.publish')}
-      </button>
-    </form>
+    {#if !archived}<form onsubmit={publish}>
+        <label>
+          {t('versions.comment')}
+          <input bind:value={comment} maxlength="500" autocomplete="off" />
+        </label>
+        <button type="submit" disabled={disabled || working !== null}>
+          {t('versions.publish')}
+        </button>
+      </form>{/if}
     {#if versions.length === 0 && working === null && !error}<p>{t('versions.empty')}</p>{/if}
     <ul>
       {#each versions as version (version.number)}

@@ -170,6 +170,9 @@ fn ask(
         Reply::Refused {
             reason: Refusal::QueueFull,
         } => Err(blocked("render_queue_full")),
+        Reply::Refused {
+            reason: Refusal::ProjectArchived,
+        } => Err(error("project_archived")),
         _ => Err(error("bad_request")),
     }
 }
@@ -233,6 +236,10 @@ mod tests {
             Ok(7)
         }
 
+        fn find_open(&mut self, name: &str) -> Result<i64, String> {
+            self.find(name)
+        }
+
         fn server(&mut self, request: project::Request) -> Result<project::Reply, String> {
             if self.cut {
                 return Err("server_unreachable".to_owned());
@@ -256,6 +263,7 @@ mod tests {
                     };
                     Ok(project::Reply::Published { version })
                 }
+                project::Request::VersionMatches { version: 4, .. } => Ok(project::Reply::Noted),
                 other => panic!("{other:?}"),
             }
         }

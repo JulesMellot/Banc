@@ -189,8 +189,7 @@ impl Files {
             // The server's notice of the withdrawal wakes the replication.
             return self.report_damage(hash).await;
         }
-        if let Some(entry) = self.store.entry(hash)? {
-            self.announce(entry.hash, entry.size).await?;
+        if let Some(entry) = self.announce_held(hash).await? {
             tracing::info!(name: "file_repaired", item = item_tag(hash.as_bytes()), size = entry.size, "a damaged file is good again");
         }
         Ok(())

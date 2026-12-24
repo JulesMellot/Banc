@@ -37,6 +37,8 @@ pub struct Registry {
     pub(crate) renders: watch::Sender<()>,
     /// Told when a backup of the server waits for the depots.
     pub(crate) backups: watch::Sender<()>,
+    /// Told when an admin signed the deletion of an archived project.
+    pub(crate) erasures: watch::Sender<()>,
     /// Told when the change of the version of Resolve went further.
     pub(crate) switchover: watch::Sender<()>,
 }
@@ -103,6 +105,13 @@ impl Registry {
 
     pub(crate) fn addresses(&self, key: &PublicKey) -> Option<Vec<SocketAddr>> {
         self.lock().get(key)?.addresses.clone()
+    }
+
+    /// An admin changed something about a project: every workstation looks.
+    pub(crate) fn project_changed(&self, project: i64) {
+        // No machine has this number.
+        self.projects
+            .send_modify(|changes| changes.record(project, 0));
     }
 
     /// Told each time the access of a machine may have changed.
@@ -254,6 +263,7 @@ async fn handshake(
         services: true,
         tunnel: state.library.as_ref().is_some_and(Library::is_offered),
         backups: true,
+        erasures: true,
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -276,6 +286,7 @@ async fn announce(
     let mut permissions = registry.permissions.subscribe();
     let mut renders = registry.renders.subscribe();
     let mut backups = registry.backups.subscribe();
+    let mut erasures = registry.erasures.subscribe();
     let mut switchover = registry.switchover.subscribe();
     loop {
         let notice = tokio::select! {
@@ -284,6 +295,7 @@ async fn announce(
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
             _ = renders.changed(), if !depot => ServerMessage::RendersWaiting,
             _ = backups.changed(), if depot => ServerMessage::BackupReady,
+            _ = erasures.changed(), if depot => ServerMessage::ErasureReady,
             _ = switchover.changed(), if !depot => ServerMessage::SwitchoverChanged,
             // The depot follows the catalog instead.
             changes = notices::next(&mut projects, seen, quiet_until), if !depot => {

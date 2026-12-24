@@ -94,7 +94,7 @@
     security: 0,
     backups: 0,
     overview: items.length,
-    projects: projects.length,
+    projects: projects.filter((project) => project.archived_at == null).length,
     machines: activeMachines(machines).length,
     packages: manifest?.draft.packages.length ?? 0,
     invites: invites.filter((invite) => invite.status === 'pending').length,
@@ -224,6 +224,13 @@
     }
   }
 
+  async function reopenProject(project: AdminProject) {
+    if (window.confirm(t('archive.reopen_confirm', { name: project.title ?? project.name }))) {
+      await attempt(() => api.reopenProject(project.id));
+      await refresh();
+    }
+  }
+
   async function saveTemplate(template: NewTemplate): Promise<boolean> {
     const saved = await attempt(() => api.saveTemplate(template));
     if (saved) {
@@ -317,7 +324,15 @@
         onMore={moreFiles}
       />
     {:else if page === 'projects'}
-      <Projects {projects} {now} onForget={forgetResolveProject} onRename={renameProject} />
+      <Projects
+        {projects}
+        {now}
+        onForget={forgetResolveProject}
+        onRename={renameProject}
+        onReopen={reopenProject}
+        {attempt}
+        onChanged={refresh}
+      />
       <Templates {templates} onSave={saveTemplate} onDelete={deleteTemplate} />
     {:else if page === 'machines'}
       <Machines {machines} {grid} {now} onRevoke={revokeMachine} />

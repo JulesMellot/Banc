@@ -60,6 +60,9 @@ impl Present {
                 .optional()?,
             None => None,
         };
+        if let Some(project) = project {
+            crate::archive::opened(db, project, now)?;
+        }
         {
             let mut entries = self.lock();
             match project {
@@ -68,6 +71,15 @@ impl Present {
             };
         }
         self.list(db, machine, project, now)
+    }
+
+    /// The machines that have this project open.
+    pub(crate) fn inside(&self, project: i64, now: i64) -> Vec<i64> {
+        let entries = self.lock();
+        let inside = entries
+            .iter()
+            .filter(|(_, entry)| entry.project == project && entry.holds(now));
+        inside.map(|(machine, _)| *machine).collect()
     }
 
     /// The people in `first`, then the others.

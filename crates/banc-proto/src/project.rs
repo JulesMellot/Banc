@@ -185,6 +185,10 @@ pub enum ResolveLink {
     Create,
     /// Someone else is creating it.
     Creating { by: String },
+    /// Like [`Self::Create`], from this version: the project was archived,
+    /// and is no longer in the library. An older workstation does not
+    /// understand it, and creates nothing.
+    Restore { version: Version },
 }
 
 /// A workstation that has a project open in Resolve, for the others to know.
@@ -253,6 +257,13 @@ pub struct Project {
     /// Files the depot holds.
     pub at_depot: u64,
     pub created_at: i64,
+    /// Since when nothing can be published in it any more. An older
+    /// workstation does not read it, and learns it from a refusal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
+    /// Its content was deleted: only its name is left.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erased: bool,
 }
 
 /// The current state of a path.
@@ -409,6 +420,14 @@ pub enum Request {
         revision: u32,
         retired: bool,
     },
+    /// This machine exported the project from Resolve, this many seconds
+    /// ago, and this version holds the same thing. Answered with
+    /// [`Reply::Noted`].
+    VersionMatches {
+        project: i64,
+        version: u32,
+        ago: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,6 +448,13 @@ pub enum Refusal {
     UnknownFile,
     /// Someone published another revision meanwhile.
     Changed,
+    /// Nothing changes in an archived project until an admin reopens it.
+    Archived,
+    /// The content of the project was deleted.
+    Erased,
+    /// From a later version of Banc.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,6 +508,7 @@ pub enum Reply {
     History {
         revisions: Vec<FileRevision>,
     },
+    Noted,
 }
 
 #[cfg(test)]
@@ -580,6 +607,8 @@ mod tests {
             bytes: u64::MAX,
             at_depot: u64::MAX,
             created_at: i64::MAX,
+            archived_at: Some(i64::MAX),
+            erased: true,
         };
         let projects = Reply::Projects {
             projects: vec![project; crate::services::PAGE],

@@ -13,12 +13,13 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::presence::Present;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{history, resolve_link, templates, versions};
+use crate::{archive, history, resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
         SELECT 1 FROM blob_locations l JOIN machines m ON m.id = l.machine_id
-        WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL)), p.title
+        WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL)), p.title,
+    p.archived_at, p.erased_at IS NOT NULL
     FROM projects p LEFT JOIN project_files f ON f.project_id = p.id AND f.retired_at IS NULL
     LEFT JOIN blobs b ON b.id = f.blob_id";
 
@@ -32,6 +33,8 @@ fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
         bytes: row.get::<_, f64>(5)? as u64,
         at_depot: row.get::<_, i64>(6)?.unsigned_abs(),
         title: row.get(7)?,
+        archived_at: row.get(8)?,
+        erased: row.get(9)?,
     })
 }
 
@@ -52,6 +55,9 @@ pub fn answer(
     uid: &str,
     now: i64,
 ) -> Result<Reply> {
+    if let Some(reason) = archive::refusal(db, &request)? {
+        return Ok(refused(reason));
+    }
     match request {
         Request::List { after } => {
             let mut query = db.prepare(&format!(
@@ -72,6 +78,11 @@ pub fn answer(
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),
         Request::Create { name, template } => create(db, machine, name.trim(), template, uid, now),
+        Request::VersionMatches {
+            project,
+            version,
+            ago,
+        } => archive::matches(db, machine, project, version, ago, now),
         Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
         Request::LinkResolve { project, resolve } => {
             resolve_link::record(db, machine, project, resolve, now)
@@ -487,7 +498,7 @@ pub(crate) mod tests {
     pub(crate) struct Team {
         pub(crate) db: Connection,
         pub(crate) project: i64,
-        present: Present,
+        pub(crate) present: Present,
     }
 
     impl Team {

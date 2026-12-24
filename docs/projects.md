@@ -129,7 +129,7 @@ The content fetched in step 1 stays in the service's private store if step 2 is 
 
 ### Retired files
 
-**Retirer du projet** stops giving a file to those who do not have it. Its revisions and its content stay, in the depot too, and **Remettre dans le projet** undoes it. Nothing is deleted anywhere: that is for the archiving of a project (lot 8.2).
+**Retirer du projet** stops giving a file to those who do not have it. Its revisions and its content stay, in the depot too, and **Remettre dans le projet** undoes it. Nothing is deleted anywhere: only [erasing an archived project](#deleting-the-content-of-an-archived-project) does that.
 
 | On a workstation | What the synchronization does |
 |---|---|
@@ -180,7 +180,7 @@ The server keeps, for each project, the identifier Resolve gave to its own (`res
 
 - **A name proves nothing.** Another project with the same name is left alone, and ours keeps the name `Film (1a2b3c4d)`, with the start of its identifier in Banc.
 - **Renamed in Resolve**, it is found by its identifier. Banc looks through the library for 90 seconds at most, opening other projects on the way. If Resolve refuses the project that has the known name, because someone has it open for instance, Banc stops at once and opens no other. If it is not found, open it by hand in Resolve and press the button again: Banc recognizes it.
-- **Deleted in Resolve**, it is not made again silently. An admin clicks "Supprimé dans Resolve ?" in the web admin, and the next opening creates a new one.
+- **Deleted in Resolve**, it is not made again silently. An admin clicks "Supprimé dans Resolve ?" in the web admin, and the next opening creates a new one. A project that was [archived](#archiving-a-project) once starts again from its newest version instead of an empty one.
 
 ### Two people at once
 
@@ -419,6 +419,69 @@ The messages are in `banc_proto::project`, the rules in `banc_server::versions`.
 - A `base` the server does not know, after a restored backup, is left out rather than refused.
 
 An older server closes the stream of a request it does not know, without an answer, and keeps the connection.
+
+## Archiving a project
+
+**Archiver…**, in the web admin, puts a finished project away. Everything stays at the depot, the workstations can free their disk, and **Rouvrir** brings it all back. It needs no signature, since nothing is deleted.
+
+### Before it is archived
+
+The server looks at every content of the project: current files, old revisions, retired files and versions.
+
+| What it finds | What happens |
+|---|---|
+| A content that a workstation has and the depot does not | Wait. The page names the files |
+| A current file that no machine has | Find it, or retire it first |
+| An old revision, a retired file or a version that no machine has | The admin ticks that the archive goes without it |
+| A render of the project in progress | Wait, or cancel it |
+| Someone has it open in Resolve | Wait until they close it |
+| Renders in the queue | [Cancelled](render-queue.md#when-something-goes-wrong) with the archive. The page says how many |
+| A workstation that is off and holds files of the project | Its name is shown. See [late work](#late-work) |
+
+"The depot has it" comes from the catalog here. Nothing is deleted on that word: [freeing](#freeing-space) asks the depot for a live proof of each file.
+
+### The final version
+
+The archive keeps the project of Resolve as its last [version](#versions). The server cannot make one, and never asks a workstation to: a person closes the project, or presses **Créer une version maintenant**.
+
+A workstation that exports the project and finds it equal to the newest version, or that has just published it, tells the server (`VersionMatches`). It counts until somebody opens the project again. So no other version is asked for if the last one is right. If nobody can tell, or if there is no version at all, the page says how to make one, and the admin may tick that they archive without it. A project never opened in Resolve needs none.
+
+### What an archived project refuses
+
+| Refused | Still works |
+|---|---|
+| Publishing, restoring and retiring files | The lists, the history and the exports |
+| New versions | Reading versions, and restoring one as a new project of Resolve |
+| Opening it from Banc, adding rushes, consolidation, renders | Freeing the space of this workstation |
+
+A workstation that never had the project fetches nothing. The window shows archived projects apart. A person who opens the project from Resolve itself is not prevented: Banc cannot lock Resolve. What they do there stays in the shared library and is not in the archive until the project is reopened.
+
+An agent older than this gets a refusal it does not know, and publishes nothing. Its files stay where they are.
+
+### Late work
+
+A workstation that was off may come back with files that nobody has. They are not published, not deleted and not freed: freeing only takes what the depot proves. The synchronization names each one ("n'est que sur ce poste"), and they leave as usual once the project is reopened. A version made there waits in `.banc/versions/` in the same way.
+
+### Freeing the workstations
+
+The window of each workstation that has the project offers to [free it](#freeing-space), by the same code and with the same proofs. A person clicks. The rule of the two copies holds: the last workstation that has a rush keeps it, unless another machine than the depot has it. To free that one too, give the rushes to a second depot first.
+
+### Reopening
+
+**Rouvrir** makes it a project like the others. A workstation, even a new one, gets the light files by synchronizing and the originals on request. If its project is still in the shared library, **Ouvrir dans Resolve** opens it. If it was deleted there, click "Supprimé dans Resolve ?" in the web admin: the next opening imports the newest version instead of making an empty project. It gets the name of the project and the folders of the workstation. The template is not applied again, because the version has its own settings. The import has a provisional name until it is finished, so an opening cut short takes it up again. If the version cannot be received or imported, the opening stops and says so. It never makes an empty project instead.
+
+### Deleting the content of an archived project
+
+A separate action, for good, by the admin alone. The button of the web admin opens the window (`banc://erase`, which carries nothing), since the window holds the admin key. The admin chooses the project, reads how many contents and how much would go, and types the name of its folder. The window signs the list it holds.
+
+- A content that another project uses, even in an old revision or a version, stays everywhere: server, cache and depot. The window says how many stay.
+- The window refuses if a project synchronized on this workstation uses a file of the list (`erase_used_here`). The server would then be wrong, or lying. A project that was not synchronized for a while can cause it too, and so can the folder left by another erased project.
+- The [depot](peer-files.md#erasing-on-the-depot) and the cache of the VPS delete theirs. A depot that is off does it when it comes back, and the web admin names it until then.
+- Workstations delete nothing. A folder that is left there is the person's to delete.
+- The project of Resolve in the shared library is not touched. Delete it in Resolve.
+- The project stays in the list, without content, and its name stays taken. It cannot be reopened.
+
+There is no trash and no delay: archiving is the step that can be undone.
 
 ## Space on the disk
 
