@@ -34,11 +34,16 @@ export function duration(seconds: number): string {
     : t('time.duration.hours', { h: Math.floor(minutes / 60), m: minutes % 60 });
 }
 
+/** French text for an error code. */
+export function reasonText(code: string): string {
+  const key = `error.${code}`;
+  return hasMessage(key) ? t(key) : t('error.unknown');
+}
+
 /** French text for any error caught in the admin. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError || error instanceof CommandError) {
-    const key = `error.${error.code}`;
-    return hasMessage(key) ? t(key) : t('error.unknown');
+    return reasonText(error.code);
   }
   return t('error.unknown');
 }

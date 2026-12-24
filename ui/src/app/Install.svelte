@@ -1,3 +1,4 @@
+<!-- The first launch: Banc needs its service. -->
 <script lang="ts">
   import type { Commands } from '../lib/agent';
   import { errorMessage } from '../lib/format';
@@ -21,9 +22,17 @@
   }
 </script>
 
-<section>
-  <h2>{t('install.title')}</h2>
-  <p>{t('install.intro')}</p>
+<div class="stack">
+  <h1>{t('install.title')}</h1>
+  <p class="muted">{t('install.intro')}</p>
   {#if error}<p role="alert">{error}</p>{/if}
-  <button onclick={install} disabled={busy}>{t('install.submit')}</button>
-</section>
+  <button class="primary" onclick={install} disabled={busy} aria-busy={busy}>
+    {busy ? t('install.busy') : t('install.submit')}
+  </button>
+</div>
+
+<style>
+  button {
+    margin-top: 8px;
+  }
+</style>

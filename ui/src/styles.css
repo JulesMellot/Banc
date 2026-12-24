@@ -1,59 +1,66 @@
-/* Shared look of the web admin and the Banc window. */
+/* The common base of the Banc window and of the web admin: see DESIGN.md.
+   No color is written anywhere else than here. */
 
-:root {
-  color-scheme: light dark;
-  --bg: #f4f4f2;
-  --surface: #ffffff;
-  --surface-2: #f9f9f7;
-  --sunken: #ececea;
-  --border: #e2e2de;
-  --border-strong: #cfcfca;
-  --text: #1a1a19;
-  --text-2: #5c5c58;
-  --text-3: #8a8a85;
-  --accent: #d9541e;
-  --accent-hover: #c2471a;
-  --accent-text: #ffffff;
-  --accent-soft: #fbeae2;
-  --ok: #1d7a46;
-  --ok-soft: #e3f3e9;
-  --warn: #9a5b00;
-  --warn-soft: #fbf0d9;
-  --bad: #b42318;
-  --bad-soft: #fde8e6;
-  --muted-soft: #efefec;
-  --focus: #2f6fdb;
-  --radius: 10px;
-  --radius-sm: 6px;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03);
-  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+@font-face {
+  font-family: Archivo;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: block;
+  src: url('@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: Archivo;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url('@fontsource-variable/archivo/files/archivo-latin-ext-wdth-normal.woff2') format('woff2');
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1EFF;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141413;
-    --surface: #1c1c1b;
-    --surface-2: #222220;
-    --sunken: #2a2a28;
-    --border: #2f2f2d;
-    --border-strong: #3d3d3a;
-    --text: #ededea;
-    --text-2: #a9a9a4;
-    --text-3: #7a7a75;
-    --accent: #ee6a33;
-    --accent-hover: #f47c48;
-    --accent-text: #1a0f0a;
-    --accent-soft: #3a2117;
-    --ok: #4cc67f;
-    --ok-soft: #173323;
-    --warn: #e7a94a;
-    --warn-soft: #382a12;
-    --bad: #f2776c;
-    --bad-soft: #3d1c19;
-    --muted-soft: #262624;
-    --focus: #6e9cf0;
-    --shadow: none;
-  }
+/* Light, for the web admin by day. */
+:root {
+  color-scheme: light;
+  --bg: oklch(0.995 0 0);
+  --side: oklch(0.965 0.003 250);
+  --raised: oklch(0.925 0.006 250);
+  --line: oklch(0.88 0.005 250);
+  --edge: oklch(0.63 0.01 250);
+  --fg: oklch(0.22 0.01 250);
+  --muted: oklch(0.47 0.012 250);
+  --accent: oklch(0.57 0.18 40);
+  --accent-over: oklch(0.52 0.17 40);
+  --on-accent: oklch(0.995 0 0);
+  --ok: oklch(0.47 0.12 155);
+  --warn: oklch(0.5 0.12 65);
+  --bad: oklch(0.5 0.18 27);
+  --clip-a: oklch(0.55 0.1 235);
+  --clip-b: oklch(0.52 0.1 165);
+  --radius: 6px;
+  --radius-large: 10px;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+}
+
+/* Dark, for the window: it sits beside Resolve. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: oklch(0.2 0.006 250);
+  --side: oklch(0.165 0.006 250);
+  --raised: oklch(0.25 0.008 250);
+  --line: oklch(0.32 0.008 250);
+  --edge: oklch(0.53 0.01 250);
+  --fg: oklch(0.94 0.004 250);
+  --muted: oklch(0.72 0.01 250);
+  --accent: oklch(0.7 0.18 45);
+  --accent-over: oklch(0.75 0.17 48);
+  --on-accent: oklch(0.18 0.03 45);
+  --ok: oklch(0.78 0.13 155);
+  --warn: oklch(0.82 0.14 80);
+  --bad: oklch(0.74 0.15 25);
+  --clip-a: oklch(0.62 0.09 235);
+  --clip-b: oklch(0.66 0.1 165);
 }
 
 *,
@@ -64,299 +71,292 @@
 
 body {
   margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  font-family: Archivo, system-ui, sans-serif;
   font-size: 14px;
-  line-height: 1.5;
-  color: var(--text);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
 
+/* Type */
 h1,
 h2,
 h3,
-h4 {
-  line-height: 1.25;
-  text-wrap: balance;
-  margin: 0 0 0.5rem;
+h4,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 26px;
+  font-weight: 650;
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
 }
 h2 {
-  font-size: 1.05rem;
+  font-size: 17px;
+  font-weight: 650;
+  font-stretch: 106%;
+  line-height: 1.3;
+}
+h3,
+h4 {
+  font-size: 14px;
   font-weight: 650;
 }
-h3 {
-  font-size: 0.95rem;
-  font-weight: 650;
+strong,
+b {
+  font-weight: 600;
 }
 p {
-  margin: 0 0 0.75rem;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 small {
-  color: var(--text-2);
-  font-size: 0.85em;
+  font-size: 13px;
+  color: var(--muted);
 }
-code,
-.mono {
+code {
   font-family: var(--mono);
-  font-size: 0.9em;
-  word-break: break-all;
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+.muted {
+  color: var(--muted);
+}
+.ok {
+  color: var(--ok);
+}
+.warn {
+  color: var(--warn);
+}
+.bad,
+[role='alert'] {
+  color: var(--bad);
 }
 
-/* Cards */
-section {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 1.1rem 1.25rem;
-  margin-bottom: 1.25rem;
-}
-
-/* Tables */
+/* Tables: thin lines, no frame. */
 table {
-  border-collapse: collapse;
   width: 100%;
-  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
 }
 th,
 td {
+  padding: 9px 12px 9px 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--border);
+  font-weight: 400;
   vertical-align: middle;
 }
 th {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-3);
-  background: var(--surface-2);
+  padding-block: 4px 6px;
+  font-size: 12px;
+  color: var(--muted);
 }
-tbody tr:last-child td {
-  border-bottom: none;
-}
-tbody tr:hover td {
-  background: var(--surface-2);
+th:last-child,
+td:last-child {
+  padding-right: 0;
 }
 
-/* Forms */
-form {
-  display: grid;
-  gap: 0.9rem;
-  max-width: 30rem;
-}
-label {
-  display: grid;
-  gap: 0.3rem;
-  min-width: 0;
-  font-weight: 550;
-  font-size: 0.9rem;
-}
-label small {
-  font-weight: 400;
-}
-input:not([type='checkbox']):not([type='file']),
-select,
-textarea {
-  font: inherit;
-  font-weight: 400;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 0.4rem 0.6rem;
-  min-width: 0;
-  width: 100%;
-  transition:
-    border-color 0.12s,
-    box-shadow 0.12s;
-}
-input:not([type='checkbox']):not([type='file']),
-select {
-  height: 2.25rem;
-}
-textarea {
-  min-height: 4.5rem;
-  resize: vertical;
-}
-input:not([type='checkbox']):not([type='file']):hover,
-select:hover,
-textarea:hover {
-  border-color: var(--text-3);
-}
-input[type='checkbox'] {
-  accent-color: var(--accent);
-  width: 1rem;
-  height: 1rem;
-}
-input[type='file'] {
-  font: inherit;
-}
-
-/* Buttons */
+/* Buttons. The plain one is the common one. `primary` is the single main
+   action of a screen, `link` a quiet one inside a text or a table. */
 button {
-  font: inherit;
-  font-weight: 550;
-  font-size: 0.9rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  min-height: 2.25rem;
-  padding: 0.4rem 0.85rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--raised);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   cursor: pointer;
-  white-space: nowrap;
   touch-action: manipulation;
-  transition:
-    background-color 0.12s,
-    border-color 0.12s,
-    color 0.12s;
 }
-button:hover {
-  background: var(--sunken);
+button:hover:not(:disabled) {
+  background: var(--line);
 }
 button:disabled {
-  opacity: 0.55;
+  color: var(--muted);
   cursor: default;
 }
-button[type='submit'],
 button.primary {
+  min-height: 40px;
+  padding: 9px 16px;
+  font-weight: 650;
+  color: var(--on-accent);
   background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
 }
-button[type='submit']:hover:not(:disabled),
 button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--accent-over);
 }
-button.ghost {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-2);
+button.primary:disabled {
+  color: var(--muted);
+  background: var(--raised);
 }
-button.ghost:hover {
-  background: var(--sunken);
-  color: var(--text);
+button.link {
+  min-height: 24px;
+  padding: 0;
+  text-align: left;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  text-decoration: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+}
+button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration-color: currentColor;
+}
+button.link:disabled {
+  color: var(--muted);
+  text-decoration-color: transparent;
 }
 button.danger {
   color: var(--bad);
 }
-button.danger:hover {
-  background: var(--bad-soft);
-  border-color: var(--bad);
+/* Something goes on: the text of the button says what. */
+[aria-busy='true'] {
+  cursor: progress;
 }
-button.small {
-  min-height: 1.75rem;
-  padding: 0.2rem 0.6rem;
-  font-size: 0.82rem;
+
+/* Fields */
+form {
+  display: grid;
+  gap: 16px;
+  max-width: 420px;
+}
+label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+}
+label small {
+  font-weight: 400;
+}
+input:not([type='checkbox']):not([type='radio']):not([type='file']),
+select,
+textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 11px;
+  font: inherit;
+  font-weight: 400;
+  color: var(--fg);
+  background: var(--side);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+}
+textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+input:hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--muted);
+  border-color: var(--line);
+}
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+input[type='file'] {
+  font: inherit;
+}
+/* A box and its text, on one line and one target. */
+label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 24px;
+  font-weight: 400;
+  cursor: pointer;
+}
+fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  padding: 0 0 8px;
+  font-weight: 600;
+}
+
+/* What is folded away. */
+summary {
+  min-height: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: var(--line);
+  accent-color: var(--warn);
+}
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+progress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--warn);
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-/* Status pills */
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.1rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
-  background: var(--muted-soft);
-  color: var(--text-2);
-}
-.pill::before {
-  content: '';
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-.pill.bare::before {
-  display: none;
-}
-.pill.ok {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.pill.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.pill.bad {
-  background: var(--bad-soft);
-  color: var(--bad);
-}
-.pill.accent {
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
-/* Messages */
-[role='alert'] {
-  color: var(--bad);
-}
-.banner {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  margin-bottom: 1.25rem;
-}
-.banner p {
-  margin: 0;
-  flex: 1;
-  min-width: 14rem;
-}
-.banner.warn {
-  background: var(--warn-soft);
-  border-color: transparent;
-  color: var(--warn);
-}
-.banner.bad,
-.banner[role='alert'] {
-  background: var(--bad-soft);
-  border-color: transparent;
-  color: var(--bad);
-}
-.banner.accent {
-  background: var(--accent-soft);
-  border-color: transparent;
-}
-
-.muted {
-  color: var(--text-2);
-}
-.empty {
-  color: var(--text-2);
-  text-align: center;
-  padding: 1.5rem 1rem;
-  margin: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  input,
+  select,
+  textarea {
+    transition:
+      background-color 0.12s,
+      border-color 0.12s,
+      color 0.12s;
   }
 }

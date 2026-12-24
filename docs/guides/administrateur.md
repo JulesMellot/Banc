@@ -12,9 +12,9 @@ Dans cet ordre. Il vous faut un serveur, un nom de domaine et un NAS qui fait to
 
 1. _Le serveur._ Suivez [son guide d'installation](../../packaging/server/README.md). Activez aussi [la bibliothèque partagée](../../packaging/server/README.md#the-shared-resolve-library) : sans elle, personne ne peut ouvrir un projet depuis Banc.
 2. _Votre compte._ Ouvrez l'adresse du serveur en `https://`, saisissez le code d'installation, votre nom et un mot de passe. C'est le seul compte de l'administration web. Dans **Sécurité**, vous pouvez activer la **Double authentification**.
-3. _La clé d'administration._ Installez Banc sur votre poste ([les avertissements à passer](monteur.md#installer-et-rejoindre-léquipe)). En bas de la fenêtre, cliquez sur **Clé d'administration**, puis **Créer la clé**. Recopiez le code de secours. Enregistrez ensuite la clé sur le serveur, avec votre compte web.
+3. _La clé d'administration._ Installez Banc sur votre poste ([les avertissements à passer](monteur.md#installer-et-rejoindre-léquipe)). Dans **Ce poste** (ou en bas de la fenêtre, avant de rejoindre l'équipe), cliquez sur **Clé d'administration**, puis **Créer la clé**. Recopiez le code de secours. Enregistrez ensuite la clé sur le serveur, avec votre compte web.
 4. _Votre poste._ Invitez-vous, avec le rôle **Administrateur**, et rejoignez l'équipe.
-5. _Le dépôt._ Créez une invitation de type **Dépôt (NAS)**, puis suivez [le guide du dépôt](../../packaging/depot/README.md). Prévoyez de la place pour tous les fichiers de l'équipe.
+5. _Le dépôt._ Créez une invitation de type **NAS**, puis suivez [le guide du dépôt](../../packaging/depot/README.md). Prévoyez de la place pour tous les fichiers de l'équipe.
 6. _Les modèles._ Dans **Projets**, préparez la résolution, la cadence et les couleurs des nouveaux projets.
 
 > [!CAUTION]
@@ -26,7 +26,7 @@ Dans **Invitations**, donnez le nom, le rôle et le type de machine, puis clique
 
 - **Monteur** et **Étalonneur** ont presque les mêmes droits. L'étalonneur ne peut pas retirer un fichier d'un projet.
 - **Administrateur** permet en plus d'annuler les rendus des autres. Ce rôle ne donne ni accès à l'administration web, ni la clé.
-- Une **Machine de rendu** passe avant les autres postes pour les rendus. Il faut aussi y cocher **Ce poste fait aussi les rendus des autres quand personne ne l'utilise**, fermer Resolve et laisser une session ouverte.
+- Une **Machine de rendu** passe avant les autres postes pour les rendus. Il faut aussi y cocher **Faire aussi les rendus des autres quand personne n'utilise ce poste**, dans **Rendus**, fermer Resolve et laisser une session ouverte.
 - Toute l'équipe voit tous les projets.
 
 ## Installer des plugins et des polices
@@ -35,7 +35,7 @@ Dans **Invitations**, donnez le nom, le rôle et le type de machine, puis clique
 2. Cliquez sur **Enregistrer et publier**. Banc s'ouvre sur votre poste.
 3. _Lisez la liste_, puis cliquez sur **Signer et publier**. Rien ne s'installe sans cette signature.
 
-![Le manifeste à relire avant de signer](images/signer.png)
+![La liste à relire avant de signer](images/signer.png)
 
 - Un paquet **Obligatoire sur chaque poste** bloque l'ouverture des projets tant qu'il manque.
 - Banc installe quand Resolve est fermé. Il ne remplace pas ce que quelqu'un a installé à la main : dites comment le reconnaître sous **Déjà installé ?**
@@ -85,7 +85,7 @@ Archiver met un projet terminé de côté. Rien n'est supprimé, et **Rouvrir** 
 
 1. Fermez le projet dans Resolve sur tous les postes.
 2. Dans **Projets**, cliquez sur **Archiver…** Banc dit ce qui manque encore au dépôt.
-3. Cliquez sur **Archiver le projet**. Chaque poste peut alors **Libérer de l'espace**.
+3. Cliquez sur **Archiver le projet**. Chaque poste peut alors **Libérer de la place sur ce poste**.
 
 > [!CAUTION]
 > Supprimer le contenu est définitif. Il n'y a ni corbeille, ni délai.
@@ -96,7 +96,7 @@ Le projet doit être archivé. Cliquez sur **Supprimer le contenu d'un projet ar
 
 ### Quelqu'un part
 
-1. Avant, demandez-lui de cliquer sur **Publier avant d’éteindre**, dépôt allumé, et d'attendre que ses rushes soient au dépôt.
+1. Avant, demandez-lui de cliquer sur **Vérifier avant d'éteindre**, dans **Ce poste**, dépôt allumé, et d'attendre que ses rushes soient au dépôt.
 2. Dans la vue d'ensemble, vérifiez que son poste n'a pas de **Fichiers qui ne sont que là…**
 3. Dans **Postes**, cliquez sur **Révoquer** pour chacune de ses machines. Annulez ses invitations en attente.
 
@@ -112,7 +112,7 @@ Si c'était le poste qui détient la clé : sur un autre poste, choisissez **Res
 
 Par exemple l'administrateur qui part. Révoquer son poste ne suffit pas : la clé seule permet de signer. Il faut la remplacer, et c'est lourd.
 
-1. Sur un poste qui n'a pas l'ancienne clé, créez-en une et enregistrez-la en cochant **Remplacer la clé déjà enregistrée (les invitations en attente ne marcheront plus)**.
+1. Sur un poste qui n'a pas l'ancienne clé, créez-en une et enregistrez-la en cochant **Remplacer la clé déjà enregistrée. Les invitations en attente ne marcheront plus.**
 2. Révoquez puis invitez de nouveau chaque poste : ils refusent tout paquet signé par la nouvelle clé.
 3. _Ne révoquez pas le dépôt_ : en rejoignant l'équipe, il repartirait d'un stock vide. Il continue de recevoir les fichiers et les sauvegardes, mais refusera de supprimer un projet archivé.
 4. Gardez l'ancien code de secours : il ouvre les anciennes sauvegardes.

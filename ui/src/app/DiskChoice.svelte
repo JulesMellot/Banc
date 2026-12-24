@@ -1,3 +1,4 @@
+<!-- Where the files of the projects go. Asked once per workstation. -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
@@ -42,7 +43,7 @@
   <fieldset disabled={creating}>
     <legend>{t('volume.choose')}</legend>
     {#each shown.disks as one (one.id)}
-      <label>
+      <label class="check">
         <input type="radio" name="disk" value={one.id} bind:group={disk} />
         {t(one.internal ? 'volume.disk' : 'volume.disk_external', {
           name: one.name,
@@ -51,22 +52,19 @@
         })}
       </label>
     {/each}
-    <p><small>{t('volume.once')}</small></p>
-    <button type="submit" disabled={disk === ''}>
-      {creating ? t('volume.creating') : t('volume.confirm')}
-    </button>
-    <button type="button" class="ghost" onclick={onCancel}>{t('volume.cancel')}</button>
+    <p class="muted">{t('volume.once')}</p>
+    <div class="actions">
+      <button type="submit" disabled={disk === ''} aria-busy={creating}>
+        {creating ? t('volume.creating') : t('volume.confirm')}
+      </button>
+      <button type="button" class="link" onclick={onCancel}>{t('volume.cancel')}</button>
+    </div>
   </fieldset>
   {#if error}<p role="alert">{error}</p>{/if}
 </form>
 
 <style>
   form {
-    margin: 0.5rem 0;
-  }
-  label {
-    display: block;
-    margin: 0.4rem 0;
-    overflow-wrap: anywhere;
+    max-width: 560px;
   }
 </style>

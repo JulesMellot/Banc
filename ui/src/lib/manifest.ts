@@ -188,12 +188,14 @@ export function fileSize(bytes: number): string {
   const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
   let value = bytes;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  // "1 To" rather than "1 015 Go".
+  while (value >= 1000 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  const rounded = unit === 0 ? String(value) : value.toFixed(1).replace('.', ',');
-  return `${rounded} ${units[unit]}`;
+  // Three figures are enough: "4,2 Go", "38 Go", "212 Go".
+  const rounded = value.toFixed(unit === 0 || value >= 100 ? 0 : 1).replace(/\.0$/, '');
+  return `${rounded.replace('.', ',')} ${units[unit]}`;
 }
 
 /** The packages shown as columns of the grid. */

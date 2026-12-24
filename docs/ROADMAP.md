@@ -20,6 +20,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
 | Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1) | Never seen with the files of a real team |
 | Archiving | A finished project put away once the depot has everything, freed on each workstation on a click, reopened complete, from its last version if Resolve lost it; its content deleted for good by an order signed with the admin key (8.2) | Never run on a real Resolve nor a real NAS |
+| Window | One project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
 | Diagnostics | Team journal and JSON export | |
 | Guides | One page for [editors](guides/monteur.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
@@ -495,7 +496,7 @@ Before you start:
 
 | | Do | Expected |
 |---|---|---|
-| 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas la carte.** first. Then one notification, and **Deux copies vérifiées, vous pouvez formater la carte.** |
+| 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas, le NAS n'a pas encore tout** first. Then one notification, and **Vous pouvez la formater**. |
 | 2 | Copy a second card of the same day and camera. Unplug it in the middle, plug it back, then press **Reprendre la copie**. Then add the first card again. | The window shows `Carte02` before the copy, and it goes on there. The first card goes back to `Carte01`, and no file is copied twice. |
 | 3 | On a copy of a project with two jobs waiting in Deliver: import the card, make the proxies, stop in the middle, start again. Another time, quit Resolve during a render, then press **Retirer maintenant**. | The two jobs, the render settings and the target folder are as before. No `Banc proxy` is left. The other machine edits from the proxies. |
 | 4 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
@@ -530,7 +531,7 @@ Before you start:
 
 | | Do | Expected |
 |---|---|---|
-| 1 | Set `BANC_CACHE_QUOTA_GB`, turn the depot off, add a proxy, press **Publier avant d’éteindre** and turn the computer off when the window says so. Later, turn the depot on. | The other home gets the proxy. A while later the web admin shows no file waiting. |
+| 1 | Set `BANC_CACHE_QUOTA_GB`, turn the depot off, add a proxy, press **Vérifier avant d'éteindre** and turn the computer off when the window says so. Later, turn the depot on. | The other home gets the proxy. A while later the web admin shows no file waiting. |
 | 2 | Edit together in the same project for two hours. | Note the latency shown, and any cut. |
 
 #### Session 8: one real day

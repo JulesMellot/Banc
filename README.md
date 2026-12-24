@@ -15,7 +15,7 @@ Banc sets up every Resolve workstation the same way, sends the media to the peop
 > [!WARNING]
 > **Banc has not been used yet with a real DaVinci Resolve, nor by a real team.** Its features are written and pass automatic tests. The [tests on real machines](docs/ROADMAP.md#7-what-only-a-person-can-do) are next. Until then, use copies of projects and keep your usual backups.
 
-![A project in the Banc window: open it in Resolve, add rushes, ask for a render](docs/guides/images/projet.png)
+![A project in the Banc window: its media, here or only on the NAS, and which camera cards may be formatted](docs/guides/images/projet.png)
 
 <sub>The interface is in French.</sub>
 
@@ -79,7 +79,7 @@ The [admin's guide](docs/guides/administrateur.md) goes through all of it. The i
 
 The depot is one container, `ghcr.io/julesmellot/banc-server:latest-depot`, for 64-bit Synology, QNAP or any machine with Docker. It opens no port, and there is nothing to change on the router.
 
-1. In the web admin, create an invitation of type **Dépôt (NAS)** and copy its link.
+1. In the web admin, create an invitation of type **NAS** and copy its link.
 2. On the NAS, create a project named `banc-depot` and paste the content of [`compose.yaml`](packaging/depot/compose.yaml) into it:
    - **Synology** (DSM 7.2 or later): Container Manager > Project > Create;
    - **QNAP**: Container Station 3 > Applications > Create.

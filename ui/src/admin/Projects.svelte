@@ -6,6 +6,7 @@
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import Archive from './Archive.svelte';
+  import Fold from './Fold.svelte';
 
   let {
     projects,
@@ -82,19 +83,23 @@
                   <Archive {project} {attempt} {onChanged} />
                 {/if}
                 {#if !project.erased}
-                  <Exports
-                    files={(search, retired, before) =>
-                      api.projectFiles(project.id, search, retired, before)}
-                    {now}
-                  />
-                  <Files
-                    source={{
-                      files: (search, retired, before) =>
-                        api.projectFiles(project.id, search, retired, before),
-                      history: (path, before) => api.fileHistory(project.id, path, before),
-                    }}
-                    {now}
-                  />
+                  <Fold title={t('renders.title')}>
+                    <Exports
+                      files={(search, retired, before) =>
+                        api.projectFiles(project.id, search, retired, before)}
+                      {now}
+                    />
+                  </Fold>
+                  <Fold title={t('history.title')}>
+                    <Files
+                      source={{
+                        files: (search, retired, before) =>
+                          api.projectFiles(project.id, search, retired, before),
+                        history: (path, before) => api.fileHistory(project.id, path, before),
+                      }}
+                      {now}
+                    />
+                  </Fold>
                 {/if}
               </td>
               <td>{project.files}</td>

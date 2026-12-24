@@ -131,7 +131,9 @@ describe('manifest editing', () => {
   it('writes sizes the French way', () => {
     expect(fileSize(512)).toBe('512 o');
     expect(fileSize(1536)).toBe('1,5 Ko');
-    expect(fileSize(5 * 1024 * 1024 * 1024)).toBe('5,0 Go');
+    expect(fileSize(5 * 1024 * 1024 * 1024)).toBe('5 Go');
+    expect(fileSize(212.4 * 1024 ** 3)).toBe('212 Go');
+    expect(fileSize(1015 * 1024 ** 3)).toBe('1 To');
   });
 });
 

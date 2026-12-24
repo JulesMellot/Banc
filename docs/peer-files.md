@@ -144,7 +144,7 @@ It covers one case: a workstation has what the others need, the depot cannot tak
 - no depot has it;
 - it fits, see below.
 
-**When.** After each synchronization, only if no depot answers this workstation on a direct path. With **Publier et éteindre**, always, since the depot may be slow. Nothing leaves while Resolve renders, and the limit of the uploads applies.
+**When.** After each synchronization, only if no depot answers this workstation on a direct path. With **Vérifier avant d'éteindre**, always, since the depot may be slow. Nothing leaves while Resolve renders, and the limit of the uploads applies.
 
 **What does not.** The plan also caches a file on its way through the relay. Banc does not: the relay only sees encrypted traffic, so this would take a second sending of the same file. The case is covered from the other end, because a workstation that the depot cannot reach directly fills the cache after its synchronization, and the cache comes before the relay. A file that came through the relay before that costs the VPS once per receiver.
 

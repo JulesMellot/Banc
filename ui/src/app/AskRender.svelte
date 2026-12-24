@@ -1,15 +1,24 @@
+<!-- A render asked to the team, from the project open in Resolve. -->
 <script lang="ts">
   import { renderBlock } from '../lib/agent';
   import type { Commands, RenderAnswer } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
+  import Help from './Help.svelte';
 
   let {
     banc,
     project,
     resolveOpen,
     disabled,
-  }: { banc: Commands; project: string; resolveOpen: boolean; disabled: boolean } = $props();
+    onRenders,
+  }: {
+    banc: Commands;
+    project: string;
+    resolveOpen: boolean;
+    disabled: boolean;
+    onRenders: () => void;
+  } = $props();
 
   let choice = $state<Extract<RenderAnswer, { state: 'choice' }> | null>(null);
   let timeline = $state('');
@@ -56,25 +65,36 @@
   }
 </script>
 
-<div>
+<div class="part">
+  <h2>{t('renders.title')}</h2>
   {#if choice === null}
-    <button class="ghost" onclick={look} disabled={disabled || working !== null || !resolveOpen}>
+    <button onclick={look} disabled={disabled || working !== null || !resolveOpen}>
       {t('queue.ask')}
     </button>
   {/if}
-  {#if working}<p aria-live="polite">{t(`queue.ask.${working}`)}</p>{/if}
+</div>
+<div class="news" aria-live="polite">
+  {#if choice === null && !resolveOpen}<p class="muted">{t('queue.ask.need_resolve')}</p>{/if}
+  {#if working}<p>{t(`queue.ask.${working}`)}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if blocked}<p role="alert">{t(blocked.key, blocked.values)}</p>{/if}
   {#if answer?.state === 'asked'}
-    <p role="status">{t('queue.ask.done', { version: answer.version })}</p>
+    <p>
+      {t('queue.ask.done', { version: answer.version })}
+      <button class="link" onclick={onRenders}>{t('window.see')}</button>
+    </p>
   {/if}
-  {#if choice}
-    <strong>{t('queue.ask')}</strong>
-    <p><small>{t('queue.ask.intro')}</small></p>
+</div>
+{#if choice}
+  <div class="note">
+    <h3>{t('queue.ask')}</h3>
     {#if choice.timelines.length === 0}
       <p>{t('queue.ask.no_timeline')}</p>
-      <button class="ghost" onclick={() => (choice = null)}>{t('queue.ask.close')}</button>
+      <div class="actions">
+        <button onclick={() => (choice = null)}>{t('queue.ask.close')}</button>
+      </div>
     {:else}
+      <p class="muted">{t('queue.ask.intro')}</p>
       <form onsubmit={send}>
         <label>
           {t('queue.ask.timeline')}
@@ -91,6 +111,7 @@
               <option value={name}>{name}</option>
             {/each}
           </select>
+          {#if where === 'any'}<small>{t('queue.ask.presets')}</small>{/if}
         </label>
         <label>
           {t('queue.ask.when')}
@@ -112,33 +133,32 @@
             <option value="own">{t('queue.ask.where.own')}</option>
           </select>
         </label>
-        <button type="submit" disabled={disabled || working !== null || preset === ''}>
-          {t('queue.ask.send')}
-        </button>
-        <button
-          type="button"
-          class="ghost"
-          onclick={() => (choice = null)}
-          disabled={working !== null}
-        >
-          {t('queue.ask.close')}
-        </button>
+        <Help question={t('queue.limits.any')}><p>{t('queue.limits')}</p></Help>
+        <div class="actions">
+          <button
+            type="submit"
+            disabled={disabled || working !== null || preset === ''}
+            aria-busy={working === 'sending'}
+          >
+            {t('queue.ask.send')}
+          </button>
+          <button
+            type="button"
+            class="link"
+            onclick={() => (choice = null)}
+            disabled={working !== null}
+          >
+            {t('queue.ask.close')}
+          </button>
+        </div>
       </form>
-      {#if where === 'any'}<p><small>{t('queue.ask.presets')}</small></p>{/if}
-      <p><small>{t('queue.limits')}</small></p>
     {/if}
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
-  div {
-    margin: 0.75rem 0;
-  }
-  p {
-    margin: 0.4rem 0;
-    overflow-wrap: anywhere;
-  }
-  select {
-    max-width: 100%;
+  .news p,
+  .note {
+    margin-bottom: 14px;
   }
 </style>

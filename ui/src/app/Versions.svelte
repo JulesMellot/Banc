@@ -1,26 +1,31 @@
+<!-- The versions of the edit: kept by Banc, taken up again in a new project. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { versionOutcome } from '../lib/agent';
   import type { Commands, Version, VersionAnswer, VersionOutcome } from '../lib/agent';
-  import { errorMessage, relativeTime } from '../lib/format';
+  import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { whenText } from '../lib/when';
 
   let {
     banc,
     project,
     now,
     disabled,
+    shown,
     archived = false,
   }: {
     banc: Commands;
     project: string;
     now: number;
     disabled: boolean;
+    shown: boolean;
     /** Nothing new enters the project. */
     archived?: boolean;
   } = $props();
 
-  let shown = $state(false);
   let versions = $state<Version[]>([]);
   let more = $state(false);
   /** What is not among the versions yet. */
@@ -58,13 +63,15 @@
 
   const refresh = async () => take(await banc.versions(project, null), false);
 
-  function toggle() {
-    shown = !shown;
-    outcome = null;
+  $effect(() => {
     if (shown) {
-      void work('list', refresh);
+      untrack(() => {
+        if (working === null) {
+          void work('list', refresh);
+        }
+      });
     }
-  }
+  });
 
   const older = () =>
     work('list', async () => {
@@ -92,69 +99,101 @@
   }
 </script>
 
-<button class="ghost" onclick={toggle} aria-expanded={shown} disabled={working !== null}>
-  {t('versions.title')}
-</button>
-{#if shown}
-  <div>
-    <p><small>{t('versions.intro')}</small></p>
-    {#if working}<p aria-live="polite">{t(`versions.working.${working}`)}</p>{/if}
-    {#if error}<p role="alert">{error}</p>{/if}
-    {#if message}
-      <p role={succeeded ? 'status' : 'alert'}>{t(message.key, message.values)}</p>
-    {/if}
-    {#if left}<p>{t(`versions.left.${left}`)}</p>{/if}
-    {#if !archived}<form onsubmit={publish}>
-        <label>
-          {t('versions.comment')}
-          <input bind:value={comment} maxlength="500" autocomplete="off" />
-        </label>
-        <button type="submit" disabled={disabled || working !== null}>
-          {t('versions.publish')}
-        </button>
-      </form>{/if}
-    {#if versions.length === 0 && working === null && !error}<p>{t('versions.empty')}</p>{/if}
-    <ul>
-      {#each versions as version (version.number)}
-        <li>
-          <strong>{t('versions.number', { number: version.number })}</strong>
-          <small>
-            {t('versions.by', {
-              user: version.user,
-              machine: version.machine,
-              when: relativeTime(version.published_at, now),
-              size: fileSize(version.size),
-            })}
-          </small>
-          {#if version.comment}<p>{version.comment}</p>{/if}
-          <button
-            class="ghost"
-            onclick={() => restore(version)}
-            disabled={disabled || working !== null}
-          >
-            {t('versions.restore')}
-          </button>
-        </li>
-      {/each}
-    </ul>
+<div class="news" aria-live="polite">
+  {#if working && (working !== 'list' || versions.length === 0)}
+    <p class="muted">{t(`versions.working.${working}`)}</p>
+  {/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  {#if message}
+    <p class:ok={succeeded} role={succeeded ? undefined : 'alert'}>
+      {t(message.key, message.values)}
+    </p>
+  {/if}
+  {#if left}<p class="muted">{t(`versions.left.${left}`)}</p>{/if}
+  {#if versions.length === 0 && working === null && !error && outcome?.state !== 'blocked'}
+    <p class="muted">{t('versions.empty')}</p>
+  {/if}
+</div>
+<div class="versions">
+  {#if versions.length > 0}
+    <table>
+      <tbody>
+        {#each versions as version (version.number)}
+          <tr>
+            <td>
+              <strong>
+                {t('versions.number', { number: version.number })}
+              </strong>{#if version.comment}, {version.comment}{/if}
+            </td>
+            <td class="muted" title={t('history.by_title', { machine: version.machine })}>
+              {t('versions.by', {
+                user: version.user,
+                when: whenText(version.published_at, now),
+              })}
+            </td>
+            <td class="n muted">{fileSize(version.size)}</td>
+            <td class="n">
+              <button
+                class="link"
+                onclick={() => restore(version)}
+                disabled={disabled || working !== null}
+              >
+                {t('versions.restore')}
+              </button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
     {#if more}
-      <button class="ghost" onclick={older} disabled={working !== null}>
+      <button class="link" onclick={older} disabled={working !== null}>
         {t('versions.older')}
       </button>
     {/if}
-  </div>
-{/if}
+    <p class="muted">{t('versions.restore_hint')}</p>
+  {/if}
+  {#if !archived}
+    <form onsubmit={publish}>
+      <label>
+        {t('versions.comment')}
+        <input bind:value={comment} maxlength="500" autocomplete="off" />
+      </label>
+      <button
+        type="submit"
+        disabled={disabled || working !== null}
+        aria-busy={working === 'publish'}
+      >
+        {t('versions.publish')}
+      </button>
+    </form>
+    <p class="muted">{t('versions.intro')}</p>
+  {/if}
+</div>
 
 <style>
-  ul {
-    list-style: none;
-    padding: 0;
+  .versions {
+    display: grid;
+    gap: 14px;
+    justify-items: start;
   }
-  li {
-    padding: 0.4rem 0;
+  .news p {
+    margin-bottom: 12px;
   }
   p {
-    margin: 0.4rem 0;
-    overflow-wrap: anywhere;
+    max-width: 70ch;
+  }
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+    max-width: none;
+    margin-top: 10px;
+  }
+  label {
+    width: 280px;
+  }
+  form button {
+    min-height: 38px;
   }
 </style>

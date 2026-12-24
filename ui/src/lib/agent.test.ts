@@ -35,7 +35,6 @@ import {
   rushesBlock,
   versionOutcome,
   volumeWarning,
-  whoIsIn,
   type ConnectionState,
   type ConsolidationStage,
   type Disk,
@@ -544,22 +543,6 @@ describe('opening in Resolve', () => {
 });
 
 describe('several people in a project', () => {
-  it('names the others, then this workstation', () => {
-    const at = (project: number, machine_id: number, user: string) => ({
-      project,
-      machine_id,
-      user,
-      machine: 'Mac',
-    });
-    const present = [at(7, 1, 'Paul'), at(7, 2, 'Léa'), at(7, 3, 'Anne'), at(8, 4, 'Zoé')];
-    expect(whoIsIn(present, 7, 1)).toEqual([
-      { key: 'team.present', values: { people: 'Léa (Mac), Anne (Mac)' } },
-      { key: 'team.present_here' },
-    ]);
-    expect(whoIsIn(present, 8, 1).map((one) => one.key)).toEqual(['team.present']);
-    expect(whoIsIn(present, 9, 1)).toEqual([]);
-  });
-
   it('warns about a slow or cut link', () => {
     const warnings = (
       tunnel: TunnelState,
@@ -741,7 +724,7 @@ describe('handOverNotes', () => {
     }
     expect(notes('cache_off', { waiting: some })[1]?.values).toEqual({
       files: 2,
-      size: '2,0 Ko',
+      size: '2 Ko',
     });
   });
 

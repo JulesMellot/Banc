@@ -86,6 +86,13 @@ pub async fn project_hand_over(app: tauri::AppHandle) -> CommandResult<Value> {
     .await
 }
 
+/// What the project holds and what is here, by folder. Only looks.
+#[tauri::command]
+pub async fn project_media(name: String) -> CommandResult<Value> {
+    let args = ["media", "--", &name].map(str::to_owned);
+    run("project", args.to_vec(), "media", |_| {}).await
+}
+
 /// The files that the timeline shown in Resolve uses, and what fetching them
 /// takes. Only looks.
 #[tauri::command]

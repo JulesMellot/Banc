@@ -23,7 +23,7 @@ For each OS, after installing the bundle (`.app` or `.dmg` on macOS, the NSIS in
 1. In the web admin, create an invitation (role of your choice). Copy the link.
 2. On the machine, click the link (send it to yourself by mail or chat). Expected: the Banc window opens on "Rejoindre l'équipe" with the server and the fingerprint of step 2.
 3. The first time, the window says the service is not installed: "Installer". Expected: the OS's own administrator prompt, once. On Linux the package has already installed it: no such question.
-4. "Rejoindre". Expected: the window shows the workstation, "Relié au serveur" within a few seconds.
+4. "Rejoindre". Expected: the window shows the projects of the team, and no message about the server after a few seconds.
 5. In the web admin: the machine is "En ligne", with its OS and Resolve version.
 
 No terminal at any step. Note any step that asks for one.

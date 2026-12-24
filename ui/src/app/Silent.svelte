@@ -1,3 +1,4 @@
+<!-- The service is installed but does not answer. Most often it comes back. -->
 <script lang="ts">
   import type { Commands, Silence } from '../lib/agent';
   import { errorMessage } from '../lib/format';
@@ -29,11 +30,19 @@
   }
 </script>
 
-<section aria-live="polite">
-  <h2>{t(`service.${silence}`)}</h2>
-  <p>{t(`service.${silence}_detail`)}</p>
+<div class="stack" aria-live="polite">
+  <h1>{t(`service.${silence}`)}</h1>
+  <p class="muted">{t(`service.${silence}_detail`)}</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if silence === 'stopped'}
-    <button onclick={restart} disabled={busy}>{t('update.restart')}</button>
+    <button class="primary" onclick={restart} disabled={busy} aria-busy={busy}>
+      {t('update.restart')}
+    </button>
   {/if}
-</section>
+</div>
+
+<style>
+  button {
+    margin-top: 8px;
+  }
+</style>
