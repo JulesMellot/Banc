@@ -147,7 +147,9 @@ impl Studio {
             day: 3,
             camera: camera.to_owned(),
         };
-        ingest::copy(&self.volume(0), &self.project, &order, |_| {}).unwrap();
+        let (socket, volume) = (&self.agents[0].socket, self.volume(0));
+        let team = ingest::Team::fetch(socket, &volume, &self.project).await;
+        ingest::copy(&volume, &self.project, &order, &team.unwrap(), |_| {}).unwrap();
         self.sync(0, false).await;
     }
 }

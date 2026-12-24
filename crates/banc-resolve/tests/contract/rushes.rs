@@ -205,6 +205,7 @@ fn in_bin(world: &World) -> Vec<String> {
 }
 
 contract!(
+    a_card_in_its_own_folder_has_its_own_bin,
     nothing_is_done_in_another_project,
     nothing_starts_during_a_render,
     a_refusal_leaves_everything_as_it_was,
@@ -530,6 +531,38 @@ fn rushes_come_into_their_bin_once(case: &mut dyn Case) {
     let world = case.world();
     imported(case, &bench.import(&CARD));
     assert_eq!(case.world(), world);
+}
+
+/// The first cards of a project may be right under the camera, copied by an
+/// older version of Banc.
+fn a_card_in_its_own_folder_has_its_own_bin(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let old = "CLIP/A001.mov";
+    let new = "Carte01/CLIP/A001.mov";
+    bench.write(&format!("Rushes/D03/CamA/{old}"));
+    let before = bench.import(&[old]);
+    assert_eq!(imported(case, &before).imported, 1);
+
+    bench.write(&format!("Rushes/D03/CamA/{new}"));
+    let mut order = bench.import(&[new]);
+    order.folder = bench.at("Rushes/D03/CamA/Carte01");
+    order.bins.push("Carte01".to_owned());
+    let done = imported(case, &before);
+    assert_eq!((done.imported, done.already), (0, 1), "nothing of the next");
+    assert_eq!(imported(case, &order).imported, 1);
+    let world = case.world();
+    for order in [&before, &order] {
+        let done = imported(case, order);
+        assert_eq!((done.imported, done.already), (0, 1));
+    }
+    assert_eq!(case.world(), world);
+    // The first clip stays in the bin of the camera.
+    assert_eq!(in_bin(&world), ["A001.mov"]);
+    let root = &world.projects[0].root;
+    let day = root.bins.iter().find(|bin| bin.name == "D03").unwrap();
+    let cards = &day.bins[0].bins;
+    assert_eq!(cards.len(), 1);
+    assert_eq!((&*cards[0].name, cards[0].clips.len()), ("Carte01", 1));
 }
 
 fn rushes_that_a_colleague_imported_are_known(case: &mut dyn Case) {

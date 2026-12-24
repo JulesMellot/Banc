@@ -59,7 +59,10 @@ Usage:
                                            cache of the server, before turning
                                            this machine off
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
-                                           copy a card into its rushes
+                                           copy a card into its rushes, in a
+                                           folder of its own
+  banc-agent ingest --plan --day <n> --camera <name> [--volume <dir>] <project> <folder>
+                                           show the folder it would go to
   banc-agent ingest --check [--seen | --news] [--volume <dir>] <project>
                                            show which cards can be formatted;
                                            --seen: a person reads it, --news:
@@ -159,10 +162,12 @@ pub enum ProjectAction {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum IngestAction {
+    /// `plan`: only shows where the card would go.
     Copy {
         source: PathBuf,
         day: u16,
         camera: String,
+        plan: bool,
     },
     Check {
         telling: Telling,
@@ -239,6 +244,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut day: Option<u16> = None;
     let mut camera = None;
     let mut check = false;
+    let mut plan = false;
     let mut seen = false;
     let mut news = false;
     let mut template: Option<i64> = None;
@@ -266,6 +272,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("day") => day = Some(parser.value()?.parse()?),
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
+            Long("plan") => plan = true,
             Long("template") => template = Some(parser.value()?.parse()?),
             Long("revision") => revision = Some(parser.value()?.parse()?),
             Long("base") => base = Some(parser.value()?.parse()?),
@@ -314,8 +321,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if volume.is_some() && !in_folder && !ingests {
         return Err("--volume goes with the folder of a project and `ingest`".into());
     }
-    if (day.is_some() || camera.is_some() || check) && !ingests {
-        return Err("--day, --camera and --check go with `ingest`".into());
+    if (day.is_some() || camera.is_some() || check || plan) && !ingests {
+        return Err("--day, --camera, --check and --plan go with `ingest`".into());
     }
     if template.is_some() && !project("create") {
         return Err("--template goes with `project create`".into());
@@ -435,7 +442,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             file: file.into(),
             folder: folder.into(),
         }),
-        (Some("ingest"), [project]) if check && day.is_none() && camera.is_none() => {
+        (Some("ingest"), [project]) if check && !plan && day.is_none() && camera.is_none() => {
             Ok(Command::Ingest {
                 project: project.clone(),
                 volume,
@@ -459,6 +466,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                     source: source.into(),
                     day,
                     camera,
+                    plan,
                 },
                 socket,
             }),
@@ -817,11 +825,22 @@ mod tests {
                 action: IngestAction::Copy {
                     source: "/card".into(),
                     day: 3,
-                    camera: "A".to_owned()
+                    camera: "A".to_owned(),
+                    plan: false,
                 },
                 socket: None
             }
         );
+        let planned = parse_args(&[
+            "ingest", "--plan", "--day", "3", "--camera", "A", "Film", "/card",
+        ]);
+        assert!(matches!(
+            planned.unwrap(),
+            Command::Ingest {
+                action: IngestAction::Copy { plan: true, .. },
+                ..
+            }
+        ));
         assert_eq!(
             parse_args(&["ingest", "--check", "--volume", "/v", "Film"]).unwrap(),
             Command::Ingest {
@@ -845,6 +864,9 @@ mod tests {
             &["ingest", "--day", "x", "--camera", "A", "Film", "/card"],
             &["ingest", "--day", "3", "--camera", "A", "Film"],
             &["ingest", "--check", "--day", "3", "Film"],
+            &["ingest", "--check", "--plan", "Film"],
+            &["ingest", "--plan", "Film", "/card"],
+            &["project", "list", "--plan"],
             &["ingest", "--check", "--seen", "--news", "Film"],
             &[
                 "ingest", "--day", "3", "--camera", "A", "--seen", "Film", "/card",

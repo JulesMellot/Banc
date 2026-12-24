@@ -535,11 +535,15 @@ export interface Card {
   camera: string;
 }
 
+/** Where a card would go. `again`: it seems to be there already. */
+export interface Destination {
+  folder: string;
+  again: boolean;
+}
+
 /** `refused`: nothing was copied. The rest is in the report of the card. */
 export interface IngestAnswer {
   refused: { path: string; kind: 'bad_name' | 'twins' | 'taken' }[];
-  /** For another card of the same camera. */
-  next_camera?: string | null;
   publish_error?: string | null;
 }
 
@@ -1154,6 +1158,8 @@ export function commands(call: Invoke = invoke) {
         base,
       }),
     chooseSource: () => run<string | null>('ingest_choose'),
+    planCard: (project: string, card: Card) =>
+      run<Destination>('ingest_plan', { project, ...card }),
     copyCard: (project: string, card: Card) =>
       run<IngestAnswer>('ingest_copy', { project, ...card }),
     /** `seen`: someone is looking, and needs no notification. */

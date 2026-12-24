@@ -60,9 +60,9 @@ Cliquez sur **Ouvrir dans Resolve**. Banc récupère les fichiers légers (proxi
 
 Il faut pour cela que le dépôt, le NAS de l'équipe, soit allumé. Tant qu'il n'a pas tout reçu, Banc écrit **Ne formatez pas la carte.** Regardez toujours la fenêtre avant de formater, même après une notification, et lisez la liste des fichiers cachés que Banc n'a pas copiés.
 
-Pour une deuxième carte de la même caméra, Banc propose un autre nom, comme `A2`. Il ne remplace jamais un fichier.
+Chaque carte a son dossier : `Carte01`, puis `Carte02` pour la suivante de la même caméra. Banc choisit le numéro et vous le montre avant la copie. Il ne remplace jamais un fichier. Si vous remettez une carte déjà copiée, il la reconnaît et ne copie que ce qui manque.
 
-Ensuite, avec le projet ouvert dans Resolve, **1. Importer les rushes dans Resolve** les range par jour et par caméra. **2. Préparer les proxies** fait les proxies manquants : Resolve est inutilisable pendant ce temps.
+Ensuite, avec le projet ouvert dans Resolve, **1. Importer les rushes dans Resolve** les range par jour, par caméra et par carte. **2. Préparer les proxies** fait les proxies manquants : Resolve est inutilisable pendant ce temps.
 
 ## Ce qui est envoyé à l'équipe, et quand
 

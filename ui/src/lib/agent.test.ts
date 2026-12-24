@@ -73,9 +73,11 @@ describe('commands', () => {
       calls.push([command, args]);
       return Promise.resolve([] as T);
     });
+    await client.planCard('Film', { source: '/card', day: 3, camera: 'A' });
     await client.copyCard('Film', { source: '/card', day: 3, camera: 'A' });
     await client.checkCards('Film', true);
     expect(calls).toEqual([
+      ['ingest_plan', { project: 'Film', source: '/card', day: 3, camera: 'A' }],
       ['ingest_copy', { project: 'Film', source: '/card', day: 3, camera: 'A' }],
       ['ingest_check', { project: 'Film', seen: true }],
     ]);

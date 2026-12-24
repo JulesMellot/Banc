@@ -159,13 +159,13 @@ Nobody creates a folder by hand.
 
 ```
 /Volumes/Banc/<project>/          (B:\<project>\ on Windows)
-  Rushes/D03/CamA/A001.braw      class original (D03: shoot day 3)
-  Rushes/D03/CamA/Proxy/A001.mov class proxy
-  Audio/                         class media
-  Graphics/                      class media
-  Media/                         class media (videos added outside ingest)
-  Exports/                       class export
-  .banc/                         local metadata, never published
+  Rushes/D03/CamA/Carte01/A001.braw      class original (D03: shoot day 3)
+  Rushes/D03/CamA/Carte01/Proxy/A001.mov class proxy
+  Audio/                                 class media
+  Graphics/                              class media
+  Media/                                 class media (videos added outside ingest)
+  Exports/                               class export
+  .banc/                                 local metadata, never published
 ```
 
 ### Settings enforced in every Resolve project
@@ -287,10 +287,10 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 
 "Add rushes" button in Banc:
 
-1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `Rushes/D03/CamA/`, keeping the card's original structure.
+1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `Rushes/D03/CamA/Carte01/`, one folder per card, whose number it chooses (decided 2026-12-24), keeping the card's original structure.
 2. Copy verified by hash. The card is never modified. A report is kept in `.banc/`.
 3. Originals sent to the depot.
-4. Clips imported into the open project by script, into bins by day and by camera, on a click.
+4. Clips imported into the open project by script, into bins by day, camera and card, on a click.
 5. Proxy generation (see below) and publication, on a click.
 6. "Two verified copies" message once the depot has confirmed everything.
 

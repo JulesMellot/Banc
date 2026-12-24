@@ -6,12 +6,22 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use banc_proto::project::valid_path;
+use banc_blobs::Hash;
+use banc_proto::project::{valid_path, Class};
 use serde::Serialize;
 
 use super::super::{is_clutter, Stamp};
 
-/// `Rushes/D03/CamA`, or `None` for a day or a camera that cannot be.
+/// The folder of a card in the one of its camera, before its number.
+const CARD: &str = "Carte";
+/// What a person names `Carte20261224` is not a number of ours.
+const LAST_CARD: u32 = 999;
+/// Of a clip. Cards have small files in common: indexes, settings.
+const CLIP: u64 = 1024 * 1024;
+
+/// The folder of a camera, where its cards go: `Rushes/D03/CamA`, or `None`
+/// for a day or a camera that cannot be. Older versions of Banc copied the
+/// cards right into it.
 ///
 /// Capitals only: two spellings of a camera would be one folder on macOS and
 /// Windows, and two on Linux.
@@ -22,8 +32,50 @@ pub fn folder(day: u16, camera: &str) -> Option<String> {
     valid.then(|| format!("Rushes/D{day:02}/Cam{}", camera.to_ascii_uppercase()))
 }
 
-/// The bins of a folder made by [`folder`], in the Media Pool of Resolve:
-/// `D03` then `CamA`. The only place that names them.
+/// A path in `folder`, without it. The case does not count.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let start = path.get(..folder.len())?;
+    let rest = path.get(folder.len()..)?.strip_prefix('/')?;
+    start.eq_ignore_ascii_case(folder).then_some(rest)
+}
+
+fn card_number(name: &str) -> Option<u32> {
+    let digits = name.get(CARD.len()..)?;
+    let ours = name.get(..CARD.len())?.eq_ignore_ascii_case(CARD)
+        && digits.bytes().all(|c| c.is_ascii_digit());
+    let number = digits.parse().ok().filter(|_| ours)?;
+    (1..=LAST_CARD).contains(&number).then_some(number)
+}
+
+/// The folder of a new card: `Rushes/D03/CamA/Carte02`. `used` is every path
+/// known, of files and of folders. A number is never given twice, not even
+/// one that was skipped: its files may be on their way from another
+/// workstation. `None` after the last one.
+pub fn next_card<'a>(camera: &str, used: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let numbers = used
+        .into_iter()
+        .filter_map(|path| card_number(below(path, camera)?.split('/').next()?));
+    let next = numbers.max().unwrap_or(0) + 1;
+    (next <= LAST_CARD).then(|| format!("{camera}/{CARD}{next:02}"))
+}
+
+/// The folder of the card that a file belongs to, and its path in it. A file
+/// right under the camera was copied by an older version of Banc.
+pub fn card_of<'a>(camera: &str, path: &'a str) -> Option<(&'a str, &'a str)> {
+    if !path.starts_with(camera) {
+        return None;
+    }
+    let inside = below(path, camera)?;
+    match inside.split_once('/') {
+        Some((name, file)) if card_number(name).is_some() => {
+            Some((&path[..camera.len() + 1 + name.len()], file))
+        }
+        _ => Some((&path[..camera.len()], inside)),
+    }
+}
+
+/// The bins of a card in the Media Pool of Resolve, from its folder: `D03`,
+/// `CamA`, `Carte01`. The only place that names them.
 pub fn bins(folder: &str) -> Vec<String> {
     folder.split('/').skip(1).map(str::to_owned).collect()
 }
@@ -87,8 +139,9 @@ fn is_from_the_system(name: &str) -> bool {
 }
 
 impl Card {
-    /// Reads names, sizes and dates. `folder` is where the files would go: a
-    /// path may be too long once there.
+    /// Reads names, sizes and dates. `folder` is the one of the camera: a
+    /// path may be too long once there. [`Card::misplaced`] looks again once
+    /// the folder of the card is known.
     pub fn read(source: &Path, folder: &str) -> io::Result<Self> {
         let mut card = Self::default();
         let mut folders = vec![(source.to_owned(), String::new())];
@@ -117,6 +170,22 @@ impl Card {
         card.left_out.sort();
         card.find_twins();
         Ok(card)
+    }
+
+    /// The files whose path is too long in this folder.
+    pub fn misplaced(&self, folder: &str) -> Vec<Problem> {
+        let paths = self.files.keys();
+        paths
+            .filter(|path| !valid_path(&format!("{folder}/{path}")))
+            .map(|path| Problem::new(path, ProblemKind::BadName))
+            .collect()
+    }
+
+    /// What tells this list of files, sizes and dates from any other.
+    /// `None` for a date that cannot be written.
+    pub fn mark(&self) -> Option<Hash> {
+        let list = serde_json::to_vec(&self.files).ok()?;
+        Some(Hash::of(&list))
     }
 
     fn find_twins(&mut self) {
@@ -158,24 +227,14 @@ impl Taken {
         places.push((path.to_owned(), size));
     }
 
-    /// The next name for another card of this camera: A, then A2, A3, where
-    /// the project has nothing yet. `None` if it would be too long.
-    pub fn next_camera(&self, day: u16, camera: &str) -> Option<String> {
-        let camera = camera.to_ascii_uppercase();
-        let name = camera.trim_end_matches(|c: char| c.is_ascii_digit());
-        let number: u32 = camera[name.len()..].parse().unwrap_or(1);
-        (number.checked_add(1)?..)
-            .map(|number| format!("{name}{number}"))
-            .map_while(|next| Some((folder(day, &next)?, next)))
-            .find(|(folder, _)| !self.has_files_in(folder))
-            .map(|(_, next)| next)
-    }
-
-    fn has_files_in(&self, folder: &str) -> bool {
-        let start = format!("{}/", folder.to_lowercase());
-        let mut from = self.0.range(start.clone()..);
-        from.next()
-            .is_some_and(|(path, _)| path.starts_with(&start))
+    /// Whether a file of the card has its place under another spelling:
+    /// `carte01` and `Carte01` are two folders on Linux only.
+    pub fn has_twins(&self, card: &Card, folder: &str) -> bool {
+        card.files.keys().any(|path| {
+            let target = format!("{folder}/{path}");
+            let places = self.0.get(&target.to_lowercase());
+            places.is_some_and(|places| places.iter().any(|(place, _)| *place != target))
+        })
     }
 
     /// The files of the card whose place holds something else for sure. The
@@ -194,6 +253,69 @@ impl Taken {
             .map(|(path, _)| Problem::new(path, ProblemKind::Taken))
             .collect()
     }
+}
+
+/// A file of a card, as it was copied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Known {
+    pub size: u64,
+    /// `None` for a file that only the disk knows.
+    pub hash: Option<Hash>,
+}
+
+/// What a folder of the project has of a card.
+#[derive(Debug, Default)]
+pub struct Held {
+    pub files: BTreeMap<String, Known>,
+    /// A report says that the card had this very list of files.
+    pub same_list: bool,
+    /// Older versions of Banc put several cards in it.
+    pub shared: bool,
+    /// Two workstations gave this folder to two cards.
+    pub disputed: bool,
+}
+
+impl Held {
+    /// The sources come from the surest: what the first one says of a file
+    /// stays.
+    pub fn add(&mut self, path: &str, known: Known) {
+        let first = self.files.entry(path.to_owned()).or_insert(known);
+        let differs = |(one, other)| one != other;
+        self.disputed |= first.hash.zip(known.hash).is_some_and(differs);
+    }
+
+    /// The files of the card that this folder has too.
+    pub fn common<'a>(&'a self, card: &'a Card) -> impl Iterator<Item = (&'a String, Known)> {
+        let paths = card.files.keys();
+        paths.filter_map(|path| Some((path, *self.files.get(path)?)))
+    }
+
+    /// Whether this can be a copy of the card, whole or cut. Their contents
+    /// are still to be compared. In doubt it is another card: a copy too many
+    /// costs space, and two cards in one folder cannot be told apart again.
+    pub fn may_be_of(&self, card: &Card) -> bool {
+        let same_size = |(path, known): (&String, Known)| card.files[path].size == known.size;
+        if self.disputed || !self.common(card).all(same_size) {
+            return false;
+        }
+        if card.files.keys().all(|path| self.files.contains_key(path)) {
+            return true;
+        }
+        // The proxies are made by Banc, beside the rushes.
+        let foreign = self
+            .files
+            .keys()
+            .any(|path| !card.files.contains_key(path) && Class::of(&rush(path)) != Class::Proxy);
+        if foreign {
+            return self.shared && self.same_list;
+        }
+        self.same_list || self.common(card).any(|(_, known)| known.size >= CLIP)
+    }
+}
+
+/// [`Class::of`] reads a path of the project.
+fn rush(path: &str) -> String {
+    format!("Rushes/{path}")
 }
 
 /// Whether a disk with this much space takes the copy, and what comes with
@@ -288,26 +410,133 @@ mod tests {
     }
 
     #[test]
-    fn another_card_of_the_same_camera_gets_the_next_free_name() {
-        let mut taken = Taken::default();
-        for camera in ["A", "A2", "a3", "A5", "B9", "B1", "DRONE"] {
-            taken.add(&format!("Rushes/D03/Cam{camera}/CLIP/a.mov"), 1);
-        }
-        for (camera, next) in [
-            ("A", Some("A4")),
-            ("a2", Some("A4")),
-            ("A5", Some("A6")),
-            ("B", Some("B2")),
-            ("B9", Some("B10")),
-            ("Drone", Some("DRONE2")),
-            // A camera that is a number.
-            ("7", Some("8")),
-            ("ABCDEFGH", None),
-            ("99999999", None),
+    fn each_card_gets_the_next_number() {
+        let next = |used: &[&str]| next_card(FOLDER, used.iter().copied());
+        assert_eq!(next(&[]).as_deref(), Some("Rushes/D03/CamA/Carte01"));
+        for (used, number) in [
+            // Copied by an older version of Banc.
+            (&["Rushes/D03/CamA/CLIP/a.mov"][..], "01"),
+            (&["Rushes/D03/CamA/Carte01/CLIP/a.mov"], "02"),
+            // A folder alone, in another case.
+            (&["rushes/d03/cama/CARTE01"], "02"),
+            // Never a number that was skipped: it was used.
+            (
+                &["Rushes/D03/CamA/Carte04/a", "Rushes/D03/CamA/Carte02/a"],
+                "05",
+            ),
+            (&["Rushes/D03/CamA/Carte99/a"], "100"),
+            (&["Rushes/D03/CamA/Carte7/a"], "08"),
+            // Another day, another camera, and what is not a number.
+            (
+                &[
+                    "Rushes/D04/CamA/Carte05/a",
+                    "Rushes/D03/CamB/Carte05/a",
+                    "Rushes/D03/CamA2/Carte05/a",
+                    "Rushes/D03/CamA/Carte/a",
+                    "Rushes/D03/CamA/Carte+5/a",
+                    "Rushes/D03/CamA/Carte05b/a",
+                    "Rushes/D03/CamA/Carte20261224/a",
+                    "Rushes/D03/CamA/CLIP/Carte05/a",
+                    "Rushes/D03/CamAé",
+                    "Rushes/D03/CamA/Carté5/a",
+                ],
+                "01",
+            ),
         ] {
-            assert_eq!(taken.next_camera(3, camera).as_deref(), next, "{camera}");
+            let expected = format!("{FOLDER}/Carte{number}");
+            assert_eq!(next(used), Some(expected), "{used:?}");
         }
-        assert_eq!(taken.next_camera(4, "A").as_deref(), Some("A2"));
+        assert_eq!(next(&["Rushes/D03/CamA/Carte999/a"]), None);
+    }
+
+    #[test]
+    fn a_file_belongs_to_its_card_or_to_the_camera() {
+        for (path, expected) in [
+            (
+                "Rushes/D03/CamA/Carte02/CLIP/a.mov",
+                Some(("Rushes/D03/CamA/Carte02", "CLIP/a.mov")),
+            ),
+            ("Rushes/D03/CamA/CLIP/a.mov", Some((FOLDER, "CLIP/a.mov"))),
+            ("Rushes/D03/CamA/Carte02", Some((FOLDER, "Carte02"))),
+            ("Rushes/D03/CamA2/a.mov", None),
+            // Another folder where the case counts.
+            ("rushes/D03/CamA/Carte02/a.mov", None),
+        ] {
+            assert_eq!(card_of(FOLDER, path), expected, "{path}");
+        }
+        let bins = bins("Rushes/D03/CamA/Carte02");
+        assert_eq!(bins, ["D03", "CamA", "Carte02"]);
+    }
+
+    #[test]
+    fn a_folder_is_taken_for_the_card_only_without_a_doubt() {
+        let stamp = |size| Stamp {
+            size,
+            modified: None,
+        };
+        let mut card = Card::default();
+        for (path, size) in [("a.mov", CLIP), ("b.mov", CLIP), ("x.xml", 9)] {
+            card.files.insert(path.to_owned(), stamp(size));
+        }
+        let copy = |files: &[(&str, u64)]| {
+            let mut copy = Held::default();
+            for (path, size) in files {
+                let hash = None;
+                copy.add(path, Known { size: *size, hash });
+            }
+            copy
+        };
+        let (a, b, x) = (("a.mov", CLIP), ("b.mov", CLIP), ("x.xml", 9));
+        let other = ("z.mov", CLIP);
+        for (files, expected, listed) in [
+            // Whole, with the proxies made since, or with more than that.
+            (&[a, b, x][..], true, true),
+            (&[a, b, x, ("Proxy/a.mov", 1)], true, true),
+            (&[a, b, x, other], true, true),
+            // Cut. A small file proves nothing by itself.
+            (&[a], true, true),
+            (&[a, ("Proxy/a.mov", 1)], true, true),
+            (&[x], false, true),
+            (&[], false, true),
+            // Another card, that has files in common with this one.
+            (&[x, other], false, false),
+            (&[a, other], false, false),
+            (&[a, b, ("x.xml", 8)], false, false),
+        ] {
+            let mut copy = copy(files);
+            assert_eq!(copy.may_be_of(&card), expected, "{files:?}");
+            copy.same_list = true;
+            assert_eq!(copy.may_be_of(&card), listed, "{files:?} with a report");
+        }
+        // Several cards went there before each had its folder.
+        let mut old = copy(&[a, other]);
+        old.shared = true;
+        assert!(!old.may_be_of(&card));
+        old.same_list = true;
+        assert!(old.may_be_of(&card));
+
+        let mut disputed = copy(&[b, x]);
+        for hash in [Hash::of(b"ours"), Hash::of(b"theirs")] {
+            let hash = Some(hash);
+            disputed.add("a.mov", Known { size: CLIP, hash });
+        }
+        assert!(!disputed.may_be_of(&card));
+    }
+
+    #[test]
+    fn a_path_is_measured_again_in_the_folder_of_the_card() {
+        let mut card = Card::default();
+        let stamp = Stamp {
+            size: 1,
+            modified: None,
+        };
+        // 512 bytes under the camera, 520 under its card.
+        let deep = format!("{}/{}", vec!["d".repeat(120); 4].join("/"), "a".repeat(12));
+        assert_eq!(FOLDER.len() + 1 + deep.len(), 512);
+        card.files.insert(deep.clone(), stamp);
+        assert_eq!(card.misplaced(FOLDER), []);
+        let problem = Problem::new(&deep, ProblemKind::BadName);
+        assert_eq!(card.misplaced("Rushes/D03/CamA/Carte01"), [problem]);
     }
 
     #[test]

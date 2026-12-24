@@ -14,7 +14,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1); an optional cache on the VPS until the depot has a file, and **Publier et éteindre** (3.9) | Admin setting for the limit |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
-| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day and camera, and proxies rendered by Resolve, checked and linked (4.8) | Never run with a real card, nor on a Mac or a PC |
+| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day, camera and card, and proxies rendered by Resolve, checked and linked (4.8) | Never run with a real card, nor on a Mac or a PC |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39); a `.deb` and an `.rpm` with the service, the window, the links and the tray icon, tried in containers on five systems (7.3) | Signed installers; Linux packages never run with Resolve nor on a real desktop |
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
@@ -251,7 +251,7 @@ Plan: section 7.
 
 Plan: section 6, "Adding rushes".
 
-- **Build**: `banc-agent ingest` as the user: source, shoot day, camera. Copies to `Rushes/D03/CamA/` keeping the card's structure, hashes while reading, reads the copy back to verify it, resumes after an interruption, and writes a report in `.banc/`. The window has the "Ajouter des rushes" screen with progress. Then the normal synchronization publishes.
+- **Build**: `banc-agent ingest` as the user: source, shoot day, camera. Copies to `Rushes/D03/CamA/Carte01/`, one folder per card, keeping the card's structure, hashes while reading, reads the copy back to verify it, resumes after an interruption, and writes a report in `.banc/`. The window has the "Ajouter des rushes" screen with progress. Then the normal synchronization publishes.
 - **Rules**: never write to the card. Names that do not exist on the three systems are reported before copying. A file already present with the same content is skipped; with another content, it stops with an error.
 - **"Two verified copies"** appears only when the depot has confirmed every file. This message makes someone format a card: test it first, including with a depot that goes offline midway.
 - **Not here**: proxies and import into Resolve (lot 4.8).
@@ -292,7 +292,7 @@ Plan: section 5.
 
 Plan: section 6, "Proxies", and section 12.
 
-- **Build**: after an ingest, import the clips into bins by day and camera, then generate the proxies with Resolve's render queue in individual clips, into `Proxy/` next to each original. The queue already present is saved and put back. The same mechanism handles proxies dropped there by any other tool, which the synchronization already publishes.
+- **Build**: after an ingest, import the clips into bins by day, camera and card, then generate the proxies with Resolve's render queue in individual clips, into `Proxy/` next to each original. The queue already present is saved and put back. The same mechanism handles proxies dropped there by any other tool, which the synchronization already publishes.
 - **Choice for the user**: Resolve cannot be used while it renders. Offer "maintenant" or "à la fermeture du projet".
 - **Checks**: name, duration and start timecode equal to the original's. Then check the link, and call `LinkProxyMedia` if it is missing. A clip that fails is listed and does not stop the others.
 - **Done when** a card added on one workstation is editable from its proxies on another.
@@ -496,12 +496,13 @@ Before you start:
 | | Do | Expected |
 |---|---|---|
 | 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas la carte.** first. Then one notification, and **Deux copies vérifiées, vous pouvez formater la carte.** |
-| 2 | On a copy of a project with two jobs waiting in Deliver: import the card, make the proxies, stop in the middle, start again. Another time, quit Resolve during a render, then press **Retirer maintenant**. | The two jobs, the render settings and the target folder are as before. No `Banc proxy` is left. The other machine edits from the proxies. |
-| 3 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
-| 4 | On a copy of a project, import files from Downloads and the Desktop, and edit with them. | The clips point to the copies in the project, and no timeline changed. |
-| 5 | Change the same file on both machines while one is offline, then connect it. | Two files, and both people are told. |
-| 6 | Free some space on one machine, on files that do not matter. Fetch them again. | Only files that the depot proved to have are deleted, and they all come back. |
-| 7 | Unplug the disk of the volume, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
+| 2 | Copy a second card of the same day and camera. Unplug it in the middle, plug it back, then press **Reprendre la copie**. Then add the first card again. | The window shows `Carte02` before the copy, and it goes on there. The first card goes back to `Carte01`, and no file is copied twice. |
+| 3 | On a copy of a project with two jobs waiting in Deliver: import the card, make the proxies, stop in the middle, start again. Another time, quit Resolve during a render, then press **Retirer maintenant**. | The two jobs, the render settings and the target folder are as before. No `Banc proxy` is left. The other machine edits from the proxies. |
+| 4 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
+| 5 | On a copy of a project, import files from Downloads and the Desktop, and edit with them. | The clips point to the copies in the project, and no timeline changed. |
+| 6 | Change the same file on both machines while one is offline, then connect it. | Two files, and both people are told. |
+| 7 | Free some space on one machine, on files that do not matter. Fetch them again. | Only files that the depot proved to have are deleted, and they all come back. |
+| 8 | Unplug the disk of the volume, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
 
 #### Session 5: renders and notifications (half a day)
 

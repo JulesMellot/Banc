@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use super::super::Stamp;
 
 const EXTENSION: &str = "jsonl";
+/// See `error.<code>` in the interface.
+const FOLDER_TAKEN: &str = "ingest_folder_taken";
 
 /// What an ingest was asked, and what it is about to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,12 +27,15 @@ pub struct Started {
     pub source: PathBuf,
     pub day: u16,
     pub camera: String,
-    /// In the project: `Rushes/D03/CamA`.
+    /// In the project: `Rushes/D03/CamA/Carte01`.
     pub folder: String,
     pub files: usize,
     pub bytes: u64,
     /// On the card, but not copied: hidden files, links.
     pub left_out: Vec<String>,
+    /// [`Card::mark`](super::plan::Card::mark). Older reports have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Hash>,
 }
 
 /// A file of the card, present and verified in the project.
@@ -164,22 +169,49 @@ impl Ingest {
         Some(ingest)
     }
 
+    /// Stops a copy whose folder another workstation filled with another card
+    /// at the same time: the team has another content at one of its places.
+    pub fn find_dispute(&mut self, team: impl Fn(&str) -> Option<Hash>) {
+        let lost = |file: &&Copied| team(&file.path).is_some_and(|hash| hash != file.hash);
+        if let Some(file) = self.files.iter().find(lost) {
+            self.stopped = Some(Stopped {
+                code: FOLDER_TAKEN.to_owned(),
+                path: file.path.clone(),
+                message: "another workstation gave this folder to another card".to_owned(),
+            });
+        }
+    }
+
+    pub fn is_disputed(&self) -> bool {
+        let stopped = self.stopped.as_ref();
+        stopped.is_some_and(|stopped| stopped.code == FOLDER_TAKEN)
+    }
+
     /// Whether `later` is the same card, copied whole. Cards are often
     /// plugged in at the same place and have small files in common: one that
-    /// was not copied whole must stay in sight.
+    /// was not copied whole must stay in sight. After a dispute, the card
+    /// goes to another folder.
     pub fn is_covered_by(&self, later: &Self) -> bool {
         let (this, then) = (&self.started, &later.started);
         if later.complete.is_none()
-            || (&this.source, &this.folder) != (&then.source, &then.folder)
+            || this.source != then.source
+            || (this.folder != then.folder && !self.is_disputed())
             || this.files > then.files
             || this.bytes > then.bytes
         {
             return false;
         }
-        let there: BTreeSet<_> = later.files.iter().map(|f| (&f.path, f.hash)).collect();
-        self.files
-            .iter()
-            .all(|file| there.contains(&(&file.path, file.hash)))
+        let there: BTreeSet<_> = later.on_card().collect();
+        self.on_card().all(|file| there.contains(&file))
+    }
+}
+
+impl Ingest {
+    /// The files copied, by their path on the card.
+    pub fn on_card(&self) -> impl Iterator<Item = (&str, Hash)> {
+        let start = self.started.folder.len() + 1;
+        let files = self.files.iter();
+        files.filter_map(move |file| Some((file.path.get(start..)?, file.hash)))
     }
 }
 

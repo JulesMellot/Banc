@@ -4,25 +4,52 @@ Copies a camera card, a disk or a folder into a project, checks the copy, and sa
 
 ## Using it
 
-In the window, under the project: **Ajouter des rushes**, then the folder, the shoot day and the camera, then **Copier et vérifier**. The files go to `Rushes/D03/CamA/`, with the folders of the card. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Deux copies vérifiées, vous pouvez formater la carte".
+In the window, under the project: **Ajouter des rushes**, then the folder, the shoot day and the camera, then **Copier et vérifier**. Each card has its own folder, `Rushes/D03/CamA/Carte01/`, then `Carte02`, with the folders of the card in it. Banc chooses the number and shows the folder before the copy. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Deux copies vérifiées, vous pouvez formater la carte".
 
 The same from a terminal, as the editor. Each command prints JSON, one object per line.
 
 ```sh
+banc-agent ingest --plan --day 3 --camera A "Film" /Volumes/A001   # the folder it would go to
 banc-agent ingest --day 3 --camera A "Film" /Volumes/A001
 banc-agent ingest --check "Film"
 ```
 
-The camera is 1 to 8 letters or digits, written in capitals. **Many cameras give the same names to each card** (`C0001.MP4`, `MEDIAPRO.XML`). A second card for the same day and camera is then refused, and nothing is replaced. The window offers the next free camera name in one click: A, then `A2`, `A3`. This needs a file of the same name and another size: if every size is the same, the copy stops at the first file that differs instead, and the name is to be typed.
+The camera is 1 to 8 letters or digits, written in capitals.
+
+## The folder of a card
+
+The rules are pure functions in `banc_agent::project::ingest::plan`, which is also the only place that names `D03`, `CamA` and `Carte01`.
+
+**The number.** One more than the highest number ever used for this day and camera, so a number is never used again. Banc looks at the server's list, retired files included, at the folders of this workstation, even empty, and at the reports of the copies started here. It asks the server for the list each time: this workstation may never have synchronized the project. Two digits at least, 999 at most.
+
+**The same card again goes on in its folder**, after a cut, after more was shot on it, or when a colleague copied it. A folder is taken for the one of the card only if all of this is true:
+
+1. every file that both have has the same name and the same size;
+2. the folder has the whole card; or it has nothing else than files of the card (proxies aside), and either a report here has this exact list of names, sizes and dates, or a file of 1 MB or more is in both;
+3. **the contents are the same**. The copy compares every file that both have, before it writes anything. It reads the card, and takes the other hash from the report, from the team's list, or from the disk.
+
+**In doubt it is another card, and it gets a new folder.** Many cameras give the same names to each card (`C0001.MP4`, `MEDIAPRO.XML`), sometimes with the same sizes. A copy too many costs space, and two cards in one folder cannot be told apart again.
+
+What the window shows before the copy is a quick guess: it compares both ends of 16 files at most. The copy has the last word, and the report names the folder.
+
+**Projects of before.** Older versions of Banc put the cards right under `CamA/`. Nothing is moved or renamed there. Such a card copied again, or cut, goes on there, and the next one goes to `Carte01`. An older version on another workstation receives the new folders like any other path. Its own copies still go under `CamA/`.
+
+### Two workstations at the same moment
+
+Two people who copy two cards of one camera at the same time may both get `Carte02`: each only sees the other's files once they are published. Nothing is lost or replaced:
+
+- **Names in common, other contents**: the server keeps the first one published and refuses the other, which stays on its workstation. The card of the second person is not announced as safe. At the next synchronization, the window says that another workstation used this folder, and "Reprendre la copie" copies the card to a new one. The files refused stay in the first folder of this workstation, listed as different at each synchronization, until a person removes them. That card is not imported into Resolve from there.
+- **No name in common**: both cards are published whole in one folder, and each is announced as safe on its own proofs. The folder mixes two cards, and Banc does not say it.
+
+Only a number reserved on the server would prevent this. It does not exist.
 
 ## Before anything is copied
 
-The copy does not start if one of these is found. The first four are listed with their files.
+The copy does not start if one of these is found. The first three are listed with their files.
 
-- a name that one of the three systems refuses, or a path too long once in the project;
+- a name that one of the three systems refuses, or a path too long once in the project: 512 bytes, `Rushes/D03/CamA/Carte01/` included;
 - two names that differ only by their case;
-- a file of the project, here or on another workstation, with the same name and another size;
-- the same name in another case;
+- in the folder of this same card, a file that has not the size of the card's any more;
 - a source inside the Banc volume, or that contains it;
 - not enough space: what is left to copy, 1% and 256 MB;
 - another copy running in this project.
@@ -37,11 +64,11 @@ The program runs as the user (`banc_agent::project::ingest`), never in the servi
 2. The copy is flushed to the disk, then read back and hashed. Another hash stops everything.
 3. It gets its name in one step, which fails if the name is taken. So a file under its final name is whole and verified, and a synchronization can publish it at once.
 
-A file already there is compared by content with the one of the card: the same is kept, another one stops the copy. At the end, the card is listed again: a file added or changed meanwhile stops the copy too.
+A file already there is compared by content with the one of the card: the same is kept, a damaged one stops the copy. At the end, the card is listed again: a file added or changed meanwhile stops the copy too.
 
 **The card is only read.** Banc opens its files for reading and writes, renames or deletes nothing on it. The system itself may note the date of the last access or add its own files, as with any card that is plugged in.
 
-**After an interruption**, "Reprendre la copie" does the same work again. The card is read whole once more, and so are the files already copied: one may have been damaged since, under the same date. They are not written again. A file cut in the middle starts from its beginning.
+**After an interruption**, "Reprendre la copie" does the same work again, in the same folder. The card is read whole once more, and so are the files already copied: one may have been damaged since, under the same date. They are not written again. A file cut in the middle starts from its beginning.
 
 The program reads 1 MB at a time, whatever the size of the files. See [the measurements](measurements.md#copying-a-card).
 
@@ -104,7 +131,7 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 ### The import
 
 - **Which files**: those of the cards whose copy is complete, read back, and unchanged since. They must have been copied on this workstation.
-- **Bins**: `D03`, then `CamA`, `CamA2`: the folders of the card. `banc_agent::project::ingest::plan::bins` is the only place that names them.
+- **Bins**: `D03`, `CamA`, then `Carte01`: the folders of the card. A card right under `CamA/`, copied by an older version, goes to the bin of the camera, and what was imported there stays. `banc_agent::project::ingest::plan::bins` is the only place that names them.
 - **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip or an image sequence is one entry. An entry comes in only if every file of it is verified.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone. So a second click, another workstation or a cut in the middle adds nothing twice, and a bin that exists is used.
 - What Resolve refuses, and the files that it does not read, are listed. If Resolve does not make a bin or does not add to it, a colleague may hold it: the window says to try later.
@@ -165,3 +192,4 @@ If the render settings do not come back as they were, Banc says so and renders n
 - No button to stop a copy. Unplugging the card stops it, and nothing is lost.
 - While the window is closed, a [notification](notifications.md) tells once that a card is safe. It does not come back if the word is taken back later: look in the window before formatting.
 - A rush moved on purpose shows as changed.
+- While a card copied again is compared with its folder, there is no new report: a window opened then shows the card as it was. A cut at that moment loses only this comparison.

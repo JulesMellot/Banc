@@ -644,13 +644,18 @@ async fn run_ingest(
             source,
             day,
             camera,
+            plan,
         } => {
             let order = ingest::Order {
                 source,
                 day,
                 camera,
             };
-            ingest_card(socket, name, volume, &order).await
+            if plan {
+                plan_card(socket, name, volume, &order).await
+            } else {
+                ingest_card(socket, name, volume, &order).await
+            }
         }
     };
     let (line, code) = match result {
@@ -662,6 +667,20 @@ async fn run_ingest(
     };
     print(&format!("{line}\n"))?;
     Ok(code)
+}
+
+async fn plan_card(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    order: &ingest::Order,
+) -> Result<serde_json::Value, project::ProjectError> {
+    // Only looks: does not create the volume.
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let found = project::find(socket, name).await?;
+    let team = ingest::Team::fetch(socket, &volume, &found).await?;
+    let destination = ingest::destination(&volume, &found, order, &team)?;
+    Ok(serde_json::json!({ "type": "destination", "destination": destination }))
 }
 
 async fn ingest_card(
@@ -680,15 +699,12 @@ async fn ingest_card(
         Some(volume) => volume,
         None => project::volume(socket, Creation::Preferred).await?,
     };
-    let outcome = ingest::copy(&volume, &found, order, |progress| {
+    let team = ingest::Team::fetch(socket, &volume, &found).await?;
+    let outcome = ingest::copy(&volume, &found, order, &team, |progress| {
         say("copy", serde_json::json!(progress));
     })?;
-    if let ingest::Outcome::Refused {
-        problems,
-        next_camera,
-    } = outcome
-    {
-        let ingest = serde_json::json!({ "refused": problems, "next_camera": next_camera });
+    if let ingest::Outcome::Refused(problems) = outcome {
+        let ingest = serde_json::json!({ "refused": problems });
         return Ok(serde_json::json!({ "type": "done", "ingest": ingest }));
     }
     // What was copied before a stop goes to the team too.
