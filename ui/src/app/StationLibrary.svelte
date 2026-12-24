@@ -4,7 +4,7 @@
   import { hasMessage, t } from '../lib/i18n';
   import LibraryValues from './LibraryValues.svelte';
   import Row from './Row.svelte';
-  import type { Library } from './station.svelte';
+  import type { Library } from './setup.svelte';
 
   let { banc, library }: { banc: Commands; library: Library } = $props();
 

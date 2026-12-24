@@ -2,7 +2,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n';
   import Row from './Row.svelte';
-  import type { Settings } from './station.svelte';
+  import type { Settings } from './setup.svelte';
 
   let { settings }: { settings: Settings } = $props();
 

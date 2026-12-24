@@ -7,7 +7,7 @@
   import type { Screen } from './Nav.svelte';
   import type { Projects } from './projects.svelte';
   import Row from './Row.svelte';
-  import type { Library, Settings } from './station.svelte';
+  import type { Library, Settings } from './setup.svelte';
   import StationAbout from './StationAbout.svelte';
   import StationBanc from './StationBanc.svelte';
   import StationLeave from './StationLeave.svelte';

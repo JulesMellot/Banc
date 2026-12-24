@@ -36,7 +36,7 @@
   import { Signing } from './signing.svelte';
   import Silent from './Silent.svelte';
   import Station from './Station.svelte';
-  import { Library, Settings } from './station.svelte';
+  import { Library, Settings } from './setup.svelte';
 
   const STATUS_EVERY_MS = 5000;
   /** Workstations say what they have open every minute. */
