@@ -2,7 +2,7 @@
 //! depot. Someone formats a card on this word: most tests check that it does
 //! not come.
 
-use banc_agent::project::ingest::{self, Order, Outcome, State, Summary, Telling};
+use banc_agent::project::ingest::{self, Order, Outcome, State, Summary, Team, Telling};
 
 use super::*;
 
@@ -11,7 +11,7 @@ const CLIPS: [(&str, &[u8]); 3] = [
     ("CLIP/A002.mov", b"second"),
     ("CLIP/A003.mov", b"third"),
 ];
-const FOLDER: &str = "Rushes/D03/CamA";
+const FOLDER: &str = "Rushes/D03/CamA/Carte01";
 
 impl Studio {
     fn card(&self) -> PathBuf {
@@ -25,17 +25,32 @@ impl Studio {
         }
     }
 
-    fn copy_card(&self) {
-        assert_eq!(self.try_copy(), Outcome::Copied);
+    async fn copy_card(&self) {
+        assert_eq!(self.try_copy(0).await, Outcome::Copied);
     }
 
-    fn try_copy(&self) -> Outcome {
+    async fn team(&self, machine: usize) -> Team {
+        let socket = &self.agents[machine].socket;
+        Team::fetch(socket, &self.volume(machine), &self.project)
+            .await
+            .unwrap()
+    }
+
+    async fn try_copy(&self, machine: usize) -> Outcome {
         let order = Order {
             source: self.card(),
             day: 3,
             camera: "A".to_owned(),
         };
-        ingest::copy(&self.volume(0), &self.project, &order, |_| {}).unwrap()
+        let team = self.team(machine).await;
+        ingest::copy(&self.volume(machine), &self.project, &order, &team, |_| {}).unwrap()
+    }
+
+    async fn cards(&self, machine: usize) -> Vec<Summary> {
+        let socket = &self.agents[machine].socket;
+        ingest::check(socket, &self.volume(machine), "Film", Telling::Nothing)
+            .await
+            .unwrap()
     }
 
     /// What the window shows, asked the way it asks: from the disk, by a
@@ -77,7 +92,7 @@ impl Studio {
 async fn a_card_is_safe_once_the_depot_has_every_file() {
     let studio = Studio::open().await;
     studio.fill_card();
-    studio.copy_card();
+    studio.copy_card().await;
     let found = studio.card_state().await;
     assert_eq!((found.state, found.at_depot), (State::Waiting, 0));
     assert_eq!((found.copied, found.published), (3, 0));
@@ -106,7 +121,7 @@ async fn a_card_is_safe_once_the_depot_has_every_file() {
 async fn a_depot_that_goes_offline_midway_leaves_the_card_waiting() {
     let mut studio = Studio::open().await;
     studio.fill_card();
-    studio.copy_card();
+    studio.copy_card().await;
     // One clip reaches the depot, then it goes off.
     let held = [banc_blobs::Hash::of(CLIPS[0].1)];
     let first = studio.file(0, &format!("{FOLDER}/{}", CLIPS[0].0));
@@ -132,7 +147,7 @@ async fn a_depot_that_goes_offline_midway_leaves_the_card_waiting() {
 async fn a_file_the_depot_lost_is_not_counted_until_it_has_it_again() {
     let studio = Studio::open().await;
     studio.fill_card();
-    studio.copy_card();
+    studio.copy_card().await;
     studio.sync(0, false).await;
     studio.wait_depot(3).await;
     // The server still believes that the depot has everything.
@@ -152,7 +167,7 @@ async fn a_file_the_depot_lost_is_not_counted_until_it_has_it_again() {
 async fn a_copy_damaged_before_it_is_published_never_makes_a_card_safe() {
     let studio = Studio::open().await;
     studio.fill_card();
-    studio.copy_card();
+    studio.copy_card().await;
     damage(&studio.file(0, &format!("{FOLDER}/{}", CLIPS[1].0)));
     let report = studio.sync(0, false).await;
     assert_eq!(report.published, 2);
@@ -171,9 +186,9 @@ async fn a_copy_damaged_before_it_is_published_never_makes_a_card_safe() {
     // Copying the card again finds it, whatever its date says. Once it is
     // out of the way, the card gives the good one.
     let damaged = studio.file(0, &format!("{FOLDER}/{}", CLIPS[1].0));
-    assert_eq!(studio.try_copy(), Outcome::Stopped);
+    assert_eq!(studio.try_copy(0).await, Outcome::Stopped);
     std::fs::remove_file(damaged).unwrap();
-    studio.copy_card();
+    studio.copy_card().await;
     assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
     for _ in 0..200 {
         let cards = ingest::check(
@@ -208,13 +223,20 @@ async fn a_synchronization_during_the_copy_sees_whole_files_only() {
         day: 3,
         camera: "A".to_owned(),
     };
+    let team = studio.team(0).await;
     // The copy waits in the middle of the large file for a synchronization.
     tokio::task::block_in_place(|| {
-        ingest::copy(&studio.volume(0), &studio.project, &order, |progress| {
-            let report = handle.block_on(studio.sync(0, false));
-            assert_eq!(report.issues, []);
-            published.push((progress.done, report.published));
-        })
+        ingest::copy(
+            &studio.volume(0),
+            &studio.project,
+            &order,
+            &team,
+            |progress| {
+                let report = handle.block_on(studio.sync(0, false));
+                assert_eq!(report.issues, []);
+                published.push((progress.done, report.published));
+            },
+        )
         .unwrap()
     });
     assert_eq!(
@@ -269,9 +291,16 @@ async fn the_command_goes_on_without_its_window() {
     let answer = run(command(&["--check", "--", "Film"])).await;
     assert_eq!(answer["ingests"][0]["state"], "safe");
     std::fs::write(studio.card().join(CLIPS[2].0), b"longer than before").unwrap();
-    let answer = run(command(&["--day", "3", "--camera", "a", "Film", card])).await;
-    assert_eq!(answer["ingest"]["refused"][0]["kind"], "taken");
-    assert_eq!(answer["ingest"]["next_camera"], "A2");
+    // Another card: the window shows its folder, then copies it there.
+    let ask = ["--day", "3", "--camera", "a", "Film", card];
+    let answer = run(command(&[&["--plan"], &ask[..]].concat())).await;
+    let second = "Rushes/D03/CamA/Carte02";
+    let expected = serde_json::json!({ "folder": second, "again": false });
+    assert_eq!(answer["destination"], expected);
+    let answer = run(command(&ask)).await;
+    assert_eq!(answer["ingest"]["refused"], serde_json::json!([]));
+    let copied = studio.file(0, &format!("{second}/{}", CLIPS[2].0));
+    assert_eq!(std::fs::read(copied).unwrap(), b"longer than before");
     let answer = run(command(&["--day", "0", "--camera", "a", "Film", card])).await;
     assert_eq!(answer["code"], "ingest_place");
     studio.close().await;
@@ -288,7 +317,7 @@ async fn a_card_of_many_files_is_confirmed_over_several_looks() {
         let name = format!("{number:05}.dng");
         std::fs::write(studio.card().join(&name), name).unwrap();
     }
-    studio.copy_card();
+    studio.copy_card().await;
     studio.sync(0, false).await;
     studio.wait_depot(FILES as i64).await;
     let look = async |budget| {
@@ -325,7 +354,7 @@ async fn a_rush_freed_on_purpose_leaves_the_card_safe() {
     use banc_agent::project::free;
     let studio = Studio::open().await;
     studio.fill_card();
-    studio.copy_card();
+    studio.copy_card().await;
     studio.sync(0, false).await;
     studio.wait_state(State::Safe).await;
     studio.sync(1, true).await;
@@ -353,4 +382,60 @@ async fn a_rush_freed_on_purpose_leaves_the_card_safe() {
     studio.write(0, &format!("{FOLDER}/{}", CLIPS[1].0), b"edited");
     assert_eq!(studio.card_state().await.state, State::Changed);
     studio.close().await;
+}
+
+/// This workstation never synchronized the project: the server knows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_card_copied_elsewhere_keeps_its_folder_and_its_number() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card().await;
+    studio.sync(0, false).await;
+    // The same card, on the other workstation.
+    assert_eq!(studio.try_copy(1).await, Outcome::Copied);
+    let first = studio.cards(1).await.remove(0);
+    assert_eq!(first.folder, FOLDER);
+    // Another one.
+    std::fs::write(studio.card().join(CLIPS[1].0), b"SECOND").unwrap();
+    assert_eq!(studio.try_copy(1).await, Outcome::Copied);
+    let second = studio.cards(1).await.remove(0);
+    assert_eq!(second.folder, "Rushes/D03/CamA/Carte02");
+    studio.close().await;
+}
+
+/// Two people copy two cards of one camera at the same moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn two_cards_that_took_the_same_number_are_both_kept() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    studio.copy_card().await;
+    std::fs::write(studio.card().join(CLIPS[1].0), b"SECOND").unwrap();
+    assert_eq!(studio.try_copy(1).await, Outcome::Copied);
+    assert_eq!(studio.cards(1).await[0].folder, FOLDER);
+    studio.sync(0, false).await;
+    // The second one to publish is refused the place, and keeps its file.
+    let report = studio.sync(1, false).await;
+    assert_eq!(report.issues.len(), 1, "{report:?}");
+    let clip = format!("{FOLDER}/{}", CLIPS[1].0);
+    assert_eq!(studio.read(0, &clip), b"second");
+    assert_eq!(studio.read(1, &clip), b"SECOND");
+    studio.sync(1, false).await;
+    let lost = studio.cards(1).await.remove(0);
+    assert_eq!(lost.state, State::Stopped);
+    assert_eq!(lost.stopped.unwrap().code, "ingest_folder_taken");
+    studio.wait_state(State::Safe).await;
+
+    // "Reprendre la copie" gives it a folder of its own, and it gets safe.
+    assert_eq!(studio.try_copy(1).await, Outcome::Copied);
+    studio.sync(1, false).await;
+    for _ in 0..200 {
+        let cards = studio.cards(1).await;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].folder, "Rushes/D03/CamA/Carte02");
+        if cards[0].state == State::Safe {
+            return studio.close().await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never safe");
 }

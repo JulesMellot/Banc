@@ -3,7 +3,14 @@
   import { onMount } from 'svelte';
 
   import { isMoving } from '../lib/agent';
-  import type { Card, Commands, Ingest, IngestAnswer, IngestProgress } from '../lib/agent';
+  import type {
+    Card,
+    Commands,
+    Destination,
+    Ingest,
+    IngestAnswer,
+    IngestProgress,
+  } from '../lib/agent';
   import { errorMessage, relativeTime } from '../lib/format';
   import { hasMessage, t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
@@ -11,6 +18,8 @@
   /** Only while a card waits for something. */
   const LOOK_EVERY_MS = 10_000;
   const MAX_PROBLEMS = 20;
+  /** The person may still be typing the camera. */
+  const TYPING_MS = 400;
 
   let {
     banc,
@@ -40,7 +49,35 @@
 
   const busy = $derived(copying || cards.some((card) => card.state === 'copying'));
 
-  const nextCamera = $derived(answer?.next_camera ?? '');
+  /** Where the card would go. `null`: not known, the copy will say. */
+  let destination = $state<Destination | null>(null);
+  let choosing = $state(false);
+
+  $effect(() => {
+    const card = { source, day, camera: camera.trim() };
+    destination = null;
+    choosing = false;
+    if (!asking || busy || card.source === '' || card.camera === '' || !card.day) {
+      return;
+    }
+    let stale = false;
+    choosing = true;
+    const timer = setTimeout(() => {
+      void banc
+        .planCard(project, card)
+        .catch(() => null)
+        .then((found) => {
+          if (!stale) {
+            destination = found;
+            choosing = false;
+          }
+        });
+    }, TYPING_MS);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
 
   async function look() {
     if (looking) {
@@ -140,12 +177,6 @@
     {#if answer.refused.length > MAX_PROBLEMS}
       <p>{t('ingest.more', { n: answer.refused.length - MAX_PROBLEMS })}</p>
     {/if}
-    {#if nextCamera}
-      <p>{t('ingest.next_camera', { camera: nextCamera })}</p>
-      <button onclick={() => copy({ source, day, camera: nextCamera })} disabled={busy}>
-        {t('ingest.copy_as', { camera: nextCamera })}
-      </button>
-    {/if}
   </div>
 {/if}
 {#if answer?.publish_error}
@@ -173,7 +204,20 @@
       {t('ingest.camera')}
       <input bind:value={camera} maxlength="8" pattern="[A-Za-z0-9]+" required autocomplete="off" />
     </label>
-    <button type="submit" disabled={source === ''}>{t('ingest.start')}</button>
+    {#if source}
+      <p aria-live="polite">
+        {#if choosing}
+          {t('ingest.place.looking')}
+        {:else if destination?.again}
+          {t('ingest.place.again', { folder: destination.folder })}
+        {:else if destination}
+          {t('ingest.place.new', { folder: destination.folder })}
+        {:else}
+          {t('ingest.place.unknown')}
+        {/if}
+      </p>
+    {/if}
+    <button type="submit" disabled={source === '' || choosing}>{t('ingest.start')}</button>
   </form>
 {/if}
 

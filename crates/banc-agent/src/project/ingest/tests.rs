@@ -48,6 +48,17 @@ impl Bench {
     }
 
     fn here(&self, path: &str) -> PathBuf {
+        self.in_card(1, path)
+    }
+
+    /// In the folder of a card, by its number.
+    fn in_card(&self, card: u32, path: &str) -> PathBuf {
+        let folder = format!("Carte{card:02}");
+        self.under_camera(&folder).join(path)
+    }
+
+    /// Where an older version of Banc put the cards.
+    fn under_camera(&self, path: &str) -> PathBuf {
         self.volume().join("Film/Rushes/D03/CamA").join(path)
     }
 
@@ -66,7 +77,67 @@ impl Bench {
     }
 
     fn copy_with(&self, progress: impl FnMut(Progress)) -> Result<Outcome> {
-        copy(&self.volume(), &self.project, &self.order(), progress)
+        self.copy_as(&self.order(), progress)
+    }
+
+    fn copy_as(&self, order: &Order, progress: impl FnMut(Progress)) -> Result<Outcome> {
+        let team = Team::known(&self.volume(), &self.project)?;
+        copy(&self.volume(), &self.project, order, &team, progress)
+    }
+
+    /// The folder of the camera's next copy, as the window shows it, and
+    /// whether the card seems to be there.
+    fn destination(&self) -> (String, bool) {
+        let team = Team::known(&self.volume(), &self.project).unwrap();
+        let found = destination(&self.volume(), &self.project, &self.order(), &team).unwrap();
+        let folder = found.folder.strip_prefix("Rushes/D03/CamA").unwrap();
+        (folder.trim_start_matches('/').to_owned(), found.again)
+    }
+
+    /// Checks what the window announces, then copies there.
+    fn copy_to(&self, folder: &str, again: bool) {
+        assert_eq!(self.destination(), (folder.to_owned(), again));
+        assert_eq!(self.copy().unwrap(), Outcome::Copied);
+        let report = self.reports().pop().unwrap();
+        let expected = format!("Rushes/D03/CamA/{folder}");
+        assert_eq!(report.started.folder, expected.trim_end_matches('/'));
+    }
+
+    /// What the team has, as the last synchronization left it.
+    fn publish(&self, files: &[(&str, &[u8])]) {
+        let mut index = Index {
+            uid: "u".to_owned(),
+            ..Index::default()
+        };
+        for (path, content) in files {
+            let remote = super::super::Remote {
+                version: super::super::Version {
+                    hash: Hash::of(content),
+                    revision: 1,
+                },
+                size: content.len() as u64,
+                retired: false,
+            };
+            index.team.insert((*path).to_owned(), remote);
+        }
+        let private = self.volume().join("Film").join(LOCAL_DIR);
+        fs::create_dir_all(&private).unwrap();
+        index.save(&private.join(super::super::INDEX)).unwrap();
+    }
+
+    /// Moves the copy of the card where the version before put it, with a
+    /// report as it wrote them.
+    fn as_before(&self) {
+        for name in ["CLIP", "INDEX.XML"] {
+            fs::rename(self.here(name), self.under_camera(name)).unwrap();
+        }
+        fs::remove_dir(self.here("")).unwrap();
+        let report = self.reports().pop().unwrap();
+        let text = fs::read_to_string(&report.file).unwrap();
+        let mark = format!(",\"card\":\"{}\"", report.started.card.unwrap());
+        assert!(text.contains(&mark), "{text}");
+        let text = text.replace(&mark, "").replace("CamA/Carte01", "CamA");
+        fs::write(&report.file, text).unwrap();
     }
 
     fn copy(&self) -> Result<Outcome> {
@@ -124,7 +195,10 @@ fn a_card_is_copied_with_its_structure_and_left_as_it_was() {
     let report = bench.reports().pop().unwrap();
     assert!(report.complete.is_some());
     assert_eq!(report.files.len(), 3);
-    assert_eq!(report.files[0].path, "Rushes/D03/CamA/CLIP/A001.mov");
+    assert_eq!(
+        report.files[0].path,
+        "Rushes/D03/CamA/Carte01/CLIP/A001.mov"
+    );
     assert_eq!(report.files[1].hash, Hash::of(b"second"));
     assert_eq!(report.started.left_out, [".hidden"]);
     assert!(!folder_of_reports(&bench.volume().join("Film"))
@@ -159,7 +233,8 @@ fn a_cut_copy_goes_on_and_never_trusts_a_partial_file() {
         (State::Interrupted, State::Copying)
     );
 
-    assert_eq!(bench.copy().unwrap(), Outcome::Copied);
+    // "Reprendre la copie": in the same folder.
+    bench.copy_to("Carte01", true);
     assert_eq!(fs::read(bench.here("CLIP/A002.mov")).unwrap(), b"second");
     let reports = bench.reports();
     assert_eq!(reports.len(), 2, "both reports are kept");
@@ -172,72 +247,275 @@ fn a_cut_copy_goes_on_and_never_trusts_a_partial_file() {
 #[test]
 fn a_short_file_at_its_place_is_not_taken_for_the_whole() {
     let bench = Bench::new();
+    bench.copy().unwrap();
     bench.put("CLIP/A002.mov", b"sec");
-    let Outcome::Refused {
-        problems,
-        next_camera,
-    } = bench.copy().unwrap()
-    else {
+    fs::remove_file(bench.here("CLIP/A001.mov")).unwrap();
+    // The report tells that it is the same card, and its copy is damaged.
+    assert_eq!(bench.destination(), ("Carte01".to_owned(), true));
+    let Outcome::Refused(problems) = bench.copy().unwrap() else {
         panic!("copied over a partial file");
     };
-    assert_eq!(next_camera.as_deref(), Some("A2"));
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].path, "CLIP/A002.mov");
     assert_eq!(problems[0].kind, ProblemKind::Taken);
     assert_eq!(fs::read(bench.here("CLIP/A002.mov")).unwrap(), b"sec");
     assert!(!bench.here("CLIP/A001.mov").exists(), "before any copy");
-    assert!(bench.reports().is_empty());
+    assert_eq!(bench.reports().len(), 1);
 }
 
 #[test]
-fn the_same_file_is_skipped_and_another_one_stops_the_copy() {
+fn the_same_file_is_skipped_and_a_damaged_one_stops_the_copy() {
     let bench = Bench::new();
-    bench.put("CLIP/A002.mov", b"second");
-    let modified = fs::metadata(bench.here("CLIP/A002.mov"))
-        .unwrap()
-        .modified()
-        .unwrap();
-    assert_eq!(bench.copy().unwrap(), Outcome::Copied);
-    let after = fs::metadata(bench.here("CLIP/A002.mov")).unwrap();
-    assert_eq!(after.modified().unwrap(), modified, "not written again");
+    bench.copy().unwrap();
+    let modified = || {
+        let copy = fs::metadata(bench.here("CLIP/A002.mov")).unwrap();
+        copy.modified().unwrap()
+    };
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let write = |content: &[u8]| {
+        bench.put("CLIP/A002.mov", content);
+        let file = File::options()
+            .write(true)
+            .open(bench.here("CLIP/A002.mov"));
+        file.unwrap().set_modified(old).unwrap();
+    };
+    write(b"second");
+    bench.copy_to("Carte01", true);
+    assert_eq!(modified(), old, "not written again");
 
-    // Another card, with the names and sizes of the first.
-    bench.on_card("CLIP/A002.mov", b"SECOND");
+    // The size of the good one: only its content tells.
+    write(b"SECOND");
     assert_eq!(bench.copy().unwrap(), Outcome::Stopped);
     let conflict = ("ingest_conflict".to_owned(), "CLIP/A002.mov".to_owned());
     assert_eq!(bench.stopped(), conflict);
-    assert_eq!(fs::read(bench.here("CLIP/A002.mov")).unwrap(), b"second");
-    assert_eq!(
-        fs::read(bench.card().join("CLIP/A002.mov")).unwrap(),
-        b"SECOND"
+    assert_eq!(fs::read(bench.here("CLIP/A002.mov")).unwrap(), b"SECOND");
+    assert!(!bench.in_card(2, "").exists());
+}
+
+/// Cameras that give the same names, and often the same sizes, to each card.
+#[test]
+fn another_card_with_the_same_names_gets_its_own_folder() {
+    let bench = Bench::new();
+    bench.copy_to("Carte01", false);
+    let first = snapshot(&bench.in_card(1, ""));
+    // The window sees it at once: the end of a file differs.
+    bench.on_card("CLIP/A002.mov", b"SECOND");
+    let clip = File::options()
+        .write(true)
+        .open(bench.card().join("CLIP/A002.mov"));
+    let later = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_009_000);
+    clip.unwrap().set_modified(later).unwrap();
+    bench.copy_to("Carte02", false);
+    // In the middle of a large file, under the same date: only the copy sees
+    // it.
+    let mut clip = vec![7; 3 * PIECE + 11];
+    clip[PIECE] = 8;
+    bench.on_card("CLIP/A001.mov", &clip);
+    assert_eq!(bench.destination(), ("Carte02".to_owned(), true));
+    assert_eq!(bench.copy().unwrap(), Outcome::Copied);
+    assert_eq!(fs::read(bench.in_card(3, "CLIP/A001.mov")).unwrap(), clip);
+    // Another size.
+    bench.on_card("CLIP/A002.mov", b"longer than the first");
+    bench.copy_to("Carte04", false);
+    assert_eq!(snapshot(&bench.in_card(1, "")), first);
+    let folders: Vec<_> = bench
+        .reports()
+        .iter()
+        .map(|r| r.started.folder.clone())
+        .collect();
+    let expected = [1, 2, 3, 4].map(|card| format!("Rushes/D03/CamA/Carte0{card}"));
+    assert_eq!(folders, expected);
+}
+
+/// Copied, not formatted, then more was shot on it.
+#[test]
+fn a_card_with_more_clips_goes_on_in_its_folder() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    bench.on_card("CLIP/A003.mov", b"third");
+    bench.copy_to("Carte01", true);
+    assert_eq!(fs::read(bench.here("CLIP/A003.mov")).unwrap(), b"third");
+    // Emptied, with the same index and another clip: another card.
+    for name in ["A001", "A002", "A003"] {
+        fs::remove_file(bench.card().join(format!("CLIP/{name}.mov"))).unwrap();
+    }
+    bench.on_card("CLIP/B001.mov", b"another card");
+    bench.copy_to("Carte02", false);
+    assert!(!bench.here("CLIP/B001.mov").exists());
+}
+
+/// Two cards read by the same reader, the first one cut early.
+#[test]
+fn another_card_does_not_go_on_in_the_folder_of_a_cut_one() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    let report = bench.reports().pop().unwrap();
+    let text = fs::read_to_string(&report.file).unwrap();
+    fs::write(
+        &report.file,
+        text.lines().take(2).collect::<Vec<_>>().join("\n"),
+    )
+    .unwrap();
+    fs::remove_dir_all(bench.here("")).unwrap();
+    // Its number stays its own, with no file at all.
+    bench.on_card("CLIP/A002.mov", b"of another card");
+    bench.copy_to("Carte02", false);
+    // The first card again.
+    bench.on_card("CLIP/A002.mov", b"second");
+    bench.copy_to("Carte01", true);
+}
+
+/// Another workstation copied it: this one may have nothing but the list.
+#[test]
+fn a_card_that_the_team_has_goes_on_in_its_folder() {
+    let bench = Bench::new();
+    let clip = vec![7; 3 * PIECE + 11];
+    let files = [
+        ("Rushes/D03/CamA/Carte03/CLIP/A001.mov", &clip[..]),
+        ("Rushes/D03/CamA/Carte03/CLIP/A002.mov", b"second"),
+        ("Rushes/D03/CamA/Carte03/INDEX.XML", b""),
+        ("Rushes/D03/CamA/Carte03/CLIP/Proxy/A001.mov", b"small"),
+    ];
+    bench.publish(&files);
+    bench.copy_to("Carte03", true);
+    fs::remove_dir_all(bench.volume().join("Film")).unwrap();
+
+    // The names and the sizes of the team's card, with another content.
+    let others = [files[0], (files[1].0, b"others"), files[2]];
+    bench.publish(&others);
+    assert_eq!(bench.copy().unwrap(), Outcome::Copied);
+    let report = bench.reports().pop().unwrap();
+    assert_eq!(report.started.folder, "Rushes/D03/CamA/Carte04");
+    assert!(
+        !bench.in_card(3, "").exists(),
+        "nothing of one in the other"
     );
 }
 
-/// What a workstation that never fetched the rush still knows.
+/// Retired files keep their place, and a folder may have lost its files.
 #[test]
-fn a_place_that_the_team_gave_to_another_file_stops_the_copy() {
+fn a_number_is_free_only_if_nothing_ever_used_it() {
     let bench = Bench::new();
-    let path = "Rushes/D03/CamA/CLIP/A002.mov";
-    for (size, hash) in [(6, Hash::of(b"others")), (7, Hash::of(b"longer!"))] {
-        let version = super::super::Version { hash, revision: 1 };
-        let mut index = Index {
-            uid: "u".to_owned(),
-            ..Index::default()
-        };
-        let remote = super::super::Remote {
-            version,
-            size,
-            retired: false,
-        };
-        index.team.insert(path.to_owned(), remote);
-        let private = bench.volume().join("Film").join(LOCAL_DIR);
-        fs::create_dir_all(&private).unwrap();
-        index.save(&private.join(super::super::INDEX)).unwrap();
-        let outcome = bench.copy().unwrap();
-        assert_ne!(outcome, Outcome::Copied);
-        assert!(!bench.here("CLIP/A002.mov").exists());
+    bench.publish(&[("Rushes/D03/CamA/Carte02/old.mov", b"old")]);
+    let path = bench.volume().join("Film/.banc/index.json");
+    let mut index = Index::load(&path).unwrap().unwrap();
+    for remote in index.team.values_mut() {
+        remote.retired = true;
     }
-    assert_eq!(bench.stopped().0, "ingest_conflict");
+    index.save(&path).unwrap();
+    assert_eq!(bench.destination(), ("Carte03".to_owned(), false));
+    fs::create_dir_all(bench.in_card(4, "")).unwrap();
+    bench.copy_to("Carte05", false);
+    fs::create_dir_all(bench.in_card(999, "")).unwrap();
+    bench.on_card("CLIP/A002.mov", b"another card");
+    assert_eq!(bench.copy().unwrap_err().code, "ingest_full");
+}
+
+#[test]
+fn cards_copied_by_the_version_before_keep_working() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    bench.as_before();
+    let old = snapshot(&bench.under_camera(""));
+    let folder = |ready: &Ready| (ready.folder.clone(), ready.bins.len());
+    let cards = || {
+        let (cards, _) = ready(&bench.volume(), "Film").unwrap();
+        cards.iter().map(folder).collect::<Vec<_>>()
+    };
+    let before = ("Rushes/D03/CamA".to_owned(), 2);
+    assert_eq!(cards(), std::slice::from_ref(&before));
+    let report = bench.reports().pop().unwrap();
+    assert_eq!(report.started.card, None);
+    assert!(report.complete.is_some());
+    // The same card stays where it is, and the next one has its folder.
+    bench.copy_to("", true);
+    assert_eq!(snapshot(&bench.under_camera("")), old);
+    bench.on_card("CLIP/A002.mov", b"of another card");
+    bench.copy_to("Carte01", false);
+    let next = ("Rushes/D03/CamA/Carte01".to_owned(), 3);
+    assert_eq!(cards(), [before, next]);
+}
+
+/// Cut before the update, in a folder that already had another card.
+#[test]
+fn a_copy_cut_by_the_version_before_goes_on_where_it_was() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    bench.as_before();
+    let report = bench.reports().pop().unwrap();
+    let text = fs::read_to_string(&report.file).unwrap();
+    fs::write(
+        &report.file,
+        text.lines().take(3).collect::<Vec<_>>().join("\n"),
+    )
+    .unwrap();
+    fs::remove_file(bench.under_camera("CLIP/A002.mov")).unwrap();
+    fs::write(bench.under_camera("CLIP/Z001.mov"), b"another card").unwrap();
+    bench.copy_to("", true);
+    let copied = fs::read(bench.under_camera("CLIP/A002.mov")).unwrap();
+    assert_eq!(copied, b"second");
+}
+
+/// Another workstation chose the same number at the same moment, and its
+/// files were published first.
+#[test]
+fn a_folder_given_to_two_cards_is_said_and_the_card_goes_elsewhere() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    let theirs = [("Rushes/D03/CamA/Carte01/CLIP/A002.mov", &b"theirs"[..])];
+    bench.publish(&theirs);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let look = || {
+        let nobody = bench.dir.path().join("no.sock");
+        let volume = bench.volume();
+        let cards = check(&nobody, &volume, "Film", Telling::Nothing);
+        runtime.block_on(cards).unwrap()
+    };
+    let cards = look();
+    assert_eq!(cards[0].state, State::Stopped);
+    let stopped = cards[0].stopped.as_ref().unwrap();
+    assert_eq!(stopped.code, "ingest_folder_taken");
+    assert_eq!(stopped.path, theirs[0].0);
+    assert_eq!(ready(&bench.volume(), "Film").unwrap().0, []);
+
+    // "Reprendre la copie".
+    bench.copy_to("Carte02", false);
+    let cards = look();
+    assert_eq!(cards.len(), 1, "the first copy is not needed any more");
+    assert_eq!(cards[0].state, State::Waiting);
+    assert_eq!(fs::read(bench.here("CLIP/A002.mov")).unwrap(), b"second");
+}
+
+/// Published while the card was being copied.
+#[test]
+fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
+    let bench = Bench::new();
+    let mut team = Team::known(&bench.volume(), &bench.project).unwrap();
+    let order = bench.order();
+    let asked = Asked::new(&bench.volume(), &bench.project, &order).unwrap();
+    let survey = Survey::new(&asked, &team).unwrap();
+    let path = format!("{}/CLIP/A002.mov", survey.next);
+    bench.publish(&[(&path, b"others")]);
+    team = Team::known(&bench.volume(), &bench.project).unwrap();
+    let work = bench.dir.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let mut run = Run {
+        source: &asked.source,
+        root: &asked.root,
+        folder: survey.next,
+        work: &work,
+        team: &team.0,
+        seen: BTreeMap::new(),
+        meter: Meter::new(&asked.card, |_| {}),
+        buffer: vec![0; PIECE],
+    };
+    let stamp = asked.card.files["CLIP/A002.mov"];
+    let copied = run.file("CLIP/A002.mov", stamp);
+    assert!(matches!(copied, Err(Fault::Taken)));
+    assert!(!bench.here("CLIP/A002.mov").exists());
 }
 
 #[test]
@@ -258,7 +536,7 @@ fn a_source_that_changes_during_the_copy_is_not_complete() {
 fn what_cannot_be_copied_is_said_first() {
     let bench = Bench::new();
     let code = |result: Result<Outcome>| result.unwrap_err().code;
-    let with = |order: Order| code(copy(&bench.volume(), &bench.project, &order, |_| {}));
+    let with = |order: Order| code(bench.copy_as(&order, |_| {}));
     for camera in ["", "../B", "A B"] {
         let camera = camera.to_owned();
         assert_eq!(
@@ -286,7 +564,9 @@ fn what_cannot_be_copied_is_said_first() {
     let empty = bench.dir.path().join("empty");
     fs::create_dir(&empty).unwrap();
     assert_eq!(from(empty), "ingest_empty");
-    let unplugged = copy(&empty_path(), &bench.project, &bench.order(), |_| {});
+    let team = Team(BTreeMap::new());
+    let order = bench.order();
+    let unplugged = copy(&empty_path(), &bench.project, &order, &team, |_| {});
     assert_eq!(code(unplugged), "volume_missing");
 
     let reports = folder_of_reports(&bench.volume().join("Film"));
@@ -386,26 +666,30 @@ fn a_card_that_was_not_copied_whole_stays_in_sight() {
 }
 
 #[test]
-fn a_second_card_is_offered_another_camera() {
+fn a_path_too_long_in_the_folder_of_the_card_is_said_first() {
     let bench = Bench::new();
-    bench.copy().unwrap();
-    bench.on_card("CLIP/A002.mov", b"longer than the first");
-    let refused = |outcome| match outcome {
-        Outcome::Refused { next_camera, .. } => next_camera,
-        other => panic!("{other:?}"),
+    let deep = format!("{}/a.mov", vec!["d".repeat(60); 9].join("/"));
+    bench.on_card(&deep, b"x");
+    let Outcome::Refused(problems) = bench.copy().unwrap() else {
+        panic!("copied");
     };
-    assert_eq!(refused(bench.copy().unwrap()).as_deref(), Some("A2"));
-    let second = Order {
-        camera: "A2".to_owned(),
-        ..bench.order()
+    assert_eq!(problems[0].kind, ProblemKind::BadName);
+    fs::remove_dir_all(bench.card().join("d".repeat(60))).unwrap();
+    // Short enough under the camera, not under its card.
+    let deep = format!(
+        "{}/{}.mov",
+        vec!["d".repeat(60); 7].join("/"),
+        "a".repeat(60)
+    );
+    assert_eq!("Rushes/D03/CamA/".len() + deep.len(), 507);
+    bench.on_card(&deep, b"x");
+    let Outcome::Refused(problems) = bench.copy().unwrap() else {
+        panic!("copied");
     };
-    let copied = copy(&bench.volume(), &bench.project, &second, |_| {});
-    assert_eq!(copied.unwrap(), Outcome::Copied);
-    assert_eq!(refused(bench.copy().unwrap()).as_deref(), Some("A3"));
-    // Another camera would not make a path that is too long shorter.
-    let too_deep = format!("{}/a.mov", vec!["d".repeat(60); 9].join("/"));
-    bench.on_card(&too_deep, b"x");
-    assert_eq!(refused(bench.copy().unwrap()), None);
+    let path = deep;
+    let kind = ProblemKind::BadName;
+    assert_eq!(problems, [Problem { path, kind }]);
+    assert!(bench.reports().is_empty());
 }
 
 /// Deeper than the 260 characters of Windows.
@@ -423,8 +707,7 @@ fn a_deep_card_is_copied_and_its_source_can_be_asked_again() {
         source: source.clone(),
         ..bench.order()
     };
-    let copied = copy(&bench.volume(), &bench.project, &again, |_| {});
-    assert_eq!(copied.unwrap(), Outcome::Copied);
+    assert_eq!(bench.copy_as(&again, |_| {}).unwrap(), Outcome::Copied);
     let reports = bench.reports();
     assert_eq!(reports[1].started.source, source);
     assert!(reports[0].is_covered_by(&reports[1]));
@@ -438,11 +721,11 @@ fn only_whole_and_unchanged_cards_go_to_resolve() {
     bench.copy().unwrap();
     let files = ["CLIP/A001.mov", "CLIP/A002.mov", "INDEX.XML"];
     let expected = Ready {
-        folder: "Rushes/D03/CamA".to_owned(),
-        bins: vec!["D03".to_owned(), "CamA".to_owned()],
+        folder: "Rushes/D03/CamA/Carte01".to_owned(),
+        bins: ["D03", "CamA", "Carte01"].map(str::to_owned).to_vec(),
         files: files
             .iter()
-            .map(|name| format!("Rushes/D03/CamA/{name}"))
+            .map(|name| format!("Rushes/D03/CamA/Carte01/{name}"))
             .collect(),
     };
     assert_eq!(ready(), [expected]);

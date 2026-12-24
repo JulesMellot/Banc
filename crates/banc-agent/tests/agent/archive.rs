@@ -452,7 +452,9 @@ async fn late_work_stays_on_its_workstation_and_is_said() {
         day: 1,
         camera: "A".to_owned(),
     };
-    let copied = ingest::copy(&studio.volume(1), &studio.project, &order, |_| {});
+    let (socket, volume) = (&studio.agents[1].socket, studio.volume(1));
+    let team = ingest::Team::fetch(socket, &volume, &studio.project).await;
+    let copied = ingest::copy(&volume, &studio.project, &order, &team.unwrap(), |_| {});
     assert_eq!(copied.unwrap_err().code, "project_archived");
 
     studio.reopen().await;

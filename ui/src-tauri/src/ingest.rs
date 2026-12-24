@@ -35,6 +35,31 @@ pub async fn ingest_choose(app: tauri::AppHandle) -> CommandResult<Option<String
     }
 }
 
+fn order(project: &str, source: String, day: u16, camera: &str) -> Vec<String> {
+    vec![
+        "--day".to_owned(),
+        day.to_string(),
+        // In one piece: the camera is what someone typed.
+        format!("--camera={camera}"),
+        "--".to_owned(),
+        project.to_owned(),
+        source,
+    ]
+}
+
+/// The folder that the card would go to. Changes nothing.
+#[tauri::command]
+pub async fn ingest_plan(
+    project: String,
+    source: String,
+    day: u16,
+    camera: String,
+) -> CommandResult<Value> {
+    let mut args = order(&project, source, day, &camera);
+    args.insert(0, "--plan".to_owned());
+    run("ingest", args, "destination", |_| {}).await
+}
+
 #[tauri::command]
 pub async fn ingest_copy(
     app: tauri::AppHandle,
@@ -43,15 +68,7 @@ pub async fn ingest_copy(
     day: u16,
     camera: String,
 ) -> CommandResult<Value> {
-    let args = vec![
-        "--day".to_owned(),
-        day.to_string(),
-        // In one piece: the camera is what someone typed.
-        format!("--camera={camera}"),
-        "--".to_owned(),
-        project.clone(),
-        source,
-    ];
+    let args = order(&project, source, day, &camera);
     let answer = run("ingest", args, "ingest", move |line| {
         let progress = json!({
             "project": project,
