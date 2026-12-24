@@ -43,6 +43,31 @@ Replace `<hash>` with the printed value. Both commands accept `--socket <path>` 
 
 **Limit.** A [proof](ingest.md#two-verified-copies) reads the last 16 KiB of a file, not all of it. Damage elsewhere in the file is unknown until the next check, or until someone fetches it.
 
+**An archived project** is checked like the others: its files are the ones nobody opens, so nobody else would notice.
+
+## Erasing on the depot
+
+Apart from the replacement of a damaged file, `banc_agent::files::erase` is the only code of a depot that deletes a file of the team. It follows from an [order signed by the admin key](server.md#archived-and-erased-projects), never from the word of the server.
+
+1. The server says that there is something to erase, at the connection or later. It is a notice without content.
+2. The depot asks for the order and its list. It checks the signature against the admin key it recorded when it joined the team, and the list against the digest of the order. Until both are right, nothing is touched.
+3. It writes the order down, then asks the server, 512 files at a time, which ones may go. The server withdraws the depot from its catalog in the transaction that checks that no project uses them now.
+4. It deletes them, and writes down that the order is done.
+
+| What happens | What the depot does |
+|---|---|
+| It was off | It asks at its next connection. The web admin names it meanwhile |
+| The content entered another project since | The server takes it out of the answer: it stays |
+| A list that is not the signed one, another key | Nothing is deleted, `erasure_refused` in the journal, once |
+| Cut in the middle | The order is on its disk: it goes on at the next start |
+| A file is being sent or checked | It tries again after 10 seconds |
+| A server restored from an older backup | The depot tells it the orders it carried out, with their signatures |
+| An agent that does not know erasing | It never asks. The web admin shows it as late, and nothing is deleted there until it is updated |
+
+**What a lying server can do.** Hold an order back, for ever, or say that a file has to stay. Bring an order back later: it can only delete, on a depot, what the admin agreed to delete once. It cannot add a file, nor make an order. It could lie before the signature, by putting the files of another project in the list. So the window compares the list with the projects that this workstation synchronizes, and signs nothing if one of them uses a file of the list. A project that is not on the admin's workstation is not covered: this is the limit.
+
+An order has no expiry on the depot, because a depot may stay off for months. The workstations delete nothing, and neither does the depot's copy of the [backups of the server](server.md#backups-on-the-depot): the contents are not in them.
+
 ## Several sources
 
 `banc_blobs::shares` decides who gives what, as pure rules. `banc_agent::files::sources` connects to the machines.

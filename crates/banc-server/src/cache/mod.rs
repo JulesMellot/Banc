@@ -478,6 +478,21 @@ impl Cache {
         Ok(true)
     }
 
+    /// The admin deleted these contents, and their rows are gone already. One
+    /// that is being sent goes at the next start, with everything that has no
+    /// row.
+    pub(crate) fn forget(&self, hashes: &[Hash]) {
+        for hash in hashes {
+            let dropped = self
+                .store
+                .set_aside(*hash)
+                .and_then(|aside| self.store.drop_aside(aside));
+            if let Err(error) = dropped {
+                tracing::warn!(name: "cache_failed", item = item_tag(hash.as_bytes()), fault = "io", "deleting a file of an erased project: {error}");
+            }
+        }
+    }
+
     /// What was received of a file is damaged or gone. The workstation still
     /// has it, and offers it again.
     fn discard(&self, state: &AppState, hash: Hash, blob: i64) {

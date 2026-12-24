@@ -1,0 +1,101 @@
+// What stands between a project and its archive, in words. The server decides
+// (`banc_server::archive::rules`): the page only says it.
+import type { Message } from './agent';
+import { fileSize } from './manifest';
+
+/** Contents: how many, how big, and the names of the first ones. */
+export interface ContentGroup {
+  files: number;
+  bytes: number;
+  names: string[];
+}
+
+/** Where a project stands before it is archived. */
+export interface ArchiveStanding {
+  /** Not at the depot yet, but a workstation has them. */
+  waiting: ContentGroup;
+  /** Files of the project that nobody has. */
+  missing: ContentGroup;
+  /** Old contents that nobody has any more. */
+  lost: ContentGroup;
+  rendering: number;
+  /** Who has it open in Resolve. */
+  open: string[];
+  version:
+    | { state: 'not_needed' }
+    | { state: 'matches'; number: number; published_at: number }
+    | { state: 'unsure'; last: { number: number; published_at: number } | null };
+  /** Renders that archiving cancels. */
+  queued: number;
+  /** Workstations that are off and hold files of the project. */
+  away: string[];
+}
+
+/** What the admin read and agreed to. */
+export interface Agreed {
+  lost: boolean;
+  without_version: boolean;
+}
+
+export interface Note extends Message {
+  names: string[];
+}
+
+function group(key: 'waiting' | 'missing' | 'lost', content: ContentGroup): Note[] {
+  if (content.files === 0) {
+    return [];
+  }
+  return [
+    {
+      key: `archive.${key}`,
+      values: { files: content.files, size: fileSize(content.bytes) },
+      names: content.names,
+    },
+  ];
+}
+
+/** What has to end first. Empty: the project can be archived. */
+export function blockers(standing: ArchiveStanding): Note[] {
+  const notes = [...group('waiting', standing.waiting), ...group('missing', standing.missing)];
+  if (standing.rendering > 0) {
+    notes.push({ key: 'archive.rendering', names: [] });
+  }
+  if (standing.open.length > 0) {
+    notes.push({ key: 'archive.open', values: { people: standing.open.join(', ') }, names: [] });
+  }
+  return notes;
+}
+
+/** What the archive goes without, if the admin agrees. */
+export function toAgree(standing: ArchiveStanding): { what: keyof Agreed; note: Note }[] {
+  const asked: { what: keyof Agreed; note: Note }[] = group('lost', standing.lost).map((note) => ({
+    what: 'lost',
+    note,
+  }));
+  if (standing.version.state === 'unsure') {
+    const last = standing.version.last;
+    asked.push({
+      what: 'without_version',
+      note: last
+        ? { key: 'archive.version_unsure', values: { number: last.number }, names: [] }
+        : { key: 'archive.version_none', names: [] },
+    });
+  }
+  return asked;
+}
+
+/** Good to know, and nothing to answer. */
+export function goodToKnow(standing: ArchiveStanding): Note[] {
+  const notes: Note[] = [];
+  if (standing.version.state === 'matches') {
+    const { number } = standing.version;
+    notes.push({ key: 'archive.version_matches', values: { number }, names: [] });
+  }
+  if (standing.queued > 0) {
+    notes.push({ key: 'archive.queued', values: { renders: standing.queued }, names: [] });
+  }
+  if (standing.away.length > 0) {
+    notes.push({ key: 'archive.away', values: { machines: standing.away.join(', ') }, names: [] });
+  }
+  return notes;
+}

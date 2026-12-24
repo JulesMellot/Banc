@@ -200,6 +200,20 @@ The others are shown as **Pas sûr**. A freed file has no line any more, a damag
 
 **The disks.** The agent puts the space of the disk of the Banc volume, or of the store of a depot, in its inventory. See [the workstation](workstation.md#inventory).
 
+## Archived and erased projects
+
+`banc_server::archive` says where a project stands and puts it away. `banc_server::erasure` deletes the content of an archived one. What people see is in [projects](projects.md#archiving-a-project).
+
+**Archiving** is reversible, deletes nothing and needs an admin session only. The server looks again in the transaction that archives: a list that changed since the admin read it is refused (`archive_blocked`, `archive_changed`).
+
+**Erasing** cannot be undone, so the server cannot decide it. The window that holds the admin key asks what would go (`/api/v1/erase/look`), signs an order that holds the digest of that exact list (`banc_proto::erase`, domain `banc/erase/1`), and sends it. The order is good for 5 minutes at the server. In one transaction, the server compares its own list with the signed one, removes the files, revisions, versions and jobs of the project, and keeps the list for the depots. A content that any other project uses, in a current file, an old revision, a retired file or a version, is never in the list. The project keeps its line and its name: the name is a folder on the workstations.
+
+What the depots do is in [peer files](peer-files.md#erasing-on-the-depot).
+
+**After a restored backup** that is older than an erasure, the depot tells the server what it deleted. The signed order comes back with it, and the server carries it out again. If the project is not archived there any more, or if its list is no longer the same, the server keeps the project and only withdraws the depot from the files that it does not hold any more. A project that comes back this way does not count on what was deleted.
+
+**In "Can something be lost today"**, an archived project counts like any other: its rushes still need two machines. An erased one has no file any more.
+
 ## File cache
 
 Off by default. With a quota, the server keeps the proxies and media of the workstations that cannot reach the depot, until the depot has them. What enters, and who reads it, is in [peer files](peer-files.md#the-cache-of-the-vps).
@@ -207,12 +221,14 @@ Off by default. With a quota, the server keeps the proxies and media of the work
 ```toml
 [cache]
 quota_gb = 50      # 0 or no section: no cache
-expire_days = 30   # without a request, once the depot has the file
+expire_days = 30   # without a request, for a file that no project shows any more
 ```
 
 In Docker, `BANC_CACHE_QUOTA_GB` fills the quota.
 
 **Room.** Two limits, both checked before a file is accepted: the quota, and the free space of the disk, of which 1 GiB stays free after everything expected, package uploads included. The place of a file is held from its first byte. When it does not fit, the least requested files that the depot has leave first. If that is not enough, nothing leaves, and the new file is refused: the workstation keeps it and says so.
+
+**Who stays.** The files that a project shows stay, however old, as long as there is room. Those of an [archived project](projects.md#archiving-a-project) leave at the next look, and no new one enters. The others, old revisions and retired files, leave after `expire_days` without a request.
 
 **Leaving.** A file leaves only after a depot proved, at that moment, that it holds it. The line of the catalog is only a reason to ask. A depot that is off, or late, proves nothing, and the file stays, even expired. The server looks every hour, and when room is needed.
 
@@ -272,6 +288,11 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/backups` | yes | Makes a backup now and answers at once: follow `busy`. `admin_key_missing`, `no_depot`, `depot_offline` |
 | `GET /api/v1/admin/switchover` | yes | The [change of version](#changing-the-version-of-resolve): step, what is missing, and each workstation |
 | `POST /api/v1/admin/switchover` | yes | `{"action": "postpone", "to": <date>}`, `cancel`, `retry` or `confirm`. `switchover_date`, `switchover_moved` |
+| `GET /api/v1/admin/projects/{id}/archive` | yes | What stands between the project and its archive |
+| `POST /api/v1/admin/projects/{id}/archive` | yes | Archive it. `lost` and `without_version` say what the admin agreed to go without |
+| `POST /api/v1/admin/projects/{id}/reopen` | yes | Bring it back |
+| `POST /api/v1/erase/look` | admin key | The archived projects, or the exact list of what would be deleted of one |
+| `POST /api/v1/erase/order` | admin key | Delete the content of an archived project, with a signed order |
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |
 
 Enrollment refusal codes: `invite_unknown`, `invite_used`, `invite_revoked`, `invite_expired`, `invite_obsolete` (admin key replaced), `machine_key_known`, `bad_signature`.

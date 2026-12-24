@@ -308,6 +308,8 @@ pub struct Setup {
     pub provisional: String,
     /// The name it gets, if no project of the library has it.
     pub name: String,
+    /// Also when it holds something: it was just imported from a version.
+    pub imported: bool,
     /// For a project that has its provisional name and holds nothing.
     pub first: Vec<Setting>,
     /// For any project.

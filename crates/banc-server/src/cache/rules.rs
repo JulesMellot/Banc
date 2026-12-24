@@ -35,6 +35,17 @@ pub fn shortfall(space: &Space, more: u64) -> u64 {
     quota.max(needed.saturating_sub(space.available))
 }
 
+/// Who uses a file of the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// A project that people work on shows it.
+    Active,
+    /// Only archived projects show it: nobody will ask for it.
+    Archived,
+    /// Nothing shows it any more: an older revision, a retired file.
+    Past,
+}
+
 /// A complete file of the cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kept {
@@ -45,12 +56,24 @@ pub struct Kept {
     pub requested_at: i64,
     /// What the catalog says. Only a reason to ask the depot.
     pub at_depot: bool,
+    pub used: Use,
+}
+
+impl Kept {
+    /// Whether it has no reason to stay, even with room left.
+    fn is_over(&self, now: i64, expire: i64) -> bool {
+        match self.used {
+            Use::Active => false,
+            Use::Archived => true,
+            Use::Past => now.saturating_sub(self.requested_at) >= expire,
+        }
+    }
 }
 
 /// The next file to ask the depot about, then to delete if it proves that it
-/// has it. First those nobody asked for since `expire` seconds. Then, while
-/// `short` bytes lack, the least requested. `tried`: the depot was asked, in
-/// vain.
+/// has it. First those of the archived projects, and those that no project
+/// shows and nobody asked for since `expire` seconds. Then, while `short`
+/// bytes lack, the least requested. `tried`: the depot was asked, in vain.
 ///
 /// Nothing goes for lack of space if that would not make enough of it.
 pub fn next_to_leave(
@@ -66,7 +89,7 @@ pub fn next_to_leave(
             .filter(|file| file.at_depot && !tried.contains(&file.blob))
     };
     let expired = candidates()
-        .filter(|file| now.saturating_sub(file.requested_at) >= expire)
+        .filter(|file| file.is_over(now, expire))
         .min_by_key(|file| (file.requested_at, file.blob));
     if expired.is_some() {
         return expired.copied();
@@ -94,7 +117,12 @@ mod tests {
             requests,
             requested_at: NOW - days * DAY,
             at_depot,
+            used: Use::Past,
         }
+    }
+
+    fn used(used: Use, kept: Kept) -> Kept {
+        Kept { used, ..kept }
     }
 
     fn order(files: &[Kept], short: u64) -> Vec<i64> {
@@ -141,8 +169,24 @@ mod tests {
     }
 
     #[test]
+    fn the_files_of_active_projects_stay_and_those_of_archived_ones_go() {
+        let files = [
+            used(Use::Active, kept(1, 0, 900, true)),
+            used(Use::Archived, kept(2, 50, 0, true)),
+            kept(3, 0, 31, true),
+            kept(4, 9, 1, true),
+        ];
+        assert_eq!(order(&files, 0), [3, 2]);
+        // An active project gives way too when room is needed.
+        assert_eq!(order(&files, 35), [3, 2, 1, 4]);
+    }
+
+    #[test]
     fn a_file_the_depot_does_not_have_never_goes() {
-        let files = [kept(1, 0, 1000, false), kept(2, 0, 0, false)];
+        let files = [
+            kept(1, 0, 1000, false),
+            used(Use::Archived, kept(2, 0, 0, false)),
+        ];
         for short in [0, 1, 20, u64::MAX] {
             assert_eq!(order(&files, short), [0; 0]);
         }

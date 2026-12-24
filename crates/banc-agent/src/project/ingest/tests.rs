@@ -19,6 +19,8 @@ impl Bench {
                 bytes: 0,
                 at_depot: 0,
                 created_at: 0,
+                archived_at: None,
+                erased: false,
             },
         };
         fs::create_dir(bench.volume()).unwrap();

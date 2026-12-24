@@ -5,18 +5,36 @@
   import { relativeTime } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import Archive from './Archive.svelte';
 
   let {
     projects,
     now,
     onForget,
     onRename,
+    onReopen,
+    attempt,
+    onChanged,
   }: {
     projects: AdminProject[];
     now: number;
     onForget: (project: AdminProject) => void;
     onRename: (project: AdminProject) => void;
+    onReopen: (project: AdminProject) => void;
+    attempt: (action: () => Promise<void>) => Promise<boolean>;
+    onChanged: () => Promise<void>;
   } = $props();
+
+  /** The archived projects last: the others are the work of today. */
+  const sorted = $derived([
+    ...projects.filter((project) => project.archived_at == null),
+    ...projects.filter((project) => project.archived_at != null),
+  ]);
+
+  /** The window holds the admin key, and nothing is deleted without it. */
+  function erase() {
+    window.location.href = 'banc://erase';
+  }
 </script>
 
 <section class="flush">
@@ -36,7 +54,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each projects as project (project.id)}
+          {#each sorted as project (project.id)}
             <tr>
               <td>
                 <strong>{project.title ?? project.name}</strong>
@@ -46,26 +64,47 @@
                 {#if project.title}
                   <br /><small>{t('projects.first_name', { name: project.name })}</small>
                 {/if}
-                <Exports
-                  files={(search, retired, before) =>
-                    api.projectFiles(project.id, search, retired, before)}
-                  {now}
-                />
-                <Files
-                  source={{
-                    files: (search, retired, before) =>
-                      api.projectFiles(project.id, search, retired, before),
-                    history: (path, before) => api.fileHistory(project.id, path, before),
-                  }}
-                  {now}
-                />
+                {#if project.erased}
+                  <br /><span class="pill">{t('projects.erased')}</span>
+                  <br /><small>
+                    {project.erasing?.length
+                      ? t('projects.erasing', { depots: project.erasing.join(', ') })
+                      : t('projects.erased_hint')}
+                  </small>
+                {:else if project.archived_at != null}
+                  <br /><span class="pill">{t('projects.archived')}</span>
+                  <small>{relativeTime(project.archived_at, now)}</small>
+                  <button class="ghost small" onclick={() => onReopen(project)}>
+                    {t('archive.reopen')}
+                  </button>
+                  <button class="ghost small" onclick={erase}>{t('erase.action')}</button>
+                {:else}
+                  <Archive {project} {attempt} {onChanged} />
+                {/if}
+                {#if !project.erased}
+                  <Exports
+                    files={(search, retired, before) =>
+                      api.projectFiles(project.id, search, retired, before)}
+                    {now}
+                  />
+                  <Files
+                    source={{
+                      files: (search, retired, before) =>
+                        api.projectFiles(project.id, search, retired, before),
+                      history: (path, before) => api.fileHistory(project.id, path, before),
+                    }}
+                    {now}
+                  />
+                {/if}
               </td>
               <td>{project.files}</td>
               <td>{fileSize(project.bytes)}</td>
               <td>
-                <span class="pill" class:ok={project.at_depot === project.files}>
-                  {project.at_depot} / {project.files}
-                </span>
+                {#if !project.erased}
+                  <span class="pill" class:ok={project.at_depot === project.files}>
+                    {project.at_depot} / {project.files}
+                  </span>
+                {/if}
               </td>
               <td>
                 {#if project.resolve}

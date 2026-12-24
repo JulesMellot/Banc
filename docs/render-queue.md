@@ -84,7 +84,7 @@ Each request is one transaction under the lock of the database, so two machines 
 | The project no longer exists | Its jobs go with it, and the renderer gets `lease_lost` |
 | An answer is lost | Asking, cancelling, `done` and `failed` can be sent again. A job whose answer was lost comes back after 5 minutes |
 
-Projects cannot be archived yet. Lot 8.2 has to decide what becomes of their jobs.
+**An archived project.** A project is not [archived](projects.md#archiving-a-project) while one of its renders is running: the export would have nowhere to go. The waiting ones are cancelled with the archive, with the reason `project_archived`. The admin sees how many before they agree, and the person who asked sees the reason in the window. Nothing can be asked for an archived project. Reopening it does not bring the cancelled renders back.
 
 The server looks at the times every 30 seconds, one query on a table of 300 rows at most. A deferred render can therefore start 30 seconds late.
 

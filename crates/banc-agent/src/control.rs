@@ -48,6 +48,10 @@ pub struct Link {
     pub backups: watch::Sender<bool>,
     /// A backup of the server may wait for this depot.
     pub backup_ready: Notify,
+    /// Connected to a server that knows the orders to erase a project.
+    pub erasures: watch::Sender<bool>,
+    /// Such an order may wait for this depot.
+    pub erase_ready: Notify,
 }
 
 impl Link {
@@ -79,6 +83,7 @@ pub async fn maintain(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Sha
         let result = session(endpoint, addr.clone(), shared, link).await;
         link.server.send_replace(None);
         link.backups.send_replace(false);
+        link.erasures.send_replace(false);
         link.permissions.send_replace(());
         match result {
             Ok(End::Revoked) => {
@@ -167,7 +172,7 @@ async fn session(
         welcome = tokio::time::timeout(CONNECT_TIMEOUT, control::read_frame::<_, ServerMessage>(&mut recv)) => welcome,
         reason = connection.closed() => return Ok(end_of(&reason)),
     };
-    let (heartbeat, delivers_packages, services, tunnel, backups) = match welcome {
+    let (heartbeat, delivers_packages, services, tunnel, backups, erasures) = match welcome {
         Ok(Ok(Some(ServerMessage::Welcome {
             heartbeat_secs,
             machine_id,
@@ -175,6 +180,7 @@ async fn session(
             services,
             tunnel,
             backups,
+            erasures,
         }))) => {
             tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
             (
@@ -183,6 +189,7 @@ async fn session(
                 services,
                 tunnel,
                 backups,
+                erasures,
             )
         }
         Ok(Ok(Some(_))) => anyhow::bail!("welcome expected"),
@@ -208,6 +215,10 @@ async fn session(
             if backups {
                 link.backups.send_replace(true);
                 link.backup_ready.notify_one();
+            }
+            if erasures {
+                link.erasures.send_replace(true);
+                link.erase_ready.notify_one();
             }
             shared.changes.any();
             shared.render_notices.any();
@@ -271,6 +282,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
             Ok(Some(ServerMessage::SwitchoverChanged)) => shared.package_wake.notify_one(),
             Ok(Some(ServerMessage::CatalogChanged)) => link.catalog.notify_one(),
             Ok(Some(ServerMessage::BackupReady)) => link.backup_ready.notify_one(),
+            Ok(Some(ServerMessage::ErasureReady)) => link.erase_ready.notify_one(),
             Ok(Some(ServerMessage::PermissionsChanged)) => {
                 link.permissions.send_replace(());
             }

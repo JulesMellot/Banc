@@ -79,6 +79,7 @@ fn refusal(reason: Refusal) -> &'static str {
     match reason {
         Refusal::NotAllowed => "render_not_allowed",
         Refusal::Over | Refusal::UnknownJob => "render_over",
+        Refusal::ProjectArchived => "project_archived",
         _ => "bad_request",
     }
 }

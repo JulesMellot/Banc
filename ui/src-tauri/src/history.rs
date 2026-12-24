@@ -107,6 +107,8 @@ fn refused(reason: Refusal) -> CommandError {
         Refusal::UnknownFile => "project_file_unknown",
         Refusal::Changed => "project_file_changed",
         Refusal::NotAllowed => "project_not_allowed",
+        Refusal::Archived => "project_archived",
+        Refusal::Erased => "project_erased",
         _ => "bad_request",
     };
     CommandError::new(code, format!("refused by the server: {reason:?}"))

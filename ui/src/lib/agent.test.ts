@@ -532,6 +532,8 @@ describe('opening in Resolve', () => {
       'open.by_hand',
       'open.collaboration',
     ]);
+    const again = openNotes({ ...opened, restored: 4 }, 'Film');
+    expect(again).toEqual([{ key: 'open.restored', values: { number: 4 } }]);
     const kept = (...folders: ('cache' | 'stills')[]) =>
       openNotes({ ...opened, kept: folders }, 'Film').map((note) => note.key);
     expect(kept('stills')).toEqual(['open.kept_stills']);

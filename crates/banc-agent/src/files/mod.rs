@@ -5,6 +5,7 @@ mod backups;
 mod cache;
 mod check;
 mod depot;
+mod erase;
 mod in_place;
 mod local;
 mod release;
@@ -61,14 +62,17 @@ pub(crate) struct Files {
     volume: Arc<Keeper>,
     /// Hashing a rush reads the whole file: one at a time.
     hashing: Semaphore,
-    /// Held from the announcement of a file in place to its record: a peer
-    /// that asks in between must not have it withdrawn.
+    /// Held while the catalog and the store are brought to say the same of a
+    /// file: a peer that asks in between must not have it withdrawn, and a
+    /// file being deleted must not be announced again.
     catalog: Mutex<()>,
     uplink: Uplink,
     sending: check::Sending,
     server: EndpointAddr,
     /// Folder of the server's backups, on a depot.
     backups: PathBuf,
+    /// Orders to erase a project, on a depot.
+    erasures: PathBuf,
     /// Whether this machine renders for the others.
     pub(crate) renders: crate::renders::Permission,
     /// Machines that sent wrong data for a file: not asked again for it
@@ -112,6 +116,7 @@ impl Files {
             sending: check::Sending::default(),
             server: crate::control::server_addr(team),
             backups: root.join("backups"),
+            erasures: root.join("erasures"),
             uplink: Uplink::new(team.machine_role != MachineRole::Depot),
             liars: crate::Mutex::default(),
             team: team.clone(),
@@ -126,6 +131,7 @@ impl Files {
             () = self.replicate(), if self.depot => {}
             () = self.keep_backups(), if self.depot => {}
             () = self.check_files(), if self.depot => {}
+            () = self.erase(), if self.depot => {}
             () = self.report_traffic() => {}
         }
     }
@@ -323,10 +329,19 @@ impl Files {
         Ok(())
     }
 
+    /// Announces a file that the store holds, if it still does.
+    async fn announce_held(&self, hash: Hash) -> anyhow::Result<Option<Entry>> {
+        let _catalog = self.catalog.lock().await;
+        let entry = self.store.entry(hash)?;
+        if let Some(entry) = &entry {
+            self.announce(entry.hash, entry.size).await?;
+        }
+        Ok(entry)
+    }
+
     async fn obtain(&self, hash: Hash) -> anyhow::Result<Entry> {
         let _slot = self.transfers.acquire().await?;
-        if let Some(entry) = self.store.entry(hash)? {
-            self.announce(entry.hash, entry.size).await?;
+        if let Some(entry) = self.announce_held(hash).await? {
             return Ok(entry);
         }
         let damaged = self.store.known(hash)?.is_some_and(|known| known.damaged);
@@ -340,11 +355,14 @@ impl Files {
         };
         ensure!(size <= MAX_SIZE && peers.len() <= 32, "invalid source list");
         let mut permissions = self.link.permissions.subscribe();
-        let entry = tokio::select! {
+        tokio::select! {
             entry = self.gather(hash, size, peers, cached) => entry?,
             _ = permissions.changed() => anyhow::bail!("access changed"),
         };
-        self.announce(entry.hash, entry.size).await?;
+        let entry = self
+            .announce_held(hash)
+            .await?
+            .context("the file received is gone")?;
         if damaged {
             tracing::info!(name: "file_repaired", item = item_tag(hash.as_bytes()), size, "a damaged file is good again");
         }

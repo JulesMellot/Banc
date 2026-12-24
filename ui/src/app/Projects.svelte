@@ -84,6 +84,9 @@
   const busy = $derived(
     syncing !== null || opening !== null || looking || choice !== null || freeing || leaving,
   );
+  /** Nothing is made in an archived project any more: it is shown apart. */
+  const active = $derived((projects ?? []).filter((project) => project.archived_at == null));
+  const archived = $derived((projects ?? []).filter((project) => project.archived_at != null));
   let states = $state<Record<string, SyncState>>({});
   let present = $state<Presence[]>([]);
   let space = $state<VolumeSpace | null>(null);
@@ -261,6 +264,64 @@
   });
 </script>
 
+{#snippet synchronization(project: Project)}
+  {@const last = states[project.name]}
+  {@const report = last?.report}
+  {#if syncing === project.id}
+    <p aria-live="polite">
+      {progress ? t('projects.progress', { ...progress }) : t('projects.syncing')}
+    </p>
+  {:else if last}
+    {#if last.failed}
+      <p role="alert">
+        {t('projects.sync_failed', {
+          when: relativeTime(last.failed.at, now),
+          reason: reason(last.failed.code),
+        })}
+      </p>
+    {/if}
+    {#each last.conflicts as conflict, index (index)}
+      <p role="alert">
+        {t('projects.conflict', { path: conflict.path, kept: conflict.kept_as })}
+      </p>
+    {/each}
+  {/if}
+  {#if syncing !== project.id && report}
+    <p>
+      {t('projects.last_sync', { when: relativeTime(last.at, now) })}
+      {t('projects.done', { published: report.published, received: report.received })}
+      <br /><small>{t('projects.folder', { folder: report.folder })}</small>
+    </p>
+    {#if report.on_demand > 0 && project.archived_at == null}
+      <button onclick={() => sync(project, true)} disabled={busy}>
+        {t('projects.originals', {
+          files: report.on_demand,
+          size: fileSize(report.on_demand_bytes),
+        })}
+      </button>
+    {/if}
+    {#each report.issues as issue (issue.path)}
+      <p role="alert">{t(`projects.issue.${issue.kind}`, { path: issue.path })}</p>
+    {/each}
+  {/if}
+{/snippet}
+
+{#snippet room(project: Project)}
+  <Space
+    {banc}
+    project={project.name}
+    {now}
+    old={project.archived_at == null && isOld(space, project.name, now)}
+    progress={freeing ? progress : null}
+    disabled={(busy && !freeing) || volume !== 'ready'}
+    onBusy={(value) => {
+      progress = null;
+      freeing = value;
+    }}
+    onFreed={load}
+  />
+{/snippet}
+
 <section>
   <h2>{t('projects.title')}</h2>
   {#if error}
@@ -277,11 +338,10 @@
       {t('free.low', { free: fileSize(space.available), total: fileSize(space.total) })}
     </p>
   {/if}
-  {#if projects?.length === 0}<p>{t('projects.empty')}</p>{/if}
+  {#if projects !== null && active.length === 0}<p>{t('projects.empty')}</p>{/if}
   <ul>
-    {#each projects ?? [] as project (project.id)}
+    {#each active as project (project.id)}
       {@const last = states[project.name]}
-      {@const report = last?.report}
       <li>
         <strong>{project.title ?? project.name}</strong>
         <small>
@@ -335,43 +395,7 @@
             {/if}
           {/if}
         {/if}
-        {#if syncing === project.id}
-          <p aria-live="polite">
-            {progress ? t('projects.progress', { ...progress }) : t('projects.syncing')}
-          </p>
-        {:else if last}
-          {#if last.failed}
-            <p role="alert">
-              {t('projects.sync_failed', {
-                when: relativeTime(last.failed.at, now),
-                reason: reason(last.failed.code),
-              })}
-            </p>
-          {/if}
-          {#each last.conflicts as conflict, index (index)}
-            <p role="alert">
-              {t('projects.conflict', { path: conflict.path, kept: conflict.kept_as })}
-            </p>
-          {/each}
-        {/if}
-        {#if syncing !== project.id && report}
-          <p>
-            {t('projects.last_sync', { when: relativeTime(last.at, now) })}
-            {t('projects.done', { published: report.published, received: report.received })}
-            <br /><small>{t('projects.folder', { folder: report.folder })}</small>
-          </p>
-          {#if report.on_demand > 0}
-            <button onclick={() => sync(project, true)} disabled={busy}>
-              {t('projects.originals', {
-                files: report.on_demand,
-                size: fileSize(report.on_demand_bytes),
-              })}
-            </button>
-          {/if}
-          {#each report.issues as issue (issue.path)}
-            <p role="alert">{t(`projects.issue.${issue.kind}`, { path: issue.path })}</p>
-          {/each}
-        {/if}
+        {@render synchronization(project)}
         <Originals
           {banc}
           project={project.name}
@@ -400,23 +424,50 @@
           {now}
           disabled={busy || volume === 'missing'}
         />
-        <Space
-          {banc}
-          project={project.name}
-          {now}
-          old={isOld(space, project.name, now)}
-          progress={freeing ? progress : null}
-          disabled={(busy && !freeing) || volume !== 'ready'}
-          onBusy={(value) => {
-            progress = null;
-            freeing = value;
-          }}
-          onFreed={load}
-        />
+        {@render room(project)}
         <Versions {banc} project={project.name} {now} disabled={busy} />
       </li>
     {/each}
   </ul>
+  {#if archived.length > 0}
+    <details>
+      <summary>{t('projects.archived_list', { projects: archived.length })}</summary>
+      <p>{t('projects.archived_intro')}</p>
+      <ul>
+        {#each archived as project (project.id)}
+          <li>
+            <strong>{project.title ?? project.name}</strong>
+            {#if project.erased}
+              <p>{t('projects.erased_here')}</p>
+            {:else}
+              <small>
+                {t('projects.content', { files: project.files, size: fileSize(project.bytes) })}
+              </small>
+              {#if states[project.name]}
+                <p>{t('projects.archived_free')}</p>
+                {@render synchronization(project)}
+                {@render room(project)}
+                <Versions {banc} project={project.name} {now} disabled={busy} archived />
+              {/if}
+              <Exports
+                files={(search, retired, before) =>
+                  banc.projectFiles(project.id, search, retired, before)}
+                {now}
+              />
+              <Files
+                source={{
+                  files: (search, retired, before) =>
+                    banc.projectFiles(project.id, search, retired, before),
+                  history: (path, before) => banc.fileHistory(project.id, path, before),
+                }}
+                {now}
+              />
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
   {#if projects && projects.length > 0}
     <Leave
       {banc}

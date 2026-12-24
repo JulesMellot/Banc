@@ -8,13 +8,20 @@ use banc_proto::project::Class;
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::rules::{footprint, Kept};
+use super::rules::{footprint, Kept, Use};
 use crate::store::{MachineRow, Result};
 
 /// Whether a depot said that it holds the blob `b`.
 const AT_DEPOT: &str =
     "EXISTS(SELECT 1 FROM blob_locations d JOIN machines m ON m.id = d.machine_id
     WHERE d.blob_id = b.id AND m.role = 'depot' AND m.revoked_at IS NULL)";
+
+/// Whether a project shows the blob `b`, then whether one that is not
+/// archived does.
+const SHOWN: &str = "EXISTS(SELECT 1 FROM project_files f
+    WHERE f.blob_id = b.id AND f.retired_at IS NULL)";
+const ACTIVE: &str = "EXISTS(SELECT 1 FROM project_files f JOIN projects p ON p.id = f.project_id
+    WHERE f.blob_id = b.id AND f.retired_at IS NULL AND p.archived_at IS NULL)";
 
 /// A file of the cache, or one on its way.
 #[derive(Debug, Clone)]
@@ -28,7 +35,8 @@ pub struct Row {
 
 pub fn rows(db: &Connection) -> Result<Vec<Row>> {
     let mut query = db.prepare(&format!(
-        "SELECT b.id, b.hash, b.size, c.complete, c.changed_at, c.requested_at, c.requests, {AT_DEPOT}
+        "SELECT b.id, b.hash, b.size, c.complete, c.changed_at, c.requested_at, c.requests, {AT_DEPOT},
+         {SHOWN}, {ACTIVE}
          FROM cache_files c JOIN blobs b ON b.id = c.blob_id ORDER BY b.id"
     ))?;
     let rows = query.query_map([], |row| {
@@ -39,6 +47,11 @@ pub fn rows(db: &Connection) -> Result<Vec<Row>> {
             requested_at: row.get(5)?,
             requests: row.get(6)?,
             at_depot: row.get(7)?,
+            used: match (row.get(8)?, row.get(9)?) {
+                (_, true) => Use::Active,
+                (true, false) => Use::Archived,
+                (false, false) => Use::Past,
+            },
         };
         let (hash, complete, changed_at) = (row.get::<_, String>(1)?, row.get(3)?, row.get(4)?);
         Ok(hash.parse().ok().map(|hash| Row {
@@ -54,11 +67,13 @@ pub fn rows(db: &Connection) -> Result<Vec<Row>> {
 }
 
 /// Whether every place of a content, in every project, is one of a proxy or
-/// of a media file, at least one of them in use. What the workstation claims
-/// does not count.
+/// of a media file, at least one of them in use in a project that is not
+/// archived. What the workstation claims does not count.
 fn is_light(db: &Connection, blob: i64) -> Result<bool> {
-    let mut query =
-        db.prepare_cached("SELECT path, retired_at IS NULL FROM project_files WHERE blob_id = ?1")?;
+    let mut query = db.prepare_cached(
+        "SELECT f.path, f.retired_at IS NULL AND p.archived_at IS NULL
+         FROM project_files f JOIN projects p ON p.id = f.project_id WHERE f.blob_id = ?1",
+    )?;
     let places = query.query_map([blob], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
     })?;

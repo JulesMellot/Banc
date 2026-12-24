@@ -311,3 +311,13 @@ At rest, `cargo xtask idle-bench`:
 | Session helper | 4.9 MB | 0 |
 
 The space of the disk is read at the heartbeat that already existed.
+
+## Lot 8.2, archiving a project, 2026-12-24
+
+At rest, `cargo xtask idle-bench`. A depot with nothing to erase waits for a notice and does nothing.
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.5 MB | 0 |
+| Agent, enrolled and connected | 12.6 MB | 1 |
+| Session helper | 5.1 MB | 0 |

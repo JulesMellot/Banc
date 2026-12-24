@@ -248,7 +248,7 @@ A file in these classes must never change. If its content differs from the publi
 ### Deletions
 
 - Removing a clip from the project or deleting a file on a workstation deletes nothing in the depot. The file moves to the `retired` state and is no longer distributed.
-- Only the admin deletes blobs, when archiving or deleting a project, with confirmation.
+- Only the admin deletes blobs, and only those of an archived project. They type its name and sign the list with the admin key: the server alone cannot delete anything on the depot. A content used by another project stays.
 
 ### Workstation disk space
 
@@ -265,7 +265,7 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 - The admin sees, per project and per month, the share of transfers done directly, through the relay and through the cache. This is the indicator to watch for cost.
 - Expiry after N days without a request.
 - A file is never deleted from the cache until the depot has confirmed it.
-- Files of projects marked active stay in the cache within the quota. This waits for lot 8.2, which marks projects.
+- Files of active projects stay in the cache within the quota. Those of archived projects leave as soon as the depot has them.
 - The admin sees cache usage and the outbound volume from the VPS over the month.
 
 ### NAS depot

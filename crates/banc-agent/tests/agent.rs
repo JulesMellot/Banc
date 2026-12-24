@@ -40,6 +40,8 @@ use banc_session::sync::Conflicts;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[path = "agent/archive.rs"]
+mod archive;
 #[path = "agent/cache.rs"]
 mod cache;
 #[path = "agent/ingest.rs"]

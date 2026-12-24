@@ -284,6 +284,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
         Request::Backup { request } => {
             return crate::backup::answer(state, &db, &machine, request);
         }
+        Request::Erase { request } => {
+            return crate::erasure::answer(state, &mut db, &machine, request);
+        }
         Request::Checked { files } => {
             return crate::damage::checked(&mut db, &machine, &files, now);
         }

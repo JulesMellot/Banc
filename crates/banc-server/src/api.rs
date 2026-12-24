@@ -103,6 +103,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(backup::api::routes())
         .merge(crate::switchover::api::routes())
         .merge(safety::routes())
+        .merge(crate::archive::api::routes())
+        .merge(crate::erasure::api::routes())
         .fallback(fallback)
         .with_state(state)
 }
@@ -724,6 +726,9 @@ struct ProjectView {
     project: Project,
     /// Name of its project in Resolve, once someone opened it.
     resolve: Option<String>,
+    /// The depots that have not deleted its content yet, once it is erased.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    erasing: Vec<String>,
 }
 
 async fn cache_summary(
@@ -739,9 +744,11 @@ async fn list_projects(
 ) -> AppResult<Json<Vec<ProjectView>>> {
     let db = state.db();
     let mut names: HashMap<_, _> = resolve_link::names(&db)?.into_iter().collect();
+    let mut erasing = crate::erasure::waiting(&db)?;
     let views = crate::projects::all(&db)?
         .into_iter()
         .map(|project| ProjectView {
+            erasing: erasing.remove(&project.id).unwrap_or_default(),
             resolve: names.remove(&project.id),
             project,
         })
@@ -1137,7 +1144,7 @@ async fn read_draft_with_key(
     manifest_view(&state).map(Json)
 }
 
-fn registered_admin_key(state: &AppState) -> AppResult<PublicKey> {
+pub(crate) fn registered_admin_key(state: &AppState) -> AppResult<PublicKey> {
     store::admin_key(&state.db())?.ok_or_else(|| {
         ApiError::new(
             StatusCode::CONFLICT,

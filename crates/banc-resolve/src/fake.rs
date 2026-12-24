@@ -674,14 +674,15 @@ impl Bridge for FakeBridge {
         let Some(project) = projects.find(|one| one.id == setup.project) else {
             return Ok(Settled::OtherProject);
         };
-        let new = project.name == setup.provisional && project.is_blank();
+        let provisional = project.name == setup.provisional;
+        let new = provisional && project.is_blank();
         let first = if new { &setup.first[..] } else { &[] };
         let settings = first
             .iter()
             .chain(&setup.always)
             .map(|setting| project.apply(setting, &fixed, &setup.keep))
             .collect();
-        if new && !taken {
+        if (new || provisional && setup.imported) && !taken {
             project.name.clone_from(&setup.name);
         }
         let name = project.name.clone();

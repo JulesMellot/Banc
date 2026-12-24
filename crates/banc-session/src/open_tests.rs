@@ -42,6 +42,9 @@ struct Fake {
     /// The server does not answer the next records.
     deaf: bool,
     template: Option<Template>,
+    /// The project was archived, and this is its last version: the server
+    /// gives this hash, and the team this file.
+    version: Option<(Hash, Vec<u8>)>,
     /// Who else has the project open. `None`: an older server.
     others: Option<Vec<(i64, &'static str)>>,
     told: Vec<Option<String>>,
@@ -54,6 +57,19 @@ fn resolve(id: &str, name: &str) -> ResolveProject {
     ResolveProject {
         id: id.to_owned(),
         name: name.to_owned(),
+    }
+}
+
+fn version(hash: Hash) -> Version {
+    Version {
+        number: 12,
+        hash,
+        size: 1,
+        user: "Paul".to_owned(),
+        machine: "Station".to_owned(),
+        published_at: 0,
+        comment: String::new(),
+        base: Some(11),
     }
 }
 
@@ -107,6 +123,7 @@ fn workstation() -> Fake {
             color: ColorManagement::DavinciYrgb,
             proxy: ProxyFormat::DnxhrLb,
         }),
+        version: None,
         others: Some(Vec::new()),
         told: Vec::new(),
         clock: Duration::ZERO,
@@ -156,6 +173,7 @@ impl Fake {
             unchecked: false,
             duplicate: None,
             kept: Vec::new(),
+            restored: None,
         };
         assert_eq!(self.open(), expected);
     }
@@ -184,6 +202,8 @@ impl Station for Fake {
             bytes: 0,
             at_depot: 0,
             created_at: 0,
+            archived_at: None,
+            erased: false,
         })
     }
 
@@ -216,7 +236,12 @@ impl Station for Fake {
                 None if self.clock < self.creating_until => ResolveLink::Creating {
                     by: "Léa".to_owned(),
                 },
-                None => ResolveLink::Create,
+                None => match &self.version {
+                    Some((hash, _)) => ResolveLink::Restore {
+                        version: version(*hash),
+                    },
+                    None => ResolveLink::Create,
+                },
             },
             project::Request::LinkResolve {
                 project: 7,
@@ -299,6 +324,18 @@ impl Station for Fake {
         &mut self.bridge
     }
 
+    fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String> {
+        assert!(!to.exists());
+        let (known, content) = self.version.as_ref().unwrap();
+        assert_eq!(*known, hash);
+        if content.is_empty() {
+            return Err("server_unreachable".to_owned());
+        }
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, content).unwrap();
+        Ok(())
+    }
+
     fn pause(&mut self, time: Duration) {
         self.clock += time;
         assert!(self.clock < Duration::from_secs(3600), "an endless wait");
@@ -345,6 +382,77 @@ fn from_a_closed_resolve_to_a_project_that_is_set_up() {
     // Later, on the same project.
     here.opens("Film", false);
     assert_eq!((here.starts, here.world().projects.len()), (1, 1));
+}
+
+/// A project that was archived, reopened, and that the library no longer has.
+fn reopened() -> Fake {
+    let mut here = at_work();
+    let mut world = World::default();
+    let project = world.open_new("old", "Film");
+    project
+        .root
+        .add_clip("c1", "a.mov", Some("/B/Film/Rushes/a.mov"));
+    let rate = ("timelineFrameRate".to_owned(), "24".to_owned());
+    project.settings.extend([rate]);
+    let content = serde_json::to_vec(project).unwrap();
+    here.version = Some((Hash::of(&content), content));
+    here
+}
+
+#[test]
+fn an_archived_project_comes_back_from_its_last_version() {
+    let mut here = reopened();
+    let state = here.open();
+    let State::Opened {
+        name,
+        created,
+        restored,
+        ..
+    } = &state
+    else {
+        panic!("{state:?}");
+    };
+    assert_eq!((&**name, *created, *restored), ("Film", false, Some(12)));
+    let project = here.world().projects[0].clone();
+    assert_eq!(project.name, "Film");
+    assert_eq!(project.root.clips.len(), 1, "its content");
+    // The template is for a new project.
+    assert_eq!(project.settings["timelineFrameRate"], "24");
+    assert_eq!(here.link.clone().unwrap(), resolve(&project.id, "Film"));
+    let record = Record::load(&here.record()).unwrap();
+    assert!(record.shared);
+    assert!(!here.folder().join(LOCAL_DIR).join("reopen.drp").exists());
+    // From now on, like any other.
+    here.opens("Film", false);
+    assert_eq!(here.world().projects.len(), 1);
+}
+
+#[test]
+fn a_reopening_that_was_cut_makes_no_second_copy() {
+    // Another project keeps Resolve busy: the person has to agree.
+    let mut here = reopened();
+    here.world().open_new("other", "Other");
+    assert_eq!(here.open(), blocked("project_open"));
+    assert_eq!(here.world().projects.len(), 2, "already in the library");
+    let state = here.open_with(true);
+    assert!(matches!(state, State::Opened { .. }), "{state:?}");
+    assert_eq!(here.world().projects.len(), 2);
+    assert_eq!(here.world().projects[1].name, "Film");
+}
+
+#[test]
+fn a_version_that_cannot_be_used_leaves_the_library_alone() {
+    let mut here = reopened();
+    here.version.as_mut().unwrap().1.clear();
+    assert_eq!(here.open(), blocked("version_not_received"));
+    let mut here = reopened();
+    here.version.as_mut().unwrap().1.push(b' ');
+    assert_eq!(here.open(), blocked("version_damaged"));
+    let mut here = reopened();
+    here.world().no_import = true;
+    assert_eq!(here.open(), blocked("not_imported"));
+    assert!(here.world().projects.is_empty());
+    assert_eq!(here.link, None);
 }
 
 #[test]
@@ -404,6 +512,7 @@ fn a_project_created_twice_loses_nothing() {
         unchecked: false,
         duplicate: Some(PROVISIONAL.to_owned()),
         kept: Vec::new(),
+        restored: None,
     };
     assert_eq!(state, expected);
     let world = here.world();
@@ -752,10 +861,11 @@ fn json_for_the_window() {
         unchecked: false,
         duplicate: None,
         kept: vec!["stills"],
+        restored: None,
     };
     assert_eq!(
         line(&opened),
-        r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null,"kept":["stills"]}"#
+        r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null,"kept":["stills"],"restored":null}"#
     );
 }
 

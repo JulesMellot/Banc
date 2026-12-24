@@ -175,7 +175,7 @@ export interface SyncProgress {
 }
 
 export type IssueKind =
-  'bad_name' | 'damaged' | 'busy' | 'unfinished' | 'source_renders' | 'failed';
+  'bad_name' | 'damaged' | 'busy' | 'unfinished' | 'source_renders' | 'failed' | 'archived';
 
 export interface SyncReport {
   folder: string;
@@ -238,6 +238,8 @@ export type OpenResult =
       )[];
       unchecked: boolean;
       duplicate: string | null;
+      /** The version it was made from, when the library had lost it. */
+      restored?: number | null;
       /** Folders left on another system's disk. */
       kept?: ('cache' | 'stills')[];
     }
@@ -286,6 +288,9 @@ export function openNotes(
   const notes: Message[] = [];
   if (result.duplicate !== null) {
     notes.push({ key: 'open.duplicate', values: { name: result.duplicate } });
+  }
+  if (result.restored != null) {
+    notes.push({ key: 'open.restored', values: { number: result.restored } });
   }
   if (result.name !== project) {
     notes.push({ key: 'open.other_name', values: { name: result.name } });
@@ -1006,6 +1011,19 @@ export interface Proposal {
   changed: boolean;
 }
 
+/** An archived project whose content can be deleted for good. */
+export interface Erasable {
+  /** Its `uid`. */
+  project: string;
+  name: string;
+  title: string | null;
+  archived_at: number;
+  files: number;
+  bytes: number;
+  /** Contents that stay, because another project uses them. */
+  shared: number;
+}
+
 export interface LinkSummary {
   server: string;
   fingerprint: string;
@@ -1075,6 +1093,12 @@ export function commands(call: Invoke = invoke) {
     manifestPrepare: (server: string) => run<Proposal>('manifest_prepare', { server }),
     manifestPublish: () => run<number>('manifest_publish'),
     manifestCancel: () => run<void>('manifest_cancel'),
+    pendingErase: () => run<boolean>('pending_erase'),
+    eraseList: (server: string) => run<Erasable[]>('erase_list', { server }),
+    erasePrepare: (server: string, project: string) =>
+      run<Erasable>('erase_prepare', { server, project }),
+    eraseConfirm: (typed: string) => run<void>('erase_confirm', { typed }),
+    eraseCancel: () => run<void>('erase_cancel'),
     projects: () => run<Project[]>('project_list'),
     projectPresence: () => run<Presence[]>('project_presence'),
     projectTemplates: () => run<ProjectTemplate[]>('project_templates'),

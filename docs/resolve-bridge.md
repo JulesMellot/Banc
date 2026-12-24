@@ -101,6 +101,7 @@ The empty, never saved project that Resolve starts with does not count as open, 
 - `first` (resolution, frame rate, color) only goes to a project that still has its provisional name and is empty. A project that holds a timeline or a clip is never changed this way.
 - `always` (capture, cache, stills and render folders) goes in at each opening.
 - Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder), `Kept` or `Refused`. `Kept` is for the folders in `Setup::keep`: one that belongs to another system, by the way it is written, [stays](projects.md#a-mac-and-a-pc-in-one-project). A setting that already has its value is not written: a new stills path could empty the gallery.
+- `Setup::imported` says that the project comes from a version ([reopening an archive](projects.md#reopening)): it is new, and has timelines and settings of its own, that stay.
 - The name comes last. A project that still has its provisional name is one whose settings are not finished. If another project has the wanted name, the provisional one stays.
 
 The settings are a closed list (`banc_resolve::settings::Key`). A template of the server never names a Resolve setting.

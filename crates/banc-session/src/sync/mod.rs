@@ -18,7 +18,7 @@ use anyhow::Context;
 use banc_platform::volume::is_present;
 use banc_proto::control;
 use banc_proto::local::{Position, Request, Response, WAIT_LIMIT};
-use banc_proto::project::{self, valid_name, INDEX, LOCAL_DIR};
+use banc_proto::project::{self, valid_name, Project, INDEX, LOCAL_DIR};
 use serde::Deserialize;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -213,6 +213,9 @@ async fn look(
     };
     *names = listed
         .into_iter()
+        // Nothing moves any more in one whose content was deleted.
+        .filter(|project| !project.erased)
+        .map(|project| (project.id, project.name))
         // The name comes from the server.
         .filter(|(_, name)| valid_name(name) && is_project(&settings.volume.join(name)))
         .collect();
@@ -227,7 +230,7 @@ pub(crate) async fn ask(socket: &Path, request: &Request) -> anyhow::Result<Resp
         .context("the agent closed the connection")
 }
 
-pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<(i64, String)>> {
+pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<Project>> {
     let mut found = Vec::new();
     let mut after = 0;
     loop {
@@ -246,7 +249,7 @@ pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<(i64, String)>
         }
         for project in projects {
             after = after.max(project.id);
-            found.push((project.id, project.name));
+            found.push(project);
         }
     }
 }
@@ -356,6 +359,10 @@ pub(crate) fn ended(output: &[u8]) -> Result<(), String> {
     read(output).error.map_or(Ok(()), Err)
 }
 
+fn is_put_away(code: &str) -> bool {
+    matches!(code, "project_archived" | "project_erased")
+}
+
 fn read(output: impl BufRead) -> Ended {
     for line in output.lines().map_while(Result::ok) {
         match serde_json::from_str(&line) {
@@ -375,6 +382,14 @@ fn read(output: impl BufRead) -> Ended {
                     error: None,
                 };
             }
+            // Archived or erased since the list was read: trying again
+            // changes nothing.
+            Ok(Line::Error { code }) if is_put_away(&code) => {
+                return Ended {
+                    outcome: Outcome::Complete,
+                    ..Ended::failed(&code)
+                }
+            }
             Ok(Line::Error { code }) => return Ended::failed(&code),
             Ok(Line::Other) | Err(_) => {}
         }
@@ -386,8 +401,9 @@ fn read(output: impl BufRead) -> Ended {
 /// minutes. A failure that lasts is said once.
 fn report(project: i64, ended: &Ended, failing: &mut BTreeSet<i64>) {
     if let Some(code) = &ended.error {
-        // A person synchronizes this project from the window: not a failure.
-        if code != "project_syncing" && failing.insert(project) {
+        // A person synchronizes this project from the window, or an admin put
+        // it away: not a failure.
+        if code != "project_syncing" && !is_put_away(code) && failing.insert(project) {
             tracing::warn!(name: "project_sync_failed", number = project, fault = code.as_str(), "project {project} not synchronized: {code}");
         }
         return;
@@ -426,6 +442,12 @@ mod tests {
 
         let error = r#"{"type":"error","code":"project_syncing","message":"x"}"#;
         assert_eq!(read(error.as_bytes()), Ended::failed("project_syncing"));
+        for code in ["project_archived", "project_erased"] {
+            let ended = read(error.replace("project_syncing", code).as_bytes());
+            assert_eq!(ended.outcome, Outcome::Complete, "nothing to try again");
+            assert_eq!(ended.error.as_deref(), Some(code));
+        }
+        assert_eq!(done(&issue("archived")).outcome, Outcome::Complete);
         assert_eq!(read(progress.as_bytes()).outcome, Outcome::Failed, "cut");
         assert_eq!(read(&b""[..]).outcome, Outcome::Failed);
     }

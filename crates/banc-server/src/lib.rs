@@ -4,6 +4,7 @@
 //! with the control channel, relay.
 
 pub mod api;
+pub mod archive;
 pub mod auth;
 pub mod backup;
 pub mod cache;
@@ -14,6 +15,7 @@ pub mod control;
 pub mod damage;
 pub mod db;
 pub mod diagnostics;
+pub mod erasure;
 pub mod history;
 pub mod library;
 pub mod notices;

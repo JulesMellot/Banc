@@ -69,6 +69,9 @@ pub enum ServerMessage {
         /// report the monthly check of the files.
         #[serde(default)]
         backups: bool,
+        /// The server knows the requests of [`crate::erase`].
+        #[serde(default)]
+        erasures: bool,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
@@ -93,6 +96,10 @@ pub enum ServerMessage {
     /// notice: the workstation asks with
     /// [`crate::packages::Request::Switchover`].
     SwitchoverChanged,
+    /// The admin signed the deletion of an archived project. Only a notice,
+    /// for a depot: it asks for the order with [`crate::erase::Request::Next`]
+    /// and checks its signature.
+    ErasureReady,
 }
 
 /// Close codes of the control connection.

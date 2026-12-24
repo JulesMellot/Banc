@@ -109,6 +109,7 @@ named_enum! {
         GivenBackTooOften => "given_back_too_often",
         VersionMissing => "version_missing",
         AskerRevoked => "asker_revoked",
+        ProjectArchived => "project_archived",
         /// From a later version of Banc.
         #[serde(other)]
         Unknown => "unknown",
@@ -120,7 +121,11 @@ impl Failure {
     pub fn is_from_machine(self) -> bool {
         !matches!(
             self,
-            Self::MachineLost | Self::GivenBackTooOften | Self::VersionMissing | Self::AskerRevoked
+            Self::MachineLost
+                | Self::GivenBackTooOften
+                | Self::VersionMissing
+                | Self::AskerRevoked
+                | Self::ProjectArchived
         )
     }
 }
@@ -262,6 +267,7 @@ pub enum Refusal {
     /// Too late to cancel it.
     Over,
     LeaseLost,
+    ProjectArchived,
     /// From a later version of Banc.
     #[serde(other)]
     Unknown,
