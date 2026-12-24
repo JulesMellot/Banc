@@ -1,0 +1,123 @@
+//! What the codes of the other programs mean, for a person at a terminal.
+//! The window says the same in French, in `fr.json`.
+
+/// Why Resolve was not used, with `detail` where the text needs it. Both
+/// `open` and `versions` give these reasons.
+pub fn blocked(reason: &str, detail: &[String]) -> String {
+    let with = detail.join(", ");
+    match reason {
+        "error" => return error(detail.first().map_or("unknown", String::as_str), ""),
+        "resolve_missing" => "DaVinci Resolve is not installed on this machine.",
+        "resolve_version" => return format!("This machine does not have the version of Resolve of the team, {with}. Install it from the Banc window."),
+        "switchover_closing" => "The team is changing its version of Resolve, and the library is closing. Quit Resolve if you are still in it.",
+        "switchover_saving" => "The team is changing its version of Resolve. Banc backs up the library first, and nobody can use it meanwhile.",
+        "switchover_turn" => return format!("\"{with}\" is upgrading the library of the team. Only one machine can do it at a time. Try again when it is done."),
+        "packages" => return format!("Software of the team is missing here: {with}. Quit Resolve so that Banc installs it. `banc status` says if one waits for you."),
+        "files_missing" => return format!("Files of the project have not arrived yet: {with}. Try again in a moment."),
+        "files_freed" => return format!("Proxies or media of this project were deleted here to free some space: {with}. Add --fetch-freed to fetch them again, or --leave-freed to open without them."),
+        "no_library" => "The team has no shared library, or this machine does not know it yet. Tell the admin.",
+        "library_not_declared" => "Resolve does not know the library of the team yet. Follow the steps in the Banc window, then try again.",
+        "library_unrecognized" => "Resolve knows a library named \"banc\" without saying where it is. Open the one of the team in the project manager, then try again.",
+        "library_not_selected" => "Resolve is not on the library of the team. Open \"banc\" in the project manager, then try again.",
+        "project_open" => "Another project is open in Resolve. Close it, or add --close-project to `banc open`: Banc saves it, then closes it.",
+        "project_not_saved" => "Resolve did not save the open project, so Banc left it alone. Save it in Resolve, then try again.",
+        "resolve_not_started" => "Resolve did not start. It needs the session of a person, with a screen: over SSH, start it there first.",
+        "resolve_closed" => "Resolve closed before the end. Try again.",
+        "resolve_busy" => "Resolve does not answer. A dialog may be waiting there: close it, then try again.",
+        "scripting_disabled" => "Resolve refuses the requests of Banc: in Preferences > System > General, \"External scripting using\" must be \"Local\". Then restart Resolve.",
+        "settings_pending" => "Banc still has to complete the settings of Resolve. Quit Resolve, wait a few seconds, then try again.",
+        "python_missing" => "Python 3 is missing: Banc needs it to talk to Resolve.",
+        "bridge_failed" => "Banc could not talk to Resolve. Restart Resolve, then try again. `banc logs` says more.",
+        "being_created" => return format!("{with} is creating this project in Resolve. Try again in a few minutes."),
+        "not_loaded" => return format!("Resolve did not open \"{with}\". It may be open on another machine: `banc who`."),
+        "in_use" => return format!("Resolve did not open this project, which {with} already uses. Collaboration may be off: that person can turn on File > Multiple User Collaboration."),
+        "not_found" => return format!("\"{with}\" is not in the library of the team. If it was renamed, open it in Resolve, then try again. If it was deleted, the admin can allow a new one."),
+        "not_shared" => "The project is created in Resolve, but the server could not record it. Try again: Banc takes the same project.",
+        "already_opening" => "Banc is already opening a project in Resolve.",
+        "version_not_received" => "Banc could not get this version. The machine or the NAS that has it may be off. Try again later.",
+        "version_damaged" => "The file received is not the one of this version. Banc did not give it to Resolve. Try again.",
+        "not_imported" => "Resolve refused this version of the project. It may come from a newer version of Resolve.",
+        "not_synchronized" => "This project is not on this machine yet. Open it once with `banc open`.",
+        "never_opened" => "This machine does not know yet which project of Resolve this one is. Open it once with `banc open`.",
+        "resolve_needed" => "Resolve must be open on the library of the team. Open it, then try again.",
+        "versions_busy" => "Banc is already working on the versions of this project. Try again in a moment.",
+        "bad_comment" => "This comment is too long: 500 characters at most.",
+        "restored_open" => "The project open in Resolve is an old version brought back, not the project of the team. Close it, then try again.",
+        "version_not_found" => return format!("Banc found no project \"{with}\" in the library, or several. Open the right one in Resolve, then try again."),
+        "not_exported" => "Resolve did not export the project. Check the free space on the disk, then try again.",
+        "version_unknown" => "This version is not on the server any more.",
+        "too_many_copies" => "This version was brought back several times already. Delete in Resolve the copies that are of no use.",
+        "maybe_imported" => "Resolve did not answer in time. Look in the library whether the project is there before trying again.",
+        _ => return if with.is_empty() { reason.to_owned() } else { format!("{reason}: {with}") },
+    }
+    .to_owned()
+}
+
+/// An error of the programs or of the server, with what to do about the ones
+/// that a person can meet. The others keep the `message` they came with.
+pub fn error(code: &str, message: &str) -> String {
+    let text = match code {
+        "agent_unreachable" => "Banc's service does not answer. See `banc doctor`.",
+        "server_unreachable" => "The server does not answer. See `banc doctor`.",
+        "not_enrolled" => "This machine is not in a team yet. See `banc enroll`.",
+        "already_enrolled" => "This machine is already in a team.",
+        "invalid_invite" => "This link or this key is not a valid invitation. Put quotes around a link: the terminal reads its & otherwise.",
+        "invite_used" => "This invitation was already used. Ask for a new one.",
+        "invite_expired" => "This invitation has expired. Ask for a new one.",
+        "invite_revoked" => "This invitation was cancelled. Ask for a new one.",
+        "invite_obsolete" => "The admin key changed since this invitation. Ask for a new one.",
+        "admin_key_mismatch" => "This server is not the one of the invitation. Banc did not join it. Tell the admin.",
+        "project_unknown" => "The team has no project of this name. See `banc projects`.",
+        "project_name_taken" => "A project already has this name.",
+        "project_syncing" => "Banc is already updating this project, or freeing space in it. Try again in a moment.",
+        "project_in_resolve" => "This project is open in Resolve on this machine. Close it, wait for a minute, then try again.",
+        "resolve_unknown" => "Resolve is open, and Banc does not know on which project. Quit Resolve, then try again.",
+        "project_no_space" | "ingest_no_space" => "There is not enough space on the disk of the projects. Nothing was copied.",
+        "project_archived" => "This project is archived: nothing can change in it any more. An admin can open it again.",
+        "volume_missing" => "The disk of the projects is not there. Plug it in, then try again.",
+        _ if message.is_empty() => return format!("error `{code}`"),
+        _ => return format!("{message} ({code})"),
+    };
+    text.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new reason of the window needs a text here too.
+    #[test]
+    fn every_reason_of_the_window_has_a_text() {
+        let json = include_str!("../../../../../ui/src/lib/i18n/fr.json");
+        let all: std::collections::BTreeMap<String, String> = serde_json::from_str(json).unwrap();
+        let reasons: Vec<_> = all
+            .keys()
+            .filter_map(|key| {
+                key.strip_prefix("open.blocked.")
+                    .or_else(|| key.strip_prefix("versions.blocked."))
+            })
+            .collect();
+        assert!(reasons.len() > 40, "{reasons:?}");
+        for reason in reasons {
+            let text = blocked(reason, &["DETAIL".to_owned()]);
+            assert!(!text.starts_with(reason), "{reason} has no text");
+            assert!(text.is_ascii(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn the_detail_is_never_lost() {
+        let detail = ["A001.mov".to_owned(), "B.wav".to_owned()];
+        assert!(blocked("files_missing", &detail).contains("A001.mov, B.wav"));
+        assert_eq!(blocked("invented", &detail), "invented: A001.mov, B.wav");
+        assert_eq!(blocked("invented", &[]), "invented");
+        let code = ["project_unknown".to_owned()];
+        assert_eq!(blocked("error", &code), error("project_unknown", "x"));
+    }
+
+    #[test]
+    fn an_unknown_error_keeps_its_message() {
+        assert_eq!(error("odd", "disk on fire"), "disk on fire (odd)");
+        assert_eq!(error("odd", ""), "error `odd`");
+    }
+}

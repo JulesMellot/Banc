@@ -26,7 +26,7 @@ use anyhow::Context;
 use banc_blobs::Hash;
 use banc_proto::local::{Content, Request, Response};
 use banc_proto::project::{Class, Project, INGESTS, LOCAL_DIR};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{ask, check_open, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 use depot::Questions;
@@ -336,7 +336,7 @@ fn folders_in(root: &Path, camera: &str) -> Result<Vec<String>> {
 }
 
 /// Where a card would go.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Destination {
     /// In the project: `Rushes/D03/CamA/Carte02`.
     pub folder: String,
@@ -760,7 +760,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
 // ---------------------------------------------------------------- the word
 
 /// Where a card stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Copying,
@@ -775,7 +775,7 @@ pub enum State {
     Safe,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
     pub state: State,
     pub started_at: i64,

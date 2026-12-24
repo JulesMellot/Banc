@@ -278,8 +278,10 @@ fn run() -> anyhow::Result<ExitCode> {
     let started_from = program_date();
     let preference_checks = Arc::new(Mutex::new(preferences::Checks::default()));
     let (seen, read) = (conflicts.clone(), Arc::clone(&kept));
+    let mut command_told = false;
     let status = move || {
         restart_if_updated(started_from);
+        command_told = command_told || announce_command();
         let socket = socket.clone();
         let text = Text::load();
         let checks = Arc::clone(&preference_checks);
@@ -521,9 +523,11 @@ fn report(runtime: &tokio::runtime::Runtime, events: capture::Receiver, socket: 
 /// One tray icon per session. `None` if another helper holds the lock. The
 /// operating system releases it when the process ends, however it ends.
 fn single_instance() -> anyhow::Result<Option<std::fs::File>> {
-    let dir = paths::state_dir(Scope::User)?;
-    std::fs::create_dir_all(&dir).context("creating the data folder")?;
-    let file = std::fs::File::create(dir.join("session.lock")).context("creating the lock")?;
+    let lock = paths::session_lock()?;
+    if let Some(dir) = lock.parent() {
+        std::fs::create_dir_all(dir).context("creating the data folder")?;
+    }
+    let file = std::fs::File::create(lock).context("creating the lock")?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
@@ -559,6 +563,22 @@ fn restart_if_updated(started_from: Option<SystemTime>) {
             tracing::error!(name: "restart_failed", "restarting the session helper: {error}");
         }
     }
+}
+
+/// The service just made `banc` available, alone in its session: the terminals
+/// opened from this one do not know it yet. True once it is said.
+fn announce_command() -> bool {
+    let Ok(program) = banc_platform::process::program() else {
+        return false;
+    };
+    let is_news = program
+        .parent()
+        .is_some_and(banc_platform::command::is_news);
+    if is_news {
+        // It waits for each window that does not answer.
+        std::thread::spawn(banc_platform::command::announce);
+    }
+    is_news
 }
 
 /// The agent's state, `None` if it does not answer.

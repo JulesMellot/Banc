@@ -6,14 +6,14 @@ use std::path::Path;
 
 use banc_platform::volume::is_present;
 use banc_proto::project::{Class, Project};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{scan, Index, Result, Scan};
 
 /// Folders below the project that make a group: a card of a camera, at most.
 const DEPTH: usize = 4;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Amount {
     pub files: u64,
     pub bytes: u64,
@@ -27,7 +27,7 @@ impl Amount {
 }
 
 /// The files of one class in one folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
     pub class: Class,
     /// In the project. A proxy counts in the folder of its original.
@@ -36,7 +36,7 @@ pub struct Group {
     pub away: Amount,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Media {
     /// What the team has, by folder.
     pub groups: Vec<Group>,

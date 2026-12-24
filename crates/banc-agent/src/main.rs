@@ -15,6 +15,7 @@ use anyhow::Context;
 use banc_agent::package;
 use banc_agent::project::{self, consolidate, free, hand_over, ingest, media, originals};
 use banc_agent::update::{self, apply};
+use banc_platform::command::{self, Placed};
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::package::Layout;
 use banc_platform::paths::{self, Scope};
@@ -106,12 +107,21 @@ fn start() -> anyhow::Result<u32> {
         args::Command::OpenBackup { file, folder } => open_backup(&file, &folder),
         args::Command::InstallService => {
             let program = banc_platform::process::program().context("locating the agent binary")?;
+            // Before the service, which does the same at each start. This
+            // program was started from the session of a person: its other
+            // programs hear the announcement, not that of the service.
+            offer_command();
+            command::announce();
             banc_platform::service::install(&program).context("installing the service")?;
             print("service installed and started\n")?;
             Ok(0)
         }
         args::Command::UninstallService => {
+            let programs = programs().context("locating the agent binary")?;
+            // First, or a last start would put the command back.
             banc_platform::service::uninstall().context("removing the service")?;
+            withdraw_command(&programs);
+            command::announce();
             print("service removed\n")?;
             Ok(0)
         }
@@ -178,6 +188,7 @@ fn run(options: args::Options) -> anyhow::Result<()> {
     tracing::info!(name: "started", version = VERSION, "agent started");
     let updates = if options.service {
         keep_running();
+        offer_command();
         update::Settings::for_this_machine(config.state_dir.clone())?
     } else {
         None
@@ -218,6 +229,41 @@ fn keep_running() {
         Err(error) => {
             tracing::warn!(name: "session_lookup_failed", "locating the session helper: {error}")
         }
+    }
+}
+
+/// The folder of this installation.
+fn programs() -> std::io::Result<PathBuf> {
+    let program = banc_platform::process::program()?;
+    let folder = program.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    Ok(folder.to_owned())
+}
+
+/// `banc` in every terminal. At each start of the service, so that a machine
+/// updated from a version without it gets it too. The machine works without:
+/// a problem here is only logged.
+fn offer_command() {
+    match programs().and_then(|programs| command::install(&programs)) {
+        Ok(Placed::Now) => {
+            tracing::info!(name: "terminal_command_ready", "`banc` is available in the terminals");
+        }
+        Ok(Placed::Already | Placed::Absent) => {}
+        Ok(Placed::Taken(place)) => {
+            tracing::warn!(name: "terminal_command_taken", place = %place.display(), "`banc` is not available: another program is at its place");
+        }
+        Err(error) => {
+            tracing::warn!(name: "terminal_command_failed", "making `banc` available: {error}");
+        }
+    }
+}
+
+/// An uninstallation goes on without it.
+fn withdraw_command(programs: &Path) {
+    if let Err(error) = command::remove(programs) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "{NAME}: removing the `banc` command: {error}"
+        );
     }
 }
 
@@ -331,7 +377,12 @@ impl package::Machine for ThisMachine {
     }
 
     fn remove_service(&self) -> std::io::Result<()> {
-        banc_platform::service::uninstall()
+        let removed = banc_platform::service::uninstall();
+        // This program runs from the folder of the package manager.
+        if let Ok(layout) = package_layout() {
+            withdraw_command(&layout.programs());
+        }
+        removed
     }
 
     fn stop_programs(&self, dir: &Path) {

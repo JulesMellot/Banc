@@ -1,0 +1,483 @@
+//! Command-line options.
+
+use std::path::PathBuf;
+
+use banc_proto::local::InviteInput;
+
+pub const HELP: &str = "\
+banc: look at this machine and work on a project, from a terminal
+
+Usage: banc <command> [options]
+
+This machine
+  status                       where Banc stands here
+  doctor                       check what must work, and say what to do
+  update                       install the new version, if you agree
+  logs [--lines <n>] [--follow]
+                               the last lines of the service and of the helper
+  report [--output <file>]     write status, doctor and logs to one file to send
+                               for help, without keys nor passwords
+  enroll <link>                join a team with a banc://join link
+  enroll --server <url> --key <key>
+                               the same with the address and the key;
+                               --name <name> names this machine
+
+Projects
+  projects                     the projects of the team
+  who                          who has a project open in DaVinci Resolve
+  new <project>                create a project
+  sync <project>               publish and fetch its files; --originals also
+                               fetches rushes and exports, --freed what was
+                               deleted here to free some space
+  media <project>              what it holds, and what is on this machine
+  ingest <project> <folder> --day <n> --camera <name>
+                               copy a card into its rushes; --plan only shows
+                               where it would go
+  cards <project>              which cards can be formatted
+  free <project>               delete here the files that are safe elsewhere,
+                               after showing them
+
+DaVinci Resolve (in the session of a person, with a screen)
+  open <project>               open it in Resolve; --close-project saves and
+                               closes the one that is open, --fetch-freed or
+                               --leave-freed say what to do with freed files
+  versions <project>           its versions; --publish [--comment <text>] makes
+                               one, --restore <n> brings one back as a new
+                               project
+  bridge-check                 try on the open Resolve what Banc relies on
+
+Options
+  --json           for a script: what the programs answer, as JSON
+  --yes            agree without being asked; without a terminal, what deletes
+                   or installs something is refused without it
+  --volume <dir>   folder of the projects (default: the Banc volume)
+  --socket <path>  local endpoint of the service
+  --log-dir <dir>  with `logs` and `report`, read only this folder
+  --version        print the version
+  --help           print this help
+
+Exit code
+  0  it is done, or all is well
+  1  it failed, was refused, or `doctor` found a problem
+  2  the command is not written correctly
+  3  nothing was done, because nobody agreed
+
+banc only acts on this machine, as you. It never makes another machine do
+something: use it there too, over SSH for example.
+";
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Options {
+    pub json: bool,
+    pub yes: bool,
+    pub volume: Option<PathBuf>,
+    pub socket: Option<PathBuf>,
+}
+
+/// What to do about the proxies and media freed here, before opening.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freed {
+    Ask,
+    Fetch,
+    Leave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    pub folder: PathBuf,
+    pub day: u16,
+    pub camera: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    List,
+    Publish { comment: Option<String> },
+    Restore { number: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Status,
+    Doctor,
+    Who,
+    Projects,
+    New {
+        name: String,
+    },
+    Sync {
+        name: String,
+        originals: bool,
+        freed: bool,
+    },
+    Media {
+        name: String,
+    },
+    Ingest {
+        name: String,
+        card: Card,
+        plan: bool,
+    },
+    Cards {
+        name: String,
+    },
+    Free {
+        name: String,
+    },
+    Open {
+        name: String,
+        close: bool,
+        freed: Freed,
+    },
+    Versions {
+        name: String,
+        step: Step,
+    },
+    BridgeCheck,
+    Enroll {
+        invite: InviteInput,
+        name: Option<String>,
+    },
+    Update,
+    Logs {
+        lines: usize,
+        follow: bool,
+        dir: Option<PathBuf>,
+    },
+    Report {
+        output: Option<PathBuf>,
+        dir: Option<PathBuf>,
+    },
+    Help,
+    Version,
+}
+
+const LINES: usize = 100;
+
+/// The options of each command, besides --json and --socket.
+const COMMANDS: [(&str, &[&str]); 17] = [
+    ("status", &[]),
+    ("doctor", &[]),
+    ("update", &["yes"]),
+    ("logs", &["lines", "follow", "log-dir"]),
+    ("report", &["output", "log-dir"]),
+    ("enroll", &["server", "key", "name"]),
+    ("projects", &[]),
+    ("who", &[]),
+    ("new", &[]),
+    ("sync", &["originals", "freed", "volume", "yes"]),
+    ("media", &["volume"]),
+    ("ingest", &["day", "camera", "plan", "volume", "yes"]),
+    ("cards", &["volume"]),
+    ("free", &["volume", "yes"]),
+    (
+        "open",
+        &["close-project", "fetch-freed", "leave-freed", "volume"],
+    ),
+    ("versions", &["publish", "comment", "restore", "volume"]),
+    ("bridge-check", &["yes"]),
+];
+
+pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::Error> {
+    use lexopt::prelude::*;
+
+    let mut options = Options::default();
+    let mut words: Vec<String> = Vec::new();
+    let mut given: Vec<String> = Vec::new();
+    let mut lines = LINES;
+    let (mut log_dir, mut output): (Option<PathBuf>, Option<PathBuf>) = (None, None);
+    let (mut server, mut key, mut machine) = (None, None, None);
+    let (mut day, mut camera) = (None, None);
+    let (mut comment, mut restore) = (None, None);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Long("help") | Short('h') => return Ok((options, Command::Help)),
+            Long("version") | Short('V') => return Ok((options, Command::Version)),
+            Long(option) => {
+                let option = option.to_owned();
+                match option.as_str() {
+                    "json" => options.json = true,
+                    "yes" => options.yes = true,
+                    "follow" | "originals" | "freed" | "plan" | "close-project" | "fetch-freed"
+                    | "leave-freed" | "publish" => {}
+                    "volume" => options.volume = Some(parser.value()?.into()),
+                    "socket" => options.socket = Some(parser.value()?.into()),
+                    "log-dir" => log_dir = Some(parser.value()?.into()),
+                    "output" => output = Some(parser.value()?.into()),
+                    "lines" => lines = parser.value()?.parse()?,
+                    "server" => server = Some(parser.value()?.string()?),
+                    "key" => key = Some(parser.value()?.string()?),
+                    "name" => machine = Some(parser.value()?.string()?),
+                    "day" => day = Some(parser.value()?.parse()?),
+                    "camera" => camera = Some(parser.value()?.string()?),
+                    "comment" => comment = Some(parser.value()?.string()?),
+                    "restore" => restore = Some(parser.value()?.parse()?),
+                    _ => return Err(lexopt::Error::UnexpectedOption(format!("--{option}"))),
+                }
+                given.push(option);
+            }
+            Value(value) => words.push(value.string()?),
+            Short(_) => return Err(arg.unexpected()),
+        }
+    }
+    let mut words = words.into_iter();
+    let Some(command) = words.next() else {
+        if let Some(option) = given.first() {
+            return Err(format!("--{option} goes with a command").into());
+        }
+        return Ok((options, Command::Help));
+    };
+    if command == "help" {
+        return Ok((options, Command::Help));
+    }
+    let Some((command, allowed)) = COMMANDS.iter().find(|(name, _)| *name == command) else {
+        return Err(format!("unknown command `{command}`").into());
+    };
+    let common = ["json", "socket"];
+    if let Some(option) = given
+        .iter()
+        .find(|option| !allowed.contains(&option.as_str()) && !common.contains(&option.as_str()))
+    {
+        return Err(format!("--{option} does not go with `{command}`").into());
+    }
+    let is_given = |option: &str| given.iter().any(|given| given == option);
+    let mut needs = |what: &str| {
+        words
+            .next()
+            .ok_or_else(|| lexopt::Error::from(format!("`{command}` needs {what}")))
+    };
+    let project = "the name of a project";
+    let command = match *command {
+        "status" => Command::Status,
+        "doctor" => Command::Doctor,
+        "update" => Command::Update,
+        "logs" => Command::Logs {
+            lines,
+            follow: is_given("follow"),
+            dir: log_dir,
+        },
+        "report" => Command::Report {
+            output,
+            dir: log_dir,
+        },
+        "enroll" => Command::Enroll {
+            invite: match (server, key) {
+                (Some(server), Some(key)) => InviteInput::Key { server, key },
+                (None, None) => InviteInput::Link {
+                    link: needs("a link, or --server and --key")?,
+                },
+                _ => return Err("--server goes with --key".into()),
+            },
+            name: machine,
+        },
+        "projects" => Command::Projects,
+        "who" => Command::Who,
+        "new" => Command::New {
+            name: needs(project)?,
+        },
+        "sync" => {
+            let (originals, freed) = (is_given("originals"), is_given("freed"));
+            if originals && freed {
+                return Err("--originals and --freed do not go together".into());
+            }
+            Command::Sync {
+                name: needs(project)?,
+                originals,
+                freed,
+            }
+        }
+        "media" => Command::Media {
+            name: needs(project)?,
+        },
+        "ingest" => Command::Ingest {
+            name: needs(project)?,
+            card: Card {
+                folder: needs("the folder of the card")?.into(),
+                day: day.ok_or("`ingest` needs --day")?,
+                camera: camera.ok_or("`ingest` needs --camera")?,
+            },
+            plan: is_given("plan"),
+        },
+        "cards" => Command::Cards {
+            name: needs(project)?,
+        },
+        "free" => Command::Free {
+            name: needs(project)?,
+        },
+        "open" => Command::Open {
+            name: needs(project)?,
+            close: is_given("close-project"),
+            freed: match (is_given("fetch-freed"), is_given("leave-freed")) {
+                (false, false) => Freed::Ask,
+                (true, false) => Freed::Fetch,
+                (false, true) => Freed::Leave,
+                _ => return Err("--fetch-freed and --leave-freed do not go together".into()),
+            },
+        },
+        "versions" => Command::Versions {
+            name: needs(project)?,
+            step: match (is_given("publish"), comment, restore) {
+                (false, None, None) => Step::List,
+                (true, comment, None) => Step::Publish { comment },
+                (false, None, Some(number)) => Step::Restore { number },
+                (false, Some(_), _) => return Err("--comment goes with --publish".into()),
+                _ => return Err("--publish and --restore do not go together".into()),
+            },
+        },
+        _ => Command::BridgeCheck,
+    };
+    if let Some(word) = words.next() {
+        return Err(format!(
+            "`{word}` is one word too many: put quotes around a name that has spaces"
+        )
+        .into());
+    }
+    Ok((options, command))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(args: &[&str]) -> Result<Command, String> {
+        parse(lexopt::Parser::from_args(args))
+            .map(|(_, command)| command)
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn every_command_is_in_the_help_and_the_help_in_the_commands() {
+        for (name, options) in COMMANDS {
+            assert!(HELP.contains(&format!("\n  {name} ")), "{name}");
+            for option in options {
+                assert!(HELP.contains(&format!("--{option}")), "--{option}");
+            }
+        }
+        assert!(HELP.is_ascii());
+        assert!(HELP.lines().all(|line| line.len() <= 80));
+    }
+
+    #[test]
+    fn every_command_is_understood() {
+        let film = || "Film".to_owned();
+        for (args, expected) in [
+            (vec!["status"], Command::Status),
+            (vec!["doctor"], Command::Doctor),
+            (vec!["update", "--yes"], Command::Update),
+            (vec!["projects"], Command::Projects),
+            (vec!["who"], Command::Who),
+            (vec!["new", "Film"], Command::New { name: film() }),
+            (vec!["media", "Film"], Command::Media { name: film() }),
+            (vec!["cards", "Film"], Command::Cards { name: film() }),
+            (vec!["free", "Film"], Command::Free { name: film() }),
+            (vec!["bridge-check"], Command::BridgeCheck),
+            (vec![], Command::Help),
+            (vec!["help"], Command::Help),
+            (vec!["sync", "--help"], Command::Help),
+            (vec!["--version"], Command::Version),
+            (
+                vec!["report"],
+                Command::Report {
+                    output: None,
+                    dir: None,
+                },
+            ),
+        ] {
+            assert_eq!(command(&args), Ok(expected), "{args:?}");
+        }
+        assert_eq!(
+            command(&["sync", "--originals", "--", "--freed"]),
+            Ok(Command::Sync {
+                name: "--freed".to_owned(),
+                originals: true,
+                freed: false
+            })
+        );
+        assert_eq!(
+            command(&["ingest", "Film", "/media/card", "--day=3", "--camera", "a"]),
+            Ok(Command::Ingest {
+                name: film(),
+                card: Card {
+                    folder: "/media/card".into(),
+                    day: 3,
+                    camera: "a".to_owned()
+                },
+                plan: false
+            })
+        );
+        assert_eq!(
+            command(&["open", "Film", "--close-project", "--leave-freed"]),
+            Ok(Command::Open {
+                name: film(),
+                close: true,
+                freed: Freed::Leave
+            })
+        );
+        assert_eq!(
+            command(&["logs", "--lines", "5", "--follow"]),
+            Ok(Command::Logs {
+                lines: 5,
+                follow: true,
+                dir: None
+            })
+        );
+    }
+
+    #[test]
+    fn versions_do_one_thing() {
+        let step = |args: &[&str]| match command(&[&["versions", "Film"], args].concat()) {
+            Ok(Command::Versions { step, .. }) => Ok(step),
+            other => Err(other),
+        };
+        assert_eq!(step(&[]), Ok(Step::List));
+        let comment = Some("rough cut".to_owned());
+        assert_eq!(
+            step(&["--publish", "--comment", "rough cut"]),
+            Ok(Step::Publish { comment })
+        );
+        assert_eq!(step(&["--restore", "4"]), Ok(Step::Restore { number: 4 }));
+        for wrong in [
+            &["--comment", "a"][..],
+            &["--publish", "--restore", "1"],
+            &["--restore", "x"],
+        ] {
+            assert!(step(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn an_invitation() {
+        let link = "banc://join?u=x".to_owned();
+        assert_eq!(
+            command(&["enroll", "banc://join?u=x", "--name", "MAC"]),
+            Ok(Command::Enroll {
+                invite: InviteInput::Link { link },
+                name: Some("MAC".to_owned())
+            })
+        );
+        assert!(command(&["enroll", "--server", "https://a", "--key", "b"]).is_ok());
+        assert!(command(&["enroll", "--server", "https://a"]).is_err());
+        assert!(command(&["enroll"]).is_err());
+    }
+
+    #[test]
+    fn refusals_say_what_is_wrong() {
+        for (args, expected) in [
+            (vec!["machines"], "unknown command `machines`"),
+            (vec!["sync"], "needs the name of a project"),
+            (vec!["sync", "Film", "2"], "quotes"),
+            (vec!["status", "--yes"], "--yes does not go with `status`"),
+            (vec!["free", "Film", "--force"], "--force"),
+            (vec!["--yes"], "--yes goes with a command"),
+            (vec!["ingest", "Film", "/c", "--camera", "a"], "--day"),
+            (vec!["sync", "Film", "--originals", "--freed"], "together"),
+            (
+                vec!["open", "Film", "--fetch-freed", "--leave-freed"],
+                "together",
+            ),
+        ] {
+            let error = command(&args).unwrap_err();
+            assert!(error.contains(expected), "{args:?}: {error}");
+        }
+    }
+}
