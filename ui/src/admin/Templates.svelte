@@ -1,5 +1,7 @@
+<!-- The settings that new projects start with. -->
 <script lang="ts">
   import {
+    api,
     colorManagements,
     frameRates,
     proxyFormats,
@@ -7,16 +9,10 @@
     type ProjectTemplate,
   } from '../lib/api';
   import { t } from '../lib/i18n';
+  import Head from './Head.svelte';
+  import type { Team } from './team.svelte';
 
-  let {
-    templates,
-    onSave,
-    onDelete,
-  }: {
-    templates: ProjectTemplate[];
-    onSave: (template: NewTemplate) => Promise<boolean>;
-    onDelete: (template: ProjectTemplate) => void;
-  } = $props();
+  let { team }: { team: Team } = $props();
 
   const EMPTY: NewTemplate = {
     name: '',
@@ -29,11 +25,14 @@
 
   let draft = $state<NewTemplate>({ ...EMPTY });
   let saving = $state(false);
+  let form = $state<HTMLFormElement>();
+  /** The server replaces the template that has the same name. */
+  const known = $derived(team.templates.some((one) => one.name === draft.name.trim()));
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
     saving = true;
-    if (await onSave({ ...draft, name: draft.name.trim() })) {
+    if (await team.change(() => api.saveTemplate({ ...draft, name: draft.name.trim() }))) {
       draft = { ...EMPTY };
     }
     saving = false;
@@ -41,38 +40,66 @@
 
   function edit({ name, width, height, frame_rate, color, proxy }: ProjectTemplate) {
     draft = { name, width, height, frame_rate, color, proxy };
+    form?.querySelector('input')?.focus();
+  }
+
+  async function remove({ id, name }: ProjectTemplate) {
+    if (
+      await team.asking.ask(
+        t('templates.delete_title', { name }),
+        t('templates.delete_confirm'),
+        'templates.delete',
+        true,
+      )
+    ) {
+      await team.change(() => api.deleteTemplate(id));
+    }
   }
 </script>
 
-<section>
-  <h2>{t('templates.title')}</h2>
-  <p>{t('templates.help')}</p>
-  {#if templates.length === 0}
-    <p class="empty">{t('templates.empty')}</p>
-  {:else}
-    <ul>
-      {#each templates as template (template.id)}
-        <li>
-          <strong>{template.name}</strong>
-          <small>
-            {t('templates.summary', {
-              width: template.width,
-              height: template.height,
-              rate: template.frame_rate.replace('.', ','),
-              color: t(`templates.color.${template.color}`),
-              proxy: t(`templates.proxy.${template.proxy}`),
-            })}
-          </small>
-          <button class="ghost small" onclick={() => edit(template)}>{t('templates.edit')}</button>
-          <button class="ghost small" onclick={() => onDelete(template)}>
-            {t('templates.delete')}
-          </button>
-        </li>
+<Head
+  title={t('templates.title')}
+  intro={t('templates.help')}
+  back={{ page: 'projects', text: t('nav.projects') }}
+/>
+
+{#if team.templates.length === 0}
+  <p class="muted wide">{t('templates.empty')}</p>
+{:else}
+  <table class="lines">
+    <tbody>
+      {#each team.templates as template (template.id)}
+        <tr>
+          <td>
+            <strong>{template.name}</strong><br />
+            <small>
+              {t('templates.summary', {
+                width: template.width,
+                height: template.height,
+                rate: template.frame_rate.replace('.', ','),
+                color: t(`templates.color.${template.color}`),
+                proxy: t(`templates.proxy.${template.proxy}`),
+              })}
+            </small>
+          </td>
+          <td class="n">
+            <span class="actions">
+              <button class="link" onclick={() => edit(template)}>{t('templates.edit')}</button>
+              <button class="link danger" onclick={() => remove(template)}>
+                {t('templates.delete')}
+              </button>
+            </span>
+          </td>
+        </tr>
       {/each}
-    </ul>
-  {/if}
-  <form onsubmit={save}>
-    <label>
+    </tbody>
+  </table>
+{/if}
+
+<h2 class="part">{t(known ? 'templates.change' : 'templates.new')}</h2>
+<form class="page" onsubmit={save} bind:this={form}>
+  <div class="fields">
+    <label class="whole">
       {t('templates.name')}
       <input bind:value={draft.name} required maxlength="64" autocomplete="off" />
     </label>
@@ -108,24 +135,21 @@
         {/each}
       </select>
     </label>
-    <button type="submit" disabled={saving || draft.name.trim() === ''}>
-      {t('templates.save')}
+  </div>
+  <div class="actions">
+    <button
+      type="submit"
+      class="primary"
+      disabled={saving || draft.name.trim() === ''}
+      aria-busy={saving}
+    >
+      {t(saving ? 'common.saving' : 'templates.save')}
     </button>
-  </form>
-</section>
+  </div>
+</form>
 
 <style>
-  ul {
-    list-style: none;
-    padding: 0;
-  }
-  li {
-    padding: 0.4rem 0;
-  }
-  form {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-    gap: 0.75rem;
-    align-items: end;
+  td .actions {
+    justify-content: flex-end;
   }
 </style>

@@ -1,11 +1,12 @@
+<!-- How the files travelled, month by month, and what the server keeps. -->
 <script lang="ts">
-  // How the files travelled, month by month.
-  import type { TrafficMonth } from '../lib/api';
+  import Fold from '../app/Fold.svelte';
+  import type { CacheSummary, TrafficMonth } from '../lib/api';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import { share } from '../lib/overview';
 
-  let { months }: { months: TrafficMonth[] } = $props();
+  let { months, cache }: { months: TrafficMonth[]; cache: CacheSummary | null } = $props();
 
   const SHOWN = 12;
   const WAYS = ['direct', 'cached', 'relayed'] as const;
@@ -18,93 +19,48 @@
     names.format(new Date(Date.UTC(Math.floor(month / 100), (month % 100) - 1, 1)));
 </script>
 
-<section>
-  <h2>{t('traffic.title')}</h2>
-  {#if months.length === 0}
-    <p class="empty">{t('traffic.none')}</p>
-  {:else}
+<Fold title={t('traffic.title')}>
+  <div class="stack">
     <p class="muted">{t('traffic.help')}</p>
-    <ul>
-      {#each months.slice(0, SHOWN) as month (month.month)}
-        {@const total = month.direct + month.relayed + month.cached}
-        <li>
-          <span class="line">
-            <strong>{name(month.month)}</strong>
-            <small>{t('traffic.received', { size: fileSize(total) })}</small>
-          </span>
-          <span class="bar" aria-hidden="true">
-            {#each WAYS as way (way)}
-              {#if month[way] > 0}
-                <span class={way} style:flex-grow={month[way] / total}></span>
-              {/if}
+    {#if months.length === 0}
+      <p>{t('traffic.none')}</p>
+    {:else}
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{t('traffic.month')}</th>
+              <th class="n">{t('traffic.received')}</th>
+              {#each WAYS as way (way)}<th class="n">{t(`traffic.${way}`)}</th>{/each}
+              <th class="n">{t('traffic.outbound')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each months.slice(0, SHOWN) as month (month.month)}
+              {@const total = month.direct + month.relayed + month.cached}
+              <tr>
+                <td>{name(month.month)}</td>
+                <td class="n">{fileSize(total)}</td>
+                {#each WAYS as way (way)}
+                  <td class="n muted">{share(month[way], total)}</td>
+                {/each}
+                <td class="n muted">{fileSize(month.outbound)}</td>
+              </tr>
             {/each}
-          </span>
-          <span class="line">
-            <small class="ways">
-              {#each WAYS as way (way)}
-                <span><i class={way}></i>{t(`traffic.${way}`)} {share(month[way], total)}</span>
-              {/each}
-            </small>
-            <small>{t('traffic.outbound', { size: fileSize(month.outbound) })}</small>
-          </span>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-</section>
-
-<style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  li {
-    display: grid;
-    gap: 0.3rem;
-    padding: 0.6rem 0;
-    border-top: 1px solid var(--border);
-  }
-  li:first-child {
-    border-top: none;
-  }
-  .line {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.1rem 1rem;
-  }
-  .ways {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.1rem 0.9rem;
-  }
-  .bar {
-    display: flex;
-    gap: 2px;
-    height: 8px;
-    border-radius: 999px;
-    overflow: hidden;
-    background: var(--sunken);
-  }
-  .bar span {
-    flex-basis: 0;
-    min-width: 3px;
-  }
-  i {
-    display: inline-block;
-    width: 0.6rem;
-    height: 0.6rem;
-    margin-right: 0.3rem;
-    border-radius: 2px;
-  }
-  .direct {
-    background: var(--ok);
-  }
-  .cached {
-    background: var(--focus);
-  }
-  .relayed {
-    background: var(--warn);
-  }
-</style>
+          </tbody>
+        </table>
+      </div>
+    {/if}
+    {#if cache}
+      <p class="muted">
+        {cache.quota > 0 || cache.files > 0
+          ? t('cache.used', {
+              used: fileSize(cache.used),
+              quota: fileSize(cache.quota),
+              n: cache.waiting,
+            })
+          : t('cache.off')}
+      </p>
+    {/if}
+  </div>
+</Fold>

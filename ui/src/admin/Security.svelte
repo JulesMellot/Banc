@@ -3,8 +3,10 @@
 
   import { api, type NewSecondFactor, type SecondFactor } from '../lib/api';
   import { t } from '../lib/i18n';
+  import Head from './Head.svelte';
+  import type { Team } from './team.svelte';
 
-  let { attempt }: { attempt: (action: () => Promise<void>) => Promise<boolean> } = $props();
+  let { team }: { team: Team } = $props();
 
   let factor = $state<SecondFactor | null>(null);
   let started = $state<NewSecondFactor | null>(null);
@@ -16,7 +18,7 @@
   async function act(action: () => Promise<void>) {
     busy = true;
     if (
-      await attempt(async () => {
+      await team.attempt(async () => {
         await action();
         factor = await api.secondFactor();
       })
@@ -75,14 +77,18 @@
   </label>
 {/snippet}
 
-<section>
-  <h2>{t('security.title')}</h2>
-  <p>{t('security.intro')}</p>
+<Head
+  title={t('nav.security')}
+  intro={t('security.intro')}
+  back={{ page: 'settings', text: t('nav.settings') }}
+/>
 
+<div class="stack">
+  <h2>{t('security.title')}</h2>
   {#if recoveryCodes.length > 0}
     <h3>{t('security.codes_title')}</h3>
     <p>{t('security.codes_help')}</p>
-    <ul translate="no">
+    <ul class="plain codes" translate="no">
       {#each recoveryCodes as recoveryCode (recoveryCode)}
         <li><code>{recoveryCode}</code></li>
       {/each}
@@ -92,47 +98,66 @@
     <p>{t('security.add')}</p>
     <p><a href={started.uri}>{t('security.open')}</a></p>
     <p>{t('security.secret')} <code class="secret" translate="no">{started.secret}</code></p>
-    <p>{t('security.confirm')}</p>
     <form onsubmit={enable}>
       {@render codeField()}
-      <button type="submit" disabled={busy}>{t('security.enable')}</button>
+      <small>{t('security.confirm')}</small>
+      <div class="actions">
+        <button type="submit" class="primary" disabled={busy} aria-busy={busy}>
+          {t('security.enable')}
+        </button>
+        <button type="button" class="link" onclick={() => (started = null)} disabled={busy}>
+          {t('common.cancel')}
+        </button>
+      </div>
     </form>
   {:else if factor?.enabled}
-    <p>{t('security.on', { left: factor.recovery_codes_left })}</p>
-    <p>{t('security.change')}</p>
+    <p class="ok">{t('security.on')}</p>
+    <p>{t('security.left', { n: factor.recovery_codes_left })}</p>
+    <p class="muted">{t('security.change')}</p>
     <form onsubmit={renew}>
       {@render passwordField()}
       {@render codeField()}
-      <button type="submit" disabled={busy}>{t('security.renew')}</button>
-      <button
-        type="button"
-        class="ghost"
-        disabled={busy || password === '' || code === ''}
-        onclick={disable}
-      >
-        {t('security.disable')}
-      </button>
+      <div class="actions">
+        <button type="submit" disabled={busy} aria-busy={busy}>{t('security.renew')}</button>
+        <button
+          type="button"
+          class="link danger"
+          disabled={busy || password === '' || code === ''}
+          onclick={disable}
+        >
+          {t('security.disable')}
+        </button>
+      </div>
     </form>
   {:else if factor}
     <p>{t('security.off')}</p>
     <form onsubmit={start}>
       {@render passwordField()}
-      <button type="submit" disabled={busy}>{t('security.start')}</button>
+      <div class="actions">
+        <button type="submit" class="primary" disabled={busy} aria-busy={busy}>
+          {t('security.start')}
+        </button>
+      </div>
     </form>
+  {:else if busy}
+    <p class="muted" aria-live="polite">{t('common.loading')}</p>
   {/if}
-</section>
+</div>
 
 <style>
-  ul {
-    list-style: none;
-    padding: 0;
-    columns: 2;
-    max-width: 26rem;
-  }
-  li {
-    padding: 0.2rem 0;
+  .codes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px 20px;
+    width: 100%;
+    max-width: 420px;
   }
   .secret {
-    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  form {
+    width: 100%;
+    max-width: 420px;
+    margin-top: 6px;
   }
 </style>

@@ -1,141 +1,67 @@
+<!-- The projects of the team, one line each. -->
 <script lang="ts">
-  import { api, type AdminProject } from '../lib/api';
-  import Exports from '../lib/Exports.svelte';
-  import Files from '../lib/Files.svelte';
-  import { relativeTime } from '../lib/format';
+  import { copiesOf } from '../lib/home';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
-  import Archive from './Archive.svelte';
-  import Fold from './Fold.svelte';
+  import { hrefOf } from '../lib/routes';
+  import Head from './Head.svelte';
+  import type { Team } from './team.svelte';
 
-  let {
-    projects,
-    now,
-    onForget,
-    onRename,
-    onReopen,
-    attempt,
-    onChanged,
-  }: {
-    projects: AdminProject[];
-    now: number;
-    onForget: (project: AdminProject) => void;
-    onRename: (project: AdminProject) => void;
-    onReopen: (project: AdminProject) => void;
-    attempt: (action: () => Promise<void>) => Promise<boolean>;
-    onChanged: () => Promise<void>;
-  } = $props();
+  let { team }: { team: Team } = $props();
 
-  /** The archived projects last: the others are the work of today. */
-  const sorted = $derived([
-    ...projects.filter((project) => project.archived_at == null),
-    ...projects.filter((project) => project.archived_at != null),
-  ]);
-
-  /** The window holds the admin key, and nothing is deleted without it. */
-  function erase() {
-    window.location.href = 'banc://erase';
-  }
+  const current = $derived(team.projects.filter((project) => project.archived_at == null));
+  const archived = $derived(team.projects.length - current.length);
 </script>
 
-<section class="flush">
-  {#if projects.length === 0}
-    <p class="empty">{t('projects.admin_empty')}</p>
-  {:else}
-    <div class="scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>{t('projects.column.name')}</th>
-            <th>{t('projects.column.files')}</th>
-            <th>{t('projects.column.size')}</th>
-            <th>{t('projects.column.depot')}</th>
-            <th>{t('projects.column.resolve')}</th>
-            <th>{t('projects.column.created')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each sorted as project (project.id)}
-            <tr>
-              <td>
-                <strong>{project.title ?? project.name}</strong>
-                <button class="ghost small" onclick={() => onRename(project)}>
-                  {t('projects.rename')}
-                </button>
-                {#if project.title}
-                  <br /><small>{t('projects.first_name', { name: project.name })}</small>
-                {/if}
-                {#if project.erased}
-                  <br /><span class="pill">{t('projects.erased')}</span>
-                  <br /><small>
-                    {project.erasing?.length
-                      ? t('projects.erasing', { depots: project.erasing.join(', ') })
-                      : t('projects.erased_hint')}
-                  </small>
-                {:else if project.archived_at != null}
-                  <br /><span class="pill">{t('projects.archived')}</span>
-                  <small>{relativeTime(project.archived_at, now)}</small>
-                  <button class="ghost small" onclick={() => onReopen(project)}>
-                    {t('archive.reopen')}
-                  </button>
-                  <button class="ghost small" onclick={erase}>{t('erase.action')}</button>
-                {:else}
-                  <Archive {project} {attempt} {onChanged} />
-                {/if}
-                {#if !project.erased}
-                  <Fold title={t('renders.title')}>
-                    <Exports
-                      files={(search, retired, before) =>
-                        api.projectFiles(project.id, search, retired, before)}
-                      {now}
-                    />
-                  </Fold>
-                  <Fold title={t('history.title')}>
-                    <Files
-                      source={{
-                        files: (search, retired, before) =>
-                          api.projectFiles(project.id, search, retired, before),
-                        history: (path, before) => api.fileHistory(project.id, path, before),
-                      }}
-                      {now}
-                    />
-                  </Fold>
-                {/if}
-              </td>
-              <td>{project.files}</td>
-              <td>{fileSize(project.bytes)}</td>
-              <td>
-                {#if !project.erased}
-                  <span class="pill" class:ok={project.at_depot === project.files}>
-                    {project.at_depot} / {project.files}
-                  </span>
-                {/if}
-              </td>
-              <td>
-                {#if project.resolve}
-                  {project.resolve}
-                  <button class="ghost small" onclick={() => onForget(project)}>
-                    {t('projects.forget')}
-                  </button>
-                {:else}
-                  {t('projects.never_opened')}
-                {/if}
-              </td>
-              <td>{relativeTime(project.created_at, now)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+<Head title={t('nav.projects')} />
+
+{#if current.length === 0}
+  <p class="muted wide">{t('projects.admin_empty')}</p>
+{:else}
+  <table class="lines">
+    <thead>
+      <tr>
+        <th>{t('projects.column.name')}</th>
+        <th>{t('safety.copies')}</th>
+        <th class="n">{t('projects.column.size')}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each current as project (project.id)}
+        {@const copies = copiesOf(team.safety?.projects.find((one) => one.id === project.id))}
+        <tr>
+          <td>
+            <a href={hrefOf({ page: 'project', id: project.id })}>
+              {project.title ?? project.name}
+            </a>
+          </td>
+          <td>
+            {#if copies}
+              <span class={copies.tone}>{t(copies.text.key, copies.text.values)}</span>
+            {:else if team.safety === undefined}
+              <span class="muted">{t('copies.counting')}</span>
+            {:else}
+              <span class="muted">{t('copies.unknown')}</span>
+            {/if}
+          </td>
+          <td class="n muted">{fileSize(project.bytes)}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/if}
+
+<div class="quiet">
+  {#if archived > 0}
+    <a href={hrefOf({ page: 'archives' })}>{t('projects.see_archived', { n: archived })}</a>
   {/if}
-</section>
+  <a href={hrefOf({ page: 'templates' })}>{t('templates.title')}</a>
+</div>
 
 <style>
-  .flush {
-    padding: 0;
-    overflow: hidden;
-  }
-  .scroll {
-    overflow-x: auto;
+  @media (max-width: 640px) {
+    td.n {
+      text-align: left;
+    }
   }
 </style>

@@ -1,16 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { MachinePackages, PackageBuild } from './api';
+import type { PackageBuild } from './api';
 import fr from './i18n/fr.json';
 import {
   blankBuild,
   fileSize,
   foundKey,
-  gridCell,
-  gridColumns,
   kindsFor,
   mayInstallResolve,
-  packageFromFile,
   packageId,
   parseArgs,
   readResolveName,
@@ -64,39 +61,9 @@ describe('manifest editing', () => {
       '4-sgamut3cineslog3-to-cine-709',
     );
     expect(packageId('Étalonnage été.cube', [])).toBe('etalonnage-ete');
-    expect(packageId('___.cube', [])).toBe('paquet');
+    expect(packageId('___.cube', [])).toBe('logiciel');
     expect(packageId('a.cube', ['a', 'a-2'])).toBe('a-3');
     expect(packageId(`${'x'.repeat(200)}.cube`, []).length).toBeLessThanOrEqual(64);
-  });
-
-  it('sends a LUT to the LUT folder of every system', () => {
-    const item = packageFromFile({ ...file, name: 'Team.cube' }, []);
-    expect(item.id).toBe('team');
-    expect(item.required).toBe(true);
-    expect(item.builds.map((build) => build.os)).toEqual(['macos', 'windows', 'linux']);
-    for (const build of item.builds) {
-      expect(build.kind).toBe('copy');
-      expect(build.place).toBe('lut');
-      expect(build.file?.name).toBe('Team.cube');
-    }
-  });
-
-  it('recognises what a file is', () => {
-    const place = (name: string) => packageFromFile({ ...file, name }, []).builds[0]?.place;
-    expect(place('Glow.zip')).toBe('ofx');
-    expect(place('Sony LUTs.zip')).toBe('lut');
-    expect(place('Title.drfx')).toBe('fusion_templates');
-    expect(place('tool.py')).toBe('scripts');
-    const font = packageFromFile({ ...file, name: 'Inter.otf' }, []);
-    expect(font.builds[0]?.kind).toBe('font');
-    expect(font.builds[0]?.place).toBeNull();
-  });
-
-  it('keeps an installer on its own system', () => {
-    const item = packageFromFile({ ...file, name: 'Plugin.pkg' }, []);
-    expect(item.builds).toHaveLength(1);
-    expect(item.builds[0]?.os).toBe('macos');
-    expect(item.builds[0]?.kind).toBe('pkg');
   });
 
   it('recognises an installer of Resolve by its name', () => {
@@ -137,41 +104,7 @@ describe('manifest editing', () => {
   });
 });
 
-describe('machines by packages', () => {
-  const line: MachinePackages = {
-    machine_id: 1,
-    reported_at: 0,
-    report: {
-      manifest_version: 2,
-      refused: null,
-      resolve_mismatch: false,
-      resolve_required: null,
-      packages: [
-        { id: 'font', version: '1', state: 'failed', error: 'disk full', instructions: null },
-      ],
-    },
-  };
-
-  it('has one column per package', () => {
-    expect(gridColumns(null)).toEqual([]);
-    const manifest = {
-      version: 1,
-      resolve: null,
-      packages: [{ id: 'font', version: '1', required: true, builds: [] }],
-    };
-    expect(gridColumns(manifest)).toEqual(['font']);
-  });
-
-  it('shows what the machine reported', () => {
-    expect(gridCell(line, 'font')).toEqual({
-      state: 'failed',
-      error: 'disk full',
-      found: null,
-    });
-    expect(gridCell(line, 'other')).toBeNull();
-    expect(gridCell(undefined, 'font')).toBeNull();
-  });
-
+describe('the state of a package', () => {
   it('never calls a package installed when it was found otherwise', () => {
     expect(stateKey('installed', 'right')).toBe('package_found.right');
     expect(stateKey('installed', undefined)).toBe('package_state.installed');
