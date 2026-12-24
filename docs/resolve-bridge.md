@@ -264,7 +264,7 @@ A test of another crate uses `FakeBridge` and arranges `FakeBridge::world`.
    |---|---|
    | macOS | `/Applications/Banc.app/Contents/MacOS/banc-session bridge-check > bridge-check.json` |
    | Windows, in PowerShell | `& "C:\Program Files\Banc\banc-session.exe" bridge-check > bridge-check.json` |
-   | Linux, from the repository | `cargo run --release -p banc-session -- bridge-check > bridge-check.json` |
+   | Linux | `/opt/banc/bin/banc-session bridge-check > bridge-check.json` |
 
 3. Check that Resolve is back on the first project, and that no `Banc bridge-check ...` project is left. `cleanup` says so in the report. If the command was interrupted, delete that project by hand.
 4. Add the result to [`resolve-behavior.md`](resolve-behavior.md).

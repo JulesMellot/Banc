@@ -2,7 +2,7 @@
 
 The phase 1 acceptance criteria (section 13 of `docs/PLAN.md`) need real machines: a click on a link, the OS's administrator prompt, a window, a tray icon, Resolve installed. CI covers the rest. This is the procedure, with what to write down.
 
-What you need: the VPS with a domain name, a Mac, a Windows PC and a Linux workstation, each with Resolve Studio. The Mac and Windows builds come from the `Bundles` workflow on GitHub; building on the machine itself needs the tools of `docs/development.md`.
+What you need: the VPS with a domain name, a Mac, a Windows PC and a Linux workstation, each with Resolve Studio. The installers are attached to each [release](https://github.com/JulesMellot/Banc/releases/latest).
 
 ## 1. Server on the VPS
 
@@ -11,7 +11,7 @@ Follow `packaging/server/README.md`: Coolify, or a plain VPS with Docker. Then c
 ## 2. First admin and admin key (on the Mac)
 
 1. Open `https://<domain>`, enter the code from `/var/lib/banc/setup-token` in the server container, choose a name and a password.
-2. On the Mac: take the build from the `Bundles` workflow (`banc-macos-aarch64` for Apple silicon, `banc-macos-x86_64` for Intel), or run `cargo xtask bundle-app` on the Mac. Install `Banc.app` into `/Applications`. A downloaded build is not notarized until phase 7: remove the quarantine once with `xattr -dr com.apple.quarantine /Applications/Banc.app`.
+2. On the Mac: take the `.dmg` of the last [release](https://github.com/JulesMellot/Banc/releases/latest) (`aarch64` for Apple silicon, `x64` for Intel) and put `Banc.app` in `/Applications`. It is not signed (lot 7.2), so macOS refuses it the first time: Réglages Système > Confidentialité et sécurité > "Ouvrir quand même", as an editor would. Note exactly what macOS shows. Only if that fails, remove the quarantine with `xattr -dr com.apple.quarantine /Applications/Banc.app`, and write it down.
 3. Open Banc, "Clé d'administration", "Créer la clé". Write the code down, type the last group back.
 4. "Enregistrer": server address, admin name and password.
 5. In the web admin, the admin key section shows the same fingerprint as the window.
