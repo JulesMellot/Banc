@@ -24,6 +24,7 @@
   import { errorMessage, nowSeconds } from '../lib/format';
   import { t } from '../lib/i18n';
   import { activeMachines, attention } from '../lib/overview';
+  import { revokeQuestion } from '../lib/revoke';
   import Backups from './Backups.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import Invites from './Invites.svelte';
@@ -207,7 +208,7 @@
   }
 
   async function revokeMachine(machine: Machine) {
-    if (window.confirm(t('machines.revoke_confirm', { name: machine.name }))) {
+    if (window.confirm(t(revokeQuestion(machine), { name: machine.name }))) {
       await attempt(() => api.revokeMachine(machine.id));
       await refresh();
     }

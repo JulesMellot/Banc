@@ -52,6 +52,7 @@
   "machines.revoked": "Révoquée",
   "machines.revoke": "Révoquer",
   "machines.revoke_confirm": "Révoquer {name} ? La machine est coupée tout de suite et ne pourra plus se connecter.",
+  "machines.revoke_confirm_depot": "Attention : {name} est le NAS, qui garde une copie de tous les fichiers de l'équipe.\n\nSi vous le révoquez, c'est définitif : même s'il rejoint de nouveau l'équipe, il repart de zéro et ne se sert plus des fichiers qu'il a déjà. Vous pouvez perdre les projets archivés, les anciennes révisions, les fichiers libérés des postes et les sauvegardes du serveur.\n\nNe continuez que si ce NAS est perdu, volé ou remplacé. S'il est seulement éteint ou déconnecté, annulez et rallumez-le.\n\nRévoquer {name} ?",
   "os.macos": "macOS",
   "os.windows": "Windows",
   "os.linux": "Linux",
