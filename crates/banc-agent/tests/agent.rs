@@ -54,6 +54,13 @@ mod sources;
 const NOW: i64 = 1_800_000_000;
 
 async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
+    // The last tasks of a stopped server release its UDP port a little later.
+    // A real server is a new process.
+    let port = config.iroh.listen;
+    eventually("the port of the server is free", || {
+        std::net::UdpSocket::bind(port).is_ok()
+    })
+    .await;
     let clock = clock.clone();
     let clock = Arc::new(move || clock.load(Ordering::Relaxed));
     server::start(config, clock).await.unwrap()
