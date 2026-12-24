@@ -76,7 +76,7 @@ A depot that has lost a file notices when it is asked, and fetches it again from
 
 What it does not prove:
 
-- The depot checked the whole file when it received it. When asked, it checks the size, the date and the last 16 KiB, not the whole file on its disk. The monthly check is lot 7.1.
+- The depot checked the whole file when it received it. When asked, it checks the size, the date and the last 16 KiB, not the whole file on its disk. The whole file is read again once a month ([monthly check](peer-files.md#monthly-check-of-the-depot)).
 - A proof is kept with its date, which the window shows. The depot is not asked again about that file.
 - An empty file has nothing to prove: the announcement of the depot counts.
 - A copy damaged here later, under the same size and date, is only found when the file is read again.

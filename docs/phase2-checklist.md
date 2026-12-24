@@ -8,7 +8,7 @@ In the web admin, section "Paquets de l'équipe": upload the files, then click "
 
 - [ ] After installing a new version by hand, the machines list of the web admin shows that version within two minutes.
 - [ ] The window shows the version and "Banc est à jour". "Rechercher une mise à jour" answers.
-- [ ] A new release installs by itself, with Resolve closed, within the hour.
+- [ ] Within the hour after a release, the window and the tray icon announce it. Nothing installs before a click on "Installer la mise à jour". With Resolve closed, it then takes about a minute.
 - [ ] With Resolve open, the window says the version waits for Resolve to close.
 
 ## On a Mac, a Windows PC and a Linux workstation

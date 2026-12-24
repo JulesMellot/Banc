@@ -1,9 +1,9 @@
 # Banc roadmap
 
-What is left to build, cut into lots that can each be given to one AI session. Last updated on 2026-12-24, from `main` at `b3c4e0a`.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-24, with lot 8.3.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
-- This file says what to build next, in what order, and what can run in parallel.
+- This file says what was built, in what order, what is left, and which tests to do by hand.
 - There are no prototypes any more. Where Resolve's behavior is not confirmed, the choice and its fallback are in section 12 of the plan.
 
 ## 1. Where the code stands
@@ -21,12 +21,15 @@ What is left to build, cut into lots that can each be given to one AI session. L
 | Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1) | Never seen with the files of a real team |
 | Archiving | A finished project put away once the depot has everything, freed on each workstation on a click, reopened complete, from its last version if Resolve lost it; its content deleted for good by an order signed with the admin key (8.2) | Never run on a real Resolve nor a real NAS |
 | Diagnostics | Team journal and JSON export | |
+| Guides | One page for [editors](guides/monteur.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); renders asked from the window, for later or for another machine, with the permission of each machine (6.2), done on a workstation that nobody uses and published in `Exports/` (6.3); notifications of the system for a render, a conflict and a safe card, and an optional webhook for Discord, Slack and ntfy (6.4) | Never run on a real Resolve; renders in several files are only listed; a plugin outside the manifest is not noticed; no notification seen on a real desktop, nor a message sent to a real service |
 
-**Released.** 0.15.0 (2026-12-24), with installers for macOS and Windows only, has everything in the table above except lots 6.4, 7.3 and 8.2, which go into the next version. The section 7 tests on a Mac and a PC are still to be done: do them before adding much more, and try 3.6 first on files that do not matter, since it deletes files, 4.6 and 4.8 on a copy of a project, since they change clips and use the render queue, and 2.2 on a machine that does not matter, since it installs Resolve. 35 lots of 37 are done.
+**Released.** 0.16.0 (2026-12-24), with installers for macOS and Windows, has everything in the table above except the Linux packages (7.3), which come with the next version.
+
+**36 lots of 37 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -77,11 +80,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.2 | Archiving a project | 3.6, 3.7, 4.5 | M | server, agent |
 | 8.3 | User and admin guides | 5.4 | S | docs |
 
-7.3 and 7.4 depend on almost nothing: they fill a free session at any time.
-
-**Shortest path to something editors use every day:** 0.1, then 3.1, 3.2, 3.3, 4.1, 5.1 and 5.2 in parallel, then 5.3, 4.4, 5.4 and 4.6.
-
-**With only three sessions at once**, start with 4.1, 5.1 and 5.2. They share almost no file, and opening a project waits for them.
+Every lot is merged except 7.2, which waits for the certificates.
 
 ## 3. Rules for parallel work
 
@@ -452,35 +451,90 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 7.4 Admin sign-in: TOTP, rate limit
 - [x] 8.1 Dashboard: copies, space, transfers
 - [x] 8.2 Archiving a project
-- [ ] 8.3 User and admin guides
+- [x] 8.3 User and admin guides
 
 ## 7. What only a person can do
 
 ### Tests on real machines
 
-An AI session has no Resolve. These do not block other lots, but a failure found early costs less.
+An AI session has no Resolve. One person can do almost all of this with a Mac, a PC and a NAS, in this order: each session needs the one before. The [admin's guide](guides/administrateur.md) and the [editors' guide](guides/monteur.md) give the clicks. If a guide is wrong or unclear, that is a result too.
 
-| When | On | What |
+Before you start:
+
+- Use a server for tests, projects made for the test, and copies of files. Sessions 4, 5 and 6 delete files, change clips and use the render queue.
+- For each step, note the date, the systems, the versions of Banc and Resolve, and what you saw. When something fails, take a picture of the message and use **Tout télécharger en JSON** in **Diagnostics**.
+- Stop at a failure that loses a file or changes a timeline. Note the others and go on.
+
+#### Session 1: install (half a day)
+
+| | Do | Expected |
 |---|---|---|
-| After 0.1 | Mac and PC | Install the release, create a project, synchronize. The Banc volume is created for the first time on real machines. Try a standard account on the Mac. |
-| After 3.3 | Mac and PC | A clip imported on one is online on the other, preferences untouched. |
-| After 3.8 | Synology or QNAP | Follow `packaging/depot/README.md`. Publish a file, then replace the container: the web admin still shows one depot, online. |
-| After 3.9 | Two homes and a NAS | Set `BANC_CACHE_QUOTA_GB`, turn the depot off, add a proxy, press **Publier et éteindre** and turn the computer off when the window says so. The other home gets the proxy. Turn the depot on: a while later the web admin shows no file waiting. |
-| After 4.1, then after each Resolve lot | Mac, PC, Linux | `banc-session bridge-check`, with Resolve open. Send the JSON to the next session. |
-| After 4.4 | Mac and PC | Open a new project from the window on one, then on the other. Rename it in Resolve and open it again. Press the button on both at the same time. |
-| After 4.5 | Mac and PC | Close a project in Resolve: a version appears within two minutes. Close it again unchanged: none does. Restore the version on the other machine: timeline, media and proxies are there, and the current project is untouched. |
-| After 4.6 | Mac and PC | One real day of editing on a copy of a project. |
-| After 4.7 | Mac and PC | On a PC that only has the proxies, open a timeline made on a Mac, with a nested timeline, a compound clip and an image sequence. The size matches, only these originals arrive, and the compound clip is named. Unplug the network in the middle, then press **Reprendre**. |
-| After 4.8 | Mac and PC | On a copy of a project with two jobs waiting in Deliver: import a card, make the proxies, stop in the middle, start again. The two jobs, the render settings and the target folder are as before, no `Banc proxy` is left, and the other machine edits from the proxies. Then quit Resolve during a render, and press **Retirer maintenant**. |
-| After 6.1 | Mac and PC | In a project opened once from the window, render a timeline to the Desktop, on a Resolve in French. Within a few minutes it is under **Exports** on the other machine, with its timeline. Then cancel one halfway: it is not. During a long render, fetch a rush that only this machine has: the window says that it renders. |
-| After 6.3 | Mac, PC, Linux | Allow the renders on a second machine, close Resolve there and leave it for 5 minutes. Ask for a render from the first one: it comes back in **Exports**, no `Banc render` project is left, and Resolve is closed. Ask again with a preset that the second machine does not have: its name is shown. Move the mouse before the render starts, then during it, then open a project during it: yours stays open. End `banc-session` during a render and start it again. Lock the screen, and ask once more. |
-| After 8.2 | Mac, PC and a NAS | On a project that does not matter: close it in Resolve, archive it from the web admin, free it on both machines. Delete it in Resolve, press **Supprimé dans Resolve ?**, reopen it and open it on the machine that never had it: timelines and media are there, and the name and folders are right. Archive it again with one machine off that has a new file: that machine names the file. Then delete the content with the depot off, turn it on: the space comes back, and a file shared with another project is still there. |
-| After 6.4 | Mac, PC, Linux, and a real channel | Ask for a render from one machine to another: when it ends, a notification shows on the first one, with an apostrophe and an emoji in the name of the timeline. Note under which name macOS shows it, and whether it asks something. Turn the notifications of the system off: the text is on the tray icon. Change the same file on two machines: both are told. Copy a card and close the window: told once, only after the depot is on. Then set Discord, Slack and ntfy in turn, press the test button, and name a timeline `@everyone`: nobody is called. |
-| After 5.5 | Mac, PC and a NAS, on a server for tests | Plan a change of version ten minutes ahead, with real installers. Leave one Resolve open: the page names it, and nothing goes on until it quits. Note what Resolve asks before it upgrades the library, how long it takes, and whether the page notices the end by itself. A machine that was off is held, then installs. Run `bridge-check`. Then go back with the steps of `packaging/server/README.md`. |
-| After 7.3 | Rocky with Resolve, and a KDE or Ubuntu desktop | Install the package by a double click, open Banc from the menu, click an invitation link. After the next login the icon is there with its menu, on GNOME with the extension. Agree to an update from the window with Resolve open, then close it. |
-| After 5.4 | Two homes | Two hours of shared editing, noting the latency shown. |
+| 1 | Server, first admin and admin key: steps 1 and 2 of [`phase1-checklist.md`](phase1-checklist.md). Turn the shared library on. | The key has the same fingerprint in the window and in the web admin. |
+| 2 | Install Banc on the Mac and on the PC as an editor would, and join with a link: steps 3 to 7 of the same list. Once with a standard account on the Mac. | No terminal. Note the exact words of the warnings of macOS and Windows: the guide relies on them. |
+| 3 | Install the depot with [its guide](../packaging/depot/README.md). Publish a file, then replace the container. | The web admin still shows one depot, online. |
+| 4 | Create a project from the window and synchronize it on both machines. | The Banc volume appears, on the disk you chose. A file put in `Audio` on one arrives on the other. |
+| 5 | On a Linux workstation, if you have one (Rocky with Resolve, or KDE or Ubuntu): install the package by a double click, open Banc from the menu, click an invitation link. Agree to an update with Resolve open, then close it. | After the next login the icon is there with its menu, on GNOME with the extension. The update waits for Resolve to close. |
 
-The remaining boxes of [`phase1-checklist.md`](phase1-checklist.md) and [`phase2-checklist.md`](phase2-checklist.md) can be done in the same sessions.
+#### Session 2: packages (one hour)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | [`phase2-checklist.md`](phase2-checklist.md), on both machines. | As written there. |
+
+#### Session 3: Resolve and the shared library (half a day)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | On each machine, with a project open on a local library, run the [self-test](resolve-bridge.md#the-self-test). | A report `bridge-check.json`. Keep it: it goes to the next AI session. |
+| 2 | Join the shared library from the window, on both machines. Run the self-test once more. | **Ce poste est relié à la bibliothèque de l'équipe.** The settings of Resolve you had are untouched. |
+| 3 | Open a new project from the window on one machine, then on the other. Rename it in Resolve and open it again. Create another, and press the button on both machines at the same time. | One project in Resolve each time, never two. |
+| 4 | Import a clip from the Banc volume on one machine, open the project on the other. | The clip is online on both. |
+| 5 | Close a project in Resolve. Close it again unchanged. Restore the version on the other machine. | A version within two minutes, then none. The restored project has its timeline, media and proxies; the current one is untouched. |
+
+#### Session 4: rushes and files (one day)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas la carte.** first. Then one notification, and **Deux copies vérifiées, vous pouvez formater la carte.** |
+| 2 | On a copy of a project with two jobs waiting in Deliver: import the card, make the proxies, stop in the middle, start again. Another time, quit Resolve during a render, then press **Retirer maintenant**. | The two jobs, the render settings and the target folder are as before. No `Banc proxy` is left. The other machine edits from the proxies. |
+| 3 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
+| 4 | On a copy of a project, import files from Downloads and the Desktop, and edit with them. | The clips point to the copies in the project, and no timeline changed. |
+| 5 | Change the same file on both machines while one is offline, then connect it. | Two files, and both people are told. |
+| 6 | Free some space on one machine, on files that do not matter. Fetch them again. | Only files that the depot proved to have are deleted, and they all come back. |
+| 7 | Unplug the disk of the volume, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
+
+#### Session 5: renders and notifications (half a day)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | Render a timeline to the Desktop, with Resolve in French. Then cancel one halfway. | The first is under **Exports** on the other machine within a few minutes, with its timeline. The second is not. |
+| 2 | During a long render, fetch from the other machine a rush that only this one has. | The window says that it renders. |
+| 3 | Allow the renders on the second machine, close Resolve there and leave it for 5 minutes. Ask for a render from the first. | It comes back in **Exports**. No `Banc render` project is left, and Resolve is closed. |
+| 4 | Ask again: with a preset the second machine does not have; with its screen locked; moving the mouse before the start, then during it; opening a project during it; ending `banc-session` during it. | The missing preset is named. Your project stays open. |
+| 5 | Name a timeline with an apostrophe and an emoji, and ask for its render from the other machine. | A notification on the first one. Note under which name macOS shows it, and whether it asks something. With the notifications of the system off, the text is on the tray icon. |
+| 6 | Set Discord, Slack and ntfy in turn and press the test button. Name a timeline `@everyone`. | The messages arrive, and nobody is called. |
+
+#### Session 6: the admin (one day, on the server for tests)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | Archive a project closed in Resolve, and free it on both machines. Delete it in Resolve, press **Supprimé dans Resolve ?**, reopen it, and open it on the machine that never had it. | Timelines and media are there, and the name and folders are right. |
+| 2 | Archive it again while one machine is off with a new file. | Once back on, that machine names the file. |
+| 3 | Delete its content with the depot off, then turn the depot on. | The space comes back, and a file shared with another project is still there. |
+| 4 | Lose the server on purpose: rebuild it with [its guide](../packaging/server/README.md#restoring-a-lost-server), from the NAS and the recovery code. | The machines come back by themselves, and so does the shared library. |
+| 5 | Plan a change of version ten minutes ahead, with real installers, on machines that do not matter. Leave one Resolve open, and one machine off. | The page names the open Resolve, and nothing goes on until it quits. The machine that was off is held, then installs. Note what Resolve asks before it upgrades the library, how long it takes, and whether the page notices the end by itself. Run the self-test again. |
+| 6 | Go back with [these steps](../packaging/server/README.md#going-back). | The library of before the change. |
+
+#### Session 7: two homes (two hours, with someone else)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | Set `BANC_CACHE_QUOTA_GB`, turn the depot off, add a proxy, press **Publier avant d’éteindre** and turn the computer off when the window says so. Later, turn the depot on. | The other home gets the proxy. A while later the web admin shows no file waiting. |
+| 2 | Edit together in the same project for two hours. | Note the latency shown, and any cut. |
+
+#### Session 8: one real day
+
+Edit for one day on a copy of a real project, with Banc and without thinking about it. Compare the timelines with the original in the evening. Then only, use Banc for a project that matters.
 
 ### Decisions
 

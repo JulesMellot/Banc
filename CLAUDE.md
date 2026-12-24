@@ -53,7 +53,8 @@ resolve-scripts/    embedded Python scripts
 migrations/         server SQL
 dev/                development configuration
 packaging/          pkg, msi, deb/rpm, Docker image (server and NAS depot)
-docs/               PLAN.md (specification), ROADMAP.md (work left), technical notes
+docs/               PLAN.md (specification), ROADMAP.md (work left), technical notes,
+                    guides/ (for editors and the admin, in French)
 ```
 
 ## Commands
@@ -92,7 +93,7 @@ Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac 
 - **Interface text** in `ui/src/lib/i18n/fr.json`, read through `t('key')`. Server error codes map to `error.<code>`.
 - **Python scripts**: Python 3.7 syntax, since workstations may have any Python 3.
 - **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. A PR only waits for the fast checks; `full.yml` (macOS, real updates, idle measurement) runs after the merge and gates the release. The full CI is only for releases: do not put the `full-ci` label on a PR unless the user asks. See `docs/ci.md`.
-- **Languages**: everything in English, except the values in `ui/src/lib/i18n/fr.json`, which are the French interface text. The keys of that file are in English.
+- **Languages**: everything in English, with two exceptions, in French: the values in `ui/src/lib/i18n/fr.json`, which are the interface text (its keys are in English), and the two user guides in `docs/guides/`. In the guides, bold is kept for the exact texts of the interface: `ui/src/lib/i18n/guides.test.ts` compares them with `fr.json`, and checks links and pictures. A change of a button or a behavior changes the guides in the same PR.
 
 Phase 1 decisions (server side):
 
@@ -231,7 +232,7 @@ Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 - Every action that modifies the workstation writes a line to the local log and reports to the server.
 - A downloaded file is verified by its BLAKE3 hash before it is moved into place or executed. A file that does not match is deleted.
 - Secrets go into the OS keychain, never into a plain-text file. The one exception is the machine key of the service on macOS and Linux, in a file only root can read (see the decisions).
-- Interface text is in French, in `ui/src/lib/i18n/fr.json`. Everything else (code, comments, logs, errors, command-line help, tests, docs, commits) is in English.
+- Interface text is in French, in `ui/src/lib/i18n/fr.json`, and so are the guides in `docs/guides/`. Everything else (code, comments, logs, errors, command-line help, tests, docs, commits) is in English.
 - Every function that compares a local state with a manifest or a file list has tests. This is the heart of the product.
 - Every write to a private Resolve file (preferences, library list) goes through `banc-resolve`, happens with Resolve closed, keeps a backup copy, and first checks that the format is the expected one. If the format has changed, write nothing and switch to guided mode.
 - A function that depends on an unconfirmed Resolve behavior follows section 12 of the plan: check the result, have a fallback that loses nothing, and add a check to `bridge-check`.
