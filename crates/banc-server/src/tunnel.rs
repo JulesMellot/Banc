@@ -1,33 +1,57 @@
 //! The workstations' way to the shared library's PostgreSQL.
 //!
 //! Every stream of a tunnel goes to `collaboration.postgres`, which only
-//! this server's configuration sets. A machine is checked when it connects
-//! and each time the access of a machine changes: revoking it cuts its
-//! tunnels at once, even if its control connection is already gone. While
-//! the team changes its version of Resolve, each stream also asks
-//! [`crate::switchover`].
+//! this server's configuration sets. It comes from the machine's own address
+//! if its agent carries the connections between Resolves. A machine is
+//! checked when it connects and each time the access of a machine changes:
+//! revoking it cuts its tunnels at once, even if its control connection is
+//! already gone. While the team changes its version of Resolve, each stream
+//! also asks [`crate::switchover`].
 
+use std::future::Future;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 
+use banc_proto::collaborators;
 use banc_proto::control::close;
 use banc_proto::keys::PublicKey;
+use banc_tunnel::exit::Database;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 
+use crate::collaborators::Board;
 use crate::state::AppState;
 use crate::{store, switchover};
 
 #[derive(Clone)]
 pub struct TunnelProtocol {
     state: Arc<AppState>,
-    postgres: Arc<str>,
 }
 
 impl TunnelProtocol {
-    pub fn new(state: Arc<AppState>, postgres: &str) -> Self {
-        Self {
-            state,
-            postgres: postgres.into(),
+    pub fn new(state: Arc<AppState>) -> Self {
+        Self { state }
+    }
+
+    /// Without an address, the one of this server.
+    fn connect(
+        &self,
+        address: Option<Ipv4Addr>,
+    ) -> impl Future<Output = std::io::Result<Box<dyn Database>>> + Send + 'static {
+        let state = self.state.clone();
+        async move {
+            let library = state
+                .library
+                .as_ref()
+                .ok_or(std::io::ErrorKind::Unsupported)?;
+            let Some(address) = address else {
+                return library.connect_shared().await;
+            };
+            let (database, own) = library.connect(address).await?;
+            if state.collaborators.shares_address(!own) {
+                tracing::warn!(name: "library_shared_address", "the relay of PostgreSQL is missing, update its image: two people cannot have the same project open");
+            }
+            Ok(database)
         }
     }
 
@@ -73,9 +97,14 @@ impl ProtocolHandler for TunnelProtocol {
         let unreachable = move |error: &std::io::Error| {
             tracing::warn!(name: "tunnel_failed", machine, fault = "database_unreachable", "PostgreSQL does not answer: {error}");
         };
+        let address = (connection.alpn() == banc_tunnel::ALPN_OWN_ADDRESS)
+            .then(|| collaborators::address(machine))
+            .flatten();
+        let _inside = Board::enter(&self.state, machine, address.is_some());
+        let connect = || self.connect(address);
         let admit = || switchover::enter(&self.state, machine);
         tokio::select! {
-            () = banc_tunnel::exit::serve(&connection, &self.postgres, admit, unreachable) => {}
+            () = banc_tunnel::exit::serve(&connection, connect, admit, unreachable) => {}
             () = self.revoked(&key, permissions) => {
                 connection.close(close::REVOKED.into(), b"machine revoked");
             }

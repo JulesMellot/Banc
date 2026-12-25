@@ -12,6 +12,7 @@ use crate::auth::AuthError;
 use crate::backup::Backups;
 use crate::cache::Cache;
 use crate::client_address::Network;
+use crate::collaborators::Board as Collaborators;
 use crate::control::Registry;
 use crate::invite_page::InvitePage;
 use crate::library::Library;
@@ -50,6 +51,8 @@ pub struct AppState {
     pub connections: Registry,
     /// Who has which project open in Resolve.
     pub present: Present,
+    /// Who can reach whose Resolve.
+    pub collaborators: Collaborators,
     /// Who offers to render, and who is at it.
     pub renders: Board,
     pub backups: Backups,
@@ -117,6 +120,7 @@ impl AppState {
             setup: Mutex::new(None),
             connections: Registry::default(),
             present: Present::default(),
+            collaborators: Collaborators::default(),
             renders: Board::default(),
             backups: Backups::default(),
             switchover: Switchover::new(started),

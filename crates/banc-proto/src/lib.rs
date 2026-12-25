@@ -7,6 +7,7 @@
 pub mod admin_key;
 pub mod backup;
 pub mod cache;
+pub mod collaborators;
 pub mod control;
 pub mod detect;
 pub mod diagnostics;

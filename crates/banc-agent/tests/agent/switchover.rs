@@ -138,6 +138,7 @@ impl Team {
             address: library,
             resolve: Arc::new(move || Some(seen.load(Ordering::SeqCst))),
             check: Duration::from_millis(50),
+            collaborators: false,
         };
         Desk {
             name,

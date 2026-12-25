@@ -348,6 +348,7 @@ async fn enrollment_then_control_channel_then_revocation() {
             packages: true,
             services: true,
             tunnel: false,
+            collaborators: true,
         }
     );
     let online = wait_online(&harness, &cookie, true).await;

@@ -205,6 +205,10 @@ pub struct Presence {
     pub machine_id: i64,
     pub user: String,
     pub machine: String,
+    /// Why this workstation and the others cannot have a project open
+    /// together. `None`: nothing known against it, or an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apart: Option<crate::collaborators::Apart>,
 }
 
 /// The name a project of Resolve has until it is set up. Two machines that
@@ -631,6 +635,7 @@ mod tests {
                     machine_id: i64::MAX,
                     user: name.clone(),
                     machine: name.clone(),
+                    apart: Some(crate::collaborators::Apart::Agent),
                 };
                 MAX_PRESENT
             ],

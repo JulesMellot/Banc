@@ -52,6 +52,15 @@ pub struct Link {
     pub erasures: watch::Sender<bool>,
     /// Such an order may wait for this depot.
     pub erase_ready: Notify,
+    /// The server gives this machine its own address in the shared library.
+    pub own_address: watch::Sender<bool>,
+    /// The list of the team's workstations may have changed.
+    pub collaborators: watch::Sender<()>,
+    /// Resolve runs and may use the shared library.
+    pub library_open: watch::Sender<bool>,
+    /// The project of the shared library open here, by Resolve's identifier.
+    pub project_open: watch::Sender<Option<String>>,
+    pub calls: crate::collaborators::Calls,
 }
 
 impl Link {
@@ -172,31 +181,36 @@ async fn session(
         welcome = tokio::time::timeout(CONNECT_TIMEOUT, control::read_frame::<_, ServerMessage>(&mut recv)) => welcome,
         reason = connection.closed() => return Ok(end_of(&reason)),
     };
-    let (heartbeat, delivers_packages, services, tunnel, backups, erasures) = match welcome {
-        Ok(Ok(Some(ServerMessage::Welcome {
-            heartbeat_secs,
-            machine_id,
-            packages,
-            services,
-            tunnel,
-            backups,
-            erasures,
-        }))) => {
-            tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
-            (
-                Duration::from_secs(heartbeat_secs.clamp(10, 3600)),
+    let (heartbeat, delivers_packages, services, tunnel, backups, erasures, collaborators) =
+        match welcome {
+            Ok(Ok(Some(ServerMessage::Welcome {
+                heartbeat_secs,
+                machine_id,
                 packages,
                 services,
                 tunnel,
                 backups,
                 erasures,
-            )
-        }
-        Ok(Ok(Some(_))) => anyhow::bail!("welcome expected"),
-        Ok(Ok(None)) => return Ok(end_of(&connection.closed().await)),
-        Ok(Err(error)) => return closed_or(&connection, error.into()),
-        Err(_) => anyhow::bail!("no welcome from the server"),
-    };
+                collaborators,
+            }))) => {
+                tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
+                (
+                    Duration::from_secs(heartbeat_secs.clamp(10, 3600)),
+                    packages,
+                    services,
+                    tunnel,
+                    backups,
+                    erasures,
+                    collaborators,
+                )
+            }
+            Ok(Ok(Some(_))) => anyhow::bail!("welcome expected"),
+            Ok(Ok(None)) => return Ok(end_of(&connection.closed().await)),
+            Ok(Err(error)) => return closed_or(&connection, error.into()),
+            Err(_) => anyhow::bail!("no welcome from the server"),
+        };
+    // Before the tunnel: its connections depend on it.
+    link.own_address.send_replace(collaborators);
     link.tunnel
         .send_if_modified(|offered| std::mem::replace(offered, tunnel) != tunnel);
     if services {
@@ -220,6 +234,7 @@ async fn session(
                 link.erasures.send_replace(true);
                 link.erase_ready.notify_one();
             }
+            link.collaborators.send_replace(());
             shared.changes.any();
             shared.render_notices.any();
             shared.news_notices.any();
@@ -292,6 +307,9 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
                 link.tunnel.send_replace(true);
             }
             Ok(Some(ServerMessage::RendersWaiting)) => shared.render_notices.any(),
+            Ok(Some(ServerMessage::CollaboratorsChanged)) => {
+                link.collaborators.send_replace(());
+            }
             Ok(Some(ServerMessage::NewsWaiting)) => shared.news_notices.any(),
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,

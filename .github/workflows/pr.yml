@@ -86,11 +86,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t banc-server:latest .
-      - run: docker build -t banc-server:postgres packaging/server/postgres
+      - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile --target postgres -t banc-server:postgres .
       - run: packaging/server/smoke-test.sh
       # The same file: what the server image compiled is not compiled again.
       - run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile --target depot -t banc-server:depot .
       - run: packaging/depot/smoke-test.sh
+      - run: packaging/server/collaboration-test.sh
       - run: packaging/server/restore-test.sh
 
   full:

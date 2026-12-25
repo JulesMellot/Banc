@@ -93,6 +93,7 @@ public_addrs = [$public_addrs]
 # Off until banc-postgres has written its password (COMPOSE_PROFILES).
 [collaboration]
 postgres = "banc-postgres:5432"
+relay = "/var/lib/banc-postgres/relay.sock"
 password_file = "/var/lib/banc-postgres/password"
 backups_dir = "/var/lib/banc-backups"
 dump_request = "/var/lib/banc-backup-requests/library"

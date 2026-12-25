@@ -37,7 +37,7 @@ pub type Report = Arc<dyn Fn(Result<(), Failure>) + Send + Sync>;
 
 /// The single iroh connection that all the streams share. Opened for the
 /// first TCP connection, and again after a cut.
-struct Shared<D> {
+pub(crate) struct Shared<D> {
     dial: D,
     connection: Mutex<Option<Connection>>,
 }
@@ -47,8 +47,29 @@ where
     D: Fn() -> F,
     F: Future<Output = Result<Connection, String>>,
 {
+    pub(crate) fn new(dial: D) -> Self {
+        Self {
+            dial,
+            connection: Mutex::new(None),
+        }
+    }
+
+    /// Opens the iroh connection ahead of the first stream, or again after a
+    /// cut.
+    pub(crate) async fn prepare(&self) -> Result<(), Failure> {
+        let mut current = self.connection.lock().await;
+        if !current
+            .as_ref()
+            .is_some_and(|connection| connection.close_reason().is_none())
+        {
+            *current = None;
+            *current = Some((self.dial)().await.map_err(Failure::Server)?);
+        }
+        Ok(())
+    }
+
     /// Simultaneous callers wait for the same attempt.
-    async fn open(&self) -> Result<(SendStream, RecvStream), Failure> {
+    pub(crate) async fn open(&self) -> Result<(SendStream, RecvStream), Failure> {
         let mut current = self.connection.lock().await;
         if let Some(connection) = current.as_ref() {
             if let Ok(streams) = connection.open_bi().await {
@@ -68,7 +89,7 @@ where
 
 /// Closes the iroh connection with the tunnel, without waiting for the
 /// streams to let go of it.
-struct CloseOnDrop<D>(Arc<Shared<D>>);
+pub(crate) struct CloseOnDrop<D>(pub(crate) Arc<Shared<D>>);
 
 impl<D> Drop for CloseOnDrop<D> {
     fn drop(&mut self) {
@@ -92,10 +113,7 @@ where
     D: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = Result<Connection, String>> + Send + 'static,
 {
-    let shared = Arc::new(Shared {
-        dial,
-        connection: Mutex::new(None),
-    });
+    let shared = Arc::new(Shared::new(dial));
     let _close = CloseOnDrop(shared.clone());
     let mut carried = JoinSet::new();
     let start = |carried: &mut JoinSet<()>, tcp: TcpStream| {

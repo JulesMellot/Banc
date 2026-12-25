@@ -10,20 +10,31 @@
 //! another one. The server's first byte is a [`Status`], then come the bytes
 //! of the database.
 //!
+//! Two more ways follow from Resolve's collaboration: [`relay`] gives each
+//! workstation its own address in PostgreSQL, and [`peer`] carries what the
+//! Resolves say to each other.
+//!
 //! A QUIC stream only exists for the other side once it carries data. That
 //! is enough for PostgreSQL, whose client always speaks first.
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 
 use iroh::endpoint::{RecvStream, SendStream};
-use tokio::net::tcp::{ReadHalf, WriteHalf};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 pub mod entry;
 pub mod exit;
+pub mod peer;
+pub mod relay;
 
-/// iroh protocol identifier of the tunnel.
+/// iroh protocol identifier of the tunnel. All the workstations that use it
+/// have the same address for PostgreSQL.
 pub const ALPN: &[u8] = b"banc/tunnel/1";
+
+/// The same tunnel, for a workstation that carries the connections between
+/// Resolves ([`peer`]): PostgreSQL sees the address of the machine.
+pub const ALPN_OWN_ADDRESS: &[u8] = b"banc/tunnel/2";
 
 /// Where Resolve finds the shared library. Its window has no port field, so
 /// the port is PostgreSQL's; the address leaves 127.0.0.1 to a PostgreSQL
@@ -68,14 +79,17 @@ impl Status {
 
 /// Copies one direction, then passes the end of the data on, as a TCP
 /// connection closed on one side only.
-async fn upload(tcp: &mut ReadHalf<'_>, send: &mut SendStream) -> std::io::Result<()> {
+async fn upload<R: AsyncRead + Unpin>(tcp: &mut R, send: &mut SendStream) -> std::io::Result<()> {
     tokio::io::copy(tcp, send).await?;
     // Already closed by the other side: nothing left to say.
     let _ = send.finish();
     Ok(())
 }
 
-async fn download(recv: &mut RecvStream, tcp: &mut WriteHalf<'_>) -> std::io::Result<()> {
+async fn download<W: AsyncWrite + Unpin>(
+    recv: &mut RecvStream,
+    tcp: &mut W,
+) -> std::io::Result<()> {
     tokio::io::copy(recv, tcp).await?;
     tokio::io::AsyncWriteExt::shutdown(tcp).await
 }

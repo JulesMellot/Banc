@@ -34,6 +34,15 @@ rm -f /var/run/postgresql/.s.PGSQL.*
 POSTGRES_PASSWORD=$(openssl rand -hex 20)
 export POSTGRES_PASSWORD
 
+# Beside PostgreSQL: the way by which the server gives each workstation its own
+# address there (docs/server.md). PostgreSQL never waits for it, and the loop
+# never ends: PostgreSQL takes the death of a child it does not know for a
+# crash of its own.
+while :; do
+  banc-library-relay /var/lib/banc-postgres/relay.sock 127.0.0.1:5432 || true
+  sleep 1
+done &
+
 # jit: compiling queries costs memory in every connection, for short queries.
 exec docker-entrypoint.sh postgres \
   -c hba_file=/etc/banc-postgres/pg_hba.conf \

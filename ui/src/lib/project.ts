@@ -1,5 +1,5 @@
 // What a project shows at first sight: decisions only, no component.
-import type { FileClass, Message, Presence, SyncReport, SyncState } from './agent';
+import type { Apart, FileClass, Message, Presence, SyncReport, SyncState } from './agent';
 import type { Project } from './api';
 import type { MessageKey } from './i18n';
 import { fileSize } from './manifest';
@@ -172,13 +172,39 @@ export function others(present: Presence[], project: number, me: number): Presen
 
 const LIST = new Intl.ListFormat('fr-FR', { style: 'long', type: 'conjunction' });
 
+/** Why the project cannot be open here and there at once: Resolve would close
+ * it. A person can settle each of these. */
+function keptApart(present: Presence[], project: number, me: number): Message | null {
+  const inside = present.filter((one) => one.project === project);
+  const because = (apart: Apart) => inside.filter((one) => one.apart === apart);
+  if (because('server').length > 0) {
+    return { key: 'team.apart.server' };
+  }
+  for (const reason of ['agent', 'port'] as const) {
+    const [one] = because(reason);
+    if (one !== undefined) {
+      return one.machine_id === me
+        ? { key: `team.apart.${reason}_here` }
+        : { key: `team.apart.${reason}`, values: { machine: one.machine, person: one.user } };
+    }
+  }
+  return because('unknown').length > 0 ? { key: 'team.apart.unknown' } : null;
+}
+
 /** Who has this project open. It is information, never a lock. */
 export function whoIsIn(present: Presence[], project: number, me: number): Message[] {
   const people = others(present, project, me);
   const messages: Message[] = [];
   if (people.length > 0) {
     const names = LIST.format(people.map((one) => one.user));
-    messages.push({ key: 'team.present', values: { people: names, n: people.length } });
+    const apart = keptApart(present, project, me);
+    messages.push({
+      key: apart === null ? 'team.present' : 'team.present_apart',
+      values: { people: names, n: people.length },
+    });
+    if (apart !== null) {
+      messages.push(apart);
+    }
   }
   if (present.some((one) => one.project === project && one.machine_id === me)) {
     messages.push({ key: 'team.present_here' });

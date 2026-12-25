@@ -234,6 +234,16 @@ impl Agent {
         Self::join_on(server, name, token, role, library, check).await
     }
 
+    /// A workstation that carries the connections between Resolves.
+    async fn join_linked(server: &Server, name: &str, token: u8) -> Self {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let library = free.local_addr().unwrap();
+        drop(free);
+        let check = Duration::from_millis(50);
+        let role = MachineRole::Workstation;
+        Self::join_with(server, name, token, role, library, check, true).await
+    }
+
     /// The same with the port of the library and the time between two looks.
     async fn join_on(
         server: &Server,
@@ -242,6 +252,18 @@ impl Agent {
         role: MachineRole,
         library: SocketAddr,
         check: Duration,
+    ) -> Self {
+        Self::join_with(server, name, token, role, library, check, false).await
+    }
+
+    async fn join_with(
+        server: &Server,
+        name: &str,
+        token: u8,
+        role: MachineRole,
+        library: SocketAddr,
+        check: Duration,
+        collaborators: bool,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let resolve = Arc::new(AtomicBool::new(false));
@@ -265,6 +287,7 @@ impl Agent {
                     Arc::new(move || Some(resolve.load(Ordering::SeqCst)))
                 },
                 check,
+                collaborators,
             },
         };
         let (stop, stopped) = oneshot::channel::<()>();
@@ -405,6 +428,14 @@ async fn assert_cut(tcp: &mut TcpStream) {
     assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
 }
 
+/// Accepted, then reset: the reset may even come before `connect` returns.
+async fn assert_reset(address: SocketAddr) {
+    match TcpStream::connect(address).await {
+        Ok(mut tcp) => assert_cut(&mut tcp).await,
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_workstations_reach_the_library_until_one_is_revoked() {
     let database = Database::start().await;
@@ -450,6 +481,80 @@ async fn two_workstations_reach_the_library_until_one_is_revoked() {
     assert_cut(&mut b).await;
     assert!(tom.is_refused().await);
     database.wait_open(0).await;
+
+    lea.stop().await;
+    tom.stop().await;
+    server.stop().await;
+}
+
+/// Resolve's own ports, which this test alone uses on a machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_resolves_of_two_workstations_reach_each_other() {
+    use banc_proto::collaborators::{address, first_port, is_pushed, window};
+
+    let addresses = [address(1).unwrap(), address(2).unwrap()];
+    // macOS would need an administrator.
+    if !banc_platform::loopback::is_present(addresses[1].into()) {
+        return;
+    }
+    let database = Database::start().await;
+    let server = Server::start(Some(database.address), false).await;
+    let lea = Agent::join_linked(&server, "lea", 1).await;
+    let tom = Agent::join_linked(&server, "tom", 2).await;
+    let machines = store::list_machines(&server.running.state.db()).unwrap();
+    let before = usize::from(is_pushed(machines[0].os));
+    let port = first_port(machines[1].os, before).unwrap();
+    // On its second port: the first one was taken.
+    let resolve = TcpListener::bind(("127.0.0.1", port + 1)).await.unwrap();
+    let theirs = SocketAddr::from((addresses[1], port + 1));
+
+    // Nothing for the colleagues while Resolve is closed.
+    lea.wait_tunnel(TunnelState::WaitingForResolve).await;
+    assert!(TcpStream::connect(theirs).await.is_err());
+
+    lea.set_resolve(true);
+    lea.wait_tunnel(TunnelState::Open).await;
+    lea.open().await;
+    until_listening(theirs).await;
+    // Tom does not have the library: his Resolve is not bothered.
+    assert_reset(theirs).await;
+    let nobody = tokio::time::timeout(Duration::from_millis(200), resolve.accept()).await;
+    assert!(nobody.is_err());
+
+    tom.set_resolve(true);
+    tom.wait_tunnel(TunnelState::Open).await;
+    let _library = tom.open().await;
+    // Until lea has heard of it.
+    let mut link = None;
+    for _ in 0..100 {
+        let Ok(mut tcp) = TcpStream::connect(theirs).await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let accepted = tokio::time::timeout(Duration::from_millis(200), resolve.accept()).await;
+        if let Ok(accepted) = accepted {
+            let (mut there, _) = accepted.unwrap();
+            // Tom's Resolve speaks first.
+            there.write_all(b"hello").await.unwrap();
+            let mut hello = [0; 5];
+            within(tcp.read_exact(&mut hello)).await.unwrap();
+            assert_eq!(&hello, b"hello");
+            link = Some((tcp, there));
+            break;
+        }
+    }
+    let (mut tcp, mut there) = link.expect("never carried");
+
+    // Closed at the end of a project: refused at once.
+    assert_reset((addresses[1], port).into()).await;
+    assert!(!window(port).contains(&(port + 4)));
+
+    // Out of the team: the link is cut, and Tom's agent takes no other.
+    server.revoke("lea");
+    assert_cut(&mut tcp).await;
+    assert_cut(&mut there).await;
+    lea.wait_tunnel(TunnelState::Off).await;
+    assert!(TcpStream::connect(theirs).await.is_err());
 
     lea.stop().await;
     tom.stop().await;

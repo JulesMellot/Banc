@@ -6,7 +6,8 @@
 //! looking. The password itself is read each time a workstation asks for it:
 //! it is never kept, and one that was generated again is the one given.
 
-use std::io::Read;
+use std::io::{ErrorKind, Read};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use banc_proto::library::Password;
 use banc_proto::machine::MachineRole;
 use banc_proto::services::Reply;
+use banc_tunnel::exit::{self, Database};
 use tokio::sync::watch;
 
 use crate::config::CollaborationConfig;
@@ -22,9 +24,12 @@ use crate::store::MachineRow;
 
 /// How often a server without a library looks for one: one file lookup.
 const LOOK: Duration = Duration::from_secs(10);
+/// For a relay that has just stopped to start again, as its container does.
+const RELAY_BACK: Duration = Duration::from_secs(2);
 
 pub struct Library {
     postgres: String,
+    relay: Option<PathBuf>,
     password_file: Option<PathBuf>,
     /// Goes from false to true, never back: a file deleted to get another
     /// password comes back, and the tunnels need not close meanwhile.
@@ -46,14 +51,40 @@ impl Library {
     pub fn new(config: &CollaborationConfig) -> Option<Self> {
         Some(Self {
             postgres: config.postgres.clone()?,
+            relay: config.relay.clone(),
             offered: watch::Sender::new(config.password_file.is_none()),
             password_file: config.password_file.clone(),
         })
     }
 
-    /// `host:port`, the only place the tunnels lead to.
-    pub fn postgres(&self) -> &str {
-        &self.postgres
+    /// Connects to the database, from the address of a machine, and says
+    /// whether it was possible: without a relay, or with one that is gone,
+    /// the library is still there for one person at a time.
+    pub(crate) async fn connect(
+        &self,
+        address: Ipv4Addr,
+    ) -> std::io::Result<(Box<dyn Database>, bool)> {
+        if let Some(socket) = &self.relay {
+            let mut waited = false;
+            loop {
+                match banc_tunnel::relay::connect(socket, address).await {
+                    Ok(stream) => return Ok((Box::new(stream), true)),
+                    Err(error) if error.kind() == ErrorKind::ConnectionRefused && !waited => {
+                        waited = true;
+                        tokio::time::sleep(RELAY_BACK).await;
+                    }
+                    Err(error) if is_absent(error.kind()) => break,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok((self.connect_shared().await?, false))
+    }
+
+    /// Connects to the database from the address of this server, the same
+    /// for every machine.
+    pub(crate) async fn connect_shared(&self) -> std::io::Result<Box<dyn Database>> {
+        Ok(Box::new(exit::direct(&self.postgres).await?))
     }
 
     /// Looks again if there was no library so far.
@@ -83,6 +114,15 @@ impl Library {
             .ok_or(PasswordError::NotConfigured)?;
         read(file)
     }
+}
+
+/// No relay in this image of the database, or one that no longer runs. What
+/// PostgreSQL does is another matter.
+fn is_absent(error: ErrorKind) -> bool {
+    matches!(
+        error,
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::PermissionDenied
+    )
 }
 
 fn read(file: &Path) -> Result<Password, PasswordError> {
@@ -143,6 +183,7 @@ mod tests {
     fn library(file: Option<PathBuf>) -> Library {
         Library::new(&CollaborationConfig {
             postgres: Some("banc-postgres:5432".to_owned()),
+            relay: None,
             password_file: file,
             backups_dir: None,
             dump_request: None,

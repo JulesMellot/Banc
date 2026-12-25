@@ -211,7 +211,7 @@ async fn serve(state: &AppState, connection: Connection) {
             tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests, library, &state.connections, &machine, (projects, seen), (news, called)) => End::Closed,
+                () = announce(send, manifests, library, state, &machine, (projects, seen), (news, called)) => End::Closed,
                 () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
@@ -269,6 +269,7 @@ async fn handshake(
         tunnel: state.library.as_ref().is_some_and(Library::is_offered),
         backups: true,
         erasures: true,
+        collaborators: true,
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -281,12 +282,13 @@ async fn announce(
     mut send: SendStream,
     mut manifests: watch::Receiver<u64>,
     mut library: Option<watch::Receiver<bool>>,
-    registry: &Registry,
+    state: &AppState,
     machine: &store::MachineRow,
     (mut projects, mut seen): (watch::Receiver<ProjectChanges>, u64),
     (mut calls, mut called): (watch::Receiver<Calls>, u64),
 ) {
     let depot = machine.role == banc_proto::machine::MachineRole::Depot;
+    let registry = &state.connections;
     let mut quiet_until = Instant::now();
     let mut catalog = registry.catalog.subscribe();
     let mut permissions = registry.permissions.subscribe();
@@ -294,6 +296,7 @@ async fn announce(
     let mut backups = registry.backups.subscribe();
     let mut erasures = registry.erasures.subscribe();
     let mut switchover = registry.switchover.subscribe();
+    let mut collaborators = state.collaborators.subscribe();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
@@ -303,6 +306,7 @@ async fn announce(
             _ = backups.changed(), if depot => ServerMessage::BackupReady,
             _ = erasures.changed(), if depot => ServerMessage::ErasureReady,
             _ = switchover.changed(), if !depot => ServerMessage::SwitchoverChanged,
+            _ = collaborators.changed(), if !depot => ServerMessage::CollaboratorsChanged,
             Some(count) = news::called(&mut calls, machine.id, called), if !depot => {
                 called = count;
                 ServerMessage::NewsWaiting

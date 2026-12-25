@@ -57,6 +57,10 @@ listen = "127.0.0.1:3340"
 # PostgreSQL, host:port, as this server reaches it. The only place the
 # workstations' tunnels lead to.
 # postgres = "banc-postgres:5432"
+# Socket file of the relay that runs beside PostgreSQL in Banc's image, and
+# gives each machine its own address there. Without it, or while it is absent,
+# two people cannot have the same project open in Resolve.
+# relay = "/var/lib/banc-postgres/relay.sock"
 # File holding the password of the library's account, handed to a workstation
 # that joins. The library is off until this file exists. Without this key, the
 # library is on at once, and Banc does not know its password.

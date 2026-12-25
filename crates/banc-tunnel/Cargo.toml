@@ -1,6 +1,6 @@
 [package]
 name = "banc-tunnel"
-description = "TCP tunnel over iroh streams, to reach the collaboration PostgreSQL."
+description = "TCP tunnels over iroh streams: to the collaboration PostgreSQL, and between Resolves."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,12 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+banc-platform.workspace = true
+banc-proto.workspace = true
 iroh.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
