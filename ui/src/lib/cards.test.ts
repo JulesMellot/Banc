@@ -49,6 +49,22 @@ describe('may the card be formatted', () => {
     expect(cardAnswer(card({ at_depot: 10 }), null).level).toBe('warn');
   });
 
+  it('says nothing of formatting for rushes that are no whole card', () => {
+    const states = ['copying', 'interrupted', 'stopped', 'changed', 'waiting', 'safe'] as const;
+    for (const state of states) {
+      const loose = card({ state, loose: true });
+      const { text } = cardAnswer(loose, null);
+      const detail = cardDetail(loose);
+      const all = [text, ...(detail ? [detail] : [])].map((one) => t(one.key, one.values));
+      expect(all.join(' ')).not.toMatch(/formate|carte/i);
+    }
+    expect(cardAnswer(card({ loose: true, state: 'safe' }), null).level).toBe('ok');
+    const sending = { project: 'Film', step: 'publish' as const };
+    const progress = { ...sending, progress: { done: 1, total: 2, path: 'x' } };
+    const text = cardAnswer(card({ loose: true, state: 'copying' }), progress).text;
+    expect(t(text.key, text.values)).toBe('Envoi en cours');
+  });
+
   it('follows the copy, from its program or from its journal', () => {
     const copying = card({ state: 'copying', copied: 6 });
     expect(cardAnswer(copying, null).percent).toBe(60);
@@ -69,7 +85,7 @@ describe('may the card be formatted', () => {
       }),
     );
     expect(t(stopped!.key, stopped!.values)).toMatch(
-      /1 fichier copié sur 10\. La carte n'a pas pu/,
+      /1 fichier copié sur 10\. Banc n'a pas pu lire/,
     );
     expect(cardDetail(card({ state: 'copying' }))).toBeNull();
   });

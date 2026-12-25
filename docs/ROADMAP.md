@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lot 8.7 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -14,7 +14,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1); an optional cache on the VPS until the depot has a file, and **Publier et éteindre** (3.9) | Admin setting for the limit |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
-| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day, camera and card, and proxies rendered by Resolve, checked and linked (4.8) | Never run with a real card, nor on a Mac or a PC |
+| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day, camera and card, and proxies rendered by Resolve, checked and linked (4.8); anything dropped on a project sorted, copied and imported (8.7) | Never run with a real card, nor on a Mac or a PC |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39); a `.deb` and an `.rpm` with the service, the window, the links and the tray icon, tried in containers on five systems (7.3) | Signed installers; Linux packages never run with Resolve nor on a real desktop |
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
@@ -83,6 +83,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.3 | User and admin guides | 5.4 | S | docs |
 | 8.4 | Redesign of the window and of the web admin | 8.1 | L | `ui` |
 | 8.5 | The `banc` command in a terminal | 7.3 | M | agent, platform, packaging |
+| 8.7 | Dropping rushes and assets | 4.8, 8.4 | L | agent, resolve, session, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -428,6 +429,11 @@ Plan: section 5, "NAS depot".
 
 - **Built**: a chosen password, [in the web admin](server.md#changing-the-password) with the current one, or in the container with `banc-reset-password --choose` once it is forgotten.
 
+### 8.7 Dropping rushes and assets
+
+- **Built**: [drop anything on a project](ingest.md#dropping-anything), in the window or with `banc add`. Banc sorts it, shows the plan, copies and checks once agreed, then imports it into the bins of Resolve in the same click.
+- **By hand**: on a real Mac and a real PC, drop a disk with two cards, a folder of sounds and one of images, with the project open in Resolve. The bins must follow the folders, and a second drop must add nothing.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -472,6 +478,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.4 Redesign of the window and of the web admin
 - [x] 8.5 The `banc` command in a terminal
 - [x] 8.6 Changing the admin password
+- [x] 8.7 Dropping rushes and assets
 
 ## 7. What only a person can do
 

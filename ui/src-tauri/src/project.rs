@@ -230,7 +230,7 @@ pub async fn run(
 
 /// The same, with something to read on the standard input: a list may be too
 /// long for a Windows command line.
-async fn run_with(
+pub async fn run_with(
     subcommand: &'static str,
     args: Vec<String>,
     input: Option<String>,

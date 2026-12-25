@@ -34,6 +34,7 @@ use tokio::task::JoinSet;
 
 use crate::files::SourceBusy;
 
+pub mod bring;
 pub mod consolidate;
 pub mod free;
 pub mod hand_over;
@@ -41,6 +42,7 @@ pub mod ingest;
 pub mod media;
 pub mod originals;
 mod renders;
+pub mod sort;
 
 /// Files received at the same time.
 const PARALLEL: usize = 4;

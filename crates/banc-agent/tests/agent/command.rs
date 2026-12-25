@@ -210,6 +210,65 @@ async fn a_card_until_it_can_be_formatted() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_folder_is_sorted_once_agreed() {
+    let studio = Studio::open().await;
+    let dropped = studio.dir.path().join("Jour 2");
+    for (path, content) in [
+        ("CamB/PRIVATE/M4ROOT/CLIP/C0001.MP4", &b"a clip"[..]),
+        ("Musiques/theme.wav", b"music"),
+        ("logo.png", b"image"),
+        ("notes.xyz", b"unknown"),
+    ] {
+        let path = dropped.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let add = ["add", "Film", dropped.to_str().unwrap()];
+    let clip = "Rushes/D02/CamB/Carte01/PRIVATE/M4ROOT/CLIP/C0001.MP4";
+    let music = "Audio/Jour 2/Musiques/theme.wav";
+
+    let said = studio
+        .on_project(0, &[&add[..], &["--plan"]].concat())
+        .await;
+    said.has(0, "Rushes/D02/CamB/Carte01");
+    said.has(0, "files that Banc does not know");
+    // Nobody is there to answer.
+    studio.on_project(0, &add).await.has(3, "--yes");
+    assert!(!studio.file(0, clip).exists());
+    assert!(!studio.file(0, music).exists());
+
+    let agreed = [&add[..], &["--yes"]].concat();
+    studio
+        .on_project(0, &agreed)
+        .await
+        .has(0, "copied and verified");
+    assert_eq!(studio.read(0, clip), b"a clip");
+    assert_eq!(studio.read(0, music), b"music");
+    assert_eq!(studio.read(0, "Graphics/Jour 2/logo.png"), b"image");
+    // The other workstation gets what is not a rush by itself.
+    studio.on_project(1, &["sync", "Film"]).await;
+    assert_eq!(studio.read(1, music), b"music");
+    studio.wait_depot(3).await;
+    studio
+        .on_project(0, &["cards", "Film"])
+        .await
+        .has(0, "SAFE, it can be formatted");
+
+    // The same again writes nothing twice, and nothing is left to resume.
+    studio.on_project(0, &agreed).await.has(0, "");
+    assert!(!studio.file(0, "Rushes/D02/CamB/Carte02").exists());
+    assert!(!studio.file(0, "Audio/Jour 2/Musiques/theme 2.wav").exists());
+    assert_eq!(
+        studio
+            .on_project(0, &["add", "Film", "--resume"])
+            .await
+            .code,
+        1
+    );
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_machine_joins_and_reports() {
     let studio = Studio::open().await;
     let new = Agent::start(&studio.dir.path().join("new"));

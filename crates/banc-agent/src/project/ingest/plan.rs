@@ -1,7 +1,7 @@
 //! What is on the card, and whether all of it can be copied. Nothing is
 //! written before this has the answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -30,6 +30,14 @@ pub fn folder(day: u16, camera: &str) -> Option<String> {
         && (1..=8).contains(&camera.len())
         && camera.bytes().all(|c| c.is_ascii_alphanumeric());
     valid.then(|| format!("Rushes/D{day:02}/Cam{}", camera.to_ascii_uppercase()))
+}
+
+/// The shooting day of a path of the project.
+pub fn day_of(path: &str) -> Option<u16> {
+    let name = below(path, "Rushes")?.split('/').next()?;
+    let digits = name.strip_prefix(['D', 'd'])?;
+    let day = digits.parse().ok()?;
+    (digits.bytes().all(|c| c.is_ascii_digit()) && (1..=999).contains(&day)).then_some(day)
 }
 
 /// A path in `folder`, without it. The case does not count.
@@ -119,7 +127,7 @@ pub struct Card {
 
 /// What macOS, Windows and Linux write by themselves on a card. Nobody
 /// misses them.
-fn is_from_the_system(name: &str) -> bool {
+pub(in super::super) fn is_from_the_system(name: &str) -> bool {
     const NAMES: [&str; 11] = [
         ".apdisk",
         ".DocumentRevisions-V100",
@@ -168,6 +176,22 @@ impl Card {
             }
         }
         card.left_out.sort();
+        card.find_twins();
+        Ok(card)
+    }
+
+    /// The same for these files of the source and no other. One that is gone,
+    /// or a link, is an error.
+    pub fn of(source: &Path, folder: &str, only: &BTreeSet<String>) -> io::Result<Self> {
+        let mut card = Self::default();
+        for path in only {
+            if valid_path(&format!("{folder}/{path}")) {
+                let file = super::on_disk(source, path);
+                card.files.insert(path.clone(), Stamp::of(&file)?);
+            } else {
+                card.problems.push(Problem::new(path, ProblemKind::BadName));
+            }
+        }
         card.find_twins();
         Ok(card)
     }
@@ -447,6 +471,19 @@ mod tests {
             assert_eq!(next(used), Some(expected), "{used:?}");
         }
         assert_eq!(next(&["Rushes/D03/CamA/Carte999/a"]), None);
+    }
+
+    #[test]
+    fn the_day_of_a_rush() {
+        for (path, day) in [
+            ("Rushes/D03/CamA/Carte01/a.mov", Some(3)),
+            ("rushes/d120", Some(120)),
+            ("Rushes/Divers/a.mov", None),
+            ("Rushes/D+3/a.mov", None),
+            ("Audio/D03/a.wav", None),
+        ] {
+            assert_eq!(day_of(path), day, "{path}");
+        }
     }
 
     #[test]

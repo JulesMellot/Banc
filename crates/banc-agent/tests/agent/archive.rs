@@ -447,11 +447,7 @@ async fn late_work_stays_on_its_workstation_and_is_said() {
     assert_eq!(studio.read(1, MUSIC), b"changed by lea");
     assert_eq!(studio.free_all(1).await, 1, "never offered to be freed");
     // Before a card is read for hours.
-    let order = ingest::Order {
-        source: studio.dir.path().to_owned(),
-        day: 1,
-        camera: "A".to_owned(),
-    };
+    let order = ingest::Order::card(studio.dir.path().to_owned(), 1, "A".to_owned());
     let (socket, volume) = (&studio.agents[1].socket, studio.volume(1));
     let team = ingest::Team::fetch(socket, &volume, &studio.project).await;
     let copied = ingest::copy(&volume, &studio.project, &order, &team.unwrap(), |_| {});

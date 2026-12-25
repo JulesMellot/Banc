@@ -69,11 +69,7 @@ impl Bench {
     }
 
     fn order(&self) -> Order {
-        Order {
-            source: self.card(),
-            day: 3,
-            camera: "a".to_owned(),
-        }
+        Order::card(self.card(), 3, "a".to_owned())
     }
 
     fn copy_with(&self, progress: impl FnMut(Progress)) -> Result<Outcome> {

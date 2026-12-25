@@ -32,6 +32,7 @@
     project,
     now,
     shown,
+    copies,
     withDisk,
     onPublished,
     onSend,
@@ -41,6 +42,8 @@
     now: number;
     /** Someone may be looking: no notification is needed then. */
     shown: boolean;
+    /** Changes when files were copied another way. */
+    copies: number;
     /** Runs this once the volume has its disk. */
     withDisk: (then: () => void) => void;
     onPublished: () => void;
@@ -160,6 +163,7 @@
     (open = open.includes(id(card)) ? open.filter((one) => one !== id(card)) : [...open, id(card)]);
 
   $effect(() => {
+    void copies;
     if (shown) {
       untrack(() => void look());
     }
@@ -215,7 +219,7 @@
         <button class="link" onclick={onSend}>{t('ingest.send')}</button>
       </div>
     {/if}
-    {#if card.state === 'interrupted' || card.state === 'stopped'}
+    {#if !card.loose && (card.state === 'interrupted' || card.state === 'stopped')}
       <button
         onclick={() => copy({ source: card.source, day: card.day, camera: card.camera })}
         disabled={busy}
