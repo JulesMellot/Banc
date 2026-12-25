@@ -1,7 +1,12 @@
-use super::links::*;
+use super::comments::{
+    add, counts, of_link, remove, seen, set_done, Added, Author, New, Reader, DRAWN, MOST,
+};
+use super::links::{self, *};
 use super::movie::Movie;
 use crate::projects::tests::{Team, NOW};
+use crate::store::Admin;
 use banc_blobs::Hash;
+use banc_proto::review::{Drawing, Ink, Stroke, Tool, MOST_POINTS};
 
 const DAY: i64 = 24 * 3600;
 const EXPORT: &str = "Exports/Film v1.mov";
@@ -50,8 +55,8 @@ fn a_link_takes_other_versions_once_each() {
     let film = film(&team.db, team.project, "Exports/Film v2.mov");
     let film = film.unwrap().unwrap();
     let mut add = |film: &Film| add_version(&mut team.db, 1, link, film, &movie(), NOW).unwrap();
-    assert_eq!(add(&film), Added::Version(2));
-    assert_eq!(add(&film), Added::Already);
+    assert_eq!(add(&film), links::Added::Version(2));
+    assert_eq!(add(&film), links::Added::Already);
     for number in 3..=VERSIONS {
         let content = [number as u8];
         let hash = team.announce(1, &content);
@@ -65,13 +70,13 @@ fn a_link_takes_other_versions_once_each() {
             ..film.clone()
         };
         let added = add_version(&mut team.db, 1, link, &film, &movie(), NOW).unwrap();
-        assert_eq!(added, Added::Version(number));
+        assert_eq!(added, links::Added::Version(number));
     }
     team.publish(1, "Exports/last.mov", b"last", 0);
     let last = super::links::film(&team.db, team.project, "Exports/last.mov");
     let last = last.unwrap().unwrap();
     let full = add_version(&mut team.db, 1, link, &last, &movie(), NOW).unwrap();
-    assert_eq!(full, Added::Full);
+    assert_eq!(full, links::Added::Full);
     let numbers: Vec<_> = versions(&team.db, link).unwrap();
     assert_eq!(numbers.len() as i64, VERSIONS);
     assert_eq!(numbers[1].start_frame, Some(90_000));
@@ -126,4 +131,170 @@ fn a_retired_export_makes_no_new_link() {
         .unwrap();
     assert!(film(&team.db, team.project, EXPORT).unwrap().is_none());
     assert!(team.shows(b"one", NOW));
+}
+
+const VIEWER: [u8; 16] = [3; 16];
+
+fn drawing(points: usize) -> Drawing {
+    Drawing {
+        strokes: vec![Stroke {
+            tool: Tool::Pen,
+            color: Ink::Red,
+            points: vec![[10_000, 10_000]; points],
+        }],
+    }
+}
+
+fn said(text: &str) -> New<'_> {
+    New {
+        version: 1,
+        parent: None,
+        frame: 40,
+        text,
+        drawing: None,
+    }
+}
+
+fn viewer(session: [u8; 16]) -> Author<'static> {
+    Author::Viewer {
+        session,
+        name: "Lou",
+    }
+}
+
+fn written(added: Added) -> i64 {
+    match added {
+        Added::Comment(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_comment_keeps_its_version_its_frame_and_its_answers() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let admin = Admin {
+        id: 1,
+        name: "admin".into(),
+    };
+    let drawn = drawing(3);
+    let new = New {
+        drawing: Some(&drawn),
+        ..said("Too dark")
+    };
+    let first = written(add(&mut team.db, link, &viewer(VIEWER), &new, NOW).unwrap());
+    let new = New {
+        parent: Some(first),
+        frame: 0,
+        ..said("Better?")
+    };
+    let answer = written(add(&mut team.db, link, &Author::Team(&admin), &new, NOW).unwrap());
+
+    let outside = of_link(&team.db, link, Reader::Viewer(VIEWER)).unwrap();
+    assert_eq!(outside[0].drawing.as_ref(), Some(&drawn));
+    assert_eq!((outside[0].name.as_str(), outside[0].frame), ("Lou", 40));
+    // An answer has the frame of its comment, and the team no name.
+    assert_eq!((outside[1].name.as_str(), outside[1].frame), ("", 40));
+    assert!(outside[1].team && outside[1].parent == Some(first));
+    // Not once someone answered.
+    assert!(!outside[0].removable && !outside[1].removable);
+    assert!(!remove(&team.db, link, first, Reader::Viewer(VIEWER)).unwrap());
+    let inside = of_link(&team.db, link, Reader::Team).unwrap();
+    assert_eq!(inside[1].name, "admin");
+
+    assert!(set_done(&team.db, link, first, 1, true, NOW).unwrap());
+    assert!(!set_done(&team.db, link, answer, 1, true, NOW).unwrap());
+    assert!(!set_done(&team.db, link + 1, first, 1, true, NOW).unwrap());
+    let done = |team: &Team| of_link(&team.db, link, Reader::Team).unwrap()[0].done;
+    assert!(done(&team));
+    assert!(set_done(&team.db, link, first, 1, false, NOW).unwrap());
+    assert!(!done(&team));
+
+    // The answers go with it.
+    assert!(remove(&team.db, link, first, Reader::Team).unwrap());
+    assert!(of_link(&team.db, link, Reader::Team).unwrap().is_empty());
+}
+
+#[test]
+fn a_comment_goes_nowhere_else() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let author = viewer(VIEWER);
+    let mut say = |new: &New<'_>| add(&mut team.db, link, &author, new, NOW).unwrap();
+    let first = written(say(&said("a")));
+    let answer = written(say(&New {
+        parent: Some(first),
+        ..said("b")
+    }));
+    for (version, parent, frame, expected) in [
+        (2, None, 0, Added::Unknown),
+        (0, None, 0, Added::Unknown),
+        (1, Some(99), 0, Added::Unknown),
+        (1, Some(answer), 0, Added::Unknown),
+        (1, None, 100, Added::Outside),
+        (1, None, u32::MAX, Added::Outside),
+    ] {
+        let new = New {
+            version,
+            parent,
+            frame,
+            ..said("c")
+        };
+        assert_eq!(say(&new), expected);
+    }
+    // Someone else, or from another link.
+    assert!(!remove(&team.db, link, answer, Reader::Viewer([4; 16])).unwrap());
+    assert!(!remove(&team.db, link + 1, answer, Reader::Team).unwrap());
+    assert!(remove(&team.db, link, answer, Reader::Viewer(VIEWER)).unwrap());
+}
+
+#[test]
+fn a_link_holds_a_number_of_comments_and_of_drawings() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let author = viewer(VIEWER);
+    let large = drawing(MOST_POINTS);
+    let mut count = 0;
+    loop {
+        let new = New {
+            drawing: Some(&large),
+            ..said("a")
+        };
+        match add(&mut team.db, link, &author, &new, NOW).unwrap() {
+            Added::Comment(_) => count += 1,
+            other => break assert_eq!(other, Added::Full),
+        }
+    }
+    let one = serde_json::to_string(&large).unwrap().len() as i64;
+    assert_eq!(count, DRAWN / one);
+    // Words still fit.
+    for _ in count..MOST {
+        written(add(&mut team.db, link, &author, &said("a"), NOW).unwrap());
+    }
+    let full = add(&mut team.db, link, &author, &said("a"), NOW).unwrap();
+    assert_eq!(full, Added::Full);
+}
+
+#[test]
+fn the_team_sees_what_is_new() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let admin = Admin {
+        id: 1,
+        name: "admin".into(),
+    };
+    let first = written(add(&mut team.db, link, &viewer(VIEWER), &said("a"), NOW).unwrap());
+    add(&mut team.db, link, &Author::Team(&admin), &said("b"), NOW).unwrap();
+    assert_eq!(counts(&team.db, link).unwrap(), (2, 1));
+    seen(&team.db, link, first).unwrap();
+    assert_eq!(counts(&team.db, link).unwrap(), (2, 0));
+    add(&mut team.db, link, &viewer(VIEWER), &said("c"), NOW).unwrap();
+    // An older page does not hide it, nor bring back what was seen.
+    seen(&team.db, link, 0).unwrap();
+    let listed = of_project(&team.db, team.project).unwrap();
+    assert_eq!((listed[0].comments, listed[0].unseen), (3, 1));
 }

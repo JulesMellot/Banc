@@ -100,7 +100,8 @@ Un lien montre un export à quelqu'un qui n'a pas Banc, dans son navigateur. L'e
 
 - Il faut un fichier H.264. Le HEVC ne se lit pas partout. Le ProRes et le DNxHR sont refusés : faites un export H.264.
 - Une nouvelle version peut aller dans le même lien : l'adresse ne change pas.
-- Dans **Liens**, on voit quand chacun a été regardé. **Couper** ferme la page tout de suite, et **Nouvelle adresse** remplace une adresse perdue.
+- La personne tape son nom, commente une image et peut dessiner dessus. Dans **Liens**, **Regarder** ouvre la même page pour vous : répondez, ou cliquez sur **Marquer comme fait**.
+- Dans **Liens**, on voit aussi quand chacun a été regardé et ce qui est nouveau. **Couper** ferme la page tout de suite, et **Nouvelle adresse** remplace une adresse perdue.
 - Toute personne qui a l'adresse peut regarder. La vidéo passe par le serveur : pensez au volume de votre hébergement.
 
 ## Archiver ou supprimer un projet

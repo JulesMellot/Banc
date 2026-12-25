@@ -4,7 +4,7 @@
 //! `/api/v1/review/<view>`. The team uses the same page with its own session,
 //! under the view `team-<number of the link>`.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
@@ -18,9 +18,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use banc_proto::project::Class;
+use banc_proto::review::Drawing;
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
 
+use super::comments::{self, Author, Comment, Reader, Writer};
 use super::links::{self, Added, Film, Link, Listed, NewLink, Version, LONGEST};
 use super::movie::{self, Movie, Unsuitable};
 use super::page::unseen;
@@ -37,15 +39,25 @@ use crate::{archive, auth, client_address, store};
 const COOKIE: &str = "banc_review";
 const TITLE: usize = 120;
 const PASSWORD: std::ops::RangeInclusive<usize> = 8..=200;
-/// The only thing a viewer sends.
+/// What a viewer sends, a comment apart.
 const LARGEST_REQUEST: usize = 4096;
+/// The longest text, escaped, and the largest drawing.
+const LARGEST_COMMENT: usize = 64 * 1024;
 
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     let viewers = Router::new()
         .route("/api/v1/review/open", post(open))
         .route("/api/v1/review/{view}", get(look))
         .route("/api/v1/review/{view}/video/{number}", get(video))
+        .route("/api/v1/review/{view}/comments/{id}/done", post(set_done))
+        .route("/api/v1/review/{view}/comments/{id}/remove", post(remove))
         .layer(DefaultBodyLimit::max(LARGEST_REQUEST))
+        .route(
+            "/api/v1/review/{view}/comments",
+            get(said)
+                .post(say)
+                .layer(DefaultBodyLimit::max(LARGEST_COMMENT)),
+        )
         .layer(map_response(private));
     Router::new()
         .route("/api/v1/admin/reviews", get(list).post(create))
@@ -331,6 +343,14 @@ fn closed() -> ApiError {
     unauthorized("review_closed", "open the link first")
 }
 
+/// The address of whoever asks, when it is known.
+fn client(state: &AppState, extensions: &Extensions, headers: &HeaderMap) -> Option<IpAddr> {
+    let peer = extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| peer.ip());
+    client_address::client(peer, headers, &state.trusted_proxies)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Open {
@@ -361,10 +381,7 @@ async fn open(
         let Some(password) = asked.password.filter(|password| !password.is_empty()) else {
             return Err(unauthorized("password_required", "a password is needed"));
         };
-        let peer = extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(peer)| peer.ip());
-        let address = client_address::client(peer, &headers, &state.trusted_proxies);
+        let address = client(&state, &extensions, &headers);
         let mut keys = vec![Key::Link(link.id)];
         keys.extend(address.map(Key::Viewer));
         let attempt = state
@@ -403,6 +420,7 @@ async fn open(
 }
 
 struct Entered {
+    /// Open, unless the team reads what was said of a link that ended.
     link: Link,
     viewer: [u8; 16],
     /// The admin, when the team watches.
@@ -424,7 +442,7 @@ fn enter(state: &AppState, headers: &HeaderMap, view: &str) -> AppResult<Entered
         let mut viewer = [0; 16];
         viewer[..8].copy_from_slice(&admin.id.to_be_bytes());
         return Ok(Entered {
-            link: link.filter(|link| link.opens(now)).ok_or_else(gone)?,
+            link: link.ok_or_else(gone)?,
             viewer,
             admin: Some(admin),
         });
@@ -446,6 +464,16 @@ fn enter(state: &AppState, headers: &HeaderMap, view: &str) -> AppResult<Entered
     })
 }
 
+/// The same, for what a link that ended no longer gives to anyone.
+fn enter_open(state: &AppState, headers: &HeaderMap, view: &str) -> AppResult<Entered> {
+    let entered = enter(state, headers, view)?;
+    if entered.link.opens(state.now()) {
+        Ok(entered)
+    } else {
+        Err(gone())
+    }
+}
+
 #[derive(Serialize)]
 struct Shown {
     title: String,
@@ -458,7 +486,7 @@ struct Shown {
 struct ShownVersion {
     #[serde(flatten)]
     version: Version,
-    /// `ready`, `offline` or `missing`.
+    /// `ready`, `offline`, `missing`, or `ended` with the link.
     state: &'static str,
 }
 
@@ -469,10 +497,12 @@ async fn look(
 ) -> AppResult<Json<Shown>> {
     let entered = enter(&state, &headers, &view)?;
     let versions = links::versions(&state.db(), entered.link.id)?;
+    let opens = entered.link.opens(state.now());
     let versions = versions
         .into_iter()
         .map(|version| {
             let state = match available(&state, version.blob)? {
+                _ if !opens => "ended",
                 Ok(()) => "ready",
                 Err(Failed::Missing) => "missing",
                 Err(_) => "offline",
@@ -488,12 +518,155 @@ async fn look(
     }))
 }
 
+impl Entered {
+    fn reader(&self) -> Reader {
+        if self.admin.is_some() {
+            Reader::Team
+        } else {
+            Reader::Viewer(self.viewer)
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Said {
+    comments: Vec<Comment>,
+}
+
+async fn said(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(view): Path<String>,
+) -> AppResult<Json<Said>> {
+    let entered = enter(&state, &headers, &view)?;
+    let db = state.db();
+    let comments = comments::of_link(&db, entered.link.id, entered.reader())?;
+    if let (Some(_), Some(last)) = (&entered.admin, comments.last()) {
+        comments::seen(&db, entered.link.id, last.id)?;
+    }
+    Ok(Json(Said { comments }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Say {
+    version: i64,
+    /// The comment it answers, whose frame it takes.
+    #[serde(default)]
+    parent: Option<i64>,
+    frame: u32,
+    /// Not read when the team writes: its session says who.
+    #[serde(default)]
+    name: String,
+    text: String,
+    #[serde(default)]
+    drawing: Option<Drawing>,
+}
+
+#[derive(Serialize)]
+struct Written {
+    id: i64,
+}
+
+async fn say(
+    State(state): State<Arc<AppState>>,
+    extensions: Extensions,
+    headers: HeaderMap,
+    Path(view): Path<String>,
+    Body(asked): Body<Say>,
+) -> AppResult<(StatusCode, Json<Written>)> {
+    let entered = enter_open(&state, &headers, &view)?;
+    let link = entered.link.id;
+    let refused = |message| Err(ApiError::bad_request("review_bad_comment", message));
+    let author = match &entered.admin {
+        Some(admin) => Author::Team(admin),
+        None => match comments::name(&asked.name) {
+            Some(name) => Author::Viewer {
+                session: entered.viewer,
+                name,
+            },
+            None => return Err(ApiError::bad_request("review_bad_name", "invalid name")),
+        },
+    };
+    let Some(text) = comments::text(&asked.text) else {
+        return refused("the text is too long, or not plain text");
+    };
+    if text.is_empty() && asked.drawing.is_none() {
+        return refused("nothing is said");
+    }
+    if asked
+        .drawing
+        .as_ref()
+        .is_some_and(|drawing| !drawing.is_valid())
+    {
+        return refused("not a drawing");
+    }
+    if asked.parent.is_some() && asked.drawing.is_some() {
+        return refused("an answer has no drawing");
+    }
+    let now = state.now();
+    let writer =
+        client(&state, &extensions, &headers).map_or(Writer::Session(entered.viewer), Writer::at);
+    let slower = state.review.pace.take(link, writer, now);
+    slower.map_err(ApiError::too_many_attempts)?;
+    let new = comments::New {
+        version: asked.version,
+        parent: asked.parent,
+        frame: asked.frame,
+        text: &text,
+        drawing: asked.drawing.as_ref(),
+    };
+    match comments::add(&mut state.db(), link, &author, &new, now)? {
+        comments::Added::Comment(id) => Ok((StatusCode::CREATED, Json(Written { id }))),
+        comments::Added::Unknown => Err(ApiError::not_found()),
+        comments::Added::Outside => refused("after the last picture"),
+        comments::Added::Full => Err(conflict("review_comments_full", "too many comments")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Done {
+    done: bool,
+}
+
+/// For the team, also on a link that ended: the work goes on.
+async fn set_done(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((view, id)): Path<(String, i64)>,
+    Body(Done { done }): Body<Done>,
+) -> AppResult<StatusCode> {
+    let entered = enter(&state, &headers, &view)?;
+    let admin = entered.admin.ok_or_else(ApiError::not_found)?;
+    let link = entered.link.id;
+    if comments::set_done(&state.db(), link, id, admin.id, done, state.now())? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+async fn remove(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((view, id)): Path<(String, i64)>,
+    Body(Nothing {}): Body<Nothing>,
+) -> AppResult<StatusCode> {
+    let entered = enter(&state, &headers, &view)?;
+    if comments::remove(&state.db(), entered.link.id, id, entered.reader())? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
 async fn video(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((view, number)): Path<(String, i64)>,
 ) -> AppResult<Response> {
-    let entered = enter(&state, &headers, &view)?;
+    let entered = enter_open(&state, &headers, &view)?;
     let link = entered.link.id;
     let version = links::versions(&state.db(), link)?
         .into_iter()

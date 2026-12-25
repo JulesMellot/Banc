@@ -13,7 +13,8 @@ export interface Version extends Clock {
   sound: string | null;
   width: number;
   height: number;
-  state: 'ready' | 'offline' | 'missing';
+  /** `ended`: only the team still reads what was said. */
+  state: 'ready' | 'offline' | 'missing' | 'ended';
 }
 
 export interface Shown {
@@ -27,9 +28,14 @@ export interface Shown {
     sends that part. */
 export function placeOf(
   hash: string,
-): { kind: 'team'; view: string } | { kind: 'link'; token: string } | null {
+): { kind: 'team'; view: string; comment?: number } | { kind: 'link'; token: string } | null {
   const text = hash.replace(/^#/, '');
-  if (/^team-\d{1,15}$/.test(text)) return { kind: 'team', view: text };
+  // "team-4/12": the comment 12 of the link 4, from a note in Resolve.
+  const team = /^(team-\d{1,15})(?:\/(\d{1,15}))?$/.exec(text);
+  if (team?.[1]) {
+    const comment = team[2] === undefined ? {} : { comment: Number(team[2]) };
+    return { kind: 'team', view: team[1], ...comment };
+  }
   return /^[\w-]{20,100}$/.test(text) ? { kind: 'link', token: text } : null;
 }
 
@@ -44,7 +50,8 @@ export type Command =
   | { do: 'start' }
   | { do: 'end' }
   | { do: 'mute' }
-  | { do: 'full' };
+  | { do: 'full' }
+  | { do: 'comment' };
 
 interface Key {
   key: string;
@@ -82,6 +89,8 @@ export function commandOf(event: Key): Command | null {
       return { do: 'mute' };
     case 'f':
       return { do: 'full' };
+    case 'c':
+      return { do: 'comment' };
     default:
       return null;
   }
@@ -108,6 +117,9 @@ export function troubleOf(
 ): { title: MessageKey; text: MessageKey; retry: boolean } | null {
   if (version.state === 'offline') {
     return { title: 'review.offline', text: 'review.offline_text', retry: false };
+  }
+  if (version.state === 'ended') {
+    return { title: 'review.ended', text: 'review.ended_text', retry: false };
   }
   if (version.state === 'missing') {
     return { title: 'review.missing', text: 'review.missing_text', retry: false };

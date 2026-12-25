@@ -770,6 +770,9 @@ export interface ReviewLink {
   expires_at: number;
   cut_at: number | null;
   watched_at: number | null;
+  comments: number;
+  /** From viewers, since the team last opened the page. */
+  unseen: number;
   versions: { number: number; path: string; added_at: number }[];
 }
 

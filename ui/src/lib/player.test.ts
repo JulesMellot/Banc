@@ -85,3 +85,11 @@ describe('a video that does not come', () => {
     expect(mayBeSilent(null)).toBe(false);
   });
 });
+
+it('opens a comment of the team by its number', () => {
+  expect(placeOf('#team-4/12')).toEqual({ kind: 'team', view: 'team-4', comment: 12 });
+  expect(placeOf('#team-4')).toEqual({ kind: 'team', view: 'team-4' });
+  for (const wrong of ['#team-4/', '#team-4/a', '#team-4/1/2']) {
+    expect(placeOf(wrong)?.kind).not.toBe('team');
+  }
+});

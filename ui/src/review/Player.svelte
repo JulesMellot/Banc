@@ -3,14 +3,24 @@
   screen, the time code and what one goes to always agree.
 -->
 <script lang="ts">
+  import type { Thread } from '../lib/comments';
+  import type { Ink, Stroke, Tool } from '../lib/drawing';
   import { frameAt, timeCode, timeOf } from '../lib/frames';
   import { t } from '../lib/i18n';
   import { commandOf, faster, SPEEDS, type Command, type Version } from '../lib/player';
+  import Paint from './Paint.svelte';
 
   let {
     source,
     version,
     frame = $bindable(0),
+    paused = $bindable(true),
+    threads,
+    strokes,
+    pad,
+    ondraw,
+    onmark,
+    oncomment,
     onfailed,
     onshown,
     onblind,
@@ -19,6 +29,15 @@
     version: Version;
     /** Kept when the video starts again. */
     frame: number;
+    paused: boolean;
+    /** Their marks are on the bar. */
+    threads: Thread[];
+    /** Those to show on this picture. */
+    strokes: Stroke[];
+    pad: { tool: Tool; ink: Ink } | null;
+    ondraw: (stroke: Stroke) => void;
+    onmark: (thread: Thread) => void;
+    oncomment: () => void;
     onfailed: () => void;
     /** Pictures arrive. */
     onshown: () => void;
@@ -29,20 +48,22 @@
   let stage = $state<HTMLElement>();
   let video = $state<HTMLVideoElement>();
   let bar = $state<HTMLElement>();
-  let paused = $state(true);
   let waiting = $state(false);
   let speed = $state(1);
   let volume = $state(1);
   let muted = $state(false);
   let full = $state(false);
   let dragging = $state(false);
+  /** As the browser shows it, once it knows the file. */
+  // svelte-ignore state_referenced_locally
+  let size = $state<[number, number]>([version.width, version.height]);
   /** Where to go once the browser is done with the last jump. */
   let wanted: number | null = null;
 
   const last = $derived(version.frames - 1);
   const part = $derived(last > 0 ? (frame / last) * 100 : 0);
 
-  function go(to: number) {
+  export function go(to: number) {
     const target = Math.min(Math.max(Math.round(to), 0), last);
     frame = target;
     if (!video) return;
@@ -51,6 +72,10 @@
     } else {
       video.currentTime = timeOf(target, version);
     }
+  }
+
+  export function pause() {
+    video?.pause();
   }
 
   function landed() {
@@ -110,6 +135,10 @@
         return;
       case 'full':
         return toggleFull();
+      case 'comment':
+        // The comments are outside of the full screen.
+        if (document.fullscreenElement) void document.exitFullscreen();
+        return oncomment();
     }
   }
 
@@ -168,6 +197,7 @@
       onblind();
       return;
     }
+    size = [video.videoWidth, video.videoHeight];
     video.playbackRate = speed;
     // Also shows the first picture where a browser waits for a click.
     video.currentTime = timeOf(frame, version);
@@ -200,9 +230,24 @@
       onended={() => (frame = last)}
       onerror={onfailed}
     ></video>
+    {#if strokes.length > 0 || pad}
+      <Paint width={size[0]} height={size[1]} {strokes} {pad} {ondraw} />
+    {/if}
   </div>
 
   <div class="controls">
+    <!-- The list of the comments says the same to a keyboard. -->
+    <div class="marks" aria-hidden="true">
+      {#each threads as thread (thread.id)}
+        <button
+          class:done={thread.done}
+          style:left="{last > 0 ? (thread.frame / last) * 100 : 0}%"
+          tabindex="-1"
+          title={t('review.comment_mark', { code: timeCode(thread.frame, version) })}
+          onclick={() => onmark(thread)}
+        ></button>
+      {/each}
+    </div>
     <div
       class="bar"
       role="slider"
@@ -314,6 +359,7 @@
     background: var(--side);
   }
   .picture {
+    position: relative;
     display: grid;
     place-items: center;
     min-height: 0;
@@ -329,6 +375,32 @@
     padding: 0 14px 10px;
     background: var(--bg);
   }
+  .marks {
+    position: relative;
+    height: 14px;
+    margin-bottom: -6px;
+  }
+  .marks button {
+    position: absolute;
+    bottom: 0;
+    width: 14px;
+    min-height: 14px;
+    margin-left: -7px;
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+  /* A marker of a timeline. */
+  .marks button::before {
+    width: 8px;
+    height: 10px;
+    content: '';
+    background: var(--accent);
+    clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
+  }
+  .marks button.done::before {
+    background: var(--edge);
+  }
   .bar {
     position: relative;
     height: 32px;
@@ -343,7 +415,7 @@
     border-radius: 2px;
     overflow: hidden;
   }
-  .done {
+  .track .done {
     height: 100%;
     background: var(--muted);
   }

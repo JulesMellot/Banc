@@ -118,12 +118,16 @@
               {link.watched_at === null
                 ? t('links.never_watched')
                 : t('links.watched', { when: whenText(link.watched_at, team.now) })}
+              {#if link.comments > 0}
+                <br />{t('links.comments', { n: link.comments })}{#if link.unseen > 0},
+                  <strong class="new">{t('links.unseen', { n: link.unseen })}</strong>{/if}
+              {/if}
             </p>
           </div>
           <div class="actions">
-            {#if state === 'open'}
+            {#if state === 'open' || link.comments > 0}
               <a href="/review/#team-{link.id}" target="_blank" rel="noreferrer">
-                {t('links.watch')}
+                {t(state === 'open' ? 'links.watch' : 'links.read')}
               </a>
             {/if}
             {#if state !== 'cut'}
@@ -163,6 +167,9 @@
   }
   strong {
     overflow-wrap: anywhere;
+  }
+  .new {
+    color: var(--accent);
   }
   .actions {
     justify-content: flex-end;
