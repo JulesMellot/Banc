@@ -42,8 +42,12 @@ where
     })));
     watch(proxy, interval, status);
 
-    let icon =
-        Icon::from_rgba(tray.icon_rgba, tray.icon_size, tray.icon_size).map_err(|e| failed(&e))?;
+    let pixels = if cfg!(target_os = "macos") {
+        tray.mask_rgba
+    } else {
+        tray.icon_rgba
+    };
+    let icon = Icon::from_rgba(pixels, tray.icon_size, tray.icon_size).map_err(|e| failed(&e))?;
     let line = MenuItem::new("…", false, None);
     let open_item = MenuItem::new(&tray.open_label, true, None);
     let quit_item = MenuItem::new(&tray.quit_label, true, None);
@@ -65,9 +69,13 @@ where
             // macOS wants the icon created once the loop runs.
             Event::NewEvents(StartCause::Init) => {
                 if let Some((icon, menu)) = setup.take() {
-                    match TrayIconBuilder::new()
+                    let builder = TrayIconBuilder::new();
+                    #[cfg(target_os = "macos")]
+                    let builder = builder.with_icon_templated(icon);
+                    #[cfg(not(target_os = "macos"))]
+                    let builder = builder.with_icon(icon);
+                    match builder
                         .with_menu(Box::new(menu))
-                        .with_icon(icon)
                         .with_tooltip("Banc")
                         .build()
                     {
