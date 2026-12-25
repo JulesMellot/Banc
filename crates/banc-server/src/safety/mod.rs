@@ -198,7 +198,7 @@ struct Known {
 }
 
 /// The machines of the team. A revoked one holds nothing for it any more.
-fn machines(db: &Connection) -> Result<HashMap<i64, Known>> {
+pub(crate) fn witnesses(db: &Connection) -> Result<HashMap<i64, Witness>> {
     let mut query = db.prepare(
         "SELECT id, role = 'depot', last_seen_at, last_report FROM machines
          WHERE revoked_at IS NULL",
@@ -212,7 +212,7 @@ fn machines(db: &Connection) -> Result<HashMap<i64, Known>> {
             last_seen_at: row.get(2)?,
             storage: inventory.and_then(|inventory| inventory.storage),
         };
-        Ok((row.get(0)?, Known { witness, alone: 0 }))
+        Ok((row.get(0)?, witness))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -247,7 +247,10 @@ pub fn look(db: &Connection, now: i64, after: Option<Position>) -> Result<Safety
     // Both lists as they are at the same moment.
     let db = db.unchecked_transaction()?;
     let restored = crate::backup::restored(&db)?;
-    let mut team = machines(&db)?;
+    let mut team: HashMap<i64, Known> = witnesses(&db)?
+        .into_iter()
+        .map(|(id, witness)| (id, Known { witness, alone: 0 }))
+        .collect();
     let damaged: HashSet<i64> = db
         .prepare("SELECT blob_id, machine_id FROM damaged_copies")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?

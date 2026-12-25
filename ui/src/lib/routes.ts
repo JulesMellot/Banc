@@ -1,5 +1,5 @@
 // The addresses of the web admin, after the `#`: reload and back work, and the
-// addresses from before the five pages still lead somewhere.
+// addresses from before these pages still lead somewhere.
 
 const PLAIN = {
   home: '#/',
@@ -26,7 +26,27 @@ const PLAIN = {
 
 export type PlainPage = keyof typeof PLAIN;
 
+/** The files of a NAS. Without a project nor a search, the NAS itself. */
+export interface NasRoute {
+  page: 'nas';
+  /** Only where there are several. */
+  depot?: number;
+  project?: number;
+  folder?: string;
+  /** The list of the versions of the project. */
+  versions?: true;
+  /** One file, by its whole path, or one version. */
+  file?: string;
+  version?: number;
+  search?: string;
+  absent?: true;
+  sort?: Sort;
+  desc?: true;
+}
+export type Sort = 'name' | 'size' | 'date';
+
 export type Route =
+  | NasRoute
   | { page: PlainPage }
   | { page: 'project'; id: number }
   | { page: 'machine'; id: number }
@@ -42,11 +62,60 @@ const BEFORE: Record<string, PlainPage> = {
   '#/diagnostics': 'journal',
 };
 
-export const SECTIONS = ['home', 'projects', 'team', 'software', 'settings'] as const;
+export const SECTIONS = ['home', 'projects', 'nas', 'team', 'software', 'settings'] as const;
 export type Section = (typeof SECTIONS)[number];
+
+function nasHref(route: NasRoute): string {
+  const query = new URLSearchParams();
+  const say = (name: string, value: string | number | undefined) => {
+    if (value !== undefined && value !== '') {
+      query.set(name, String(value));
+    }
+  };
+  say('nas', route.depot);
+  say('projet', route.project);
+  say('dossier', route.folder);
+  say('versions', route.versions && 1);
+  say('fichier', route.file);
+  say('version', route.version);
+  say('cherche', route.search);
+  say('absents', route.absent && 1);
+  say('tri', route.sort);
+  say('inverse', route.desc && 1);
+  const text = query.toString();
+  // Readable, and as valid after a `#`.
+  return text === '' ? '#/nas' : `#/nas?${text.replaceAll('%2F', '/')}`;
+}
+
+function nasRoute(text: string): NasRoute {
+  const query = new URLSearchParams(text);
+  const route: NasRoute = { page: 'nas' };
+  const number = (name: string) => {
+    const value = query.get(name) ?? '';
+    return /^\d{1,15}$/.test(value) ? Number(value) : undefined;
+  };
+  const [depot, project, version] = [number('nas'), number('projet'), number('version')];
+  const [folder, file, search] = [query.get('dossier'), query.get('fichier'), query.get('cherche')];
+  const sort = (['name', 'size', 'date'] as const).find((one) => one === query.get('tri'));
+  if (depot !== undefined) route.depot = depot;
+  if (project !== undefined) {
+    route.project = project;
+    if (folder) route.folder = folder;
+    if (query.has('versions')) route.versions = true;
+    if (file) route.file = file;
+    if (version !== undefined) route.version = version;
+  }
+  if (search) route.search = search;
+  if (query.has('absents')) route.absent = true;
+  if (sort) route.sort = sort;
+  if (query.has('inverse')) route.desc = true;
+  return route;
+}
 
 export function hrefOf(route: Route): string {
   switch (route.page) {
+    case 'nas':
+      return nasHref(route);
     case 'project':
       return `#/projets/${route.id}`;
     case 'machine':
@@ -64,6 +133,10 @@ export function routeOf(hash: string): Route {
   if (plain) {
     return { page: plain };
   }
+  const [, nas] = /^#\/nas(?:\?(.*))?$/.exec(hash) ?? [];
+  if (nas !== undefined || hash === '#/nas') {
+    return nasRoute(nas ?? '');
+  }
   const [, kind, id] = /^#\/(projets|equipe\/machine)\/(\d{1,15})$/.exec(hash) ?? [];
   if (id !== undefined) {
     return { page: kind === 'projets' ? 'project' : 'machine', id: Number(id) };
@@ -77,6 +150,9 @@ export function routeOf(hash: string): Route {
 
 /** The entry of the menu a page belongs to. */
 export function sectionOf(route: Route): Section {
+  if (route.page === 'nas') {
+    return 'nas';
+  }
   const [, first] = hrefOf(route).split('/');
   const of: Record<string, Section> = {
     projets: 'projects',

@@ -102,7 +102,7 @@ long project name and twenty projects.
 For the person who set Banc up, and comes back now and then, on a computer or a
 phone. It answers one question before the others: can something be lost today?
 
-- Five pages: Accueil, Projets, Équipe, Logiciels, Réglages. What is behind a
+- Six pages: Accueil, Projets, NAS, Équipe, Logiciels, Réglages. What is behind a
   line has its own page and its own address (`lib/routes.ts`), so that reload
   and back work. Old addresses still lead somewhere.
 - Accueil starts with the answer, as a title (`lib/home.ts`). `verdict`
@@ -119,6 +119,10 @@ phone. It answers one question before the others: can something be lost today?
 - A dropped file is recognized by its name and by the names inside the archive
   (`lib/guess.ts`). What is not certain is asked, and nothing is published
   before the answer. Never fill in a guess as if it were known.
+- NAS is a file browser: breadcrumb, folders first, heads that sort, arrows from
+  line to line. All of it is in the address, so back finds the place one left.
+  A file that is there says nothing; only what is absent or unsure has a word.
+  When the NAS is off, the page says first that it only remembers.
 - A hard step back asks first, in `Ask`: the title says what, the button too,
   and Escape says no.
 - Names are typed by people: a sentence puts them first, or after "sur" and
@@ -195,6 +199,6 @@ a card be formatted), `notices.ts` (what is announced, and in which order),
 `when.ts`, `tabs.ts`, `join.ts` (joining in one go), `todo.ts` (what is left to
 do on a new workstation). For the web admin: `overview.ts` and `home.ts` (what can be
 lost, what is left to do), `people.ts`, `software.ts` (what waits to be
-published), `guess.ts` and `zip.ts` (what a file is), `failure.ts`, `routes.ts`.
+published), `guess.ts` and `zip.ts` (what a file is), `failure.ts`, `routes.ts`, `depot.ts` (what the NAS holds).
 What several screens share is in the `*.svelte.ts` files of `src/app` and
 `src/admin`.

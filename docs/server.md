@@ -242,6 +242,31 @@ The others are shown as **Pas sûr**. A freed file has no line any more, a damag
 
 **The disks.** The agent puts the space of the disk of the Banc volume, or of the store of a depot, in its inventory. See [the workstation](workstation.md#inventory).
 
+## What a depot holds
+
+The page **NAS** of the web admin (`banc_server::depot`, `ui/src/lib/depot.ts`) shows the disk of a depot, what takes its space, and its files in the folders of the projects. It only reads, and it asks the depot for nothing: there is no message for it, so the server gets no way to make a depot do something.
+
+**Where the facts come from.** A depot keeps files by hash and does not know the folders. They come from the projects. The depot says what it received, what it read again, what it lost and what it found damaged, and each word reaches the catalog. What Banc did not put there is only a figure, "Autre chose sur ce disque": the used space of the disk, minus what is known. It moves by steps, because a depot only sends its space again after a change of a tenth. An older depot does not send it: the page says so, and shows the rest.
+
+**What a file says** (`depot/rules.rs`). Whether a copy counts is decided by `safety::rules`, as for [the first page](#can-something-be-lost-today), never by a second rule.
+
+| State | Meaning |
+|---|---|
+| Held | The depot has a copy that counts |
+| Unsure | It said so, but nothing confirms it any more |
+| Coming | Not there. The depot and a machine that has the file are connected |
+| Waiting | Not there. The depot, or every machine that has the file, is off |
+| Damaged | The copy of the depot is damaged, and no other one is known |
+| Missing | No machine has it |
+
+The cache of the VPS is a place that a file can come from, never a copy. What is expected is what must be kept: current files and versions. Retired files and replaced revisions only count in the space.
+
+**A depot that is off** promises nothing. The page then begins with "On ne sait pas", and says when the depot was last seen.
+
+**The space** counts each content once. A content of several projects has its own line, and so has one that no project uses.
+
+**The cost.** Lists come 200 lines at a time, folders first. Folders, sizes and counts are worked out from the paths at each look, on the connection of `AppState::read_apart`. By name, the next page starts from the index and reads only its own lines. By size or date, each page reads the folder again. See the [measurements](measurements.md). The first page of a folder is read again every minute while it is shown, the space every 5 minutes.
+
 ## Archived and erased projects
 
 `banc_server::archive` says where a project stands and puts it away. `banc_server::erasure` deletes the content of an archived one. What people see is in [projects](projects.md#archiving-a-project).
@@ -315,6 +340,10 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/me` | yes | Current admin |
 | `GET /api/v1/admin/cache` | yes | Space, quota and files of the cache, bytes received this month by each way, and what the server sent |
 | `GET /api/v1/admin/safety?after=` | yes | Copies per project, files that are not safe, 50 at a time and worst first (`next` gives `after`), disks of the machines. See [above](#can-something-be-lost-today) |
+| `GET /api/v1/admin/depots` | yes | The depots: connected, last seen, disk. See [what a depot holds](#what-a-depot-holds) |
+| `GET /api/v1/admin/depots/{id}/space` | yes | What takes the space, per project and per class, and what is expected but absent. `depot_unknown` |
+| `GET /api/v1/admin/depots/{id}/files` | yes | A folder (`project`, `folder`, `versions`), or a list of files (`search`, `absent`), 200 lines at a time (`sort`, `desc`, `after`) |
+| `GET /api/v1/admin/depots/{id}/file` | yes | A file (`project`, and `path` or `version`): state, who has it, last check |
 | `GET /api/v1/admin/traffic` | yes | Bytes received each month by each way, and what the server sent |
 | `GET`, `PUT`, `DELETE /api/v1/admin/webhook` | yes | Where the notifications also go, without the address; sets it, turns it off |
 | `POST /api/v1/admin/webhook/test` | yes | Sends a test message to an address, kept or not yet |

@@ -66,6 +66,16 @@ L'**Accueil** commence par la réponse : ce qui n'existe qu'à un seul endroit, 
 - _Banc ne connaît pas ce qui n'est pas publié_, ni les projets des bibliothèques locales de Resolve.
 - Le NAS garde tout, sans limite : surveillez sa place. Il n'est pas lui-même sauvegardé par Banc.
 
+## Voir ce que le NAS contient
+
+La page **NAS** montre la place qui reste, ce qui la prend, et les dossiers de chaque projet.
+
+- **Chercher dans tout le NAS** trouve un fichier par son nom ou son dossier. Un clic sur un fichier dit qui l'a envoyé, quelles machines l'ont, et quand le NAS l'a relu.
+- S'il manque quelque chose, la page le dit en premier. **En route** : il arrive. **Attend un poste** : rallumez une machine qui l'a. **Introuvable** : aucune machine de l'équipe ne l'a.
+- Si le NAS est éteint, la page montre ce qu'il avait la dernière fois qu'il a été vu.
+
+On ne peut rien supprimer ni déplacer depuis cette page.
+
 ## Les sauvegardes du serveur
 
 Chaque nuit, le NAS reçoit une sauvegarde chiffrée du serveur et de la bibliothèque. Il n'y a rien à régler, mais il faut une clé d'administration et un NAS. Dans **Réglages**, regardez **Sauvegardes** de temps en temps, et cliquez sur **Sauvegarder maintenant** avant une opération délicate.

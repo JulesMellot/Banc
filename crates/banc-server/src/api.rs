@@ -105,6 +105,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(backup::api::routes())
         .merge(crate::switchover::api::routes())
         .merge(safety::routes())
+        .merge(crate::depot::api::routes())
         .merge(crate::archive::api::routes())
         .merge(crate::erasure::api::routes())
         .merge(crate::webhook::api::routes())

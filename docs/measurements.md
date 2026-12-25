@@ -312,6 +312,22 @@ At rest, `cargo xtask idle-bench`:
 
 The space of the disk is read at the heartbeat that already existed.
 
+## Lot 8.15, what a depot holds, 2026-12-25
+
+`safety_bench`, release build without LTO, on a local SSD, the database in the memory of the system: 200,000 files and 600,000 locations, in 40 projects, then all in one project. Two rounds, the slower one.
+
+| Request | 40 projects | One project |
+|---|---|---|
+| What takes the space | 0.67 s | 0.67 s |
+| Top of a project | 34 ms | 0.81 s |
+| Folder by name, first page | 13 ms (1,671 files) | 0.28 s (67,999 files) |
+| Folder by name, next page | 2 ms | 2 ms |
+| Folder by size, any page | 23 ms (3,329 files) | 0.56 s (136,001 files) |
+| Search in everything | 34 ms | 30 ms |
+| Everything absent, any page | 0.66 s | 0.64 s |
+
+The indexes that existed are enough: no migration. A first page costs what its folder holds, because it adds up everything below. Not measured: the slow disk of a real VPS.
+
 ## Lot 8.2, archiving a project, 2026-12-24
 
 At rest, `cargo xtask idle-bench`. A depot with nothing to erase waits for a notice and does nothing.

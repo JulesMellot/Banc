@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.14 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.15 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -18,7 +18,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39); a `.deb` and an `.rpm` with the service, the window, the links and the tray icon, tried in containers on five systems (7.3) | Signed installers; Linux packages never run with Resolve nor on a real desktop |
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
-| Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1) | Never seen with the files of a real team |
+| Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1); what the NAS holds, folder by folder (8.15) | Never seen with the files of a real team |
 | Archiving | A finished project put away once the depot has everything, freed on each workstation on a click, reopened complete, from its last version if Resolve lost it; its content deleted for good by an order signed with the admin key (8.2) | Never run on a real Resolve nor a real NAS |
 | Terminal | The command `banc` on every machine, brought by the installation and by the update: status, doctor, projects, cards, logs, and a report to send for help (8.5) | Tried for real on Linux only; the update to it on macOS and Windows runs in the full CI |
 | Window | Redesigned, like the web admin (8.4): one project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**47 lots of 48 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**48 lots of 49 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -91,6 +91,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.12 | What the first real workstations showed | 3.3, 4.5, 8.10 | M | resolve, platform, agent, session |
 | 8.13 | The Resolves of a project reach each other | 5.2, 5.4 | L | tunnel, agent, server, packaging |
 | 8.14 | A home page in French and English | 8.9 | M | `ui` |
+| 8.15 | What the NAS holds, folder by folder | 8.1 | M | server, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -489,6 +490,12 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Left out**: a field to paste an invitation, the installers and the list of what was tested, removed after a first look. One line at the bottom says that Banc is still being tested: change `site.foot.state` in both languages when it no longer is.
 - **By hand**: the page on a real phone, and in Safari and Firefox. The preview of a link in a chat.
 
+### 8.15 What the NAS holds, folder by folder
+
+- **Built**: a page of the web admin for [the depot](server.md#what-a-depot-holds): its disk, what takes the space, what it should have and has not, and a browser of its folders with search, sorting and the details of a file. It only reads what the server already knew: no new message, no migration, and it works with an older depot.
+- **Left out**: watching an export, which is lot 8.16 and has its place in the page of a file. One line for a whole image sequence. Retired files in the folders: they count in the space, and are in the history of the project.
+- **By hand**: the page with a real NAS, online then off, and on a real phone.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -541,6 +548,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.12 What the first real workstations showed
 - [x] 8.13 The Resolves of a project reach each other
 - [x] 8.14 A home page in French and English
+- [x] 8.15 What the NAS holds, folder by folder
 
 ## 7. What only a person can do
 
