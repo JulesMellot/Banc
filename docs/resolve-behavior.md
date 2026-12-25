@@ -156,12 +156,17 @@ Active collaborators updated 127.0.0.1,<identifier of the Mac>
 
 Banc therefore says it when two versions are in the library, and connects to a Resolve from the address of the colleague.
 
+**Seen by the user with one version on both** (Mac and PC on 21.1, Banc 0.21.1, 2026-12-25)
+
+- The chat goes both ways, and the changes of the other arrive, color grading included. The refused handshake of the two versions, or the address of the connection, explained the chat in one direction: both were corrected between the two tests, so which one did it is not known.
+- It also works with the Mac on the connection of a phone, away from the network of the PC.
+- A change of a timeline still takes long to show, or shows once the person changes page and comes back. The time was not measured.
+
 **Said by Blackmagic's staff on their forum**: the ports go from 50059 to 50314, and Resolve takes the next one when one is busy.
 
 **Assumed, not measured**
 
 - Two Resolves with the same first two numbers accept each other. The log compares 21.0.16 for 21.0.4, and 21.1.16 for 21.1: the third number of the version is not in it, but no two of them were tried. Banc says nothing for 21.1.0 and 21.1.1.
-- The missing name, the chat in one direction and the late timeline come from the refused handshake, and not from the address 127.0.0.1. To see again with one version on both.
 - A Resolve that finds its port taken by Banc takes the next one on Linux too.
 - A colleague whose address accepts, then cuts the connection at once, is taken for someone who left. If Resolve closes the project instead, the entry that a crashed Resolve leaves in the database is enough to keep the others out, until it is gone.
 - Nothing else goes from one Resolve to another once both have accepted the handshake, on UDP for example.
