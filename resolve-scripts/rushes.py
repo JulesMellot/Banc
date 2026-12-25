@@ -363,7 +363,7 @@ def import_folder(session, part, wanted, deadline):
         return None, []
     storage = bridge.need(session.resolve, "GetMediaStorage")
     tried = []
-    while len(tried) < len(wanted) and not (tried and time.monotonic() > deadline):
+    while len(tried) < len(wanted) and not (tried and time.monotonic() >= deadline):
         if has_moved(session, folder):
             break
         entry, source = wanted[len(tried)]
@@ -440,7 +440,7 @@ def import_rushes(resolve, request):
     glance, ours = None, None
     try:
         for number, part in enumerate(request["folders"]):
-            if number and (time.monotonic() > deadline or (ours and has_moved(session, ours))):
+            if number and (time.monotonic() >= deadline or (ours and has_moved(session, ours))):
                 more = True
                 break
             found = sort_entries(session, part, known)
