@@ -1,7 +1,7 @@
 //! What is on the card, and whether all of it can be copied. Nothing is
 //! written before this has the answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -170,6 +170,16 @@ impl Card {
         card.left_out.sort();
         card.find_twins();
         Ok(card)
+    }
+
+    /// Only these files, as if the others were not there. `None`: all.
+    pub fn keep(mut self, only: Option<&BTreeSet<String>>) -> Self {
+        if let Some(only) = only {
+            self.files.retain(|path, _| only.contains(path));
+            self.problems.retain(|problem| only.contains(&problem.path));
+            self.left_out.clear();
+        }
+        self
     }
 
     /// The files whose path is too long in this folder.

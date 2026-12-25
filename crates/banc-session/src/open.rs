@@ -5,6 +5,8 @@
 //!
 //! See `docs/projects.md` for what happens when two people do it at once.
 
+pub mod existing;
+
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -276,7 +278,7 @@ fn steps(
     // The synchronization may have taken hours.
     gate(here)?;
     reach_library(here, agreed, say)?;
-    enter(here, &project, &synced.folder, agreed, say)
+    enter(here, &project, &synced.folder, None, agreed, say)
 }
 
 /// The same as [`gate`] for a Resolve that nobody asked for here. During a
@@ -488,11 +490,13 @@ impl Record {
     }
 }
 
-/// Opens the project of Resolve that the team uses, or creates it.
+/// Opens the project of Resolve that the team uses, or creates it: from
+/// `adopted` if there is one, the copy of a project begun without Banc.
 fn enter(
     here: &mut impl Station,
     project: &Project,
     folder: &Path,
+    mut adopted: Option<&mut existing::Adopted>,
     agreed: bool,
     say: &mut dyn FnMut(State),
 ) -> Result<State, State> {
@@ -505,14 +509,27 @@ fn enter(
     // someone else recorded first.
     for _ in 0..3 {
         let (link, template) = turn(here, project.id, say)?;
+        if let (ResolveLink::Linked { project }, Some(_)) = (&link, &adopted) {
+            // Someone else gave this one to the team first.
+            if Record::load(&file).is_none_or(|record| record.project.id != project.id) {
+                return Err(blocked_by("existing_taken", &project.name));
+            }
+        }
         let (target, linked) = match link {
             ResolveLink::Linked { project } => (Some(project), true),
             link => {
                 let pending = Record::load(&file).filter(|record| !record.shared);
-                if let (None, ResolveLink::Restore { version }) = (&pending, link) {
-                    say(State::Opening);
-                    bring_back(here, folder, &provisional, &version)?;
-                    restored = Some(version.number);
+                match (&pending, link, &mut adopted) {
+                    (None, ResolveLink::Restore { version }, _) => {
+                        say(State::Opening);
+                        bring_back(here, folder, &provisional, &version)?;
+                        restored = Some(version.number);
+                    }
+                    (None, ResolveLink::Create, Some(adopted)) => {
+                        say(State::Opening);
+                        adopted.import(here, &provisional)?;
+                    }
+                    _ => {}
                 }
                 (pending.map(|record| record.project), false)
             }
@@ -580,7 +597,7 @@ fn enter(
         };
         let alone = others(here, project.id, request).is_some_and(|people| people.is_empty());
         let setup = Setup {
-            imported: restored.is_some(),
+            imported: restored.is_some() || adopted.is_some(),
             first: template
                 .as_ref()
                 .map(settings::of_template)

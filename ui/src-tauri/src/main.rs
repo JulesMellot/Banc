@@ -12,6 +12,7 @@ mod agent;
 mod consolidation;
 mod erase;
 mod error;
+mod existing;
 mod history;
 mod ingest;
 mod library;
@@ -96,6 +97,8 @@ fn main() {
             consolidation::consolidation_answer,
             consolidation::consolidation_replace,
             consolidation::consolidation_resume,
+            existing::existing_choose,
+            existing::existing_project,
             library::library_step,
             library::library_values,
             links::pending_link,

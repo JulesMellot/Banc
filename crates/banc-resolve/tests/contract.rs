@@ -151,6 +151,8 @@ macro_rules! contract {
 }
 
 // After the macro, which they use.
+#[path = "contract/media.rs"]
+mod media;
 #[path = "contract/renders.rs"]
 mod renders;
 #[path = "contract/rushes.rs"]
@@ -537,6 +539,7 @@ impl Media {
             id: id.to_owned(),
             from: self.path(name),
             to: self.path(&format!("copy-{name}")),
+            ..Replacement::default()
         }
     }
 
@@ -1817,8 +1820,10 @@ fn the_self_test_leaves_resolve_as_it_was() {
         // Saved before it was closed.
         assert_eq!(case.calls()[..2], ["SaveProject", "CreateProject"]);
         for check in report["checks"].as_array().unwrap() {
+            // The .drp of the simulated Resolve is not a zip.
+            let zipless = check["name"] == "drp_version";
             assert!(
-                check["status"] == "works" || check["facts"]["reason"].is_string(),
+                check["status"] == "works" || check["facts"]["reason"].is_string() || zipless,
                 "{check:#}"
             );
         }
@@ -1827,6 +1832,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "media_storage",
             "proxy_command",
             "render_command",
+            "existing_media",
         ] {
             assert_eq!(checked(&report, name)["status"], "works", "{report:#}");
         }

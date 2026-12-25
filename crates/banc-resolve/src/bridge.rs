@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
@@ -62,10 +63,12 @@ pub trait Bridge: Send {
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
 
     /// Points clips at other files with the same content, in the open
-    /// project. Compares, before and after each one, what every timeline
-    /// does with the clip and what a person gave to it. On a difference the
-    /// clip goes back to its file, and the clips after it are not tried.
-    /// Does not save the project.
+    /// project. Compares, before and after, what every timeline does with
+    /// the clips and what a person gave to each: after the first clip, then
+    /// after groups that grow. On a difference the group goes back to its
+    /// files and its clips are tried one by one. The one that moves something
+    /// goes back, and the clips after it are not tried. Does not save the
+    /// project.
     fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
 
     /// Adds verified rushes to their bin, as Resolve groups them. What the
@@ -94,6 +97,14 @@ pub trait Bridge: Send {
     /// Compares files with the clips they are the proxies of, and links them.
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
 
+    /// Everything in the Media Pool, with what Resolve knows of each file,
+    /// even of one that is gone. Changes nothing.
+    fn media(&mut self, place: &Place) -> Result<Pool, BridgeError>;
+
+    /// Whether files are the media that clips use, by what Resolve reads in
+    /// them. Each file is in the Media Pool for as long as it takes.
+    fn compare(&mut self, order: &Compare) -> Result<Comparing, BridgeError>;
+
     /// The names of the timelines and of the render presets of the open
     /// project, and the files of one of the timelines. Changes nothing.
     fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError>;
@@ -117,7 +128,7 @@ pub struct Replace {
     pub clips: Vec<Replacement>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Replacement {
     /// [`Clip::id`].
     pub id: String,
@@ -125,6 +136,21 @@ pub struct Replacement {
     /// touched.
     pub from: String,
     pub to: String,
+    /// The proxy that the clip has. Without this, a clip with a proxy is left
+    /// alone.
+    pub proxy: Option<ProxySwap>,
+    /// Its file is not on this workstation, and a person agreed to this one.
+    /// The clip could not go back.
+    pub offline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProxySwap {
+    /// As Resolve gave it. With another one, the clip is not touched.
+    pub from: String,
+    /// The copy to link, compared with the clip before. `None`: the clip may
+    /// lose its proxy.
+    pub to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -151,9 +177,10 @@ pub enum Swap {
     Already,
     /// It is not in the project any more, or has another path.
     Changed,
-    /// It has a proxy or synchronized sound, which it could lose.
+    /// It has synchronized sound, or a proxy that nobody spoke of. It could
+    /// lose them.
     Attached,
-    /// One of the two files is not on this workstation: the clip could not go
+    /// One of the files is not on this workstation: the clip could not go
     /// back.
     FileMissing,
     /// Resolve did not do it, as in a bin that a colleague holds.

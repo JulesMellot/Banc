@@ -7,7 +7,7 @@ use banc_resolve::bridge::Join;
 use banc_session::{ask, consolidation, rushes, versions};
 
 use crate::library::Step;
-use crate::open::Missing;
+use crate::open::{existing, Missing};
 
 pub const HELP: &str = "\
 banc-session: Banc session helper
@@ -22,6 +22,11 @@ Usage: banc-session [options]
                                   [options] <name>
        banc-session consolidation --replace <on|off> | --resume
                                   [options] <name>
+       banc-session existing --file <drp> [--close-project] [options] <name>
+       banc-session existing [--search <dir>] [--close-project] [options] <name>
+       banc-session existing --bring | --continue [--close-project]
+                             [options] <name>
+       banc-session existing --status | --done [options] <name>
        banc-session library [--look | --close-project | --confirm] [options]
        banc-session open [--close-project] [--fetch-freed | --leave-freed]
                          [options] <name>
@@ -49,6 +54,15 @@ consolidation lists the files imported from elsewhere into a project, and what
 became of them, as a JSON state. --answer says whether to copy a large file.
 --replace says whether the clips of this workstation may point at the copies,
 in every project. --resume allows it again after a clip was not as before.
+
+existing brings in a DaVinci Resolve project that was begun without Banc. With
+--file, it creates a project of the team and imports the .drp in the shared
+library as its own copy. Then, and without an option, it shows what becomes of
+the files that the project uses, and copies nothing. --search also looks in a
+folder for those that are missing. --bring reads what a person chose, in JSON
+on standard input, copies the files, publishes them and points the clips at the
+copies. --continue goes on after a cut. --status says where it is, and --done
+that what is left is fine. It prints one JSON state per line.
 
 library connects DaVinci Resolve to the shared library of the team, once, and
 prints a JSON state. It leaves an open project alone, unless --close-project
@@ -117,6 +131,12 @@ pub enum Command {
         name: String,
         step: consolidation::Step,
     },
+    Existing {
+        options: Options,
+        name: String,
+        agreed: bool,
+        step: existing::Step,
+    },
     Library {
         options: Options,
         step: Step,
@@ -176,6 +196,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut preset = None;
     let mut not_before = None;
     let mut own_only = false;
+    let mut existing: Option<existing::Step> = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -187,7 +208,25 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("confirm") if command == Some("preferences") => confirm = true,
             Long("confirm") if command == Some("library") => step = Step::Confirm,
             Long("look") if command == Some("library") => step = Step::Join(Join::Look),
-            Long("close-project") if command == Some("open") => agreed = true,
+            Long("close-project") if matches!(command, Some("open" | "existing")) => agreed = true,
+            Value(name) if command.is_none() && name == "existing" => {
+                command = Some("existing");
+            }
+            Long(option) if command == Some("existing") && existing.is_none() => {
+                existing = Some(match option {
+                    "file" => existing::Step::Start {
+                        file: parser.value()?.into(),
+                    },
+                    "search" => existing::Step::Look {
+                        search: Some(parser.value()?.into()),
+                    },
+                    "bring" => existing::Step::Bring,
+                    "continue" => existing::Step::Continue,
+                    "status" => existing::Step::Status,
+                    "done" => existing::Step::Close,
+                    _ => return Err(arg.unexpected()),
+                });
+            }
             Long("fetch-freed") if command == Some("open") => freed = Missing::Fetch,
             Long("leave-freed") if command == Some("open") => freed = Missing::Leave,
             Long("close-project") if command == Some("library") => {
@@ -258,6 +297,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                     Some(
                         "ask-render"
                             | "consolidation"
+                            | "existing"
                             | "open"
                             | "originals"
                             | "renders"
@@ -303,6 +343,12 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 }
                 _ => return Err("--answer goes with --source, and nothing else".into()),
             },
+        },
+        Some("existing") => Command::Existing {
+            options,
+            name: project.ok_or("existing needs the name of a project")?,
+            agreed,
+            step: existing.unwrap_or(existing::Step::Look { search: None }),
         },
         Some("library") => Command::Library { options, step },
         Some("open") => Command::Open {
@@ -395,6 +441,42 @@ mod tests {
         );
         assert!(parse_args(&["originals"]).is_err());
         assert!(parse_args(&["originals", "Film", "Pub"]).is_err());
+    }
+
+    #[test]
+    fn a_project_begun_without_banc() {
+        use existing::Step;
+        let parsed = |args: &[&str]| match parse_args(&[&["existing"], args].concat()) {
+            Ok(Command::Existing { agreed, step, .. }) => Some((agreed, step)),
+            _ => None,
+        };
+        let file = "/a.drp".into();
+        for (args, expected) in [
+            (&["Film"][..], (false, Step::Look { search: None })),
+            (&["--file=/a.drp", "Film"], (false, Step::Start { file })),
+            (
+                &["--search", "/d", "--close-project", "Film"],
+                (
+                    true,
+                    Step::Look {
+                        search: Some("/d".into()),
+                    },
+                ),
+            ),
+            (&["--bring", "Film"], (false, Step::Bring)),
+            (&["--continue", "Film"], (false, Step::Continue)),
+            (&["--status", "Film"], (false, Step::Status)),
+            (&["--done", "Film"], (false, Step::Close)),
+        ] {
+            assert_eq!(parsed(args), Some(expected), "{args:?}");
+        }
+        for refused in [
+            &[][..],
+            &["--bring", "--done", "Film"],
+            &["--other", "Film"],
+        ] {
+            assert_eq!(parsed(refused), None, "{refused:?}");
+        }
     }
 
     #[test]

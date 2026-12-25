@@ -4,6 +4,7 @@
 //! (`tests/contract.rs`). A test arranges [`FakeBridge::world`] directly,
 //! as a user would in Resolve.
 
+mod media;
 mod renders;
 mod rushes;
 
@@ -18,6 +19,7 @@ use crate::bridge::{
     ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Sourced, Sources, Swap, Target,
     TimelineSources, TrackKind, Watch, CLIPS_PER_CALL, RENDERS_PER_CALL,
 };
+use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
@@ -57,6 +59,9 @@ pub struct World {
     /// What goes wrong when a clip gets another file.
     #[serde(default)]
     pub replace_fault: Option<ReplaceFault>,
+    /// The only clip that it is about.
+    #[serde(default)]
+    pub fault_clip: Option<String>,
     /// A colleague holds the bins: nothing can be added.
     pub bins_locked: bool,
     /// Names of the media that Resolve does not read.
@@ -147,6 +152,10 @@ pub struct PoolClip {
     pub proxy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// What Resolve read in its file before the file went away: some of the
+    /// fields of [`Media`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remembered: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +199,7 @@ impl Default for World {
             no_export: false,
             no_import: false,
             replace_fault: None,
+            fault_clip: None,
             bins_locked: false,
             unreadable: Vec::new(),
             page: "edit".to_owned(),
@@ -476,10 +486,13 @@ impl Project {
         if clip.path.as_ref() != Some(&order.from) {
             return Swap::Changed;
         }
-        if clip.proxy.is_some() || !clip.linked_audio.is_empty() {
+        let known = order.proxy.as_ref().filter(|_| clip.proxy.is_some());
+        if clip.proxy.as_ref() != known.map(|proxy| &proxy.from) || !clip.linked_audio.is_empty() {
             return Swap::Attached;
         }
-        if !is_file(&order.from) || !is_file(&order.to) {
+        let proxy = known.and_then(|proxy| proxy.to.clone());
+        let there = |file: &Option<String>| file.as_ref().is_none_or(|file| is_file(file));
+        if !(order.offline || is_file(&order.from)) || !is_file(&order.to) || !there(&proxy) {
             return Swap::FileMissing;
         }
         let used = self.timelines.iter_mut().flat_map(|one| &mut one.items);
@@ -504,6 +517,7 @@ impl Project {
             _ => {}
         }
         clip.path = Some(order.to.clone());
+        clip.proxy = proxy;
         Swap::Replaced
     }
 
@@ -770,7 +784,7 @@ impl Bridge for FakeBridge {
         if !world.database.is(&order.library) {
             return Ok(Replacing::OtherLibrary);
         }
-        let fault = world.replace_fault;
+        let (fault, only) = (world.replace_fault, world.fault_clip.clone());
         let open = world.current_project.as_ref() == Some(&order.project);
         let mut projects = world.projects.iter_mut();
         let Some(project) = projects.find(|one| open && one.id == order.project) else {
@@ -778,7 +792,8 @@ impl Bridge for FakeBridge {
         };
         let mut outcomes = Vec::new();
         for clip in &order.clips {
-            let outcome = project.replace(clip, fault);
+            let about = only.as_ref().is_none_or(|only| *only == clip.id);
+            let outcome = project.replace(clip, fault.filter(|_| about));
             outcomes.push(outcome);
             if matches!(outcome, Swap::Undone | Swap::NotUndone) {
                 break;
@@ -815,6 +830,16 @@ impl Bridge for FakeBridge {
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
         self.calls += 1;
         self.world.attach_proxies(order)
+    }
+
+    fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {
+        self.calls += 1;
+        self.world.media(place)
+    }
+
+    fn compare(&mut self, order: &Compare) -> Result<Comparing, BridgeError> {
+        self.calls += 1;
+        self.world.compare(order)
     }
 
     fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError> {

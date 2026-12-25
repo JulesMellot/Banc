@@ -36,6 +36,7 @@ impl Studio {
             path: file.to_str().unwrap().to_owned(),
             agreed: false,
             timeline: Some(timeline.to_owned()),
+            folder: None,
         }];
         let socket = &self.agents[0].socket;
         let found = consolidate(socket, &self.volume(0), &self.project, &items, &options).await;

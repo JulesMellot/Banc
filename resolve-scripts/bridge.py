@@ -34,6 +34,10 @@ CLIP_PROPERTIES = (
     "Input Color Space",
     "Input LUT",
 )
+# Clips that get another file between two comparisons.
+LARGEST_GROUP = 50
+# Outcomes after which no other clip is tried.
+STOPS = ("undone", "not_undone", "unchecked")
 
 
 class BridgeError(Exception):
@@ -815,60 +819,163 @@ def has_lost(before, after, file):
     )
 
 
-def why_not_replaced(clip, source, target):
+def why_not_replaced(clip, order):
     """What a clip that must be left alone is, None for one that can be replaced."""
+    source, target, wanted = order["from"], order["to"], order.get("proxy")
     path = None if clip is None else clip_path(clip)
     if same_path(path, target):
         return "already"
     if path != source:
         return "changed"
-    if call(clip, "GetClipProperty", "Proxy Media Path") or linked_audio(clip):
+    proxy = call(clip, "GetClipProperty", "Proxy Media Path")
+    if linked_audio(clip) or (proxy and (wanted is None or proxy != wanted["from"])):
         return "attached"
-    if not (os.path.isfile(source) and os.path.isfile(target)):
-        return "file_missing"
-    return None
+    files = [target]
+    if not order.get("offline"):
+        files.append(source)
+    if proxy and wanted["to"] is not None:
+        files.append(wanted["to"])
+    return None if all(os.path.isfile(file) for file in files) else "file_missing"
 
 
-def replace_clip(project, clip, order, is_open, before):
-    """Gives a clip another file, and its own again if anything moved.
+class Change:
+    """A clip that gets another file, and what tells that it lost nothing."""
 
-    `before` is where all the clips of the request sit.
-    """
-    source, target = order["from"], order["to"]
-    why_not = why_not_replaced(clip, source, target)
-    if why_not is not None:
-        return why_not
-    given = given_to(clip)
+    def __init__(self, clip, order):
+        self.clip, self.order = clip, order
+        self.identifier = order["id"]
+        self.given = given_to(clip)
+        self.proxy = call(clip, "GetClipProperty", "Proxy Media Path") or None
 
-    def is_as_before(wanted):
+    def use(self, path, proxy):
+        """Resolve may drop the proxy with the file. It is linked again if so."""
+        call(self.clip, "ReplaceClip", path)
+        if proxy and not self.has_proxy(proxy):
+            call(self.clip, "LinkProxyMedia", proxy)
+
+    def has_proxy(self, proxy):
+        return same_path(call(self.clip, "GetClipProperty", "Proxy Media Path"), proxy)
+
+    def go(self):
+        self.use(self.order["to"], self.order["proxy"]["to"] if self.proxy else None)
+
+    def go_back(self):
+        self.use(self.order["from"], self.proxy)
+
+    def is_on(self, path, proxy):
         try:
             return (
-                same_path(clip_path(clip), wanted)
-                and uses_of(project, before["clips"]) == before["uses"]
-                and not has_lost(given, given_to(clip), source)
+                same_path(clip_path(self.clip), path)
+                and (proxy is None or self.has_proxy(proxy))
+                and not has_lost(self.given, given_to(self.clip), self.order["from"])
             )
         except Exception:
             # What cannot be compared is not as before.
             return False
 
-    if not is_open():
-        return "changed"
-    call(clip, "ReplaceClip", target)
+    def is_done(self):
+        return self.is_on(self.order["to"], self.order["proxy"]["to"] if self.proxy else None)
+
+    def is_as_before(self):
+        return self.is_on(self.order["from"], self.proxy)
+
+
+class Timelines:
+    """Where all the clips of a request sit, compared after each change."""
+
+    def __init__(self, project, identifiers):
+        self.project, self.identifiers = project, identifiers
+        self.uses = uses_of(project, identifiers)
+
+    def moved(self):
+        """The clips that do not sit where they did. All of them in doubt."""
+        try:
+            now = uses_of(self.project, self.identifiers)
+        except Exception:
+            return self.identifiers
+        return {use[3] for use in set(now) ^ set(self.uses)} if now != self.uses else set()
+
+
+def do_all(steps, is_open):
+    """False as soon as another project is open: nothing more is done there."""
+    for step in steps:
+        if not is_open():
+            return False
+        step()
+    return is_open()
+
+
+def replace_together(changes, is_open, timelines):
+    """Gives several clips their files, then compares once.
+
+    Gives the outcome of each, or None if something moved and everything is
+    as before again: the clips are then to be tried one by one. The list
+    ends at the clip that did not come back.
+    """
+    if not do_all([change.go for change in changes], is_open):
+        return ["unchecked"]
     # What Resolve answers is not enough: everything is read again.
-    if is_open():
-        if is_as_before(target):
-            return "replaced"
-        if is_as_before(source):
-            return "refused"
-        if is_open():
-            call(clip, "ReplaceClip", source)
-            if is_open():
-                return "undone" if is_as_before(source) else "not_undone"
-    return "unchecked"
+    if not timelines.moved():
+        done = [change.is_done() for change in changes]
+        if all(one or change.is_as_before() for one, change in zip(done, changes)):
+            return ["replaced" if one else "refused" for one in done]
+    wrong = [change.go_back for change in changes if not change.is_as_before()]
+    if not do_all(wrong, is_open):
+        return ["unchecked"]
+    moved = timelines.moved()
+    lost = [
+        number
+        for number, change in enumerate(changes)
+        if change.identifier in moved or not change.is_as_before()
+    ]
+    if lost or moved:
+        # The others before it are back on their file.
+        return ["refused"] * min(lost, default=0) + ["not_undone"]
+    return ["undone"] if len(changes) == 1 else None
+
+
+def replace_clip(project, clip, order, is_open, timelines=None):
+    """Gives a clip another file, and its own again if anything moved."""
+    return (
+        why_not_replaced(clip, order)
+        or (
+            replace_together(
+                [Change(clip, order)], is_open, timelines or Timelines(project, {order["id"]})
+            )[0]
+        )
+    )
+
+
+def replace_group(clips, orders, is_open, timelines):
+    """The outcomes of these orders, up to one that stops everything."""
+    outcomes = [why_not_replaced(clips.get(order["id"]), order) for order in orders]
+    waiting = [number for number, outcome in enumerate(outcomes) if outcome is None]
+    if not waiting:
+        return outcomes
+    if not is_open():
+        return ["changed" if outcome is None else outcome for outcome in outcomes]
+    changes = [Change(clips[orders[number]["id"]], orders[number]) for number in waiting]
+    found = replace_together(changes, is_open, timelines)
+    if found is None:
+        found = []
+        for change in changes:
+            found += replace_together([change], is_open, timelines)
+            if found[-1] in STOPS:
+                break
+    for number, outcome in zip(waiting, found):
+        outcomes[number] = outcome
+    # The clips after the one that stopped were not tried, or are back.
+    return outcomes if len(found) == len(waiting) else outcomes[: waiting[len(found) - 1] + 1]
 
 
 def replace_clips(resolve, request):
-    """Points clips of the open project at other files. Saves nothing."""
+    """Points clips of the open project at other files. Saves nothing.
+
+    All the timelines are read after each group, which takes as long for one
+    clip as for fifty. The first clip is alone and each group is twice as
+    large as the one before: a Resolve that moves something shows it on few
+    clips.
+    """
     manager = need(resolve, "GetProjectManager")
     library = Library(manager, request["library"])
     if not library.is_open():
@@ -887,14 +994,17 @@ def replace_clips(resolve, request):
         identifier = need(clip, "GetMediaId")
         if identifier in wanted:
             clips[identifier] = clip
-    before = {"clips": wanted, "uses": uses_of(project, wanted)}
+    timelines = Timelines(project, wanted)
     outcomes = []
-    for order in request["clips"]:
+    orders, size = request["clips"], 1
+    while len(outcomes) < len(orders):
         if outcomes and time.monotonic() > deadline:
             break
-        outcomes.append(replace_clip(project, clips.get(order["id"]), order, is_open, before))
-        if outcomes[-1] in ("undone", "not_undone", "unchecked"):
+        group = orders[len(outcomes) : len(outcomes) + size]
+        outcomes += replace_group(clips, group, is_open, timelines)
+        if outcomes[-1] in STOPS:
             break
+        size = min(2 * size, LARGEST_GROUP)
     return {"state": "tried", "outcomes": outcomes}
 
 

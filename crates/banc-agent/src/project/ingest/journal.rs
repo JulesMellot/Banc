@@ -36,6 +36,10 @@ pub struct Started {
     /// [`Card::mark`](super::plan::Card::mark). Older reports have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Hash>,
+    /// Copied with a project that was begun without Banc: the source may be
+    /// a folder of a disk that holds more, and nobody is told to format it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
 }
 
 /// A file of the card, present and verified in the project.

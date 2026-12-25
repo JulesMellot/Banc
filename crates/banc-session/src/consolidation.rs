@@ -25,6 +25,7 @@ use banc_resolve::bridge::{
 use banc_resolve::rushes::TAG;
 use serde::{Deserialize, Serialize};
 
+use crate::existing::{self, Claim};
 use crate::originals::run_listed;
 use crate::presence::team_library;
 use crate::rushes::is_busy;
@@ -244,6 +245,57 @@ impl Settings {
     }
 }
 
+/// Whether Banc points clips at their copy, on this workstation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    #[default]
+    On,
+    /// A person turned it off.
+    Off,
+    /// After a difference, on this version of Resolve.
+    Stopped,
+}
+
+/// The stop of another version of Resolve ends here.
+pub(crate) fn permission(file: &Path, version: &str) -> Permission {
+    let mut settings = Settings::load(file);
+    let stopped = settings.stopped.as_ref();
+    if stopped.is_some_and(|one| one.version != version) {
+        settings.stopped = None;
+        let _ = write_json(file, &settings);
+    }
+    match settings {
+        Settings { replace: false, .. } => Permission::Off,
+        Settings {
+            stopped: Some(_), ..
+        } => Permission::Stopped,
+        _ => Permission::On,
+    }
+}
+
+/// No clip is replaced any more, until a person says so or Resolve changes
+/// version.
+pub(crate) fn stop(
+    file: &Path,
+    version: &str,
+    why: Swap,
+    project: &str,
+    clip: &str,
+) -> io::Result<()> {
+    tracing::error!(name: "replacement_stopped", "a clip was not as before after its file was replaced ({why:?}): no other clip is replaced on this version of Resolve");
+    let settings = Settings {
+        stopped: Some(Stopped {
+            version: version.to_owned(),
+            why,
+            project: project.to_owned(),
+            clip: clip.to_owned(),
+        }),
+        ..Settings::load(file)
+    };
+    write_json(file, &settings)
+}
+
 // ----------------------------------------------------------------- by itself
 
 /// The project that is open, and what was just seen in it.
@@ -255,6 +307,14 @@ struct Scene<'a> {
     file: PathBuf,
     open: &'a Project,
     seen: &'a Observation,
+    /// Files that another part of Banc copied.
+    claim: Claim,
+}
+
+impl Scene<'_> {
+    fn claims(&self, path: &str) -> bool {
+        matches!(&self.claim, Claim::Files(files) if files.contains(path))
+    }
 }
 
 /// A clip whose file is in the project.
@@ -346,12 +406,17 @@ impl Consolidator {
             // come again a minute later.
             return;
         }
+        let claim = existing::claim(&folder);
+        if claim == Claim::All {
+            return;
+        }
         let scene = Scene {
             volume,
             name,
             file: state_file(&folder),
             open,
             seen,
+            claim,
         };
         let mut state: State = read_json(&scene.file);
         let before = state.clone();
@@ -424,6 +489,9 @@ impl Consolidator {
                         unseen = Some(clip.name.clone());
                     }
                 }
+                Some(path) if scene.claims(path) => {
+                    state.clips.remove(&clip.id);
+                }
                 Some(path) => {
                     let mut entry = Entry::new(clip, path);
                     if let Some(stage) = asked.get(path) {
@@ -446,30 +514,12 @@ impl Consolidator {
     }
 
     fn may_replace(&self, version: &str) -> bool {
-        let mut settings = Settings::load(&self.settings);
-        if settings
-            .stopped
-            .as_ref()
-            .is_some_and(|one| one.version != version)
-        {
-            settings.stopped = None;
-            let _ = write_json(&self.settings, &settings);
-        }
-        settings.replace && settings.stopped.is_none() && !self.stopped
+        permission(&self.settings, version) == Permission::On && !self.stopped
     }
 
     fn stop(&mut self, scene: &Scene, clip: &str, why: Swap) {
-        let settings = Settings {
-            stopped: Some(Stopped {
-                version: scene.seen.resolve.version.clone(),
-                why,
-                project: scene.name.to_owned(),
-                clip: clip.to_owned(),
-            }),
-            ..Settings::load(&self.settings)
-        };
-        self.stopped = write_json(&self.settings, &settings).is_err();
-        tracing::error!(name: "replacement_stopped", "a clip was not as before after its file was replaced ({why:?}): no other clip is replaced on this version of Resolve");
+        let version = &scene.seen.resolve.version;
+        self.stopped = stop(&self.settings, version, why, scene.name, clip).is_err();
     }
 
     /// Sends what is due to `banc-agent`, all at once: the limit above which
@@ -572,6 +622,7 @@ impl Consolidator {
                             id,
                             from: entry.source.clone(),
                             to: file.clone(),
+                            ..Replacement::default()
                         },
                         target: target.clone(),
                     })

@@ -18,11 +18,14 @@
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import { isPlace, notices, type Notice, type Place } from '../lib/notices';
+  import type { ExistingProgress } from '../lib/existing';
   import { chosenProject } from '../lib/project';
   import { recall, remember } from '../lib/remember';
   import AdminKey from './AdminKey.svelte';
   import Archives from './Archives.svelte';
   import Erase from './Erase.svelte';
+  import { Existing } from './existing.svelte';
+  import ExistingProject from './ExistingProject.svelte';
   import Install from './Install.svelte';
   import Join from './Join.svelte';
   import Nav, { type Screen } from './Nav.svelte';
@@ -48,6 +51,7 @@
 
   const banc = commands();
   const projects = new Projects(banc);
+  const existing = new Existing(banc, projects);
   const renders = new Renders(banc);
   const signing = new Signing(banc);
   const settings = new Settings(banc);
@@ -118,6 +122,9 @@
     screen = next;
     if (next.name === 'project') {
       remember('project', next.id);
+    }
+    if (next.name === 'existing') {
+      existing.show(next.project);
     }
     if (next.name === 'sign') {
       void signing.look(server, true);
@@ -219,6 +226,7 @@
       await on('banc-publish', () => void lookForPublish());
       await on('banc-erase', () => void lookForErase());
       await on<OpenProgress>('banc-open', (step) => (projects.opening = step));
+      await on<ExistingProgress>('banc-existing', (step) => (existing.progress = step));
       await on<SyncProgress>('banc-sync', (step) => (projects.progress = step));
       await lookForErase();
       await lookForAdminKey();
@@ -393,6 +401,7 @@
                     seen={seen[id] ?? 0}
                     onSeen={() => seeConflicts(project)}
                     onRenders={() => go({ name: 'renders' })}
+                    onExisting={() => go({ name: 'existing', project: project.name })}
                   />
                 </div>
               {/if}
@@ -404,6 +413,13 @@
               {projects}
               {connected}
               onCreated={(id) => go({ name: 'project', id })}
+            />
+          {:else if now.name === 'existing'}
+            <ExistingProject
+              {banc}
+              {projects}
+              {existing}
+              onSee={(id) => go({ name: 'project', id })}
             />
           {:else if now.name === 'archives'}
             <Archives

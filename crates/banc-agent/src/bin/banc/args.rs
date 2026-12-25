@@ -41,6 +41,11 @@ DaVinci Resolve (in the session of a person, with a screen)
   open <project>               open it in Resolve; --close-project saves and
                                closes the one that is open, --fetch-freed or
                                --leave-freed say what to do with freed files
+  import <project> <file.drp>  bring in a project begun without Banc, exported
+                               from Resolve, after showing where its files go;
+                               --search <dir> looks there for missing files.
+                               Without the file, go on with one that stopped;
+                               --done says that what is left is fine
   versions <project>           its versions; --publish [--comment <text>] makes
                                one, --restore <n> brings one back as a new
                                project
@@ -96,6 +101,14 @@ pub enum Step {
     Restore { number: u32 },
 }
 
+/// A project begun without Banc.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Import {
+    File(PathBuf),
+    GoOn,
+    Done,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Status,
@@ -129,6 +142,12 @@ pub enum Command {
         close: bool,
         freed: Freed,
     },
+    Import {
+        name: String,
+        step: Import,
+        search: Option<PathBuf>,
+        close: bool,
+    },
     Versions {
         name: String,
         step: Step,
@@ -155,7 +174,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 17] = [
+const COMMANDS: [(&str, &[&str]); 18] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -174,6 +193,10 @@ const COMMANDS: [(&str, &[&str]); 17] = [
         "open",
         &["close-project", "fetch-freed", "leave-freed", "volume"],
     ),
+    (
+        "import",
+        &["search", "close-project", "done", "volume", "yes"],
+    ),
     ("versions", &["publish", "comment", "restore", "volume"]),
     ("bridge-check", &["yes"]),
 ];
@@ -186,6 +209,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
     let mut given: Vec<String> = Vec::new();
     let mut lines = LINES;
     let (mut log_dir, mut output): (Option<PathBuf>, Option<PathBuf>) = (None, None);
+    let mut search: Option<PathBuf> = None;
     let (mut server, mut key, mut machine) = (None, None, None);
     let (mut day, mut camera) = (None, None);
     let (mut comment, mut restore) = (None, None);
@@ -199,7 +223,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                     "json" => options.json = true,
                     "yes" => options.yes = true,
                     "follow" | "originals" | "freed" | "plan" | "close-project" | "fetch-freed"
-                    | "leave-freed" | "publish" => {}
+                    | "leave-freed" | "publish" | "done" => {}
+                    "search" => search = Some(parser.value()?.into()),
                     "volume" => options.volume = Some(parser.value()?.into()),
                     "socket" => options.socket = Some(parser.value()?.into()),
                     "log-dir" => log_dir = Some(parser.value()?.into()),
@@ -314,6 +339,21 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                 _ => return Err("--fetch-freed and --leave-freed do not go together".into()),
             },
         },
+        "import" => {
+            let name = needs(project)?;
+            let step = match (words.next(), is_given("done")) {
+                (Some(file), false) => Import::File(file.into()),
+                (None, false) => Import::GoOn,
+                (None, true) if search.is_none() => Import::Done,
+                _ => return Err("--done goes alone with the project".into()),
+            };
+            Command::Import {
+                name,
+                step,
+                search,
+                close: is_given("close-project"),
+            }
+        }
         "versions" => Command::Versions {
             name: needs(project)?,
             step: match (is_given("publish"), comment, restore) {
@@ -421,6 +461,50 @@ mod tests {
                 dir: None
             })
         );
+    }
+
+    #[test]
+    fn a_project_begun_without_banc() {
+        let import = |step, search: Option<&str>, close| {
+            Ok(Command::Import {
+                name: "Film".to_owned(),
+                step,
+                search: search.map(Into::into),
+                close,
+            })
+        };
+        let file = || Import::File("/a/Film.drp".into());
+        assert_eq!(
+            command(&["import", "Film", "/a/Film.drp"]),
+            import(file(), None, false)
+        );
+        assert_eq!(
+            command(&[
+                "import",
+                "Film",
+                "/a/Film.drp",
+                "--search",
+                "/b",
+                "--close-project"
+            ]),
+            import(file(), Some("/b"), true)
+        );
+        assert_eq!(
+            command(&["import", "Film"]),
+            import(Import::GoOn, None, false)
+        );
+        assert_eq!(
+            command(&["import", "Film", "--done"]),
+            import(Import::Done, None, false)
+        );
+        for wrong in [
+            &["import"][..],
+            &["import", "Film", "/a/Film.drp", "--done"],
+            &["import", "Film", "--done", "--search", "/b"],
+            &["import", "Film", "a.drp", "b"],
+        ] {
+            assert!(command(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

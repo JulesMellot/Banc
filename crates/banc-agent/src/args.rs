@@ -47,6 +47,14 @@ Usage:
                                            copy files from elsewhere into the
                                            project and publish them, from a JSON
                                            list on standard input
+  banc-agent project existing --look [--volume <dir>] <name>
+                                           show what bringing in the files of a
+                                           project begun without Banc takes, from
+                                           a JSON request on standard input;
+                                           changes nothing
+  banc-agent project existing [--volume <dir>] <name>
+                                           copy them into the project and publish
+                                           them
   banc-agent project export [--volume <dir>] <name>
                                            the same for finished renders, which
                                            go to the exports of the project
@@ -150,6 +158,13 @@ pub enum ProjectAction {
         volume: Option<PathBuf>,
         /// The files are finished renders: they go to `Exports/`.
         exports: bool,
+    },
+    /// The files come on standard input.
+    Existing {
+        name: String,
+        volume: Option<PathBuf>,
+        /// Otherwise they are copied.
+        look: bool,
     },
     Rushes {
         name: String,
@@ -311,8 +326,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if (seen || news) && !(check && seen != news) {
         return Err("--seen or --news goes with `ingest --check`".into());
     }
-    if look && !project("free") {
-        return Err("--look goes with `project free`".into());
+    if look && !project("free") && !project("existing") {
+        return Err("--look goes with `project free` and `project existing`".into());
     }
     let in_folder = [
         "sync",
@@ -320,6 +335,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         "media",
         "free",
         "consolidate",
+        "existing",
         "export",
         "rushes",
         "hand-over",
@@ -434,6 +450,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 socket,
             })
         }
+        (Some("project"), [action, name]) if action == "existing" => Ok(Command::Project {
+            action: ProjectAction::Existing {
+                name: name.clone(),
+                volume,
+                look,
+            },
+            socket,
+        }),
         (Some("project"), [action, name]) if action == "rushes" => Ok(Command::Project {
             action: ProjectAction::Rushes {
                 name: name.clone(),
@@ -562,6 +586,21 @@ mod tests {
             assert_eq!(parse_args(&args).unwrap(), expected);
         }
         assert!(parse_args(&["project", "consolidate"]).is_err());
+        for look in [true, false] {
+            let args = ["project", "existing", "Film", "--look"];
+            let expected = Command::Project {
+                action: ProjectAction::Existing {
+                    name: "Film".to_owned(),
+                    volume: None,
+                    look,
+                },
+                socket: None,
+            };
+            assert_eq!(
+                parse_args(&args[..3 + usize::from(look)]).unwrap(),
+                expected
+            );
+        }
         assert!(parse_args(&["project", "consolidate", "--originals", "Film"]).is_err());
     }
 

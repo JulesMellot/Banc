@@ -180,6 +180,10 @@ class Clip(Remote):
         if not self.data["path"]:
             return {}
         media = media_of(self.data["path"])
+        if "remembered" in self.data and not os.path.exists(self.data["path"]):
+            # Resolve remembers what it read before the file went away.
+            media = {"frames": 0, "fps": "", "start": "", "width": 0, "height": 0}
+            media.update(self.data["remembered"])
         return {
             "Frames": str(media["frames"]),
             "FPS": media["fps"],
@@ -215,11 +219,15 @@ class Clip(Remote):
 
     def ReplaceClip(self, path):
         fault = WORLD.get("replace_fault")
-        if fault == "refuses":
+        if WORLD.get("fault_clip") not in (None, self.data["id"]):
+            fault = None
+        if fault == "refuses" or not os.path.isfile(path):
             return False
         home = self.data.setdefault("home", self.data["path"])
         self.data["path"] = path
         self.data["duration"] = duration_of(path)
+        # Nobody knows whether Resolve keeps it.
+        self.data["proxy"] = None
         if FAULT == "timeline_moves" or fault in ("moves", "moves_for_good"):
             back = fault == "moves" and path == home
             for timeline in self.project["timelines"]:

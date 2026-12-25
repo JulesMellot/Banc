@@ -45,12 +45,27 @@ struct Fake {
     /// The project was archived, and this is its last version: the server
     /// gives this hash, and the team this file.
     version: Option<(Hash, Vec<u8>)>,
+    /// Whether the team has the project, and what happens to someone who
+    /// creates it.
+    unknown: bool,
+    creation: Creation,
+    /// Files of the project.
+    files: u64,
     /// Who else has the project open. `None`: an older server.
     others: Option<Vec<(i64, &'static str)>>,
     told: Vec<Option<String>>,
     clock: Duration,
     said: Vec<State>,
     dir: tempfile::TempDir,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Creation {
+    Done,
+    /// It is, and nobody hears of it.
+    Unheard,
+    /// Someone was faster.
+    Taken,
 }
 
 fn resolve(id: &str, name: &str) -> ResolveProject {
@@ -124,6 +139,9 @@ fn workstation() -> Fake {
             proxy: ProxyFormat::DnxhrLb,
         }),
         version: None,
+        unknown: false,
+        creation: Creation::Done,
+        files: 0,
         others: Some(Vec::new()),
         told: Vec::new(),
         clock: Duration::ZERO,
@@ -142,6 +160,21 @@ fn at_work() -> Fake {
 impl Fake {
     fn folder(&self) -> PathBuf {
         self.dir.path().join("Film")
+    }
+
+    fn project(&self) -> Project {
+        Project {
+            id: 7,
+            uid: "3f2a9c1b0d4e5f60".to_owned(),
+            name: "Film".to_owned(),
+            title: None,
+            files: self.files,
+            bytes: 0,
+            at_depot: 0,
+            created_at: 0,
+            archived_at: None,
+            erased: false,
+        }
     }
 
     fn record(&self) -> PathBuf {
@@ -190,21 +223,10 @@ impl Station for Fake {
     }
 
     fn find(&mut self, name: &str) -> Result<Project, String> {
-        if name != "Film" {
+        if name != "Film" || self.unknown {
             return Err("project_unknown".to_owned());
         }
-        Ok(Project {
-            id: 7,
-            uid: "3f2a9c1b0d4e5f60".to_owned(),
-            name: "Film".to_owned(),
-            title: None,
-            files: 0,
-            bytes: 0,
-            at_depot: 0,
-            created_at: 0,
-            archived_at: None,
-            erased: false,
-        })
+        Ok(self.project())
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
@@ -212,6 +234,17 @@ impl Station for Fake {
             self.told.push(resolve.clone());
         }
         let link = match request {
+            project::Request::Create { .. } => {
+                assert!(self.unknown, "created twice");
+                self.unknown = self.creation == Creation::Taken;
+                return match self.creation {
+                    Creation::Done => Ok(Reply::Created {
+                        project: self.project(),
+                    }),
+                    Creation::Unheard => Err("server_unreachable".to_owned()),
+                    Creation::Taken => Err("project_name_taken".to_owned()),
+                };
+            }
             project::Request::Present { .. } | project::Request::Presence => {
                 let others = self.others.clone();
                 let others = others.ok_or_else(|| "server_unreachable".to_owned())?;
@@ -926,7 +959,12 @@ fn a_change_of_version_holds_people_and_renders() {
 fn every_reason_has_its_text() {
     let texts: serde_json::Value =
         serde_json::from_str(include_str!("../../../ui/src/lib/i18n/fr.json")).unwrap();
-    let source = include_str!("open.rs");
+    let source = [
+        include_str!("open.rs"),
+        include_str!("open/existing.rs"),
+        include_str!("existing.rs"),
+    ]
+    .concat();
     let mut reasons = 0;
     for part in source.split("blocked").skip(1) {
         let Some(rest) = part
@@ -945,8 +983,11 @@ fn every_reason_has_its_text() {
         assert!(texts[&key].is_string(), "{key}");
         reasons += 1;
     }
-    assert!(reasons > 15, "{reasons}");
+    assert!(reasons > 25, "{reasons}");
     for key in ["packages", "files_missing", "in_use"] {
         assert!(texts[format!("open.blocked.{key}")].is_string());
     }
 }
+
+#[path = "open/existing_tests.rs"]
+mod begun_without_banc;

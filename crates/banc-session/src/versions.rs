@@ -932,6 +932,8 @@ pub fn refused(reason: project::Refusal) -> &'static str {
         project::Refusal::UnknownProject => "project_unknown",
         project::Refusal::Archived => "project_archived",
         project::Refusal::Erased => "project_erased",
+        project::Refusal::NameTaken => "project_name_taken",
+        project::Refusal::BadName => "bad_name",
         _ => "bad_request",
     }
 }

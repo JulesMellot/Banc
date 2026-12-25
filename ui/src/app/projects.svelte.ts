@@ -19,7 +19,7 @@ import { errorMessage, nowSeconds } from '../lib/format';
 import type { Media } from '../lib/project';
 
 /** What the person started and has to wait for. One thing at a time. */
-type Work = 'sync' | 'open' | 'disk' | 'free' | 'leave';
+type Work = 'sync' | 'open' | 'disk' | 'free' | 'leave' | 'existing';
 
 export class Projects {
   readonly banc: Commands;
@@ -124,7 +124,7 @@ export class Projects {
   };
 
   /** The first files on this workstation need a disk: asked once, here. */
-  withDisk = async (project: Project, then: () => void): Promise<void> => {
+  withDisk = async (project: Pick<Project, 'id'>, then: () => void): Promise<void> => {
     if (this.volume !== 'absent' || this.chosen) {
       then();
       return;
@@ -197,8 +197,9 @@ export class Projects {
     this.synced += 1;
   };
 
-  /** Files are being deleted here, looked at, or sent before a shutdown. */
-  setBusy = (what: 'free' | 'leave', project: Project | null, busy: boolean): void => {
+  /** Files are being deleted here, looked at, sent before a shutdown, or
+   * those of a project begun without Banc. */
+  setBusy = (what: 'free' | 'leave' | 'existing', project: Project | null, busy: boolean): void => {
     this.progress = null;
     this.working = busy ? { what, project: project?.id ?? null } : null;
   };

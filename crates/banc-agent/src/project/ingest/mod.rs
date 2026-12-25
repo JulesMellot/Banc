@@ -160,6 +160,10 @@ impl Team {
     }
 }
 
+/// The files of a source that belong to the card, without the others beside
+/// them. `None`: all of them.
+type Only<'a> = Option<&'a BTreeSet<String>>;
+
 /// An order whose card was read.
 struct Asked {
     root: PathBuf,
@@ -170,7 +174,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn new(volume: &Path, project: &Project, order: &Order) -> Result<Self> {
+    fn new(volume: &Path, project: &Project, order: &Order, only: Only) -> Result<Self> {
         check_open(project)?;
         let camera = plan::folder(order.day, &order.camera).ok_or_else(|| {
             ProjectError::new(
@@ -190,6 +194,7 @@ impl Asked {
         // As the person knows it: the window shows it.
         let source = banc_platform::fs::plain_path(source);
         let card = Card::read(&source, &camera).map_err(unreadable)?;
+        let card = card.keep(only);
         if card.files.is_empty() && card.problems.is_empty() {
             return Err(ProjectError::new("ingest_empty", "no file to copy"));
         }
@@ -229,7 +234,7 @@ fn on_disk(source: &Path, path: &str) -> PathBuf {
 }
 
 /// The first and the last bytes of a file.
-fn ends(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+pub(super) fn ends(path: &Path, size: u64) -> io::Result<Vec<u8>> {
     let mut file = File::open(path)?;
     let mut read = Vec::new();
     Read::by_ref(&mut file).take(END).read_to_end(&mut read)?;
@@ -352,7 +357,7 @@ pub fn destination(
     order: &Order,
     team: &Team,
 ) -> Result<Destination> {
-    let asked = Asked::new(volume, project, order)?;
+    let asked = Asked::new(volume, project, order, None)?;
     let survey = Survey::new(&asked, team)?;
     for (folder, copy) in survey.copies {
         if asked.looks_like(&folder, &copy)? {
@@ -378,12 +383,55 @@ pub fn copy(
     team: &Team,
     progress: impl FnMut(Progress),
 ) -> Result<Outcome> {
-    let asked = Asked::new(volume, project, order)?;
+    copy_from(volume, project, order, None, false, team, progress).map(|(outcome, _)| outcome)
+}
+
+/// The same for the rushes of a project that was begun without Banc: gives
+/// the folder too, and leaves a report that never says that the source can be
+/// formatted.
+pub(super) fn copy_existing(
+    volume: &Path,
+    project: &Project,
+    order: &Order,
+    only: Only,
+    team: &Team,
+    progress: impl FnMut(Progress),
+) -> Result<(Outcome, String)> {
+    copy_from(volume, project, order, only, true, team, progress)
+}
+
+/// What a copy for an existing project left of this very list of files: its
+/// folder, the bytes that are there, and whether that is all of them.
+pub(super) fn already(root: &Path, card: &Card) -> Option<(String, u64, bool)> {
+    let mark = card.mark()?;
+    let reports = journal::read_all(&folder_of_reports(root));
+    let ours = |one: &&Ingest| one.started.existing && one.started.card == Some(mark);
+    let ingest = reports.iter().rev().find(ours)?;
+    let is_there = |file: &&Copied| {
+        let stamp = place(root, &file.path).ok().map(|path| Stamp::of(&path));
+        matches!(stamp, Some(Ok(stamp)) if stamp == file.stamp)
+    };
+    let there: Vec<_> = ingest.files.iter().filter(is_there).collect();
+    let bytes = there.iter().map(|file| file.stamp.size).sum();
+    let whole = ingest.complete.is_some() && there.len() == card.files.len();
+    Some((ingest.started.folder.clone(), bytes, whole))
+}
+
+fn copy_from(
+    volume: &Path,
+    project: &Project,
+    order: &Order,
+    only: Only,
+    existing: bool,
+    team: &Team,
+    progress: impl FnMut(Progress),
+) -> Result<(Outcome, String)> {
+    let asked = Asked::new(volume, project, order, only)?;
     let Asked {
         root, source, card, ..
     } = &asked;
     if !card.problems.is_empty() {
-        return Ok(Outcome::Refused(card.problems.clone()));
+        return Ok((Outcome::Refused(card.problems.clone()), String::new()));
     }
     let reports = folder_of_reports(root);
     fs::create_dir_all(&reports).context("creating the project folder")?;
@@ -394,6 +442,7 @@ pub fn copy(
     let work = reports.join("tmp");
     let mut run = Run {
         source,
+        only,
         root,
         folder: survey.next.clone(),
         work: &work,
@@ -417,7 +466,7 @@ pub fn copy(
     let mut problems = card.misplaced(&folder);
     problems.extend(survey.taken.problems(card, &folder));
     if !problems.is_empty() {
-        return Ok(Outcome::Refused(problems));
+        return Ok((Outcome::Refused(problems), folder));
     }
     let missing = card.files.iter().filter(|(path, _)| !is_here(path));
     let needed = missing.map(|(_, stamp)| stamp.size).sum();
@@ -443,11 +492,12 @@ pub fn copy(
         source: source.clone(),
         day: order.day,
         camera: order.camera.to_ascii_uppercase(),
-        folder,
+        folder: folder.clone(),
         files: card.files.len(),
         bytes: card.bytes(),
         left_out: card.left_out.clone(),
         card: card.mark(),
+        existing,
     };
     let mut journal = Journal::create(&reports, &started).context("writing the report")?;
     let ended = run.copy(&asked.camera, card, &mut journal);
@@ -456,11 +506,13 @@ pub fn copy(
         Ok(()) => (Line::Complete { at: now() }, Outcome::Copied),
         Err(stopped) => (Line::Stopped(stopped), Outcome::Stopped),
     };
-    journal
-        .add(&line)
-        .and_then(|()| journal.sync())
-        .context("writing the report")?;
-    Ok(outcome)
+    journal.add(&line).context("writing the report")?;
+    if existing {
+        let told = journal.add(&Line::Told { at: now() });
+        told.context("writing the report")?;
+    }
+    journal.sync().context("writing the report")?;
+    Ok((outcome, folder))
 }
 
 struct Meter<F> {
@@ -543,6 +595,7 @@ impl Fault {
 
 struct Run<'a, F> {
     source: &'a Path,
+    only: Only<'a>,
     root: &'a Path,
     folder: String,
     /// On the same disk as the project, so that a rename is enough.
@@ -614,7 +667,8 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         // A camera that still records, a file added meanwhile: formatting
         // would lose it.
         let again = Card::read(self.source, camera)
-            .map_err(|error| Fault::Source(error.into()).stopped(""))?;
+            .map_err(|error| Fault::Source(error.into()).stopped(""))?
+            .keep(self.only);
         if again != *card {
             let changed = again
                 .files
@@ -869,6 +923,8 @@ pub fn ready(volume: &Path, name: &str) -> Result<(Vec<Ready>, Vec<String>)> {
         // The clip of one card would show another one to the others.
         ingest.find_dispute(|path| team_hash(&index, path));
         let whole = ingest.complete.is_some() && ingest.stopped.is_none();
+        // The clips of an existing project are in its own bins.
+        let whole = whole && !ingest.started.existing;
         if !whole
             || !ingest
                 .files
@@ -957,6 +1013,7 @@ pub async fn check_within(
         .is_none();
     let mut ingests = journal::read_all(&reports);
     let newest = ingests.last().map(|ingest| ingest.file.clone());
+    ingests.retain(|ingest| !ingest.started.existing);
     let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
     for ingest in &mut ingests {
         ingest.find_dispute(|path| team_hash(&index, path));

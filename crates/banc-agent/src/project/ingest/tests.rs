@@ -495,7 +495,7 @@ fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
     let bench = Bench::new();
     let mut team = Team::known(&bench.volume(), &bench.project).unwrap();
     let order = bench.order();
-    let asked = Asked::new(&bench.volume(), &bench.project, &order).unwrap();
+    let asked = Asked::new(&bench.volume(), &bench.project, &order, None).unwrap();
     let survey = Survey::new(&asked, &team).unwrap();
     let path = format!("{}/CLIP/A002.mov", survey.next);
     bench.publish(&[(&path, b"others")]);
@@ -504,6 +504,7 @@ fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
     fs::create_dir(&work).unwrap();
     let mut run = Run {
         source: &asked.source,
+        only: None,
         root: &asked.root,
         folder: survey.next,
         work: &work,
