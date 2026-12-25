@@ -9,7 +9,7 @@ One process, three listeners:
 | Part | Default address | Role |
 |---|---|---|
 | HTTP API and web admin | `127.0.0.1:8080` (TCP) | Enrollment, server information, admin |
-| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`), file cache when it has a quota (`banc/cache/1`, `banc/blobs/1`) |
+| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`), file cache when it has a quota (`banc/cache/1`, `banc/blobs/1`), and the exports of the [links](#links-to-watch-an-export), read from the depot |
 | iroh relay | `127.0.0.1:3340` (TCP), reached through the HTTP port | Relay of the team's iroh traffic, enrolled machines only |
 
 The server runs in Docker (`packaging/server/README.md`). TLS is terminated in front of it, by Coolify's proxy or by the Caddy of `packaging/server/compose.yaml`. The HTTP port carries everything: the API, the web admin, and the relay's `/relay`, `/ping` and `/generate_204` paths, which it forwards to the relay's local listener. Publishing UDP 443 is optional: without it, agents reach the server through the relay.
@@ -321,6 +321,34 @@ Four files are received and eight sent at once. A file is never in memory, nor i
 
 The first page of the web admin shows, under "Transferts et cache du serveur", the space used, the quota, the files that wait for the depot, and for each month what went direct, through the relay or from the cache, and what the server sent. `banc_server::traffic::by_project` gives the detail per project.
 
+## Links to watch an export
+
+An admin shares an export of a project with someone who has no Banc: a link opens a page of this server, which plays the file in the browser (`banc_server::review`, `ui/src/review`). It is the one place where someone from outside of the team reaches the server, and the one use where the VPS carries media as its normal path. Both are decided exceptions, and only for the exports that a link shows.
+
+**The link** is `https://<server>/review/#<token>`. The token has 256 random bits and is in the fragment, so no log and no referrer holds it. The database only keeps its hash, so the address is shown once: "Nouvelle adresse" replaces a lost one, and closes the old one. A link ends after 30 days unless told otherwise (1 to 365), and can be cut at once: the videos being watched stop within one part. An unknown, ended or cut link gives the same answer, `review_gone`. With a password, the check goes through [the same delays](#slower-after-failures), counted per link and per address.
+
+**What a viewer has** is a cookie for this link, sealed by the server, valid 12 hours and sent only to `/api/v1/review/<view>`. It opens nothing else. The page shows the title that the admin typed, the size, the rate and the time codes: never a path, a project, a machine or a person. The team opens the same page with its admin session.
+
+**Versions.** A link leads to files by their content. A new export can be added to a link (20 at most): the address stays, and the earlier versions remain visible. The content of an export never changes, since a new file with the same name gets a derived one.
+
+**What is accepted** is read in the file itself, on the depot (`review::movie`): MP4 or MOV, H.264 or HEVC, at a fixed rate. Nothing is converted. ProRes, DNxHR and the others are refused in words when the link is made. HEVC, 10-bit H.264 and a sound other than AAC get a warning there, and the page says so in a browser that cannot play them. The server keeps the rate as a fraction, the number of frames and the start time code, so a place is always a frame.
+
+**Streaming.** The browser asks for ranges of bytes. The server asks the depot for parts of 512 KiB, checks every 16 KiB group against the BLAKE3 hash as it arrives, and passes them on. Nothing touches the disk of the VPS, and [the cache](#file-cache) is not involved. The index of a `mov` is often at the end of the file: the browser then jumps there first, which costs one more request.
+
+| Bound | Value |
+|---|---|
+| Read ahead per video | 4 parts, 2 MiB |
+| Videos at once | 24, of which 12 per link and 3 per viewer (a fourth closes the oldest) |
+| Connections to one depot | 3 |
+| Viewer who takes nothing, a pause for instance | Closed after 45 seconds. The browser asks again when it goes on |
+| Depot that does not answer | 10 seconds, 3 tries per part |
+
+The depot learns nothing new. It gives the server a content as it gives one to a workstation, and `catalog::server_may_ask` only allows it while the server has a cache or a link. Depots of earlier versions work. A depot that is off gives `depot_offline`: the page says so and tries again by itself.
+
+**The page** has its own strict policy: no script, picture or request from elsewhere, no referrer, no frame, `noindex`. It is in French only.
+
+**With the rest.** The links are in the [backup](#backups-on-the-depot). Those of a project go when [it is erased](#archived-and-erased-projects), and an archived project takes no new one. A retired export stays visible through its link until the link is cut.
+
 ## HTTP API
 
 Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web admin maps codes to French text (`error.<code>` in `ui/src/lib/i18n/fr.json`).
@@ -369,6 +397,13 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/projects/{id}/archive` | yes | What stands between the project and its archive |
 | `POST /api/v1/admin/projects/{id}/archive` | yes | Archive it. `lost` and `without_version` say what the admin agreed to go without |
 | `POST /api/v1/admin/projects/{id}/reopen` | yes | Bring it back |
+| `GET /api/v1/admin/reviews?project=` | yes | [Links](#links-to-watch-an-export) of a project, with their versions and when each was last watched |
+| `POST /api/v1/admin/reviews/look` | yes | What an export is, before a link is made: `review_prores`, `review_dnxhr`, `review_codec`, `review_variable_rate`, `review_unreadable`, `review_not_at_depot`, `depot_offline` |
+| `POST /api/v1/admin/reviews` | yes | Creates a link. The answer contains the address, once |
+| `POST /api/v1/admin/reviews/{id}/versions`, `.../prolong`, `.../renew`, `.../cut` | yes | Adds a version, gives more days, changes the address, or cuts the link |
+| `POST /api/v1/review/open` | link | The token, and the password if there is one. Answers the name of the view and sets its cookie. `review_gone`, `password_required`, `review_bad_password` |
+| `GET /api/v1/review/{view}` | cookie of the link | Title and versions, and whether the depot answers |
+| `GET /api/v1/review/{view}/video/{number}` | cookie of the link | The video, by ranges |
 | `POST /api/v1/erase/look` | admin key | The archived projects, or the exact list of what would be deleted of one |
 | `POST /api/v1/erase/order` | admin key | Delete the content of an archived project, with a signed order |
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |

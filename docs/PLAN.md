@@ -33,6 +33,7 @@ A user also has a person role: admin, editor, colorist. It sets what they can do
 - No virtual disk with a driver. A real local volume, at the same path everywhere.
 - No plugin license activation. Banc installs, checks presence, and reports.
 - No automatic deletion of published files.
+- No guest in a project. The one exception, decided 2026-12-25: a link lets someone without an account watch one export in a browser, and nothing else ([details](server.md#links-to-watch-an-export)).
 
 ## 2. Architecture
 
@@ -269,6 +270,14 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 - A file is never deleted from the cache until the depot has confirmed it.
 - Files of active projects stay in the cache within the quota. Those of archived projects leave as soon as the depot has them.
 - The admin sees cache usage and the outbound volume from the VPS over the month.
+
+### Links to watch an export
+
+Decided 2026-12-25. The VPS only carries media as a fallback, with this one exception: a browser cannot reach the depot, so an export that a link shows goes from the depot through the VPS to the viewer.
+
+- Only for exports for which an admin made a link, as long as it is open.
+- The file is played as it is, in H.264 or HEVC. No conversion, and other formats are refused when the link is made.
+- The VPS passes the file on by verified parts. It keeps none of it, and bounds the number of viewers and the memory.
 
 ### NAS depot
 
@@ -604,6 +613,7 @@ Acceptance:
 - Admin dashboard: copies per project, workstation space, transfers, cache, renders.
 - One-click diagnostics.
 - One-page user documentation, admin documentation.
+- Links to watch an export in a browser, comment on it and draw on the picture. Then the comments and drawings in the timeline.
 - Invitation page: the right installer, the steps of each system, then the window installs the service and joins with one button, and says what is left to do.
 
 ## 14. Working with AI sessions

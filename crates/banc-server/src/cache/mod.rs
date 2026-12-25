@@ -20,7 +20,7 @@ pub mod table;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use banc_blobs::transfer::{self, TransferError};
@@ -31,13 +31,13 @@ use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
 use banc_proto::services::{Reply, Source};
 use iroh::endpoint::Connection;
-use iroh::{Endpoint, EndpointAddr, RelayUrl};
 use rusqlite::Connection as Db;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use crate::config::Config;
+use crate::depots::ANSWER;
 use crate::state::AppState;
 use crate::store::{MachineRow, Result};
 use crate::traffic::{self, Month};
@@ -55,8 +55,6 @@ const SERVED: usize = 8;
 const FORGOTTEN: i64 = 24 * 3600;
 /// Between two looks at what may leave.
 const SWEEP: Duration = Duration::from_secs(3600);
-/// For a depot to answer, then for each proof.
-const DEPOT: Duration = Duration::from_secs(10);
 const DAY: i64 = 24 * 3600;
 
 #[derive(Debug, thiserror::Error)]
@@ -76,20 +74,11 @@ pub struct Cache {
     /// there leaves as the depot confirms it.
     quota: u64,
     expire: i64,
-    /// Set once the server listens.
-    network: OnceLock<Network>,
     /// Held while the space is counted, and files make room for another.
     space: tokio::sync::Mutex<()>,
     receiving: Mutex<HashSet<Hash>>,
     receptions: Semaphore,
     served: Semaphore,
-}
-
-/// To ask the depots for their proofs.
-struct Network {
-    endpoint: Endpoint,
-    /// The server's own relay, for a depot no other way leads to.
-    relay: Option<RelayUrl>,
 }
 
 /// A depot just proved that it holds this file. Made by [`Cache::prove`]
@@ -147,12 +136,6 @@ pub fn summary(state: &AppState) -> Result<Summary> {
 /// Whether the cache can give this file.
 pub fn has(state: &AppState, db: &Db, hash: &Hash) -> Result<bool> {
     Ok(state.cache.is_some() && table::find(db, hash)?.is_some())
-}
-
-/// Whether the server may ask a depot for a proof of this file: the depot
-/// checks everyone who asks it for something.
-pub fn asks_itself(state: &AppState, peer: &PublicKey) -> bool {
-    state.cache.is_some() && *peer == state.server_info().endpoint_id
 }
 
 fn used(rows: &[Row]) -> u64 {
@@ -255,7 +238,6 @@ impl Cache {
             store: Store::open(dir)?,
             quota,
             expire,
-            network: OnceLock::new(),
             space: tokio::sync::Mutex::new(()),
             receiving: Mutex::default(),
             receptions: Semaphore::new(RECEIVED),
@@ -265,14 +247,6 @@ impl Cache {
         let rows = table::rows(db)?;
         tracing::info!(name: "cache_opened", number = rows.len(), size = used(&rows), quota, "file cache open");
         Ok(cache)
-    }
-
-    /// Once the server listens, and before anything is asked.
-    pub fn connect(&self, endpoint: &Endpoint, relay: Option<RelayUrl>) {
-        let _ = self.network.set(Network {
-            endpoint: endpoint.clone(),
-            relay,
-        });
     }
 
     fn receiving(&self) -> MutexGuard<'_, HashSet<Hash>> {
@@ -403,7 +377,7 @@ impl Cache {
             let connection = match depots.get(&key) {
                 Some(known) => known.clone(),
                 None => {
-                    let called = self.call(state, key).await;
+                    let called = state.depots.call(state, key).await;
                     depots.insert(key, called.clone());
                     called
                 }
@@ -411,7 +385,7 @@ impl Cache {
             let Some(connection) = connection else {
                 continue;
             };
-            let proven = timeout(DEPOT, async {
+            let proven = timeout(ANSWER, async {
                 let (mut send, mut recv) = connection
                     .open_bi()
                     .await
@@ -429,27 +403,6 @@ impl Cache {
             }
         }
         Ok(None)
-    }
-
-    async fn call(&self, state: &AppState, depot: PublicKey) -> Option<Connection> {
-        let network = self.network.get()?;
-        // Not connected to the server: not called at all.
-        let addresses = state.connections.addresses(&depot)?;
-        let mut addr = EndpointAddr::new(depot);
-        for address in addresses {
-            addr = addr.with_ip_addr(address);
-        }
-        if let Some(relay) = &network.relay {
-            addr = addr.with_relay_url(relay.clone());
-        }
-        match timeout(DEPOT, network.endpoint.connect(addr, transfer::ALPN)).await {
-            Ok(Ok(connection)) => Some(connection),
-            Ok(Err(error)) => {
-                tracing::debug!("connecting to the depot: {error:#}");
-                None
-            }
-            Err(_) => None,
-        }
     }
 
     /// The only way out for a whole file the depot could still need.

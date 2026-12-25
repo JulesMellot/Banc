@@ -22,6 +22,7 @@ use crate::control::ControlProtocol;
 use crate::invite_page::InvitePage;
 use crate::library::{self, Library};
 use crate::packages::PackagesProtocol;
+use crate::review::Review;
 use crate::state::{AppState, Clock, SetupToken};
 use crate::tunnel::TunnelProtocol;
 use crate::{api, db, relay, renders, store, switchover, webhook};
@@ -102,6 +103,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .clean()
         .context("cleaning the package store")?;
     state.backups = Backups::new(config);
+    state.review = Review::new(&secret.to_bytes());
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
 
@@ -138,9 +140,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .bind()
         .await
         .context("starting the iroh endpoint")?;
-    if let Some(cache) = &state.cache {
-        cache.connect(&endpoint, own_relay);
-    }
+    state.depots.connect(&endpoint, own_relay);
     let mut protocols = IrohRouter::builder(endpoint)
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
         .accept(delivery::ALPN, PackagesProtocol::new(state.clone()));

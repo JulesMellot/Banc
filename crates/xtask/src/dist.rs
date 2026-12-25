@@ -29,7 +29,7 @@ pub fn bundle_app(
     payload: Option<&Path>,
 ) -> anyhow::Result<()> {
     let ui = root.join("ui");
-    for args in [&["install", "--frozen-lockfile"][..], &["build"]] {
+    for args in [&["install", "--frozen-lockfile"][..], &["build:window"]] {
         run(tool("pnpm").args(args).current_dir(&ui))?;
     }
     if cfg!(target_os = "linux") {

@@ -279,6 +279,12 @@ mod tests {
             uploaded_at: 1,
         };
         store::add_package_file(&conn, &file, 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, uid, name, name_key, created_at) VALUES (1, 'u', 'F', 'f', 1);
+             INSERT INTO review_links (project_id, token_hash, title, created_at, expires_at)
+             VALUES (1, zeroblob(32), 'Pub', 1, 2);",
+        )
+        .unwrap();
         drop(conn);
 
         let new = server(None, "22");
@@ -298,6 +304,10 @@ mod tests {
         assert_eq!(admins(&new), ["jules"]);
         let conn = db::open(&new.config.database_path()).unwrap();
         assert_eq!(super::super::restored(&conn).unwrap(), 500);
+        // The links that people were given still open.
+        let title = "SELECT title FROM review_links WHERE token_hash = zeroblob(32)";
+        let title: String = conn.query_row(title, [], |row| row.get(0)).unwrap();
+        assert_eq!(title, "Pub");
         let before = new.config.data_dir.join("before-restore-1");
         assert_eq!(
             fs::read_to_string(before.join("server.key")).unwrap(),

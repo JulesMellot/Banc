@@ -174,6 +174,45 @@ fn an_old_revision_or_a_version_of_another_project_keeps_a_content() {
     assert!(team.known(b"a") && team.known(b"b") && team.known(b"shared"));
 }
 
+/// A link of `project` to this content.
+fn share(team: &Team, project: i64, content: &[u8]) {
+    team.db
+        .execute(
+            "INSERT INTO review_links (project_id, token_hash, title, created_at, expires_at)
+             VALUES (?1, randomblob(32), 'Pub', 0, 1)",
+            [project],
+        )
+        .unwrap();
+    team.db
+        .execute(
+            "INSERT INTO review_versions (link_id, number, blob_id, path, added_at, video, width,
+               height, rate_num, rate_den, frames)
+             SELECT last_insert_rowid(), 1, id, 'Exports/a.mov', 0, 'avc1.640028', 1, 1, 25, 1, 1
+             FROM blobs WHERE hash = ?1",
+            [Hash::of(content).to_string()],
+        )
+        .unwrap();
+}
+
+#[test]
+fn the_links_of_an_erased_project_go_with_it() {
+    let mut team = team();
+    // An export replaced since, that only a link still names.
+    team.announce(DEPOT, b"shown");
+    share(&team, team.project, b"shown");
+    let other = "SELECT id FROM projects WHERE id <> ?1";
+    let other = team.db.query_row(other, [team.project], |row| row.get(0));
+    share(&team, other.unwrap(), b"b");
+    let order = team.order();
+    // "a" and "shown". "b" is in a link of the other project.
+    assert_eq!(order.1.files, 2);
+    team.receive(&order).unwrap();
+    assert!(!team.known(b"a") && !team.known(b"shown") && team.known(b"b"));
+    let left = "SELECT count(*) FROM review_links";
+    let left: i64 = team.db.query_row(left, [], |row| row.get(0)).unwrap();
+    assert_eq!(left, 1);
+}
+
 #[test]
 fn an_order_is_refused_if_the_project_moved() {
     let mut team = team();

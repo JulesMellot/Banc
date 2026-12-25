@@ -29,7 +29,8 @@ pub(crate) mod api;
 /// A project uses the blob `b`, in one way or another.
 const USED: &str = "(EXISTS (SELECT 1 FROM project_files f WHERE f.blob_id = b.id)
     OR EXISTS (SELECT 1 FROM project_file_revisions r WHERE r.blob_id = b.id)
-    OR EXISTS (SELECT 1 FROM project_versions v WHERE v.blob_id = b.id))";
+    OR EXISTS (SELECT 1 FROM project_versions v WHERE v.blob_id = b.id)
+    OR EXISTS (SELECT 1 FROM review_versions w WHERE w.blob_id = b.id))";
 
 /// The contents of a project.
 #[derive(Debug, Default)]
@@ -50,11 +51,16 @@ fn contents(db: &Connection, project: i64) -> Result<Contents> {
                  WHERE r.blob_id = b.id AND f.project_id <> ?1)
              OR EXISTS (SELECT 1 FROM project_versions v
                  WHERE v.blob_id = b.id AND v.project_id <> ?1)
+             OR EXISTS (SELECT 1 FROM review_versions w
+                 JOIN review_links k ON k.id = w.link_id
+                 WHERE w.blob_id = b.id AND k.project_id <> ?1)
          FROM blobs b WHERE b.id IN (
              SELECT blob_id FROM project_files WHERE project_id = ?1
              UNION SELECT r.blob_id FROM project_file_revisions r
                  JOIN project_files f ON f.id = r.file_id WHERE f.project_id = ?1
-             UNION SELECT blob_id FROM project_versions WHERE project_id = ?1)
+             UNION SELECT blob_id FROM project_versions WHERE project_id = ?1
+             UNION SELECT w.blob_id FROM review_versions w
+                 JOIN review_links k ON k.id = w.link_id WHERE k.project_id = ?1)
          ORDER BY b.hash",
     )?;
     let rows = query.query_map([project], |row| {
@@ -156,6 +162,8 @@ fn erase(
         "project_files",
         "resolve_projects",
         "render_jobs",
+        // With what was said of them.
+        "review_links",
     ] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE project_id = ?1"),

@@ -1,7 +1,7 @@
 <!-- One project: where it stands, what an admin can do, and its files. -->
 <script lang="ts">
   import Row from '../app/Row.svelte';
-  import { api } from '../lib/api';
+  import { api, type FileSummary } from '../lib/api';
   import Exports from '../lib/Exports.svelte';
   import Files, { type FileSource } from '../lib/Files.svelte';
   import { copiesOf } from '../lib/home';
@@ -12,12 +12,15 @@
   import { dayText } from '../lib/when';
   import Archiving from './Archiving.svelte';
   import Head from './Head.svelte';
+  import Links from './Links.svelte';
   import type { Team } from './team.svelte';
 
   let { team, id }: { team: Team; id: number } = $props();
 
-  const TABS = ['files', 'exports'] as const;
+  const TABS = ['files', 'exports', 'links'] as const;
   let tab = $state<(typeof TABS)[number]>('files');
+  /** The export someone wants to show. */
+  let sharing = $state<string | null>(null);
   let renaming = $state(false);
   let name = $state('');
   let busy = $state(false);
@@ -86,6 +89,12 @@
     }
   }
 </script>
+
+{#snippet share(file: FileSummary)}
+  <button class="link" onclick={() => ((sharing = file.path), (tab = 'links'))}>
+    {t('links.share')}
+  </button>
+{/snippet}
 
 {#if !project}
   <Head title={t('common.gone')} back={{ page: 'projects', text: t('nav.projects') }} />
@@ -219,8 +228,10 @@
     <div role="tabpanel" id="panel" aria-labelledby="tab-{tab}">
       {#if tab === 'files'}
         <Files {source} now={team.now} />
+      {:else if tab === 'exports'}
+        <Exports files={source.files} now={team.now} action={archived ? undefined : share} />
       {:else}
-        <Exports files={source.files} now={team.now} />
+        <Links {team} project={id} bind:sharing />
       {/if}
     </div>
   {/if}

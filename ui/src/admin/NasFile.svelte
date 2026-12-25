@@ -1,6 +1,6 @@
 <!--
   One file: whether the NAS has it, who else does, and its revisions. An export
-  will be watched from here, above the lines (lot 8.16).
+  can be shared from here, with the links of its project.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -14,6 +14,7 @@
   import { whenText } from '../lib/when';
   import { again } from './again.svelte';
   import Head from './Head.svelte';
+  import Links from './Links.svelte';
   import NasPath from './NasPath.svelte';
   import type { Team } from './team.svelte';
 
@@ -23,6 +24,11 @@
   let revisions = $state.raw<FileRevision[]>([]);
   let older = $state(false);
   let busy = $state(false);
+  let links = $state(false);
+  let sharing = $state<string | null>(null);
+
+  /** Only an export that the project still shows. */
+  const shared = $derived(detail?.use === 'export' && !detail.retired ? detail.path : null);
 
   const place = $derived(split(route.file ?? ''));
   const title = $derived(
@@ -112,6 +118,16 @@
   </Row>
   {#if detail.timeline}<Row title={t('nas.timeline')}>{detail.timeline}</Row>{/if}
   {#if detail.comment}<Row title={t('nas.comment')}>{detail.comment}</Row>{/if}
+  {#if shared && links}
+    <h2 class="part">{t('projects.tab.links')}</h2>
+    <Links {team} project={detail.project.id} bind:sharing />
+  {:else if shared}
+    <p class="quiet">
+      <button class="link" onclick={() => ((sharing = shared), (links = true))}>
+        {t('links.share')}
+      </button>
+    </p>
+  {/if}
 
   {#if revisions.length > 1}
     <h2 class="part">{t('nas.history')}</h2>

@@ -8,7 +8,7 @@ The specification is in `docs/PLAN.md`. The work left, cut into lots, is in `doc
 
 - The user installs an application, pastes a URL and a key (or clicks an invitation link), and that's it. Any feature that requires one more manual step must be flagged before it is coded.
 - No VPN. Machines identify themselves by their iroh public key and connect outbound. No inbound port on workstations or on the NAS. The VPS only exposes 443 (API + iroh relay).
-- Peer-to-peer first. A file is fetched from a directly reachable machine (workstation or depot) before the VPS cache or relay. The VPS coordinates; it only carries media as a fallback.
+- Peer-to-peer first. A file is fetched from a directly reachable machine (workstation or depot) before the VPS cache or relay. The VPS coordinates; it only carries media as a fallback. One exception, decided by the user: an export for which a link exists goes from the depot through the VPS to a browser.
 - Minimal, measured and maintained resource usage:
   - agent service at rest: under 15 MB of RAM, CPU at 0% outside an ongoing action;
   - session helper (system tray icon): under 10 MB;
@@ -19,7 +19,7 @@ The specification is in `docs/PLAN.md`. The work left, cut into lots, is in `doc
 - The VPS cannot make workstations run anything. The manifest is signed with the admin key, kept on the admin's workstation. The agent refuses any unsigned manifest, package or update. Never add a path through which the server triggers a command on a workstation without a signature.
 - Banc never deletes a published file without an admin action, and never frees a local file that the depot has not confirmed.
 - No virtual disk, no kernel extension, no FUSE. The Banc volume is a real local volume (APFS on Mac, drive letter on Windows, mount point on Linux).
-- Internal tool: company machines, salaried editors, Resolve Studio everywhere. No guest mode.
+- Internal tool: company machines, salaried editors, Resolve Studio everywhere. No guest mode, except a link that shows one export to someone without an account, and nothing else.
 
 ## Stack
 
@@ -222,6 +222,7 @@ Phase 8 decisions:
 - **What a depot holds** (`banc_server::depot`, `ui/src/lib/depot.ts`): read from what the depot already says, with no message to it. The state of a file is in `depot/rules.rs`, on top of `safety/rules.rs`: never a second rule for what counts as a copy. An offline depot is a memory, and the page says so first. See [the server](docs/server.md#what-a-depot-holds).
 - **Archiving** (`banc_server::archive`): reversible, deletes nothing, refuses anything new. Work that comes late stays on its workstation and is named (`archived`), never dropped. The final version is made by a person, and `VersionMatches` tells whether the last one is enough. See [projects](docs/projects.md#archiving-a-project).
 - **A project begun without Banc** (`banc-session existing`, `banc_session::existing`, `banc_agent::project::existing`): from a `.drp` only, on a copy, and the first files are only read. A doubt about a file is shown, never decided, and `Likeness::Unknown` is a doubt. Until a person agreed, `existing::claim` keeps the consolidation out of the project. See [projects](docs/projects.md#a-project-begun-without-banc).
+- **Links to watch an export** (`banc_server::review`, `ui/src/review`): the only door for people outside of the team. A viewer's session opens one link: never answer it with a path, a project, a machine or a person, and never tell an unknown link from an ended one. No conversion, and nothing of the video on the disk of the VPS. A place is a frame number, never a time. The Tauri window is built with `build:window`, without this page. See [the server](docs/server.md#links-to-watch-an-export).
 - **Home page** (`ui/src/invite/Home.svelte`): the page of the invitations when nothing follows `#`, and never for a damaged link (`pageState`). Same page, same policy: no request, and the language is the only thing kept. No link of the page may use a fragment. It presents Banc and nothing else: no form, no installer. See [the server](docs/server.md#the-home-page).
 - **Erasing an archived project** (`banc_proto::erase`, `banc_server::erasure`, `banc_agent::files::erase`): signed by the admin key over the digest of the exact list. The depot checks both before the first file. Never delete a file of the depot another way, and never in the name of the server. Any new place that uses a content must be added to `erasure::contents`. See [peer files](docs/peer-files.md#erasing-on-the-depot).
 

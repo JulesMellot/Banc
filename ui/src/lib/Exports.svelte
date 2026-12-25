@@ -4,7 +4,7 @@
   workstation that the team does not have.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
 
   import { renderGroups, type RenderList } from './agent';
   import { exportsOf, HISTORY_PAGE, type FileSummary } from './api';
@@ -22,12 +22,15 @@
     renders = null,
     now,
     shown = true,
+    action,
   }: {
     files: FileSource['files'];
     renders?: (() => Promise<RenderList>) | null;
     now: number;
     /** Read again each time it comes back on the screen. */
     shown?: boolean;
+    /** What the web admin does with an export. */
+    action?: Snippet<[FileSummary]>;
   } = $props();
 
   let exports = $state<FileSummary[]>([]);
@@ -78,6 +81,7 @@
           <th>{t('renders.column.name')}</th>
           <th>{t('renders.column.by')}</th>
           <th>{t('media.size')}</th>
+          {#if action}<th>{t('links.share')}</th>{/if}
         </tr>
       </thead>
       <tbody>
@@ -99,6 +103,7 @@
                 : t('renders.by_unknown', { when })}
             </td>
             <td class="size muted">{fileSize(file.size)}</td>
+            {#if action}<td class="size">{@render action(file)}</td>{/if}
           </tr>
         {/each}
       </tbody>

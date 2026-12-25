@@ -11,7 +11,7 @@ export default ts.config(
   js.configs.recommended,
   ...ts.configs.recommended,
   ...svelte.configs.recommended,
-  { files: ['vite.invite.config.js'], languageOptions: { globals: globals.node } },
+  { files: ['vite.*.config.js'], languageOptions: { globals: globals.node } },
   prettier,
   ...svelte.configs.prettier,
   {
