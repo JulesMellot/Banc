@@ -7,6 +7,10 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+pub mod reload;
+
+pub use reload::{without_background, Reloaded};
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -30,6 +34,9 @@ pub const WINDOWS_NAME: &str = "BancAgent";
 pub const SESSION_LABEL: &str = "com.banc.session";
 /// launchd label and systemd unit of an update being applied.
 pub const UPDATER_LABEL: &str = "com.banc.update";
+/// launchd label of the job that makes launchd read the list of the service
+/// again.
+pub const RELOAD_LABEL: &str = "com.banc.reload";
 /// Name of the tray icon in the programs Windows starts at login.
 pub const WINDOWS_SESSION_NAME: &str = "BancSession";
 
@@ -92,6 +99,29 @@ pub fn launch_updater(program: &Path, args: &[OsString]) -> std::io::Result<()> 
 /// Called by the program of [`launch_updater`] as its last action.
 pub fn finish_updater() {
     os::finish_updater();
+}
+
+/// Whether the service manager still runs the service as an older version of
+/// Banc registered it. Only launchd keeps an old list that way.
+pub fn needs_reload() -> bool {
+    os::needs_reload()
+}
+
+/// Runs `program` in a job of its own, which calls [`reload`]. It is started
+/// again as long as it fails.
+pub fn launch_reload(program: &Path, args: &[OsString]) -> std::io::Result<()> {
+    os::launch_reload(program, args)
+}
+
+/// Takes the service out of the service manager and brings it back. An error
+/// means that it is not back yet: call it again.
+pub fn reload() -> std::io::Result<Reloaded> {
+    os::reload()
+}
+
+/// Called by the program of [`launch_reload`] as its last action.
+pub fn finish_reload() {
+    os::finish_reload();
 }
 
 /// Runs the agent's main function the way the service manager expects. On
@@ -165,14 +195,6 @@ pub fn launchd_plist(program: &Path) -> String {
     )
 }
 
-/// The property list to write instead of `current`, one of the versions that
-/// asked for `Background`. `None` when there is nothing to change.
-pub fn without_background(current: &str) -> Option<String> {
-    let old = "<key>ProcessType</key>\n\t<string>Background</string>";
-    let new = "<key>ProcessType</key>\n\t<string>Standard</string>";
-    current.contains(old).then(|| current.replace(old, new))
-}
-
 /// launchd property list of the tray icon. A crash brings it back; choosing
 /// "Quitter" in its menu does not.
 pub fn session_plist(program: &Path) -> String {
@@ -209,6 +231,19 @@ pub fn session_plist(program: &Path) -> String {
 /// that stopping the service does not end it. If the machine restarts in the
 /// middle, the update resumes at the next boot.
 pub fn updater_plist(program: &Path, args: &[OsString]) -> String {
+    let survives = "\t<key>AbandonProcessGroup</key>\n\t<true/>\n";
+    job_plist(UPDATER_LABEL, program, args, survives)
+}
+
+/// launchd property list of the job that brings the service back: started
+/// again until it succeeds.
+pub fn reload_plist(program: &Path, args: &[OsString]) -> String {
+    let again = "\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n";
+    job_plist(RELOAD_LABEL, program, args, again)
+}
+
+/// A job that starts as soon as it is loaded.
+fn job_plist(label: &str, program: &Path, args: &[OsString], more: &str) -> String {
     let mut arguments = format!(
         "\t\t<string>{}</string>\n",
         xml_escape(&program.display().to_string())
@@ -225,15 +260,13 @@ pub fn updater_plist(program: &Path, args: &[OsString]) -> String {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>{UPDATER_LABEL}</string>
+	<string>{label}</string>
 	<key>ProgramArguments</key>
 	<array>
 {arguments}	</array>
 	<key>RunAtLoad</key>
 	<true/>
-	<key>AbandonProcessGroup</key>
-	<true/>
-</dict>
+{more}</dict>
 </plist>
 "#
     )
@@ -329,6 +362,17 @@ mod tests {
             plist.contains("<string>/a &amp; b/p.json</string>"),
             "{plist}"
         );
+    }
+
+    #[test]
+    fn the_reload_starts_again_until_it_succeeds() {
+        let plist = reload_plist(Path::new("/a/banc-agent"), &["service-reload".into()]);
+        assert!(plist.contains("<string>com.banc.reload</string>"));
+        assert!(
+            plist.contains("<key>SuccessfulExit</key>\n\t\t<false/>"),
+            "{plist}"
+        );
+        assert!(plist.contains("<string>service-reload</string>"));
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod local;
 pub mod package;
 pub mod packages;
 pub mod project;
+pub mod reload;
 mod renders;
 pub mod resolve_install;
 pub mod state;
@@ -157,6 +158,7 @@ pub struct Shared {
     news_notices: changes::Changes,
     volume: Arc<volume::Keeper>,
     resolve: resolve_install::Board,
+    usage: reload::Usage,
 }
 
 /// Held during an enrollment.
@@ -211,6 +213,7 @@ impl Shared {
                 &config.state_dir,
             )),
             resolve: resolve_install::Board::new(config.launcher.clone()),
+            usage: reload::Usage::default(),
         }
     }
 
@@ -410,6 +413,10 @@ pub async fn run_with_diagnostics(
     // version for a missing one.
     let volume = shared.volume.clone();
     tokio::task::spawn_blocking(move || volume.start()).await?;
+    if let Some(program) = config.program.clone() {
+        let shared = shared.clone();
+        tokio::spawn(async move { reload::run(shared, &program).await });
+    }
     let mut replaced = false;
     let stop = async {
         tokio::select! {
