@@ -43,24 +43,10 @@ pub async fn agent_status() -> CommandResult<AgentStatus> {
     status_of(ask(&Request::Status).await?)
 }
 
-/// Joins a team. `link` or `server` and `key`.
+/// Joins a team.
 #[tauri::command]
-pub async fn enroll(
-    link: Option<String>,
-    server: Option<String>,
-    key: Option<String>,
-    name: Option<String>,
-) -> CommandResult<AgentStatus> {
-    let invite = match (link, server, key) {
-        (Some(link), _, _) => InviteInput::Link { link },
-        (None, Some(server), Some(key)) => InviteInput::Key { server, key },
-        _ => {
-            return Err(CommandError::new(
-                "invalid_invite",
-                "a link or a server and a key",
-            ))
-        }
-    };
+pub async fn enroll(link: String, name: Option<String>) -> CommandResult<AgentStatus> {
+    let invite = InviteInput::Link { link };
     let name = name.filter(|name| !name.trim().is_empty());
     status_of(ask(&Request::Enroll { invite, name }).await?)
 }

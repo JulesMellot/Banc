@@ -13,7 +13,7 @@
     list,
     onReady,
     onCancel,
-  }: { banc: Commands; list: DiskList; onReady: () => void; onCancel: () => void } = $props();
+  }: { banc: Commands; list: DiskList; onReady: () => void; onCancel?: () => void } = $props();
 
   let shown = $state(untrack(() => list));
   let disk = $state(untrack(() => list.preferred ?? list.disks[0]?.id ?? ''));
@@ -57,7 +57,9 @@
       <button type="submit" disabled={disk === ''} aria-busy={creating}>
         {creating ? t('volume.creating') : t('volume.confirm')}
       </button>
-      <button type="button" class="link" onclick={onCancel}>{t('volume.cancel')}</button>
+      {#if onCancel}
+        <button type="button" class="link" onclick={onCancel}>{t('volume.cancel')}</button>
+      {/if}
     </div>
   </fieldset>
   {#if error}<p role="alert">{error}</p>{/if}

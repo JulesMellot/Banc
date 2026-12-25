@@ -129,6 +129,22 @@ In `admin/admin.css`: `table.lines` becomes two lines per row on a phone.
 `.quiet` holds the links under a list. Check the pages at 1100 and 390 px wide,
 light and dark, with twenty machines and with none.
 
+## The page of an invitation
+
+`src/invite`, for someone who does not have Banc yet, may be in a hurry, and
+sees it once. Same tokens and type, light or dark like the system.
+
+- It recognizes the computer and shows one orange button: the installer, then
+  "J'ai installé Banc" once the download started. Someone who already has Banc
+  finds its button first.
+- The words of the warnings are those of the system, and the same as in the
+  guide.
+- What it decides is in `lib/invite.ts`. It only holds the texts that
+  `lib/invite-texts.ts` lists, and has no style in its lines: its policy
+  refuses them.
+- Check it at 1000 and 390 px, on a Mac, Windows, a phone and an unknown
+  system.
+
 ## Words
 
 In French, in `src/lib/i18n/fr.json`, with these rules:
@@ -157,7 +173,8 @@ A change of a text quoted in `docs/guides/` changes the guide in the same PR:
 A component shows. What it shows is decided by pure functions in `src/lib`,
 with their tests: `project.ts` (where a project stands, tracks), `cards.ts` (may
 a card be formatted), `notices.ts` (what is announced, and in which order),
-`when.ts`, `tabs.ts`. For the web admin: `overview.ts` and `home.ts` (what can be
+`when.ts`, `tabs.ts`, `join.ts` (joining in one go), `todo.ts` (what is left to
+do on a new workstation). For the web admin: `overview.ts` and `home.ts` (what can be
 lost, what is left to do), `people.ts`, `software.ts` (what waits to be
 published), `guess.ts` and `zip.ts` (what a file is), `failure.ts`, `routes.ts`.
 What several screens share is in the `*.svelte.ts` files of `src/app` and
