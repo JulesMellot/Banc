@@ -68,6 +68,7 @@ async fn handle(mut stream: ServerStream, shared: &Arc<Shared>) -> anyhow::Resul
     let Some(request) = control::read_frame::<_, Request>(&mut stream).await? else {
         return Ok(());
     };
+    let _in_use = shared.usage.start(&request);
     match request {
         Request::Diagnostics { events } => {
             let valid = !events.is_empty()

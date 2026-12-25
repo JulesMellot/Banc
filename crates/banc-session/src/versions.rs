@@ -25,6 +25,7 @@ use banc_resolve::bridge::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::exports::{content, saved_state};
 use crate::presence::team_library;
 use crate::sync;
 
@@ -79,6 +80,9 @@ struct Pending {
     /// Name of the file, beside the state.
     file: String,
     content: Hash,
+    /// See [`saved_state`].
+    #[serde(default)]
+    saved: Option<Hash>,
     comment: String,
     /// A person asked for it.
     asked: bool,
@@ -103,6 +107,8 @@ struct Base {
 struct Seen {
     hash: Hash,
     content: Hash,
+    #[serde(default)]
+    saved: Option<Hash>,
 }
 
 /// The versions of a project, in its folder.
@@ -169,7 +175,7 @@ impl Shelf {
         asked: bool,
         at: i64,
     ) -> io::Result<()> {
-        let content = content(file)?;
+        let (content, saved) = (content(file)?, saved_state(file));
         let free = (1u32..)
             .map(|number| format!("{number}.drp"))
             .find(|name| !self.dir.join(name).exists());
@@ -182,6 +188,7 @@ impl Shelf {
         state.pending.push(Pending {
             file: name,
             content,
+            saved,
             comment: comment.to_owned(),
             asked,
             base: None,
@@ -209,28 +216,6 @@ pub(crate) fn linked(project: &Path) -> Option<ResolveProject> {
     (record.shared && record.project.is_valid()).then_some(record.project)
 }
 
-/// What tells two exports apart: the files in the `.drp`, by name, size and
-/// checksum, without their dates. A `.drp` is a zip as far as anyone knows.
-/// If it is not, the whole file counts. In doubt the answer is "different",
-/// which costs a version and loses nothing.
-fn content(file: &Path) -> io::Result<Hash> {
-    let entries = || -> zip::result::ZipResult<Vec<String>> {
-        let mut archive = zip::ZipArchive::new(fs::File::open(file)?)?;
-        let mut entries = Vec::new();
-        for index in 0..archive.len() {
-            let entry = archive.by_index_raw(index)?;
-            let (name, size, sum) = (entry.name(), entry.size(), entry.crc32());
-            entries.push(format!("{name:?} {size} {sum}\n"));
-        }
-        entries.sort_unstable();
-        Ok(entries)
-    };
-    match entries() {
-        Ok(entries) if !entries.is_empty() => Ok(Hash::of(entries.concat().as_bytes())),
-        _ => Ok(Hash::of(&fs::read(file)?)),
-    }
-}
-
 // ---------------------------------------------------------------- publishing
 
 #[derive(Debug, PartialEq, Eq)]
@@ -238,6 +223,8 @@ enum Sent {
     Published(u32),
     /// The newest version holds the same thing.
     Unchanged(u32),
+    /// Nobody saved the project since the newest version.
+    NotSaved(u32),
     /// Too soon after the last one.
     Held,
 }
@@ -250,18 +237,21 @@ fn page(desk: &mut dyn Desk, project: i64, before: Option<u32>) -> Result<Vec<Ve
 }
 
 /// What a published version holds. `None` if it cannot be had now.
-fn content_of(desk: &mut dyn Desk, shelf: &Shelf, state: &mut State, hash: Hash) -> Option<Hash> {
+fn seen(desk: &mut dyn Desk, shelf: &Shelf, state: &mut State, hash: Hash) -> Option<Seen> {
     if let Some(seen) = state.seen.filter(|seen| seen.hash == hash) {
-        return Some(seen.content);
+        return Some(seen);
     }
     let file = shelf.empty("latest.drp").ok()?;
     desk.fetch(hash, &file).ok()?;
-    let content = content(&file).ok();
+    let (content, saved) = (content(&file).ok(), saved_state(&file));
     let _ = fs::remove_file(&file);
-    let content = content?;
-    state.seen = Some(Seen { hash, content });
+    state.seen = Some(Seen {
+        hash,
+        content: content?,
+        saved,
+    });
     let _ = shelf.save(state);
-    Some(content)
+    state.seen
 }
 
 /// Which automatic versions go. Those that a person asked for always do, and
@@ -298,13 +288,24 @@ fn send_one(
     if let Some(latest) = &latest {
         // Also the end of an attempt whose answer was lost.
         let said = pending.comment.is_empty() || pending.comment == latest.comment;
-        if said && content_of(desk, shelf, state, latest.hash) == Some(pending.content) {
-            return Ok(Sent::Unchanged(latest.number));
+        let by_itself = !pending.asked && pending.base.is_none();
+        if let Some(seen) = said
+            .then(|| seen(desk, shelf, state, latest.hash))
+            .flatten()
+        {
+            if seen.content == pending.content {
+                return Ok(Sent::Unchanged(latest.number));
+            }
+            // `seen` stays what was published: small differences that were
+            // left out never add up.
+            if by_itself && pending.saved.is_some() && seen.saved == pending.saved {
+                return Ok(Sent::NotSaved(latest.number));
+            }
         }
         // A date in the future comes from another clock: no reason to wait.
         let age = desk.now() - latest.published_at;
         let between = BETWEEN.as_secs() as i64;
-        let waits = automatic != Automatic::Now && !pending.asked && pending.base.is_none();
+        let waits = automatic != Automatic::Now && by_itself;
         if waits && (0..between).contains(&age) {
             state.pending[index].not_before = latest.published_at + between;
             shelf.save(state).map_err(disk)?;
@@ -329,6 +330,7 @@ fn send_one(
     state.seen = Some(Seen {
         hash,
         content: pending.content,
+        saved: pending.saved,
     });
     tracing::info!(name: "version_published", number = project, "version {} of project {project} published", version.number);
     Ok(Sent::Published(version.number))
@@ -377,6 +379,7 @@ fn send(
         }
         let done = state.pending.remove(index);
         shelf.save(state).map_err(|_| "project_disk".to_owned())?;
+        // Not for `NotSaved`: an admin may delete the project on that word.
         if let Sent::Published(version) | Sent::Unchanged(version) = sent {
             tell_match(desk, project, version, done.at);
         }
@@ -806,7 +809,7 @@ fn publish(
         .map_err(|_| blocked_by("error", "project_disk"))?;
     Ok(match send(desk, &shelf, &mut state, Automatic::Wait) {
         Ok(Sent::Published(number)) => Answer::Published { number },
-        Ok(Sent::Unchanged(number)) => Answer::Unchanged { number },
+        Ok(Sent::Unchanged(number) | Sent::NotSaved(number)) => Answer::Unchanged { number },
         Ok(Sent::Held) => Answer::Waiting {
             reason: "internal".to_owned(),
         },

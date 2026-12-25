@@ -5,7 +5,7 @@ Banc sets two things in the preferences of DaVinci Resolve, so that a clip impor
 - the Banc volume in Media Storage, with its path on the other system as Mapped Mount (`/Volumes/Banc` and `B:\`);
 - external scripting on "Local" (`System.Scripting.Mode = 1`), which [the bridge](resolve-bridge.md) needs.
 
-The code is in `banc_resolve::preferences`. The files and their format come from prototype P1: [`prototypes/p1/preferences.md`](prototypes/p1/preferences.md). Nothing here has run on a real Mac or PC yet.
+The code is in `banc_resolve::preferences`. The files and their format come from prototype P1: [`prototypes/p1/preferences.md`](prototypes/p1/preferences.md). Their shape was counted again on a Mac and a PC with Resolve 21.1 (2026-12-25).
 
 ## Who, and when
 
@@ -22,6 +22,8 @@ Nothing is read or written while the disk of the Banc volume is unplugged, nor b
 
 `config.dat` gets a new entry after the last one, shaped like the first real folder of the list, and its count. `.config.data` has its own list and its own numbers. An entry that already points to the Banc volume is repaired in place. Every other line stays as it is, byte for byte.
 
+Not every line is a setting. On the Mac and on the PC, `config.dat` ends with a network path alone, `//server/share`, with no key. What it is for is not known. Banc keeps such lines where they are, reads nothing in them, and does not count on their number or their form. It never adds a setting between another setting and a line like that, which may belong to it, and nothing after the list that ends the file.
+
 `System.Scripting.Mode` goes from `0` to `1`, and is added if it is missing. `2` (network) stays: someone chose it, and it should include local scripts. This has not been checked in Resolve.
 
 The order of a write:
@@ -33,6 +35,8 @@ The order of a write:
 5. Check once more that Resolve is closed and that the files have not moved.
 6. Write each file next to the old one, with the same permissions, then rename. If the second fails, the first is put back.
 
+On the Mac, `.config.data` may belong to root. Banc replaces it by a rename, which the folder allows, not the file: the new one belongs to the user, with the same permissions.
+
 The copies are in `resolve-preferences/<time in ms>/`, in the user's Banc folder: `~/Library/Application Support/Banc` or `%LOCALAPPDATA%\Banc`. They are never deleted. To go back, close Resolve and put both files back in place. Banc sets them again at the next check.
 
 ## When Banc writes nothing
@@ -40,7 +44,7 @@ The copies are in `resolve-preferences/<time in ms>/`, in the user's Banc folder
 | `reason` | Cause |
 |---|---|
 | `unsupported` | Linux: nobody has checked where these files are |
-| `unknown_format` | a line that is not `key = value`, a Windows line ending, a count that does not match, a gap in the numbers, a repeated key, an unknown field, only one of the two files, a symbolic link |
+| `unknown_format` | a line that names one of the settings of Banc without being `key = value`, a line that is not a setting right where Banc must add one, a mark at the start of the file, a Windows line ending, a count that does not match, a gap in the numbers, a repeated key, an unknown field, only one of the two files, a symbolic link |
 | `conflict` | another location is already mapped to the Banc volume. Resolve accepts one only. |
 | `read_only` | the file is read-only |
 | `no_backup` | the copy could not be made |

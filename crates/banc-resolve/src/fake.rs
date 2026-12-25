@@ -90,6 +90,9 @@ pub struct World {
     /// Resolve deletes no project.
     #[serde(default)]
     pub no_delete: bool,
+    /// The bytes of every export, in place of the project itself.
+    #[serde(default)]
+    pub drp: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +229,7 @@ impl Default for World {
             presets: BTreeMap::new(),
             no_render_list: false,
             no_delete: false,
+            drp: None,
         }
     }
 }
@@ -776,7 +780,8 @@ impl Bridge for FakeBridge {
             return Ok(Exported::NotExported);
         }
         let json = serde_json::to_vec(project).map_err(|e| failed(e.to_string()))?;
-        std::fs::write(&export.file, json).map_err(|e| failed(e.to_string()))?;
+        std::fs::write(&export.file, world.drp.as_ref().unwrap_or(&json))
+            .map_err(|e| failed(e.to_string()))?;
         let name = project.name.clone();
         Ok(Exported::Exported { name })
     }

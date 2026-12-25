@@ -194,6 +194,8 @@ pub enum Code {
     SecondFactorDisabled,
     SecondFactorEnabled,
     ServerKeyCreated,
+    ServiceReloadFailed,
+    ServiceReloaded,
     ServiceStartFailed,
     ServiceStopFailed,
     SessionLookupFailed,
