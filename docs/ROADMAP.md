@@ -118,9 +118,9 @@ Do lot <N> only, in a new worktree and a branch `type/short-topic` from an
 up-to-date origin/main. Check first that every lot it needs is merged.
 Before coding, list the files you will change and any point where the code
 contradicts the lot.
-Finish with `cargo xtask check`, the docs of the area, the lot ticked in
-section 6, and a PR. In its description: what is tested, what is not, and
-the steps to try by hand. The footer is `Refs: phase <first digit of N>`.
+Finish with the checks before a commit (CLAUDE.md, "Commits and CI"), the
+docs of the area, the lot ticked in section 6, and a PR. In its description:
+what is tested, what is not, and the steps to try by hand. The footer is `Refs: phase <first digit of N>`.
 ```
 
 For lots 0.x, the footer is `Refs: phase 7`.
