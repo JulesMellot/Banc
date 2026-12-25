@@ -60,26 +60,47 @@ impl AsyncSliceWriter for FileSlice {
 /// The receiving side of a connection.
 pub(crate) struct StreamReader<'a, R>(pub &'a mut R);
 
-impl<R: AsyncRead + Unpin> AsyncStreamReader for StreamReader<'_, R> {
-    /// Fills `len` bytes unless the stream ends first.
-    async fn read_bytes(&mut self, len: usize) -> io::Result<Bytes> {
-        let mut buffer = BytesMut::zeroed(len);
-        let mut filled = 0;
-        while filled < len {
-            let read = self.0.read(&mut buffer[filled..]).await?;
-            if read == 0 {
-                break;
-            }
-            filled += read;
+/// The same, kept by what reads it.
+pub(crate) struct OwnedReader<R>(pub R);
+
+/// Fills `len` bytes unless the stream ends first.
+async fn read_up_to(stream: &mut (impl AsyncRead + Unpin), len: usize) -> io::Result<Bytes> {
+    let mut buffer = BytesMut::zeroed(len);
+    let mut filled = 0;
+    while filled < len {
+        let read = stream.read(&mut buffer[filled..]).await?;
+        if read == 0 {
+            break;
         }
-        buffer.truncate(filled);
-        Ok(buffer.freeze())
+        filled += read;
+    }
+    buffer.truncate(filled);
+    Ok(buffer.freeze())
+}
+
+async fn read_array<const L: usize>(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<[u8; L]> {
+    let mut buffer = [0; L];
+    stream.read_exact(&mut buffer).await?;
+    Ok(buffer)
+}
+
+impl<R: AsyncRead + Unpin> AsyncStreamReader for StreamReader<'_, R> {
+    async fn read_bytes(&mut self, len: usize) -> io::Result<Bytes> {
+        read_up_to(self.0, len).await
     }
 
     async fn read<const L: usize>(&mut self) -> io::Result<[u8; L]> {
-        let mut buffer = [0; L];
-        self.0.read_exact(&mut buffer).await?;
-        Ok(buffer)
+        read_array(self.0).await
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncStreamReader for OwnedReader<R> {
+    async fn read_bytes(&mut self, len: usize) -> io::Result<Bytes> {
+        read_up_to(&mut self.0, len).await
+    }
+
+    async fn read<const L: usize>(&mut self) -> io::Result<[u8; L]> {
+        read_array(&mut self.0).await
     }
 }
 
