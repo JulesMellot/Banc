@@ -95,6 +95,117 @@ export interface Safety {
   machines: MachineSafety[];
 }
 
+export interface Depot {
+  id: number;
+  name: string;
+  connected: boolean;
+  last_seen_at: number | null;
+  agent_version: string;
+  /** `null`: an older one does not tell. */
+  storage: Storage | null;
+  low: boolean;
+  /** Not heard for too long: its copies do not count. */
+  silent: boolean;
+}
+
+/** Where a file that a depot should hold stands there (`banc_server::depot::rules`). */
+export type DepotState = 'held' | 'unsure' | 'coming' | 'waiting' | 'damaged' | 'missing';
+export type DepotUse = 'original' | 'media' | 'export' | 'proxy' | 'version' | 'past';
+
+/** `absent_bytes`: of those that are not there. */
+export interface DepotExpected {
+  files: number;
+  coming: number;
+  waiting: number;
+  damaged: number;
+  missing: number;
+  unsure: number;
+  absent_bytes: number;
+}
+
+export interface DepotProject extends DepotExpected {
+  id: number;
+  name: string;
+  archived: boolean;
+  bytes: Partial<Record<DepotUse, number>>;
+}
+
+export interface DepotSpace {
+  projects: DepotProject[];
+  expected: DepotExpected;
+  /** Contents of several projects, in none of them. */
+  shared: number;
+  unused: number;
+  backups: number;
+  elsewhere: number | null;
+  checks: { files: number; never: number; oldest: number | null };
+}
+
+export interface DepotTotals {
+  files: number;
+  bytes: number;
+  absent: number;
+  unsure: number;
+  changed_at: number;
+}
+
+export type DepotFile = {
+  kind: 'file';
+  project: number;
+  project_name: string;
+  /** `null`: `version` of the project. */
+  path: string | null;
+  version: number | null;
+  size: number;
+  changed_at: number;
+  state: DepotState;
+};
+export type DepotEntry =
+  | ({ kind: 'folder'; name: string } & DepotTotals)
+  | ({ kind: 'versions' } & DepotTotals)
+  | DepotFile;
+
+export interface ProjectName {
+  id: number;
+  name: string;
+  archived: boolean;
+}
+
+export interface DepotPage {
+  project: ProjectName | null;
+  /** With the first page only. */
+  totals: DepotTotals | null;
+  entries: DepotEntry[];
+  next: string | null;
+}
+
+export interface DepotHolder {
+  id: number;
+  name: string;
+  role: MachineRole;
+  connected: boolean;
+  last_seen_at: number | null;
+  counts: boolean;
+}
+
+export interface DepotDetail {
+  project: ProjectName;
+  path: string | null;
+  version: number | null;
+  comment: string | null;
+  use: DepotUse;
+  size: number;
+  changed_at: number;
+  user: string;
+  machine: string;
+  timeline: string | null;
+  retired: boolean;
+  state: DepotState;
+  checked_at: number | null;
+  damaged: boolean;
+  holders: DepotHolder[];
+}
+
 /** The files the server keeps until the depot has them. `quota` 0: none. */
 export interface CacheSummary {
   quota: number;
@@ -758,6 +869,12 @@ export function client(
       const path = `/api/v1/admin/projects/${id}/history?${query}`;
       return (await request<{ revisions: FileRevision[] }>('GET', path)).revisions;
     },
+    depots: () => request<Depot[]>('GET', '/api/v1/admin/depots'),
+    depotSpace: (id: number) => request<DepotSpace>('GET', `/api/v1/admin/depots/${id}/space`),
+    depotFiles: (id: number, query: URLSearchParams) =>
+      request<DepotPage>('GET', `/api/v1/admin/depots/${id}/files?${query}`),
+    depotFile: (id: number, query: URLSearchParams) =>
+      request<DepotDetail>('GET', `/api/v1/admin/depots/${id}/file?${query}`),
     backups: () => request<BackupStatus>('GET', '/api/v1/admin/backups'),
     switchover: () => request<SwitchoverStatus>('GET', '/api/v1/admin/switchover'),
     changeSwitchover: (action: SwitchoverAction) =>

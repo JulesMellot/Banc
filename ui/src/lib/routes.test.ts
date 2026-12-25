@@ -10,6 +10,12 @@ describe('the addresses of the web admin', () => {
       { page: 'archives' },
       { page: 'invite_nas' },
       { page: 'journal' },
+      { page: 'nas' },
+      { page: 'nas', depot: 3, project: 12, folder: 'Rushes/J01 & J02', sort: 'size', desc: true },
+      { page: 'nas', project: 12, file: 'Audio/été #1 100%+.wav' },
+      { page: 'nas', project: 12, versions: true },
+      { page: 'nas', project: 12, version: 4 },
+      { page: 'nas', search: 'a=b&c', absent: true },
       { page: 'project', id: 12 },
       { page: 'machine', id: 3 },
       { page: 'package', id: 'polices-equipe' },
@@ -31,15 +37,20 @@ describe('the addresses of the web admin', () => {
   });
 
   it('lead to the first page when they mean nothing', () => {
-    for (const hash of ['', '#', '#/', '#/rien', '#/projets/x', '#/projets/-1']) {
+    for (const hash of ['', '#', '#/', '#/rien', '#/projets/x', '#/projets/-1', '#/nasse']) {
       expect(routeOf(hash), hash).toEqual({ page: 'home' });
     }
+  });
+
+  it('of a file say nothing without its project', () => {
+    expect(routeOf('#/nas?fichier=a.mov&dossier=Audio&nas=x')).toEqual({ page: 'nas' });
   });
 
   it('belong to an entry of the menu', () => {
     expect(sectionOf({ page: 'home' })).toBe('home');
     expect(sectionOf({ page: 'files' })).toBe('home');
     expect(sectionOf({ page: 'project', id: 1 })).toBe('projects');
+    expect(sectionOf({ page: 'nas', project: 1 })).toBe('nas');
     expect(sectionOf({ page: 'past' })).toBe('team');
     expect(sectionOf({ page: 'package', id: 'a' })).toBe('software');
     expect(sectionOf({ page: 'journal' })).toBe('settings');

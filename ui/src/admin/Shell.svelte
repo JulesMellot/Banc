@@ -15,6 +15,7 @@
   import Invite from './Invite.svelte';
   import Journal from './Journal.svelte';
   import MachinePage from './MachinePage.svelte';
+  import Nas from './Nas.svelte';
   import Notifications from './Notifications.svelte';
   import PackagePage from './PackagePage.svelte';
   import Past from './Past.svelte';
@@ -173,6 +174,8 @@
         <Templates {team} />
       {:else if route.page === 'project'}
         {#key route.id}<ProjectPage {team} id={route.id} />{/key}
+      {:else if route.page === 'nas'}
+        <Nas {team} {route} />
       {:else if route.page === 'team'}
         <People {team} />
       {:else if route.page === 'invite' || route.page === 'invite_nas'}
@@ -337,8 +340,18 @@
       padding: 20px 16px 40px;
     }
   }
-  /* The five pages on one line of a phone: the pages say the numbers. */
+  /* The six pages on one line of a phone: the pages say the numbers. */
   @media (max-width: 520px) {
+    nav a {
+      padding: 7px 5px;
+    }
+    .menu {
+      padding-inline: 11px;
+    }
+    .brand,
+    .account {
+      padding-inline: 5px;
+    }
     nav a small {
       display: none;
     }

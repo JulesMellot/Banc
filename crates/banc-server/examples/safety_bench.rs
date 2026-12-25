@@ -1,4 +1,4 @@
-//! How long the first page of the web admin takes to count the copies
+//! How long the web admin takes to count the copies and to browse a depot
 //! (docs/measurements.md): fills a new database and reads it.
 //!
 //! `safety_bench <new database file> [<projects> <files> <locations>]`
@@ -6,10 +6,12 @@
 //! Development tool, not shipped.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{ensure, Context};
+use banc_server::depot::browse::{self, Asked, Sort};
+use banc_server::depot::{space, View};
 use banc_server::{db, safety, traffic};
 use rusqlite::{params, Connection};
 
@@ -49,6 +51,11 @@ fn fill(db: &mut Connection, projects: i64, files: i64, locations: i64) -> anyho
             "INSERT INTO project_files (project_id, path, path_key, blob_id, revision, change)
              VALUES (?1, ?2, lower(?2), ?3, 1, ?3)",
         )?;
+        let mut revision = tx.prepare(
+            "INSERT INTO project_file_revisions
+                 (file_id, revision, blob_id, machine_id, published_at)
+             VALUES (?1, 1, ?2, 2, ?2)",
+        )?;
         let mut held = tx.prepare(
             "INSERT OR IGNORE INTO blob_locations (blob_id, machine_id, reported_at)
              VALUES (?1, ?2, ?3)",
@@ -73,9 +80,11 @@ fn fill(db: &mut Connection, projects: i64, files: i64, locations: i64) -> anyho
                 version.execute([of % projects + 1, of / projects + 1, id])?;
             } else {
                 file.execute(params![row % projects + 1, path, id])?;
+                revision.execute([tx.last_insert_rowid(), id])?;
                 // One in fifty is in two projects.
                 if row % 50 == 0 {
-                    file.execute(params![(row + 7) % projects + 1, path, id])?;
+                    file.execute(params![(row + 7) % projects + 1, format!("{path}.2"), id])?;
+                    revision.execute([tx.last_insert_rowid(), id])?;
                 }
             }
             // One file in a hundred is in one place only.
@@ -127,5 +136,64 @@ fn main() -> anyhow::Result<()> {
     let started = Instant::now();
     traffic::by_month(&Connection::open(&file)?)?;
     writeln!(out, "traffic by month: {:?}", started.elapsed())?;
+    for _ in 1..=2 {
+        browse_depot(&file, &mut out)?;
+    }
+    Ok(())
+}
+
+/// Each request on a new connection too.
+fn browse_depot(file: &Path, out: &mut impl Write) -> anyhow::Result<()> {
+    let open = || Connection::open(file);
+    let started = Instant::now();
+    let db = open()?;
+    let view = View::open(&db, 1, NOW, &|_| true)?.context("no depot")?;
+    let found = space::look(&view)?;
+    let took = started.elapsed();
+    writeln!(out, "space of {} files: {took:?}", found.expected.files)?;
+    let folder = |folder: &str| Asked {
+        project: Some(1),
+        folder: folder.to_owned(),
+        ..Asked::default()
+    };
+    let everywhere = Asked::default();
+    let largest = Asked {
+        sort: Sort::Size,
+        desc: true,
+        ..folder("Rushes/D01/CamA")
+    };
+    let search = Asked {
+        search: "c000123".to_owned(),
+        ..everywhere.clone()
+    };
+    let absent = Asked {
+        absent: true,
+        ..everywhere
+    };
+    for (what, mut asked) in [
+        ("top of a project", folder("")),
+        ("folder by name", folder("Audio")),
+        ("folder by size", largest),
+        ("search everywhere", search),
+        ("absent everywhere", absent),
+    ] {
+        for page in ["first", "second"] {
+            let started = Instant::now();
+            let db = open()?;
+            let view = View::open(&db, 1, NOW, &|_| true)?.context("no depot")?;
+            let found = browse::look(&view, &asked)?.context("no project")?;
+            let took = started.elapsed();
+            let files = found.totals.map_or(0, |totals| totals.files);
+            let lines = found.entries.len();
+            writeln!(
+                out,
+                "{what}, {page} page: {took:?} ({lines} lines, {files} files)"
+            )?;
+            asked.after = found.next;
+            if asked.after.is_none() {
+                break;
+            }
+        }
+    }
     Ok(())
 }
