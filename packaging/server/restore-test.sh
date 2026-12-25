@@ -36,6 +36,7 @@ cleanup() {
     done
   fi
   docker rm -f -v "$caddy" "$depot" "$station" >/dev/null 2>&1 || true
+  docker volume rm "$depot" "$station" >/dev/null 2>&1 || true
   for turn in old new; do lose_server; done
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -108,8 +109,8 @@ invite() {
     sed -n 's/.*"link":"\([^"]*\)".*/\1/p'
 }
 join_team() {
-  docker run -d --name "$1" --network "$net" -v "$work/root.crt:/root.crt:ro" \
-    -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$1" -e BANC_INVITE="$(invite "$2")" \
+  docker run -d --name "$1" --network "$net" -v "$1:/var/lib/banc" \
+    -v "$work/root.crt:/root.crt:ro" -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$1" -e BANC_INVITE="$(invite "$2")" \
     "$depot_image" >/dev/null
   wait_for 60 "$1 does not join" connected "$1"
 }
@@ -219,6 +220,7 @@ online() {
 }
 wait_for 120 "the depot and the workstation do not come back" online
 docker rm -f -v "$station" >/dev/null
+docker volume rm "$station" >/dev/null
 join_team "$station" workstation
 docker exec "$station" banc-agent fetch "$hash" /tmp/copy.mov || fail "the depot does not give its files"
 docker exec "$(service dumps)" banc-postgres-backup >/dev/null

@@ -26,6 +26,7 @@ cleanup() {
   fi
   $compose down -v --timeout 5 >/dev/null 2>&1 || true
   docker rm -f -v "$server" "$caddy" "$source" "$other" >/dev/null 2>&1 || true
+  docker volume rm "$source" "$other" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -120,13 +121,30 @@ wait_for 60 "the depot does not join" connected depot
 depot banc-agent status | grep -q '"machine_role": "depot"' || fail "joined with another role"
 
 # A workstation is the same agent with another invitation.
-station() {
-  docker run -d --name "$1" --network "$net" -v "$work/root.crt:/root.crt:ro" \
-    -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$1" -e BANC_INVITE="$(invite workstation)" \
+# start <name> <invitation> [option of docker run...]
+start() {
+  name=$1
+  link_of=$2
+  shift 2
+  docker run -d --name "$name" --network "$net" -v "$work/root.crt:/root.crt:ro" \
+    -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$name" -e BANC_INVITE="$link_of" "$@" \
     "$depot_image" >/dev/null
+}
+station() {
+  start "$1" "${2:-$(invite workstation)}" -v "$1:/var/lib/banc"
   wait_for 60 "$1 does not join" connected docker exec "$1"
 }
-station "$source"
+# Without a storage, an update would lose the depot: it does not join, and the
+# invitation still works afterwards.
+unused=$(invite workstation)
+start "$source" "$unused"
+refused() {
+  docker logs "$source" 2>&1 | grep -q 'NOT joining'
+}
+wait_for 30 "a volume without a name is accepted" refused
+docker exec "$source" test ! -e /var/lib/banc/agent.json || fail "joined without a storage"
+docker rm -f -v "$source" >/dev/null
+station "$source" "$unused"
 docker logs "$source" 2>&1 | grep -q 'NOT as a depot' || fail "no warning about the wrong role"
 
 # -------------------------------------------------------- a normal, closed box

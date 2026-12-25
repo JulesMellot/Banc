@@ -27,6 +27,12 @@ These steps have not been tried on a real NAS yet. The names of the menus may di
 3. Paste the content of [`compose.yaml`](compose.yaml), with the invitation link between the quotes of `BANC_INVITE`.
 4. **Validate**, then **Create**.
 
+## On TrueNAS (custom app)
+
+In the app's storage, the **Mount Path** must be exactly `/var/lib/banc`. With another path, Docker keeps the depot in a volume without a name, and TrueNAS starts the next version on an empty one. The depot then refuses to join, and its log says `NOT joining`: correct the path, the invitation has not been used.
+
+A depot that joined before this check says `WARNING` in its log instead. Before any update, stop its container, copy the whole content of the unnamed volume to the storage with `cp -a`, then correct the Mount Path. `docker inspect` gives both folders.
+
 ## On any machine with Docker
 
 Put the link in `compose.yaml`, then run `docker compose up -d` next to it.
