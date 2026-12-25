@@ -345,3 +345,17 @@ The helper holds one more wait on the agent, answered every 5 minutes at most. T
 | Session helper, with its icon | 6.0 MB | 1 |
 
 A first run, while containers were running, gave 13.3 MB for the connected agent and the same figures for the rest.
+
+## Transfers from a Mac, 2026-12-25
+
+A 300 MB file left a Mac at 4.9 MB/s, over a Wi-Fi of 648 Mbit/s and a direct path. The service was registered with `ProcessType` set to `Background`: launchd reported `spawn type = background`, priority 4.
+
+Measured with a small program that sends 60 MB over iroh 1.4.1, from the same Mac (macOS 27.4, arm64) to a wired Linux machine on the same network, iroh's default settings:
+
+| Sender | Speed, 6 transfers |
+|---|---|
+| a TCP connection, for comparison (3 transfers of 300 MB) | 28.8 to 30.2 MB/s |
+| started normally | 21.6 to 26.8 MB/s |
+| under `taskpolicy -b`, the background policy | 2.6 to 8.3 MB/s |
+
+The other settings tried, BBR instead of Cubic and a window of 8 MB, bring no clear gain on this network and do nothing against the background policy: iroh's defaults are kept. The service is now `Standard`. Its speed and its use at rest with this type are still to be measured on the Mac.
