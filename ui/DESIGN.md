@@ -176,6 +176,11 @@ has never heard of Banc. Nothing on it presents Banc.
   The video takes all the room, and no color but its own is on the screen.
 - A place is a frame. The time code, the bar and the picture always agree
   (`lib/frames.ts`).
+- A comment stays on the picture where it began. What is written or drawn is
+  never lost by looking elsewhere in the video.
+- Orange is for what is said: the marks on the bar, the team, "Envoyer". The four
+  colors to draw with (`--ink-*`) have a dark edge, to be seen on any picture.
+- On a computer the comments are beside the video, on a phone under it.
 - No black picture without a sentence: format not played, NAS that is off, link
   that ended. The sentence says what to do (`lib/player.ts`).
 - One answer for a link that does not work, whatever the reason.

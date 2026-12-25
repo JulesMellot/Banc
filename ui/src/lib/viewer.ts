@@ -1,5 +1,6 @@
 // What the page of a link asks the server. The cookie is for one view: the
 // browser sends it, this code never sees it.
+import type { Comment, NewComment } from './comments';
 import type { Shown } from './player';
 
 export type Code =
@@ -7,6 +8,7 @@ export type Code =
   | 'password_required'
   | 'review_bad_password'
   | 'review_closed'
+  | 'review_comments_full'
   | 'wait'
   | 'network';
 
@@ -28,6 +30,7 @@ function codeOf(status: number, error: unknown): Code {
     case 'password_required':
     case 'review_bad_password':
     case 'review_closed':
+    case 'review_comments_full':
       return error;
     default:
       return 'network';
@@ -76,6 +79,13 @@ export function viewer(fetcher: Fetch, memory: Memory | null) {
 
   return {
     look: (view: string) => ask<Shown>(view),
+    comments: async (view: string) =>
+      (await ask<{ comments: Comment[] }>(`${view}/comments`)).comments,
+    say: async (view: string, comment: NewComment) =>
+      (await ask<{ id: number }>(`${view}/comments`, comment)).id,
+    done: (view: string, id: number, done: boolean) =>
+      ask<null>(`${view}/comments/${id}/done`, { done }),
+    remove: (view: string, id: number) => ask<null>(`${view}/comments/${id}/remove`, {}),
     /** The view of a link: the one of the last visit if it still opens. */
     async open(token: string, password?: string): Promise<{ view: string; shown: Shown }> {
       const before = password === undefined ? remembered(token) : null;

@@ -11,12 +11,14 @@
 //! - [`source`]: verified parts of a file, asked from the depot;
 //! - [`stream`]: these parts on their way to a browser, with a bound on what
 //!   waits in memory. Nothing is written on the disk;
+//! - [`comments`]: what is said of a version, and drawn on its pictures;
 //! - [`page`]: the page, with a policy that lets nothing else in.
 //!
 //! The depot learns nothing new: it asks the server who may read a file, as
 //! it always did, and [`needs`] is the answer for the server itself.
 
 pub(crate) mod api;
+mod comments;
 mod links;
 mod movie;
 pub(crate) mod page;
@@ -38,6 +40,7 @@ pub struct Review {
     seal: session::Seal,
     streams: stream::Streams,
     lines: source::Lines,
+    pace: comments::Pace,
     /// Exports whose index is being read, before any link shows them.
     looked_at: Mutex<HashMap<Hash, usize>>,
     /// An index can take 32 MB: one at a time.
@@ -50,6 +53,7 @@ impl Review {
             seal: session::Seal::new(secret),
             streams: stream::Streams::default(),
             lines: source::Lines::default(),
+            pace: comments::Pace::default(),
             looked_at: Mutex::default(),
             looks: Semaphore::new(1),
         }

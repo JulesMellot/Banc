@@ -333,6 +333,12 @@ An admin shares an export of a project with someone who has no Banc: a link open
 
 **What is accepted** is read in the file itself, on the depot (`review::movie`): MP4 or MOV, H.264 or HEVC, at a fixed rate. Nothing is converted. ProRes, DNxHR and the others are refused in words when the link is made. HEVC, 10-bit H.264 and a sound other than AAC get a warning there, and the page says so in a browser that cannot play them. The server keeps the rate as a fraction, the number of frames and the start time code, so a place is always a frame.
 
+**Comments.** Whoever has the link can comment on a picture, after typing a name once, and answer. The team answers and marks a comment as done with its admin session: the page then shows "L'équipe" and no name. A comment belongs to a version and to a frame of it. A viewer can remove what they wrote in the same session, as long as nobody answered; the team removes any. The list of the links says what is new. The team still reads the comments of a link that ended.
+
+What strangers send is text, shown as text: 2,000 characters, a name of 60, no control character and none that turns the reading direction. A link takes 500 comments. In a minute: 15 per address (or per session when a proxy hides the address), 60 per link, 600 for the server.
+
+**Drawings** are kept as strokes (`banc_proto::review`), never as SVG, HTML or a picture: a tool among three, a color among four, and points from 0 to 10,000 across and down the picture. 40 strokes and 2,000 points per drawing, and 2 MiB of drawings per link. Anything else is refused.
+
 **Streaming.** The browser asks for ranges of bytes. The server asks the depot for parts of 512 KiB, checks every 16 KiB group against the BLAKE3 hash as it arrives, and passes them on. Nothing touches the disk of the VPS, and [the cache](#file-cache) is not involved. The index of a `mov` is often at the end of the file: the browser then jumps there first, which costs one more request.
 
 | Bound | Value |
@@ -347,7 +353,7 @@ The depot learns nothing new. It gives the server a content as it gives one to a
 
 **The page** has its own strict policy: no script, picture or request from elsewhere, no referrer, no frame, `noindex`. It is in French only.
 
-**With the rest.** The links are in the [backup](#backups-on-the-depot). Those of a project go when [it is erased](#archived-and-erased-projects), and an archived project takes no new one. A retired export stays visible through its link until the link is cut.
+**With the rest.** The links and their comments are in the [backup](#backups-on-the-depot). Those of a project go when [it is erased](#archived-and-erased-projects), and an archived project takes no new one. A retired export stays visible through its link until the link is cut.
 
 ## HTTP API
 
@@ -404,6 +410,9 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/review/open` | link | The token, and the password if there is one. Answers the name of the view and sets its cookie. `review_gone`, `password_required`, `review_bad_password` |
 | `GET /api/v1/review/{view}` | cookie of the link | Title and versions, and whether the depot answers |
 | `GET /api/v1/review/{view}/video/{number}` | cookie of the link | The video, by ranges |
+| `GET`, `POST /api/v1/review/{view}/comments` | cookie of the link | What is said, and one more: `version`, `frame`, `name`, `text`, `drawing`, or `parent` for an answer. `review_bad_name`, `review_bad_comment`, `review_comments_full`, `too_many_attempts` |
+| `POST /api/v1/review/{view}/comments/{id}/done` | admin session | Marks a comment as done, or not |
+| `POST /api/v1/review/{view}/comments/{id}/remove` | cookie of the link | Removes a comment and its answers |
 | `POST /api/v1/erase/look` | admin key | The archived projects, or the exact list of what would be deleted of one |
 | `POST /api/v1/erase/order` | admin key | Delete the content of an archived project, with a signed order |
 | `POST /api/v1/admin/projects/{id}/forget-resolve` | yes | Forget the project of Resolve, once deleted there: the next opening creates another one |

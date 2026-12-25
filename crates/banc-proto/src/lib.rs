@@ -25,6 +25,7 @@ pub mod news;
 pub mod packages;
 pub mod project;
 pub mod render;
+pub mod review;
 pub mod services;
 pub mod switchover;
 pub mod template;

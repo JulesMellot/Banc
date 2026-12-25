@@ -4,6 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 use serde_json::json;
 
+use super::comments;
 use super::movie::Movie;
 use crate::store::{log_event, parse, Actor, Result};
 use banc_blobs::Hash;
@@ -353,6 +354,9 @@ pub struct Listed {
     pub cut_at: Option<i64>,
     pub watched_at: Option<i64>,
     pub versions: Vec<ListedVersion>,
+    pub comments: i64,
+    /// Written by viewers since the team last opened the page.
+    pub unseen: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -378,6 +382,8 @@ pub fn of_project(db: &Connection, project: i64) -> Result<Vec<Listed>> {
                 cut_at: row.get(5)?,
                 watched_at: row.get(6)?,
                 versions: Vec::new(),
+                comments: 0,
+                unseen: 0,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -394,6 +400,7 @@ pub fn of_project(db: &Connection, project: i64) -> Result<Vec<Listed>> {
             })
         })?;
         link.versions = rows.collect::<rusqlite::Result<_>>()?;
+        (link.comments, link.unseen) = comments::counts(db, link.id)?;
     }
     Ok(links)
 }

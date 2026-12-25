@@ -38,6 +38,12 @@
   --bad: oklch(0.5 0.18 27);
   --clip-a: oklch(0.55 0.1 235);
   --clip-b: oklch(0.52 0.1 165);
+  /* Drawn on a video, whatever the theme (`banc_proto::review::Ink`). */
+  --ink-red: rgb(255 59 48);
+  --ink-yellow: rgb(255 214 10);
+  --ink-green: rgb(48 219 91);
+  --ink-white: rgb(255 255 255);
+  --ink-edge: rgb(0 0 0 / 0.55);
   --radius: 6px;
   --radius-large: 10px;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;

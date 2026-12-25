@@ -478,3 +478,156 @@ async fn the_depot_gives_the_server_nothing_more() {
     assert!(read(MOVIE.to_vec()).await.is_err());
     studio.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_viewer_comments_a_picture_and_the_team_answers() {
+    let studio = Studio::open().await;
+    publish(&studio, &[(EXPORT, &movie(1))], 1).await;
+    let admin = Browser::admin(&studio);
+    let asked = json!({ "project": 1, "path": EXPORT, "title": "Pub", "days": 1 });
+    let made = admin.post("/api/v1/admin/reviews", asked.clone()).await;
+    let (id, address) = (made.json()["id"].clone(), token(&made));
+    let mut lou = Browser::new(&studio, "");
+    let view = lou.open(&address, None).await.unwrap_or_default();
+    let said = format!("{view}/comments");
+    let team = format!("/api/v1/review/team-{id}/comments");
+
+    let stroke = json!({ "tool": "arrow", "color": "red", "points": [[0, 0], [9000, 10000]] });
+    let good = json!({
+        "version": 1, "frame": 12, "name": "Lou", "text": "<b>Plus clair</b>",
+        "drawing": { "strokes": [stroke] },
+    });
+    let first = lou.post(&said, good.clone()).await;
+    assert_eq!(first.status, 201);
+    let first = first.json()["id"].clone();
+
+    let with = |name: &str, value: Value| {
+        let mut body = good.clone();
+        body[name] = value;
+        body
+    };
+    let bad = |code: &str| (400, code.to_owned());
+    for (body, expected) in [
+        (with("name", json!("")), bad("review_bad_name")),
+        (with("name", json!("a\nb")), bad("review_bad_name")),
+        (with("name", json!("a".repeat(61))), bad("review_bad_name")),
+        (
+            with("text", json!("a".repeat(2001))),
+            bad("review_bad_comment"),
+        ),
+        (with("text", json!("\u{202e}a")), bad("review_bad_comment")),
+        (with("frame", json!(1_000_000)), bad("review_bad_comment")),
+        (with("parent", first.clone()), bad("review_bad_comment")),
+        (
+            with("drawing", json!({ "strokes": [] })),
+            bad("review_bad_comment"),
+        ),
+        (with("version", json!(2)), (404, "not_found".into())),
+    ] {
+        assert_eq!(
+            lou.post(&said, body.clone()).await.error(),
+            expected,
+            "{body}"
+        );
+    }
+    for body in [
+        with("drawing", json!("<svg onload=alert(1)>")),
+        with(
+            "drawing",
+            json!({ "strokes": [{ "tool": "pen", "color": "#f00", "points": [] }] }),
+        ),
+        with("frame", json!(-1)),
+        with("frame", json!(1.5)),
+        with("html", json!("a")),
+        with("text", json!("a".repeat(70_000))),
+    ] {
+        let status = lou.post(&said, body.clone()).await.status;
+        assert!((400..500).contains(&status), "{status}");
+    }
+    let empty = json!({ "version": 1, "frame": 1, "name": "Lou", "text": " " });
+    assert_eq!(
+        lou.post(&said, empty).await.error(),
+        bad("review_bad_comment")
+    );
+
+    // The list of the admin says that something is new, until the page opens.
+    let list = format!("/api/v1/admin/reviews?project={}", 1);
+    assert_eq!(admin.get(&list).await.json()[0]["unseen"], 1);
+    let read = admin.get(&team).await.json();
+    assert_eq!(read["comments"][0]["drawing"]["strokes"][0], stroke);
+    assert_eq!(admin.get(&list).await.json()[0]["unseen"], 0);
+
+    let answer = json!({ "version": 1, "frame": 0, "parent": first, "text": "Fait" });
+    assert_eq!(admin.post(&team, answer).await.status, 201);
+    let done = json!({ "done": true });
+    // Not for a viewer.
+    let path = format!("/{first}/done");
+    assert_eq!(
+        lou.post(&(said.clone() + &path), done.clone()).await.status,
+        404
+    );
+    assert_eq!(admin.post(&(team.clone() + &path), done).await.status, 204);
+
+    let read = lou.get(&said).await;
+    let comments = read.json()["comments"].clone();
+    assert_eq!(comments[0]["text"], "<b>Plus clair</b>");
+    assert_eq!(
+        (&comments[0]["done"], &comments[1]["frame"]),
+        (&json!(true), &json!(12))
+    );
+    // No name of the team, and nothing of the session of someone else.
+    assert_eq!(
+        (&comments[1]["team"], &comments[1]["name"]),
+        (&json!(true), &json!(""))
+    );
+    let keys: Vec<_> = comments[1].as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 11, "{keys:?}");
+
+    // Another visitor does not remove it, nor someone from another link.
+    let mut sam = Browser::new(&studio, "");
+    let other = sam.open(&address, None).await.unwrap_or_default();
+    let gone = format!("/comments/{first}/remove");
+    assert_eq!(sam.post(&(other + &gone), json!({})).await.status, 404);
+    let second = admin.post("/api/v1/admin/reviews", asked).await;
+    let elsewhere = format!("/api/v1/review/team-{}", second.json()["id"]);
+    assert_eq!(
+        admin
+            .post(&(elsewhere.clone() + &gone), json!({}))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        admin.get(&(elsewhere + "/comments")).await.json()["comments"],
+        json!([])
+    );
+
+    // At its pace.
+    let quick = with("drawing", Value::Null);
+    let mut slowed = 0;
+    for _ in 0..20 {
+        slowed += u32::from(lou.post(&said, quick.clone()).await.status == 429);
+    }
+    assert!(slowed > 0);
+
+    // Cut: nobody reads or writes any more, except the team, who reads.
+    let cut = format!("/api/v1/admin/reviews/{id}/cut");
+    assert_eq!(admin.post(&cut, json!({})).await.status, 204);
+    assert_eq!(lou.get(&said).await.status, 404);
+    assert_eq!(lou.post(&said, quick.clone()).await.status, 404);
+    let read = admin.get(&team).await.json();
+    assert_eq!(read["comments"][0]["id"], first);
+    assert_eq!(admin.post(&team, quick).await.status, 404);
+    let page = admin.get(&format!("/api/v1/review/team-{id}")).await.json();
+    assert_eq!(page["versions"][0]["state"], "ended");
+    let video = format!("/api/v1/review/team-{id}/video/1");
+    assert_eq!(admin.get(&video).await.status, 404);
+    assert_eq!(
+        admin
+            .post(&(team + &format!("/{first}/remove")), json!({}))
+            .await
+            .status,
+        204
+    );
+    studio.close().await;
+}

@@ -1,6 +1,14 @@
 <!-- Someone from outside of the team opens a link. One video, and nothing
      about the server nor the project it comes from. -->
 <script lang="ts">
+  import {
+    drawingAt,
+    threadsOf,
+    type Comment,
+    type NewComment,
+    type Thread,
+  } from '../lib/comments';
+  import type { Ink, Stroke, Tool } from '../lib/drawing';
   import { t } from '../lib/i18n';
   import {
     canPlay,
@@ -11,11 +19,14 @@
     type Version,
   } from '../lib/player';
   import { Refused, videoOf, viewer, type Code } from '../lib/viewer';
+  import Comments from './Comments.svelte';
   import Player from './Player.svelte';
+  import Say from './Say.svelte';
 
   /** Between two looks at the link. Shorter while the video is missing. */
   const CALM = 60_000;
   const ANXIOUS = 10_000;
+  const NAME = 'banc-review-name';
   /** Before each new try at a video that stopped. Then a person decides: a
       depot that receives a large file can stay silent for some seconds. */
   const PAUSES = [500, 2000, 5000];
@@ -45,6 +56,30 @@
   let round = $state(0);
   let tries = 0;
 
+  let player = $state<Player>();
+  let paused = $state(true);
+  let comments = $state.raw<Comment[]>([]);
+  let now = $state(Date.now() / 1000);
+  let opened = $state<number | null>(null);
+  let problem = $state<'send' | 'slow' | 'full' | null>(null);
+  /** The comment being written. */
+  let text = $state('');
+  let name = $state(remembered());
+  let strokes = $state.raw<Stroke[]>([]);
+  let begun = $state(0);
+  let drawing = $state(false);
+  let tool = $state<Tool>('pen');
+  let ink = $state<Ink>('red');
+  let field = $state<HTMLTextAreaElement>();
+
+  function remembered(): string {
+    try {
+      return storage()?.getItem(NAME) ?? '';
+    } catch {
+      return '';
+    }
+  }
+
   const version = $derived<Version | undefined>(
     shown?.versions.find((one) => one.number === chosen) ?? shown?.versions.at(-1),
   );
@@ -54,6 +89,21 @@
       canPlay(version, (type) => probe.canPlayType(type)),
   );
   const trouble = $derived(version ? troubleOf(version, playable, failed) : null);
+
+  const threads = $derived(version ? threadsOf(comments, version.number) : []);
+  /** Something is written: it stays on its picture while one looks around. */
+  const writing = $derived(text.trim() !== '' || strokes.length > 0);
+  const at = $derived(writing ? begun : frame);
+  const pad = $derived(drawing && paused && at === frame ? { tool, ink } : null);
+  const shownStrokes = $derived.by(() => {
+    if (strokes.length > 0 && at === frame) return strokes;
+    if (pad || !version) return [];
+    return drawingAt(threads, opened, frame, version.rate, !paused)?.strokes ?? [];
+  });
+
+  $effect(() => {
+    if (!writing) begun = frame;
+  });
 
   function refuse(error: unknown) {
     const code = error instanceof Refused ? error.code : 'network';
@@ -75,6 +125,7 @@
       refused = null;
       locked = false;
       document.title = shown.title;
+      await first();
     } catch (error) {
       refuse(error);
     }
@@ -102,6 +153,74 @@
     }
   }
 
+  async function read() {
+    if (view === '' || document.visibilityState !== 'visible') return;
+    try {
+      comments = await server.comments(view);
+      now = Date.now() / 1000;
+    } catch {
+      // What was read stays. `look` says when the link ended.
+    }
+  }
+
+  function goTo(thread: Thread) {
+    opened = thread.id;
+    player?.pause();
+    if (player) player.go(thread.frame);
+    else frame = thread.frame;
+  }
+
+  async function attempt(action: () => Promise<unknown>): Promise<boolean> {
+    problem = null;
+    try {
+      await action();
+    } catch (error) {
+      const code = error instanceof Refused ? error.code : 'network';
+      problem = code === 'wait' ? 'slow' : code === 'review_comments_full' ? 'full' : 'send';
+      if (code === 'review_gone' || code === 'review_closed') void look();
+      return false;
+    }
+    await read();
+    return true;
+  }
+
+  const say = (comment: Omit<NewComment, 'version' | 'name'>) =>
+    attempt(async () => {
+      if (!version) return;
+      const own = shown?.team ? {} : { name: name.trim() };
+      const id = await server.say(view, { version: version.number, ...own, ...comment });
+      if (comment.parent === undefined) opened = id;
+      try {
+        if (own.name) storage()?.setItem(NAME, own.name);
+      } catch {
+        // Private browsing.
+      }
+    });
+
+  async function send() {
+    const drawn = strokes.length > 0 ? { drawing: { strokes } } : {};
+    if (await say({ frame: at, text, ...drawn })) {
+      forget();
+    }
+  }
+
+  function forget() {
+    text = '';
+    strokes = [];
+    drawing = false;
+  }
+
+  /** From a note in Resolve: straight to one comment. */
+  async function first() {
+    await read();
+    const wanted = place?.kind === 'team' ? place.comment : undefined;
+    const thread = comments.find((one) => one.id === wanted);
+    if (!thread) return;
+    chosen = thread.version;
+    frame = thread.frame;
+    opened = thread.id;
+  }
+
   async function broken() {
     await look();
     const pause = PAUSES[tries];
@@ -126,9 +245,13 @@
     const timer = window.setInterval(look, trouble?.retry === false ? ANXIOUS : CALM);
     return () => window.clearInterval(timer);
   });
+  $effect(() => {
+    const timer = window.setInterval(read, ANXIOUS);
+    return () => window.clearInterval(timer);
+  });
 </script>
 
-<svelte:document onvisibilitychange={look} />
+<svelte:document onvisibilitychange={() => (void look(), void read())} />
 
 {#if shown && version}
   <div class="page">
@@ -141,6 +264,8 @@
           onchange={(event) => {
             chosen = Number(event.currentTarget.value);
             failed = false;
+            opened = null;
+            forget();
           }}
         >
           {#each [...shown.versions].reverse() as one (one.number)}
@@ -162,6 +287,17 @@
             source={videoOf(view, version.number)}
             {version}
             bind:frame
+            bind:paused
+            bind:this={player}
+            {threads}
+            strokes={shownStrokes}
+            {pad}
+            ondraw={(stroke) => (strokes = [...strokes, stroke])}
+            onmark={goTo}
+            oncomment={() => {
+              player?.pause();
+              field?.focus();
+            }}
             onfailed={broken}
             onshown={() => (tries = 0)}
             onblind={() => (blind = [...blind, version.number])}
@@ -169,13 +305,60 @@
         {/key}
       {/if}
     </main>
+    <aside aria-label={t('review.comments')}>
+      {#if problem}
+        <p role="alert" class="refused">
+          {t(
+            problem === 'slow'
+              ? 'review.slow'
+              : problem === 'full'
+                ? 'review.full_comments'
+                : 'review.send_failed',
+          )}
+        </p>
+      {/if}
+      {#if !trouble}
+        <Say
+          {version}
+          {frame}
+          {at}
+          team={shown.team}
+          bind:text
+          bind:name
+          bind:strokes
+          bind:drawing
+          bind:tool
+          bind:ink
+          bind:field
+          onstart={() => player?.pause()}
+          onback={() => (player?.pause(), player?.go(at))}
+          onsend={send}
+        />
+      {/if}
+      <Comments
+        {threads}
+        {version}
+        {now}
+        team={shown.team}
+        writable={version.state !== 'ended'}
+        bind:open={opened}
+        onopen={goTo}
+        onanswer={(thread, answer) => say({ parent: thread.id, frame: thread.frame, text: answer })}
+        ondone={async (thread) => {
+          await attempt(() => server.done(view, thread.id, !thread.done));
+        }}
+        onremove={async (comment) => {
+          await attempt(() => server.remove(view, comment.id));
+        }}
+      />
+    </aside>
     <footer>
       {#if !trouble && mayBeSilent(version.sound)}<p class="muted">{t('review.silent')}</p>{/if}
       {#if !trouble}
         <details class="keys">
           <summary>{t('review.keys')}</summary>
           <dl>
-            {#each ['space', 'arrows', 'shift', 'jkl', 'others'] as const as key (key)}
+            {#each ['space', 'arrows', 'shift', 'jkl', 'comment', 'others'] as const as key (key)}
               <div>
                 <dt>{t(`review.key.${key}`)}</dt>
                 <dd>{t(`review.key.${key}_text`)}</dd>
@@ -235,10 +418,14 @@
 <style>
   .page {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template:
+      'head head' auto
+      'video said' minmax(0, 1fr)
+      'keys said' auto / minmax(0, 1fr) 340px;
     height: 100dvh;
   }
   header {
+    grid-area: head;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -253,7 +440,17 @@
     width: auto;
     flex: none;
   }
+  aside {
+    grid-area: said;
+    min-height: 0;
+    overflow-y: auto;
+    border-left: 1px solid var(--line);
+  }
+  .refused {
+    padding: 12px 14px 0;
+  }
   main {
+    grid-area: video;
     min-width: 0;
     min-height: 0;
   }
@@ -280,6 +477,7 @@
     width: 100%;
   }
   footer {
+    grid-area: keys;
     display: flex;
     flex-wrap: wrap;
     gap: 4px 24px;
@@ -306,10 +504,20 @@
     font-weight: 400;
     color: var(--muted);
   }
-  @media (max-width: 700px) {
+  @media (max-width: 860px) {
     .page {
+      grid-template:
+        'head' auto
+        'video' auto
+        'said' auto
+        'keys' auto / minmax(0, 1fr);
       height: auto;
     }
+    aside {
+      border-left: 0;
+    }
+  }
+  @media (max-width: 700px) {
     /* Nobody types on a phone. */
     .keys {
       display: none;
