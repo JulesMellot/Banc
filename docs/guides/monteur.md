@@ -24,7 +24,7 @@ Si une étape échoue, cliquez sur **Réessayer** : l'invitation reste valable t
 
 Ensuite, **Ce poste** montre **Il reste à faire** : le disque des projets, Resolve, la bibliothèque. Chaque ligne disparaît une fois faite. À la fin, Banc affiche **Ce poste est prêt.**
 
-L'icône de Banc doit rester présente, près de l'horloge ou dans la barre des menus. C'est elle qui travaille quand la fenêtre est fermée. Avec **Quitter**, plus rien ne part ni n'arrive tout seul jusqu'à votre prochaine ouverture de session. Sous GNOME (hors Ubuntu), l'icône demande l'extension « AppIndicator and KStatusNotifierItem Support ».
+L'icône de Banc doit rester présente, près de l'horloge ou dans la barre des menus. C'est elle qui travaille quand la fenêtre est fermée : vous pouvez donc fermer la fenêtre avec la croix. Sous Windows, un clic sur l'icône rouvre Banc. Si vous ne la voyez pas, cliquez sur la flèche ^ près de l'horloge, puis glissez l'icône dans la barre. Avec **Quitter**, plus rien ne part ni n'arrive tout seul jusqu'à votre prochaine ouverture de session. Sous GNOME (hors Ubuntu), l'icône demande l'extension « AppIndicator and KStatusNotifierItem Support ».
 
 ## Relier Resolve à la bibliothèque
 

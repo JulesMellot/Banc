@@ -4,6 +4,10 @@
 //! what runs behind it during the whole session. `bridge-check` tries the
 //! bridge to Resolve by hand.
 
+// Without it, Windows opens a black console at every login. Debug builds
+// have it too, so that the tests run the program that is shipped.
+#![windows_subsystem = "windows"]
+
 mod args;
 mod bridge_check;
 mod library;
@@ -111,6 +115,10 @@ fn main() -> ExitCode {
 fn run() -> anyhow::Result<ExitCode> {
     // Before an update can move this program.
     let _ = banc_platform::process::program();
+    // Started at login, it has no argument: it must not die with a terminal.
+    if std::env::args_os().len() > 1 {
+        banc_platform::process::use_parent_terminal();
+    }
     // `lexopt` repeats the message in the error's cause: keep only the
     // text.
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
