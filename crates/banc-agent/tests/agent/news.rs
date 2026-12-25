@@ -142,11 +142,7 @@ impl Studio {
         for clip in ["1.mov", "2.mov"] {
             std::fs::write(card.join(clip), format!("{camera}{clip}")).unwrap();
         }
-        let order = Order {
-            source: card,
-            day: 3,
-            camera: camera.to_owned(),
-        };
+        let order = Order::card(card, 3, camera.to_owned());
         let (socket, volume) = (&self.agents[0].socket, self.volume(0));
         let team = ingest::Team::fetch(socket, &volume, &self.project).await;
         ingest::copy(&volume, &self.project, &order, &team.unwrap(), |_| {}).unwrap();

@@ -30,6 +30,9 @@ pub const OPENED: &str = "opened";
 /// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
 /// being copied.
 pub const INGESTS: &str = "ingest";
+/// In [`INGESTS`], the Unix time of the last copy that brought something for
+/// Resolve.
+pub const ARRIVED: &str = "arrived";
 /// How the last line of a report starts once a person was told that the card
 /// is safe: the session helper reads nothing else of it.
 pub const INGEST_TOLD: &str = r#"{"type":"told""#;

@@ -310,7 +310,7 @@ Banc's programs in a terminal: `banc status` on any machine that has Banc, witho
 | 2 | The command is not written correctly |
 | 3 | Nothing was done, because nobody agreed |
 
-`free`, `update` and `bridge-check` say what they will do, then ask. So do the first `sync` or `ingest` of a machine with several disks, because the volume stays on the disk it gets. Without a terminal they do nothing, unless `--yes` is there.
+`free`, `update` and `bridge-check` say what they will do, then ask. `add` shows [where each file goes](ingest.md#dropping-anything), then asks. So do the first `sync` or `ingest` of a machine with several disks, because the volume stays on the disk it gets. Without a terminal they do nothing, unless `--yes` is there.
 
 ### How it gets there
 

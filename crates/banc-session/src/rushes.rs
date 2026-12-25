@@ -1,5 +1,6 @@
-//! Rushes in Resolve, on a person's click: the cards copied into a project
-//! come into bins, then Resolve renders the proxies that are missing.
+//! Rushes in Resolve, on a person's click: the cards copied into a project,
+//! and the sounds, images and videos dropped on it, come into bins, then
+//! Resolve renders the proxies that are missing.
 //!
 //! A proxy is rendered in `.banc/proxies/`, which the synchronization does
 //! not look at, and compared with its original. Only then does it get its
@@ -16,13 +17,13 @@ use std::time::{Duration, SystemTime};
 use banc_platform::fs::rename_new;
 use banc_platform::volume::{UNIX_PATH, WINDOWS_PATH};
 use banc_proto::local::VolumeState;
-use banc_proto::project::{self, valid_name, valid_path, LOCAL_DIR, PROXIES};
+use banc_proto::project::{self, valid_name, valid_path, ARRIVED, INGESTS, LOCAL_DIR, PROXIES};
 use banc_proto::template::ProxyFormat;
 use banc_resolve::bridge::{Bridge, BridgeError, Watch};
 use banc_resolve::rushes::{
-    AttachProxies, Attached, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed,
-    Names, NotStarted, Place, Progress, Proxy, Rush, StartProxy, Starting, SweepProxy, Sweeping,
-    TAG,
+    AttachProxies, Attached, Attaching, Folder, FollowProxy, Following, ImportRushes, Importing,
+    Listed, Names, NotStarted, Place, Progress, Proxy, Rush, StartProxy, Starting, SweepProxy,
+    Sweeping, TAG,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +57,9 @@ const STILLS: [&str; 14] = [
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Copied {
     pub cards: Vec<Card>,
+    /// The sounds, images and videos, by folder. An older agent has none.
+    #[serde(default)]
+    pub assets: Vec<Card>,
     /// Proxies that the team has and this workstation has not.
     pub away: Vec<String>,
 }
@@ -115,6 +119,8 @@ pub struct Known {
     /// It was asked to stop.
     pub stopping: bool,
     pub import: Option<Import>,
+    /// Files were copied since.
+    pub to_import: bool,
     pub run: Option<Run>,
     /// Something of Banc is still in Resolve.
     pub leftover: bool,
@@ -131,7 +137,7 @@ struct State {
     leftover: Option<Leftover>,
 }
 
-/// The last import, all cards together.
+/// The last import, all cards and folders together.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     pub at: i64,
@@ -509,6 +515,12 @@ impl Shelf {
         write_json(&self.dir.join("state.json"), state)
     }
 
+    /// Unix time of the last copy that brought something for Resolve.
+    fn arrived(&self) -> Option<i64> {
+        let copies = self.dir.with_file_name(INGESTS).join(ARRIVED);
+        fs::read_to_string(copies).ok()?.trim().parse().ok()
+    }
+
     fn stop_file(&self) -> PathBuf {
         self.dir.join("stop")
     }
@@ -624,6 +636,7 @@ fn known(shelf: &Shelf, settings: &Path, running: bool) -> Known {
     Known {
         running: is_going,
         stopping: is_going && shelf.stop_file().exists(),
+        to_import: shelf.arrived() > state.import.as_ref().map(|import| import.at),
         import: state.import,
         run: state.run,
         leftover: state.leftover.is_some(),
@@ -721,7 +734,7 @@ impl Scene<'_> {
         let copied = desk
             .copied(self.volume, self.name)
             .map_err(|code| error(&code))?;
-        if copied.cards.is_empty() {
+        if copied.cards.is_empty() && copied.assets.is_empty() {
             return Err(blocked("no_rushes"));
         }
         let mut import = Import {
@@ -729,11 +742,14 @@ impl Scene<'_> {
             ..Import::default()
         };
         for card in &copied.cards {
-            self.import_card(desk, card, &mut import)?;
+            self.import_folders(desk, std::slice::from_ref(card), true, &mut import)?;
+        }
+        if !copied.assets.is_empty() {
+            self.import_folders(desk, &copied.assets, false, &mut import)?;
         }
         if import.imported > 0 {
             let number = import.imported as i64;
-            tracing::info!(name: "rushes_imported", number, "{number} rushes imported into Resolve");
+            tracing::info!(name: "rushes_imported", number, "{number} clips imported into Resolve");
         }
         let state = State {
             import: Some(import),
@@ -743,55 +759,61 @@ impl Scene<'_> {
         Ok(self.known(false))
     }
 
-    fn import_card(
+    /// `deep` for a card, whose folders are all in its bin.
+    fn import_folders(
         &self,
         desk: &mut dyn Desk,
-        card: &Card,
+        copied: &[Card],
+        deep: bool,
         import: &mut Import,
     ) -> Result<(), Answer> {
         let at = |root: PathBuf, path: &str| path.split('/').fold(root, |at, name| at.join(name));
         let local = self.volume.join(self.name);
+        let folder = |card: &Card| Folder {
+            folder: at(local.clone(), &card.folder),
+            deep,
+            bins: card.bins.clone(),
+            files: card.files.clone(),
+        };
         let mut order = ImportRushes {
             place: self.place.clone(),
-            folder: at(local.clone(), &card.folder),
             roots: vec![
                 local.to_string_lossy().into_owned(),
                 format!("{UNIX_PATH}/{}", self.name),
                 format!("{WINDOWS_PATH}{}", self.name),
             ],
-            bins: card.bins.clone(),
-            files: card.files.clone(),
+            folders: copied.iter().map(folder).collect(),
             skip: Vec::new(),
         };
-        let mut already = None;
+        let mut is_first = true;
         loop {
             if !desk.is_present(self.volume) {
                 return Err(error("volume_missing"));
             }
             let done = match desk.bridge().import_rushes(&order) {
                 Ok(Importing::Done(done)) => done,
-                Ok(Importing::Later) => {
-                    import.later.push(card.bins.join(" / "));
-                    return Ok(());
-                }
                 Ok(Importing::OtherLibrary) => return Err(blocked(OTHER_LIBRARY)),
                 Ok(Importing::OtherProject) => return Err(blocked(OTHER_PROJECT)),
                 Err(error) => return Err(unanswered(&error)),
             };
             import.imported += done.imported;
             // The next calls count what the first ones brought.
-            if already.is_none() {
-                already = Some(done.already);
+            if std::mem::take(&mut is_first) {
                 import.already += done.already;
                 import.unread.count += done.unread.count;
                 let room = NAMES_KEPT.saturating_sub(import.unread.names.len());
                 let names = done.unread.names.into_iter().take(room);
                 import.unread.names.extend(names);
             }
+            // Not tried again: a colleague holds them.
+            order.folders.retain(|one| !done.later.contains(&one.bins));
+            import
+                .later
+                .extend(done.later.iter().map(|bins| bins.join(" / ")));
             for entry in &done.refused {
                 add_name(&mut import.refused, entry);
             }
-            let stuck = done.imported == 0 && done.refused.is_empty();
+            let stuck = done.imported == 0 && done.refused.is_empty() && done.later.is_empty();
             order.skip.extend(done.refused);
             if !done.more || stuck {
                 return Ok(());

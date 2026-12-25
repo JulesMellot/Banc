@@ -1,6 +1,7 @@
 // The cards of a camera: one plain answer each, may it be formatted or not.
 import type { Ingest, IngestProgress, Message } from './agent';
 import { reasonText } from './format';
+import type { MessageKey } from './i18n';
 
 export function cardName(card: Pick<Ingest, 'camera' | 'folder'>): Message {
   const number = /\/Carte(\d+)$/.exec(card.folder)?.[1];
@@ -22,7 +23,7 @@ export interface Answer {
  * workstation and the NAS have just proven that each has every file. All the
  * rest, even unknown, says not to.
  */
-export function cardAnswer(card: Ingest, progress: IngestProgress | null): Answer {
+function wholeAnswer(card: Ingest, progress: IngestProgress | null): Answer {
   switch (card.state) {
     case 'safe':
       return { text: { key: 'ingest.answer.safe' }, level: 'ok', percent: null };
@@ -47,8 +48,25 @@ export function cardAnswer(card: Ingest, progress: IngestProgress | null): Answe
   }
 }
 
+/** Loose rushes: nothing is said of formatting, neither yes nor no. */
+function looseAnswer(card: Ingest, progress: IngestProgress | null): Answer {
+  const said = wholeAnswer(card, progress);
+  const text = said.text.key.replace('ingest.answer.', 'ingest.loose.');
+  return { ...said, text: { ...said.text, key: text as MessageKey } };
+}
+
+export function cardAnswer(card: Ingest, progress: IngestProgress | null): Answer {
+  return card.loose ? looseAnswer(card, progress) : wholeAnswer(card, progress);
+}
+
 /** Why, in one more line. */
 export function cardDetail(card: Ingest): Message | null {
+  if (card.loose && (card.state === 'interrupted' || card.state === 'stopped')) {
+    return {
+      key: 'ingest.loose.again',
+      values: { copied: card.copied, files: card.files },
+    };
+  }
   switch (card.state) {
     case 'safe':
       return { key: 'ingest.state.safe' };

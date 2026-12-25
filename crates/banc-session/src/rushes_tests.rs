@@ -89,6 +89,7 @@ impl Fake {
             bridge,
             copied: Copied {
                 cards: vec![card],
+                assets: Vec::new(),
                 away: Vec::new(),
             },
             available: 1 << 40,
@@ -247,6 +248,48 @@ fn a_card_comes_once_into_its_bins() {
     assert_eq!(bins[0].name, "D03");
     assert_eq!(bins[0].bins[0].name, "A2");
     fake.assert_untouched();
+}
+
+#[test]
+fn assets_come_into_bins_like_their_folders() {
+    let mut fake = Fake::new(&["A001.mov"]);
+    let private = fake.project().join(LOCAL_DIR);
+    fs::create_dir(private.join(INGESTS)).unwrap();
+    let arrived = |at: i64| {
+        fs::write(private.join(INGESTS).join(ARRIVED), at.to_string()).unwrap();
+    };
+    assert!(!fake.known(Step::Look).to_import);
+    arrived(NOW - 5);
+    assert!(fake.known(Step::Look).to_import);
+    let folder = |folder: &str, file: &str| Card {
+        folder: folder.to_owned(),
+        bins: folder.split('/').map(str::to_owned).collect(),
+        files: vec![format!("{folder}/{file}")],
+    };
+    fake.copied.assets = vec![
+        folder("Audio/Musiques", "theme.wav"),
+        folder("Graphics", "logo.png"),
+    ];
+    let known = fake.known(Step::Import);
+    assert!(!known.to_import);
+    assert_eq!(known.import.unwrap().imported, 3);
+    let bins = &fake.bridge.world.projects[0].root.bins;
+    let names: Vec<&str> = bins.iter().map(|bin| &*bin.name).collect();
+    assert_eq!(names, ["D03", "Audio", "Graphics"]);
+    assert_eq!(bins[1].bins[0].name, "Musiques");
+    let import = fake.known(Step::Import).import.unwrap();
+    assert_eq!((import.imported, import.already), (0, 3));
+    fake.assert_untouched();
+    arrived(NOW + 5);
+    assert!(fake.known(Step::Look).to_import);
+
+    // Without any card, and with a bin that a colleague holds.
+    let mut fake = Fake::new(&[]);
+    fake.copied.cards.clear();
+    fake.copied.assets = vec![folder("Audio/Musiques", "theme.wav")];
+    fake.bridge.world.bins_locked = true;
+    let import = fake.known(Step::Import).import.unwrap();
+    assert_eq!(import.later, ["Audio / Musiques"]);
 }
 
 #[test]

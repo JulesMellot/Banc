@@ -11,6 +11,7 @@
 //! again each time from the disk, the index and the proofs of the depot, and
 //! never stored.
 
+pub(super) mod assets;
 mod depot;
 mod journal;
 pub(super) mod plan;
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Context;
 use banc_blobs::Hash;
 use banc_proto::local::{Content, Request, Response};
-use banc_proto::project::{Class, Project, INGESTS, LOCAL_DIR};
+use banc_proto::project::{Class, Project, ARRIVED, INGESTS, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
 use super::{ask, check_open, folder_of, place, scan, Index, ProjectError, Result, Stamp};
@@ -40,8 +41,8 @@ const PIECE: usize = 1024 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// Paths named in an answer. The rest is counted.
 const MAX_NAMED: usize = 20;
-/// Reports shown for a project.
-const MAX_SHOWN: usize = 5;
+/// Reports shown for a project: several cards may come in one drop.
+const MAX_SHOWN: usize = 24;
 /// Time to ask the depot, for all the cards of a look. Someone waits for the
 /// answer: what is not known by then is asked at the next look.
 const BUDGET: Duration = Duration::from_secs(5);
@@ -61,6 +62,30 @@ pub struct Order {
     pub source: PathBuf,
     pub day: u16,
     pub camera: String,
+    /// These files of the source, and no other.
+    pub only: Option<BTreeSet<String>>,
+    /// Rushes that are no whole card: the source must not be formatted.
+    pub loose: bool,
+}
+
+impl Order {
+    /// A whole card.
+    pub fn card(source: PathBuf, day: u16, camera: String) -> Self {
+        Self {
+            source,
+            day,
+            camera,
+            only: None,
+            loose: false,
+        }
+    }
+
+    fn read(&self, source: &Path, folder: &str) -> io::Result<Card> {
+        match &self.only {
+            Some(only) => Card::of(source, folder, only),
+            None => Card::read(source, folder),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -83,7 +108,7 @@ pub enum Outcome {
     Stopped,
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
@@ -96,7 +121,15 @@ pub(super) fn folder_of_reports(root: &Path) -> PathBuf {
 /// The content of the files copied from cards, with what tells that they did
 /// not change since. The synchronization does not read those again.
 pub(super) fn copied(root: &Path) -> BTreeMap<String, (Stamp, Hash)> {
-    journal::contents(&folder_of_reports(root))
+    let reports = folder_of_reports(root);
+    let mut copied = journal::contents(&reports);
+    copied.extend(assets::contents(&reports));
+    copied
+}
+
+/// Something new is in the project, that Resolve does not have yet.
+fn arrived(reports: &Path) -> io::Result<()> {
+    fs::write(reports.join(ARRIVED), now().to_string())
 }
 
 // ---------------------------------------------------------------- the copy
@@ -154,7 +187,7 @@ impl Team {
 
     /// As of the last synchronization.
     #[cfg(test)]
-    fn known(volume: &Path, project: &Project) -> Result<Self> {
+    pub(super) fn known(volume: &Path, project: &Project) -> Result<Self> {
         let index = Index::of(project, &folder_of(volume, &project.name)?)?;
         Ok(Self(index.team))
     }
@@ -189,7 +222,7 @@ impl Asked {
         }
         // As the person knows it: the window shows it.
         let source = banc_platform::fs::plain_path(source);
-        let card = Card::read(&source, &camera).map_err(unreadable)?;
+        let card = order.read(&source, &camera).map_err(unreadable)?;
         if card.files.is_empty() && card.problems.is_empty() {
             return Err(ProjectError::new("ingest_empty", "no file to copy"));
         }
@@ -198,6 +231,21 @@ impl Asked {
             source,
             camera,
             card,
+        })
+    }
+
+    fn destination(&self, survey: &Survey) -> Result<Destination> {
+        for (folder, copy) in &survey.copies {
+            if self.looks_like(folder, copy)? {
+                return Ok(Destination {
+                    folder: folder.clone(),
+                    again: true,
+                });
+            }
+        }
+        Ok(Destination {
+            folder: survey.next.clone(),
+            again: false,
         })
     }
 
@@ -248,19 +296,38 @@ struct Survey {
     next: String,
 }
 
+/// The files of a project on this workstation.
+#[derive(Clone, Default)]
+pub struct Here(BTreeMap<String, Stamp>);
+
+impl Here {
+    pub fn read(volume: &Path, project: &Project) -> Result<Self> {
+        Self::of(&folder_of(volume, &project.name)?)
+    }
+
+    fn of(root: &Path) -> Result<Self> {
+        if root.is_dir() {
+            Ok(Self(scan(root)?.files))
+        } else {
+            Ok(Self::default())
+        }
+    }
+}
+
 impl Survey {
     fn new(asked: &Asked, team: &Team) -> Result<Self> {
+        Self::with(asked, team, Here::of(&asked.root)?, &[])
+    }
+
+    /// `promised`: the folders of the cards that go before this one.
+    fn with(asked: &Asked, team: &Team, Here(here): Here, promised: &[String]) -> Result<Self> {
         let Asked {
             root, camera, card, ..
         } = asked;
-        let here = if root.is_dir() {
-            scan(root)?.files
-        } else {
-            BTreeMap::new()
-        };
         let mut taken = Taken::default();
         let mut copies: BTreeMap<String, Held> = BTreeMap::new();
         let mut used = folders_in(root, camera)?;
+        used.extend_from_slice(promised);
         let mut add = |path: &str, size, hash| {
             if let Some((folder, path)) = plan::card_of(camera, path) {
                 let copy = copies.entry(folder.to_owned()).or_default();
@@ -336,7 +403,7 @@ fn folders_in(root: &Path, camera: &str) -> Result<Vec<String>> {
 }
 
 /// Where a card would go.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Destination {
     /// In the project: `Rushes/D03/CamA/Carte02`.
     pub folder: String,
@@ -354,18 +421,65 @@ pub fn destination(
 ) -> Result<Destination> {
     let asked = Asked::new(volume, project, order)?;
     let survey = Survey::new(&asked, team)?;
-    for (folder, copy) in survey.copies {
-        if asked.looks_like(&folder, &copy)? {
-            return Ok(Destination {
-                folder,
-                again: true,
-            });
+    asked.destination(&survey)
+}
+
+/// What the copy of a card among others would do.
+#[derive(Debug)]
+pub struct Preview {
+    pub destination: Destination,
+    /// Nothing is copied if there is one.
+    pub problems: Vec<Problem>,
+    /// To write.
+    pub bytes: u64,
+}
+
+/// [`destination`], with what stops the copy and what it takes. `promised`:
+/// the folders of the cards that go before this one.
+pub fn preview(
+    volume: &Path,
+    project: &Project,
+    order: &Order,
+    team: &Team,
+    here: &Here,
+    promised: &[String],
+) -> Result<Preview> {
+    let asked = Asked::new(volume, project, order)?;
+    let survey = Survey::with(&asked, team, here.clone(), promised)?;
+    let destination = asked.destination(&survey)?;
+    let folder = &destination.folder;
+    let mut problems = asked.card.problems.clone();
+    problems.extend(asked.card.misplaced(folder));
+    problems.extend(survey.taken.problems(&asked.card, folder));
+    let files = asked.card.files.iter();
+    let missing = files.filter(|(path, _)| !survey.here.contains_key(&format!("{folder}/{path}")));
+    let bytes = missing.map(|(_, stamp)| stamp.size).sum();
+    Ok(Preview {
+        destination,
+        problems,
+        bytes,
+    })
+}
+
+/// What tells the shooting days of a project: the date of the cards copied
+/// here, and the last day that anyone has rushes of.
+pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<super::sort::Days> {
+    let root = folder_of(volume, &project.name)?;
+    let mut days = super::sort::Days::default();
+    for report in journal::read_all(&folder_of_reports(&root)) {
+        // A copy keeps the date of its source.
+        let dates = report
+            .files
+            .iter()
+            .filter_map(|f| super::sort::date_of(f.stamp));
+        if let Some(date) = dates.min() {
+            days.known.insert(date, report.started.day);
         }
     }
-    Ok(Destination {
-        folder: survey.next,
-        again: false,
-    })
+    let on_disk = folders_in(&root, "Rushes")?;
+    let paths = team.0.keys().chain(&on_disk).map(String::as_str);
+    days.last = paths.filter_map(plan::day_of).max();
+    Ok(days)
 }
 
 /// Copies every file of the source and verifies the copies, in a folder for
@@ -448,9 +562,10 @@ pub fn copy(
         bytes: card.bytes(),
         left_out: card.left_out.clone(),
         card: card.mark(),
+        loose: order.loose,
     };
     let mut journal = Journal::create(&reports, &started).context("writing the report")?;
-    let ended = run.copy(&asked.camera, card, &mut journal);
+    let ended = run.copy(order, &asked.camera, card, &mut journal);
     let _ = fs::remove_dir_all(&work);
     let (line, outcome) = match ended {
         Ok(()) => (Line::Complete { at: now() }, Outcome::Copied),
@@ -460,6 +575,9 @@ pub fn copy(
         .add(&line)
         .and_then(|()| journal.sync())
         .context("writing the report")?;
+    if outcome == Outcome::Copied {
+        arrived(&reports).context("writing the report")?;
+    }
     Ok(outcome)
 }
 
@@ -596,6 +714,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
     /// `camera` is its folder, where the card was read.
     fn copy(
         &mut self,
+        order: &Order,
         camera: &str,
         card: &Card,
         journal: &mut Journal,
@@ -613,7 +732,8 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         }
         // A camera that still records, a file added meanwhile: formatting
         // would lose it.
-        let again = Card::read(self.source, camera)
+        let again = order
+            .read(self.source, camera)
             .map_err(|error| Fault::Source(error.into()).stopped(""))?;
         if again != *card {
             let changed = again
@@ -797,6 +917,9 @@ pub struct Summary {
     pub changed_total: usize,
     pub left_out: Vec<String>,
     pub left_out_total: usize,
+    /// No whole card: even [`State::Safe`] does not allow to format.
+    #[serde(default)]
+    pub loose: bool,
 }
 
 /// What can be told of a copy. `unchanged`: the file here is still what was
@@ -845,6 +968,7 @@ fn judge(
         changed_total: changed.len(),
         left_out: named(&mut started.left_out.iter()),
         left_out_total: started.left_out.len(),
+        loose: started.loose,
     }
 }
 
@@ -856,6 +980,32 @@ pub struct Ready {
     pub bins: Vec<String>,
     /// In the project. Without those freed on purpose.
     pub files: BTreeSet<String>,
+}
+
+/// The sounds, images and videos that someone dropped, and that are still
+/// here, by folder.
+pub fn ready_assets(volume: &Path, name: &str) -> Result<Vec<Ready>> {
+    let root = folder_of(volume, name)?;
+    let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
+    let mut folders: BTreeMap<String, Ready> = BTreeMap::new();
+    for (path, (stamp, _)) in assets::contents(&folder_of_reports(&root)) {
+        let now = place(&root, &path).ok().and_then(|at| Stamp::of(&at).ok());
+        // A new revision of it is still this file.
+        let known = index.here.get(&path).map(|known| known.stamp);
+        let Some((folder, _)) = path.rsplit_once('/') else {
+            continue;
+        };
+        if now.is_none() || (now != Some(stamp) && now != known) {
+            continue;
+        }
+        let ready = folders.entry(folder.to_owned()).or_insert_with(|| Ready {
+            folder: folder.to_owned(),
+            bins: folder.split('/').map(str::to_owned).collect(),
+            files: BTreeSet::new(),
+        });
+        ready.files.insert(path.clone());
+    }
+    Ok(folders.into_values().collect())
 }
 
 /// The cards copied whole, whose every file is still what was verified, and
@@ -967,6 +1117,13 @@ pub async fn check_within(
     };
     let mut shown: Vec<Ingest> = Vec::new();
     for ingest in ingests.into_iter().rev() {
+        if telling == Telling::News && ingest.started.loose {
+            // Only a card that can be formatted is news.
+            if !ingest.told {
+                tell(&ingest)?;
+            }
+            continue;
+        }
         if shown.len() < MAX_SHOWN && !shown.iter().any(|later| ingest.is_covered_by(later)) {
             shown.push(ingest);
         } else if telling == Telling::News && !ingest.told {

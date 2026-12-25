@@ -4,7 +4,8 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { getCurrentWebview } from '@tauri-apps/api/webview';
+  import { onMount, untrack } from 'svelte';
 
   import type { Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
@@ -71,6 +72,38 @@
       .join(' '),
   );
   const opening = $derived(projects.isDoing('open', project));
+
+  /** Files are held over the window. */
+  let over = $state(false);
+  let dropped = $state.raw<{ paths: string[] } | null>(null);
+  const takes = $derived(shown && !archived && !project.erased);
+
+  onMount(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (payload.type === 'enter') {
+          over = takes && payload.paths.length > 0;
+        } else if (payload.type !== 'over') {
+          over = false;
+        }
+        if (payload.type === 'drop' && takes && payload.paths.length > 0) {
+          chosen = 'media';
+          dropped = { paths: payload.paths };
+        }
+      })
+      .then((unlisten) => {
+        stop = unlisten;
+        if (gone) {
+          unlisten();
+        }
+      });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  });
 
   const id = $props.id();
 
@@ -165,6 +198,7 @@
           {media}
           atNas={isAllAtNas(project)}
           {resolveOpen}
+          {dropped}
           shown={shown && tab === one}
         />
       {:else if one === 'exports'}
@@ -192,7 +226,32 @@
   {/each}
 {/if}
 
+{#if over && takes}
+  <div class="over" role="status">
+    <p><strong>{t('drop.over', { project: name })}</strong></p>
+    <p>{t('drop.over_hint')}</p>
+  </div>
+{/if}
+
 <style>
+  .over {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 24px;
+    text-align: center;
+    background: var(--bg);
+    outline: 2px dashed var(--muted);
+    outline-offset: -16px;
+  }
+  .over strong {
+    font-size: 20px;
+    overflow-wrap: anywhere;
+  }
   h1.long {
     display: -webkit-box;
     overflow: hidden;

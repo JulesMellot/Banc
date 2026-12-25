@@ -157,7 +157,7 @@ Six commands, in `rushes.py` and `banc_resolve::rushes`. [Adding rushes](ingest.
 
 | Command | What it does |
 |---|---|
-| `import_rushes` | Adds the verified entries of a card to its bin. Answers `Later` when Resolve does not make the bin or does not add to it. After 60 seconds it says that there is `more` |
+| `import_rushes` | Adds verified entries to the bins of their folders, several folders in a call: a card with its subfolders in one bin, or each folder of assets in its own. Answers `Later` when Resolve does not make the bin or does not add to it. After 60 seconds it says that there is `more` |
 | `rushes` | Reads the clips of `Rushes/`: path, frames, frame rate, size, proxy, LUT |
 | `start_proxy` | Makes the temporary bin and timeline, adds the job, puts the settings back, starts the job |
 | `follow_proxy` | Percentage and error of one job, by its identifier |

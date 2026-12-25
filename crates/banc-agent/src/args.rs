@@ -71,6 +71,15 @@ Usage:
                                            --seen: a person reads it, --news:
                                            only the safe ones that nobody was
                                            told about
+  banc-agent drop plan [--volume <dir>] <project>
+                                           show how Banc sorts the files and
+                                           folders of a JSON object on standard
+                                           input, and where each would go
+  banc-agent drop copy [--volume <dir>] <project>
+                                           copy them there and publish them
+  banc-agent drop look|resume|forget [--volume <dir>] <project>
+                                           show the copy that did not end, go on
+                                           with it, or give it up
   banc-agent backup open <file> <folder>   open a backup of the server, with the
                                            recovery code of the admin key read
                                            from standard input, into a new folder
@@ -181,6 +190,18 @@ pub enum IngestAction {
     },
 }
 
+/// What people drop on a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropAction {
+    /// The paths, and the decisions of the person, come on standard input.
+    Plan,
+    Copy,
+    /// The copy that did not end.
+    Look,
+    Resume,
+    Forget,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run(Options),
@@ -209,6 +230,12 @@ pub enum Command {
         project: String,
         volume: Option<PathBuf>,
         action: IngestAction,
+        socket: Option<PathBuf>,
+    },
+    Drop {
+        project: String,
+        volume: Option<PathBuf>,
+        action: DropAction,
         socket: Option<PathBuf>,
     },
     OpenBackup {
@@ -326,8 +353,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     ]
     .into_iter()
     .any(project);
-    if volume.is_some() && !in_folder && !ingests {
-        return Err("--volume goes with the folder of a project and `ingest`".into());
+    let drops = subcommand.as_deref() == Some("drop");
+    if volume.is_some() && !in_folder && !ingests && !drops {
+        return Err("--volume goes with the folder of a project, `ingest` and `drop`".into());
     }
     if (day.is_some() || camera.is_some() || check || plan) && !ingests {
         return Err("--day, --camera, --check and --plan go with `ingest`".into());
@@ -487,6 +515,19 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             }),
             _ => Err("ingest needs --day and --camera, or --check".into()),
         },
+        (Some("drop"), [action, project]) => Ok(Command::Drop {
+            project: project.clone(),
+            volume,
+            action: match action.as_str() {
+                "plan" => DropAction::Plan,
+                "copy" => DropAction::Copy,
+                "look" => DropAction::Look,
+                "resume" => DropAction::Resume,
+                "forget" => DropAction::Forget,
+                _ => return Err("drop needs plan, copy, look, resume or forget".into()),
+            },
+            socket,
+        }),
         (Some("service"), [action]) if action == "install" => Ok(Command::InstallService),
         (Some("service"), [action]) if action == "uninstall" => Ok(Command::UninstallService),
         (Some(banc_agent::update::APPLY_COMMAND), [file]) => {
@@ -842,6 +883,30 @@ mod tests {
         // The code never goes on the command line, which others can read.
         assert!(parse_args(&["backup", "open", "a.backup", "out", "CODE"]).is_err());
         assert!(parse_args(&["backup", "open", "a.backup"]).is_err());
+    }
+
+    #[test]
+    fn drops() {
+        for (action, expected) in [
+            ("plan", DropAction::Plan),
+            ("copy", DropAction::Copy),
+            ("look", DropAction::Look),
+            ("resume", DropAction::Resume),
+            ("forget", DropAction::Forget),
+        ] {
+            assert_eq!(
+                parse_args(&["drop", action, "--volume", "/v", "Film"]).unwrap(),
+                Command::Drop {
+                    project: "Film".to_owned(),
+                    volume: Some("/v".into()),
+                    action: expected,
+                    socket: None,
+                }
+            );
+        }
+        for wrong in [&["drop"][..], &["drop", "plan"], &["drop", "all", "Film"]] {
+            assert!(parse_args(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

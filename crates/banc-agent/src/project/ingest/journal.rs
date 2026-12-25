@@ -36,6 +36,9 @@ pub struct Started {
     /// [`Card::mark`](super::plan::Card::mark). Older reports have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Hash>,
+    /// Rushes that are no whole card: nobody is told to format anything.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loose: bool,
 }
 
 /// A file of the card, present and verified in the project.
@@ -194,6 +197,8 @@ impl Ingest {
     pub fn is_covered_by(&self, later: &Self) -> bool {
         let (this, then) = (&self.started, &later.started);
         if later.complete.is_none()
+            // What is said of loose files is not said of a card.
+            || (then.loose && !this.loose)
             || this.source != then.source
             || (this.folder != then.folder && !self.is_disputed())
             || this.files > then.files
