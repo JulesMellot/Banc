@@ -82,6 +82,10 @@ pub struct IrohConfig {
     /// Public addresses of that endpoint, given to agents so that they can
     /// try a direct connection before the relay. Empty: relay only.
     pub public_addrs: Vec<SocketAddr>,
+    /// The services that tell a machine its public address, for the server
+    /// and the whole team: empty for the default ones, "off" for none, or
+    /// names separated by commas. See [`banc_proto::direct`].
+    pub address_discovery: String,
 }
 
 impl Default for IrohConfig {
@@ -89,6 +93,7 @@ impl Default for IrohConfig {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 443)),
             public_addrs: Vec::new(),
+            address_discovery: String::new(),
         }
     }
 }

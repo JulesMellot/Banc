@@ -12,7 +12,7 @@ One process, three listeners:
 | iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`), file cache when it has a quota (`banc/cache/1`, `banc/blobs/1`), and the exports of the [links](#links-to-watch-an-export), read from the depot |
 | iroh relay | `127.0.0.1:3340` (TCP), reached through the HTTP port | Relay of the team's iroh traffic, enrolled machines only |
 
-The server runs in Docker (`packaging/server/README.md`). TLS is terminated in front of it, by Coolify's proxy or by the Caddy of `packaging/server/compose.yaml`. The HTTP port carries everything: the API, the web admin, and the relay's `/relay`, `/ping` and `/generate_204` paths, which it forwards to the relay's local listener. Publishing UDP 443 is optional: without it, agents reach the server through the relay.
+The server runs in Docker (`packaging/server/README.md`). TLS is terminated in front of it, by Coolify's proxy or by the Caddy of `packaging/server/compose.yaml`. The HTTP port carries everything: the API, the web admin, and the relay's `/relay`, `/ping` and `/generate_204` paths, which it forwards to the relay's local listener. UDP 443 does not have to be published: agents reach the server through the relay, then [directly](#direct-links-with-no-open-port).
 
 The server keeps in `data_dir` (the `banc-data` Docker volume):
 
@@ -90,6 +90,39 @@ The same address without anything after `#` shows the home page: what Banc is, o
 - The only thing kept in the browser is the language, once chosen (`banc-language`). Without a choice it follows the browser. The page of an invitation stays in French, like the application whose buttons it quotes.
 - It is a file apart, which an invited person does not load.
 - The preview of a link (`og:` tags, `ui/src/invite/preview.png`) is the same with and without an invitation: whoever fetches it never sees the fragment. `preview.html` beside it is its drawing.
+
+## Direct links with no open port
+
+A link starts through the relay, then becomes direct, between a workstation and the server as between two workstations. No port is open anywhere: both sides send a packet to the other at the same moment, and each router lets in what looks like an answer. iroh does this by itself, on one condition: each side must know the address that its router gives it. The relay of the team cannot tell, since only HTTPS reaches it.
+
+So the server and the workstations (`banc_link::Discovery`) ask an outside service. By default:
+
+| Service | Run by |
+|---|---|
+| `use1-1.relay.n0.iroh.link`, UDP 7842 | n0, the authors of iroh, on the American East Coast |
+| `usw1-1.relay.n0.iroh.link`, UDP 7842 | n0, on the West Coast |
+
+They also have one in Europe, `euc1-1`, and one in Asia: on 2026-12-25, neither answered this question from the network of the tests. A service that is silent costs 3 seconds at each question. The distance does not matter otherwise, since nothing else goes there.
+
+- **What they see**: a public IP address, a port and the time. Not a name of the team, nor an iroh key, nor the domain of the server, nor who talks to whom.
+- **What they never get**: traffic. They also offer a relay, which Banc cannot use: they are in the relay map of iroh for the time of one question only, and their name answers for it alone. So iroh does not open their HTTPS port and cannot choose one as its relay, which `crates/banc-link/tests/discovery.rs` checks, also when the relay of the team is slow or absent.
+- **Two of them**, for when one is down, and to know whether the router gives the same port to everyone. If it does not, a direct link is rarely possible. Only over IPv4: an IPv6 address is already public.
+- **When**: at the start, after a change of network, and when a link falls back to the relay. Never at regular intervals.
+
+**The server sends first.** A VPS often has no firewall. Its system then notes each packet from outside that nobody expects, and for 30 seconds and more it gives another port to what the container of Banc sends to the same place, so that the two never meet. So the server keeps its address for itself. A workstation says where it is through the relay, iroh on the server sends to it, and only then the workstation (`Request::Calling`) has the server show its address for two seconds.
+
+`BANC_ADDRESS_DISCOVERY` changes them, for the server and every workstation: `off` for none, or up to four names separated by commas, each with an optional port. A service must speak the address discovery of QUIC as `iroh-relay` does. The server gives the list to the agents in the welcome (`discovery`), and tells them what it knows of its own router (`Outside`), only to say why a link is not direct.
+
+```toml
+[iroh]
+address_discovery = ""      # empty: the two above
+```
+
+**Seeing it.** `banc-check-udp`, in the container of the server, asks the services once and says whether UDP goes out and whether they saw the same port. It changes nothing. The web admin shows on the page of a machine whether its link is direct, since when, and its latency; `banc status`, `banc doctor` and the window do so on [the workstation](workstation.md#direct-or-relayed).
+
+**When it cannot work**, nothing is said to the editors and everything goes through the relay, as before: a firewall that stops outgoing UDP, or two routers of which one gives a new port to each destination and the other is strict.
+
+**What a compromised server could do.** It chooses the services and gives the addresses of the colleagues. The agent takes four names at most, never an IP address in their place, and drops a name that leads to a private address, a loopback or a link-local one. Of the addresses of a colleague it keeps eight at most, public, or in the same private range as this machine (`192.168.0.0/16`, for example), and with a port above 1023 (`direct::callable`). What remains is a few small UDP packets towards a public address. One limit: two machines of the team also exchange addresses inside their own encrypted connection, in iroh, where Banc does not filter them. That takes a key of the team, and never the server alone.
 
 ## Tunnel to PostgreSQL
 

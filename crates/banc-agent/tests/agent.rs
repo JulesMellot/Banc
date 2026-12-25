@@ -102,7 +102,7 @@ impl Server {
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
              [http]\nlisten = \"127.0.0.1:0\"\n\
-             [iroh]\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
+             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
              [relay]\nenabled = false\n{more}",
             dir.path().join("data").display()
         );
@@ -165,7 +165,7 @@ impl Server {
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
              [http]\nlisten = \"127.0.0.1:{port}\"\n\
-             [iroh]\nlisten = \"127.0.0.1:0\"\n\
+             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
              [relay]\nlisten = \"127.0.0.1:0\"\n",
             dir.path().join("data").display()
         );
@@ -332,6 +332,15 @@ async fn enroll_connect_restart_revoke() {
     assert_eq!(machines[0].resolve.as_ref().unwrap().version, "21.1");
     let key = machines[0].public_key.parse().unwrap();
     assert!(server.running.state.connections.is_connected(&key));
+
+    // Both sides say how the link travels.
+    let Response::Status(status) = agent.ask(&Request::Status).await else {
+        panic!("status expected");
+    };
+    let way = status.ways.unwrap().server.unwrap();
+    assert_eq!((way.relayed, way.why), (false, None));
+    let seen = server.running.state.connections.ways();
+    assert!(seen.get(&key).is_some_and(|way| !way.relayed), "{seen:?}");
 
     // A second enrollment is refused.
     let again = agent.ask(&enroll_link(&server.invite(2))).await;
@@ -2435,7 +2444,7 @@ async fn offline_diagnostics_survive_both_processes_restarting() {
     let path = server.dir.path().join("data");
     let config = ServerConfig::parse(
         &format!("data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n[http]\nlisten = \"127.0.0.1:0\"\n\
-                  [iroh]\nlisten = \"{addr}\"\npublic_addrs = [\"{addr}\"]\n[relay]\nenabled = false\n", path.display()),
+                  [iroh]\naddress_discovery = \"off\"\nlisten = \"{addr}\"\npublic_addrs = [\"{addr}\"]\n[relay]\nenabled = false\n", path.display()),
         server.dir.path()).unwrap();
     server.running.shutdown().await.unwrap();
     agent.wait_connection(Connection::Connecting).await;

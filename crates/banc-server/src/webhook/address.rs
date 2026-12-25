@@ -6,8 +6,9 @@
 //! goes to the addresses that were checked, so that a name cannot change its
 //! mind in between.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 
+pub(crate) use banc_proto::direct::is_public;
 use reqwest::Url;
 
 use super::Service;
@@ -106,53 +107,6 @@ fn is_version(part: &str) -> bool {
     part.strip_prefix('v').is_some_and(|number| {
         !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
     })
-}
-
-/// Whether this address is somewhere on the Internet, and nowhere closer.
-pub(crate) fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => is_public_v4(ip),
-        IpAddr::V6(ip) => is_public_v6(ip),
-    }
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_multicast()
-        || ip.is_documentation()
-        || a == 0
-        // Shared by the customers of an operator.
-        || (a == 100 && (64..128).contains(&b))
-        || (a, b, c) == (192, 0, 0)
-        // Relays towards IPv6, no longer in use.
-        || (a, b, c) == (192, 88, 99)
-        // Measurements between networks.
-        || (a == 198 && (b == 18 || b == 19))
-        // Reserved, and the broadcast.
-        || a >= 240)
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    let parts = ip.segments();
-    if parts[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        // How a network without IPv4 reaches it: what counts is inside.
-        let [a, b] = parts[6].to_be_bytes();
-        let [c, d] = parts[7].to_be_bytes();
-        return is_public_v4(Ipv4Addr::new(a, b, c, d));
-    }
-    // The part of the addresses that is given out. The loopback, the private
-    // and local ones, and IPv4 written as IPv6 are elsewhere.
-    parts[0] & 0xe000 == 0x2000
-        // Teredo, benchmarks and other protocols.
-        && !(parts[0] == 0x2001 && parts[1] < 0x0200)
-        // Documentation.
-        && !(parts[0] == 0x2001 && parts[1] == 0x0db8)
-        && !(parts[0] == 0x3fff && parts[1] < 0x1000)
-        // IPv4 inside, whichever it is.
-        && parts[0] != 0x2002
 }
 
 #[cfg(test)]

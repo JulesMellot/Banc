@@ -65,7 +65,7 @@ impl Harness {
         let dir = tempfile::tempdir().unwrap();
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n[http]\nlisten = \"127.0.0.1:0\"\n\
-             [iroh]\nlisten = \"127.0.0.1:0\"\n[relay]\nenabled = false\n{more}",
+             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n[relay]\nenabled = false\n{more}",
             dir.path().join("data").display()
         );
         let config = Config::parse(&text, dir.path()).unwrap();

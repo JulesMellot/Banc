@@ -18,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use banc_proto::collaborators::OlderResolve;
+use banc_proto::direct::Way;
 use banc_proto::enroll::{self, EnrollRequest, EnrollResponse, ServerInfo};
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{AdminKeyRegistration, Fingerprint, PublicKey};
@@ -688,6 +689,9 @@ struct MachineView {
     machine: store::MachineRow,
     /// Its control connection is open right now.
     online: bool,
+    /// How this connection travels, seen from the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    way: Option<Way>,
     /// Set while the library is open there and on a machine with a newer one.
     #[serde(skip_serializing_if = "Option::is_none")]
     older_resolve: Option<OlderResolve>,
@@ -729,18 +733,18 @@ async fn list_machines(
 ) -> AppResult<Json<Vec<MachineView>>> {
     let machines = store::list_machines(&state.db())?;
     let mut older = older_resolves(&machines, &state.in_library(state.now()));
+    let mut ways = state.connections.ways();
     let views = machines
         .into_iter()
         .map(|machine| {
-            let online = machine
-                .public_key
-                .parse::<PublicKey>()
-                .is_ok_and(|key| state.connections.is_connected(&key));
+            let key = machine.public_key.parse::<PublicKey>().ok();
+            let online = key.is_some_and(|key| state.connections.is_connected(&key));
             let found = older.iter().position(|one| one.machine_id == machine.id);
             MachineView {
                 older_resolve: found.map(|index| older.swap_remove(index)),
                 machine,
                 online,
+                way: key.filter(|_| online).and_then(|key| ways.remove(&key)),
             }
         })
         .collect();

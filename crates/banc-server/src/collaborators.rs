@@ -167,6 +167,7 @@ impl Board {
                     first_port,
                     open: open.contains(&row.id),
                     addresses,
+                    name: row.name,
                 };
                 others.push((one, row.last_seen));
             }
@@ -221,6 +222,7 @@ pub(crate) fn older_resolves(machines: &[MachineRow], inside: &[i64]) -> Vec<Old
 struct Row {
     id: i64,
     key: PublicKey,
+    name: String,
     first_port: Option<u16>,
     last_seen: Option<i64>,
     revoked: bool,
@@ -230,7 +232,7 @@ struct Row {
 /// the others must not change when one leaves.
 fn rows(db: &Connection) -> Result<Vec<Row>> {
     let mut query = db.prepare(
-        "SELECT id, public_key, os, last_seen_at, revoked_at IS NOT NULL FROM machines
+        "SELECT id, public_key, os, last_seen_at, revoked_at IS NOT NULL, name FROM machines
          WHERE role <> 'depot' ORDER BY id",
     )?;
     let mut found = query.query([])?;
@@ -247,6 +249,7 @@ fn rows(db: &Connection) -> Result<Vec<Row>> {
         rows.push(Row {
             id: row.get(0)?,
             key,
+            name: row.get(5)?,
             first_port,
             last_seen: row.get(3)?,
             revoked: row.get(4)?,

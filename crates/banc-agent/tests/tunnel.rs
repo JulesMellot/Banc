@@ -126,7 +126,7 @@ impl Server {
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:{http_port}\"\n\
              [http]\nlisten = \"127.0.0.1:{http_port}\"\n\
-             [iroh]\nlisten = \"127.0.0.1:{udp_port}\"\npublic_addrs = [{public_addrs}]\n\
+             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:{udp_port}\"\npublic_addrs = [{public_addrs}]\n\
              [relay]\nenabled = {relay_only}\nlisten = \"127.0.0.1:0\"\n{collaboration}",
             dir.path().join("data").display()
         );

@@ -35,9 +35,21 @@ Docker with Compose is enough. Caddy obtains the certificate.
 
 1. Copy `compose.yaml`, `Caddyfile` and `.env.example` to the VPS.
 2. `cp .env.example .env`, then set `BANC_DOMAIN` and `BANC_PUBLIC_IP`.
-3. Open TCP 80, TCP 443 and UDP 443 on the firewall, nothing else.
+3. Open TCP 80 and TCP 443 on the firewall, nothing else. UDP 443 is not needed: see [direct links](#direct-links).
 4. `docker compose up -d`
 5. `docker compose exec banc-server cat /var/lib/banc/setup-token` gives the first-admin code for `https://<domain>`.
+
+## Direct links
+
+Workstations talk to the server directly, without going through its relay, and no port has to be opened for it ([how](../../docs/server.md#direct-links-with-no-open-port)). The only condition is that UDP can go out, which is the case nearly everywhere. To check, in the service's **Terminal**:
+
+```sh
+banc-check-udp
+```
+
+It takes a few seconds, changes nothing, and the server may run meanwhile. It asks two services outside which address they see, and says whether they see the same port. On a plain VPS: `docker compose exec banc-server banc-check-udp`.
+
+These two services belong to the authors of iroh and see the public address of your server and workstations, nothing else. Set `BANC_ADDRESS_DISCOVERY` to other names separated by commas to use yours, or to `off` for none: everything then goes through the relay. It applies to the whole team.
 
 ## Forgotten admin password
 

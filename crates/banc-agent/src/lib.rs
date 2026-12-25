@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
+use banc_link::Discovery;
 use banc_platform::local::LocalListener;
 use banc_platform::logging::capture;
 use banc_platform::secrets::SecretStore;
@@ -46,7 +47,7 @@ use banc_proto::local::{AgentStatus, Connection as ConnectionState, Enrollment, 
 use banc_proto::machine::{Inventory, MachineRole, Storage};
 use banc_proto::packages::WorkstationReport;
 use iroh::endpoint::presets;
-use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
+use iroh::{Endpoint, RelayUrl};
 use tokio::sync::{watch, Notify};
 
 use crate::install::{Fonts, Places};
@@ -308,6 +309,10 @@ impl Shared {
     /// Without the state of the volume, which means reading its disk.
     pub fn status(&self) -> AgentStatus {
         let connection = *lock(&self.connection);
+        let ways = lock(&self.files)
+            .as_ref()
+            .map(|files| files.ways())
+            .unwrap_or_default();
         AgentStatus {
             version: banc_proto::VERSION.to_owned(),
             enrollment: self.enrolled().map(|enrolled| Enrollment {
@@ -326,9 +331,8 @@ impl Shared {
             }),
             update: self.update.as_ref().map(|monitor| monitor.status()),
             tunnel: *lock(&self.tunnel),
-            latency_ms: lock(&self.files)
-                .as_ref()
-                .and_then(|files| files.latency_ms()),
+            latency_ms: ways.server.and_then(|way| way.latency_ms),
+            ways: Some(Box::new(ways)),
             volume: banc_proto::local::VolumeStatus::default(),
         }
     }
@@ -459,7 +463,7 @@ async fn serve(
                 () = &mut shutdown => break Ok(()),
             }
         };
-        let bound = match bind(key, &enrolled).await {
+        let (bound, discovery) = match bind(key, &enrolled).await {
             Ok(bound) => bound,
             Err(error) => break Err(error),
         };
@@ -469,7 +473,7 @@ async fn serve(
             .join("identities")
             .join(bound.id().to_string());
         let pending = root.join("diagnostics.json");
-        let link = Arc::new(control::Link::default());
+        let link = Arc::new(control::Link::new(discovery));
         let files = files::Files::open(
             &root,
             shared.volume.clone(),
@@ -506,6 +510,10 @@ async fn serve(
                 break Ok(());
             }
             () = collaborators::run(&bound, relay_url(&enrolled), &config.state_dir, &link, config.tunnel.check), if enrolled.machine_role != MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
+            () = link.discovery.keep(&bound, &link.links, link.library_used.subscribe()) => {
                 // Never ends by itself.
                 break Ok(());
             }
@@ -577,7 +585,7 @@ fn relay_url(enrolled: &Enrolled) -> Option<RelayUrl> {
 }
 
 /// The machine's iroh endpoint, with the team's relay as home relay.
-async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
+async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<(Endpoint, Discovery)> {
     let relay = enrolled
         .server_info
         .relay_url
@@ -585,21 +593,19 @@ async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
         .map(RelayUrl::from_str)
         .transpose()
         .context("relay URL from the server")?;
-    let relay_mode = match relay {
-        Some(url) => RelayMode::Custom(RelayMap::from(url)),
-        None => RelayMode::Disabled,
-    };
+    let discovery = Discovery::new(relay);
     let mut protocols = vec![banc_blobs::transfer::ALPN.to_vec()];
     if enrolled.machine_role != MachineRole::Depot {
         protocols.push(banc_tunnel::peer::ALPN.to_vec());
     }
-    Endpoint::builder(presets::Minimal)
+    let endpoint = discovery
+        .configure(Endpoint::builder(presets::Minimal))
         .secret_key(key)
         .alpns(protocols)
-        .relay_mode(relay_mode)
         .bind()
         .await
-        .context("starting the iroh endpoint")
+        .context("starting the iroh endpoint")?;
+    Ok((endpoint, discovery))
 }
 
 #[cfg(test)]

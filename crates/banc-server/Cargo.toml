@@ -27,6 +27,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 iroh.workspace = true
 iroh-relay.workspace = true
+banc-link.workspace = true
 banc-platform.workspace = true
 include_dir.workspace = true
 lexopt.workspace = true

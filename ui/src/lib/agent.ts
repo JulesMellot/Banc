@@ -15,6 +15,7 @@ import type {
 import type { ExistingAnswer, ExistingStep } from './existing';
 import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
+import type { PeerWay, Way } from './link';
 import { fileSize } from './manifest';
 import { whenText } from './when';
 
@@ -74,6 +75,8 @@ export interface AgentStatus {
   tunnel?: TunnelState;
   /** Round trip to the server. Absent from an older agent. */
   latency_ms?: number | null;
+  /** How the open links travel. Absent from an older agent. */
+  ways?: { server: Way | null; peers: PeerWay[] } | null;
   /** Absent from an older agent. */
   volume?: VolumeStatus;
 }

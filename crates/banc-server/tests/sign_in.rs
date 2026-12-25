@@ -60,7 +60,7 @@ impl Harness {
         let text = format!(
             "data_dir = 'data'\npublic_url = \"https://banc.example.com\"\n\
              [http]\nlisten = \"127.0.0.1:0\"\n{http}\n\
-             [iroh]\nlisten = \"127.0.0.1:0\"\n[relay]\nenabled = false\n"
+             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n[relay]\nenabled = false\n"
         );
         let config = Config::parse(&text, dir.path()).unwrap();
         let time = Arc::new(AtomicI64::new(START));

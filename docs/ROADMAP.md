@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. 7.2 and 8.17 are left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.16, 8.18 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. 7.2 and 8.17 are left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.16, 8.18, 8.19 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -95,6 +95,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.16 | Links to watch an export and comment on it | 3.8, 6.1, 8.4 | L | server, blobs, `ui` |
 | 8.17 | Comments and drawings in the timeline | 8.16, 4.6, 6.3 | L | bridge, scripts, session, `ui` |
 | 8.18 | The files of a project already in Resolve | 4.8, 8.7 | L | server, agent, session, `banc-resolve`, `ui` |
+| 8.19 | Direct links, with no open port | 3.3, 5.2, 8.13 | L | link, agent, server, `ui`, packaging |
 
 Every lot is merged except 7.2, which waits for the certificates, and 8.17.
 
@@ -527,6 +528,13 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Left out**: clips made from a proxy whose original is elsewhere. Making a longer clip of a sequence that grew. A switch in the web admin: nothing showed a need for one.
 - **By hand**: session 4, steps 9 to 12, and the check `import_beside` of the self-test.
 
+### 8.19 Direct links, with no open port
+
+- **Built**: a workstation and the server, and two workstations or a depot in different homes, talk [directly](server.md#direct-links-with-no-open-port) once their routers allow it, with nothing to open or to set. The relay of the server takes over when a path fails, and the link [comes back to direct](workstation.md#direct-or-relayed) by itself in a few seconds. `banc status`, `banc doctor`, the window and the web admin say whether each link is direct, since when, why not, and its latency. `banc-check-udp` tries it from the server.
+- **Decided**: the public address comes from two services of the authors of iroh, which see an address and nothing else. `BANC_ADDRESS_DISCOVERY` changes them or turns them off for the whole team.
+- **Left out**: asking the router for a port (UPnP, NAT-PMP), which would leave one open for incoming calls in each home. The page of a review in a browser, which cannot use these links: it would need WebRTC, in a lot of its own.
+- **By hand**: session 7, from step 3.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -583,6 +591,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.16 Links to watch an export and comment on it
 - [ ] 8.17 Comments and drawings in the timeline
 - [x] 8.18 The files of a project already in Resolve
+- [x] 8.19 Direct links, with no open port
 
 ## 7. What only a person can do
 
@@ -686,6 +695,9 @@ On a copy of a real project, with its files on an external disk or a network sha
 |---|---|---|
 | 1 | Set `BANC_CACHE_QUOTA_GB`, turn the depot off, add a proxy, press **Vérifier avant d'éteindre** and turn the computer off when the window says so. Later, turn the depot on. | The other home gets the proxy. A while later the web admin shows no file waiting. |
 | 2 | Edit together in the same project for two hours. | Note the latency shown, and any cut. |
+| 3 | In the container of the server: `banc-check-udp`, before and after its redeployment. | UDP works, and both services see the same port. If not, note its words: the links stay relayed, as before. |
+| 4 | On each machine, with the project open: `banc status`, then `banc doctor`. | The server and the other machine are `direct`, with a latency below that of the relay. If not, a reason. |
+| 5 | With the project open, move a laptop to the hotspot of a phone, then back. Another time, let it sleep for ten minutes. | Resolve keeps the project, or note what it says. `banc status` says `direct` again within half a minute, or why not: many phone networks allow no direct link. |
 
 #### Session 8: one real day
 

@@ -97,8 +97,9 @@ COPY --from=admin /src/ui/dist/ /usr/share/banc/admin/
 COPY packaging/server/entrypoint.sh /usr/local/bin/banc-entrypoint
 COPY packaging/server/reset-password.sh /usr/local/bin/banc-reset-password
 COPY packaging/server/restore.sh /usr/local/bin/banc-restore
+COPY packaging/server/check-udp.sh /usr/local/bin/banc-check-udp
 RUN chmod 0755 /usr/local/bin/banc-entrypoint /usr/local/bin/banc-reset-password \
-    /usr/local/bin/banc-restore
+    /usr/local/bin/banc-restore /usr/local/bin/banc-check-udp
 USER banc
 VOLUME /var/lib/banc
 # HTTP: API, web admin and relay. UDP: optional direct iroh connections.

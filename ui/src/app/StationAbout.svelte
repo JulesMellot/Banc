@@ -2,10 +2,13 @@
 <script lang="ts">
   import type { AgentStatus } from '../lib/agent';
   import { t } from '../lib/i18n';
+  import { wayText, whyKey } from '../lib/link';
 
   let { status }: { status: AgentStatus } = $props();
 
   const enrollment = $derived(status.enrollment);
+  const server = $derived(status.ways?.server);
+  const why = $derived(server ? whyKey(server, 'machine') : null);
 </script>
 
 {#if enrollment}
@@ -16,6 +19,19 @@
     <dd class={{ connected: 'ok', connecting: 'warn', revoked: 'bad' }[enrollment.connection]}>
       {t(`connection.${enrollment.connection}`)}
     </dd>
+    {#if server}
+      <dt>{t('workstation.link')}</dt>
+      <dd>
+        {wayText(server)}
+        {#if why}<br /><small>{t(why)}</small>{/if}
+      </dd>
+    {/if}
+    {#each status.ways?.peers ?? [] as peer (`${peer.purpose} ${peer.key}`)}
+      <dt>
+        {t(`link.peer.${peer.purpose}`, { name: peer.name ?? t('link.another') })}
+      </dt>
+      <dd>{wayText(peer)}</dd>
+    {/each}
     <dt>{t('workstation.server')}</dt>
     <dd>{enrollment.server}</dd>
     <dt>{t('workstation.role')}</dt>

@@ -69,7 +69,7 @@ start_server() {
     -v "$(service backups):/var/lib/banc-backups:ro" \
     -v "$(service requests):/var/lib/banc-backup-requests" \
     --entrypoint sh "$server_image" \
-    -c 'BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
+    -c 'BANC_ADDRESS_DISCOVERY=off BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
   answers
 }
 answers() {

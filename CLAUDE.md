@@ -44,6 +44,8 @@ crates/
   banc-backup/      sealed backup of the server: encryption and content
   banc-resolve/     version detection, Python script calls, fake for tests
   banc-tunnel/      TCP tunnel over iroh (PostgreSQL)
+  banc-link/        direct links with no open port: public address, return to direct,
+                    how each link travels
   banc-agent/       binaries: system service (installs, transfers, tunnel), and `banc`,
                     the command for a terminal
   banc-session/     binary: system tray icon + Resolve bridge, in the user session
@@ -75,6 +77,7 @@ Details, with the tools to install, are in `docs/development.md`.
 - `cargo nextest run --workspace` for the tests alone
 - `cargo xtask schema` after adding a migration, then review the diff of `migrations/schema.sql`
 - `cargo xtask dist`: release binaries for the current machine in `dist/<target>/`, `--target <target>` for another target.
+- `dev/direct-links.sh`: direct links, cuts and returns between simulated routers, on Linux, in about a minute
 - `cargo xtask idle-bench`: memory and CPU at rest on Linux, the agent alone, the agent enrolled and connected, the session helper
 - `cargo xtask hooks`: enables the `commit-msg` hook
 
@@ -99,7 +102,7 @@ Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac 
 
 Phase 1 decisions (server side):
 
-- **iroh 1.4** (QUIC through `noq`, not `quinn`), `tls-ring`, `presets::Minimal`: no n0 relays, no n0 DNS. Key types come from `iroh-base` (`banc_proto::keys` re-exports them): one Ed25519 implementation for machine keys, admin key and signatures.
+- **iroh 1.7** (QUIC through `noq`, not `quinn`), `tls-ring`, `presets::Minimal`: no n0 relays, no n0 DNS. One exception, for an address and never for traffic: see direct links, in the phase 8 decisions. Key types come from `iroh-base` (`banc_proto::keys` re-exports them): one Ed25519 implementation for machine keys, admin key and signatures.
 - **Signatures** always go through `banc_proto::keys::sign` / `verify`, with a domain label (`banc/enroll/1`, `banc/admin-key/1`). Phase 2 adds `banc/manifest/1`. A signature for one purpose is never valid for another.
 - **Enrollment over HTTPS**, signed with the machine key. The relay and the control channel only accept enrolled keys, so an unenrolled machine has nothing but HTTPS.
 - **Control channel**: one iroh connection per agent, ALPN `banc/control/1`, length-prefixed JSON frames (64 KB max), heartbeat every 5 minutes. The server can push on it later; it carries data, never commands.
@@ -225,6 +228,7 @@ Phase 8 decisions:
 - **Links to watch an export** (`banc_server::review`, `ui/src/review`): the only door for people outside of the team. A viewer's session opens one link: never answer it with a path, a project, a machine or a person, and never tell an unknown link from an ended one. No conversion, and nothing of the video on the disk of the VPS. A place is a frame number, never a time. A drawing is a list of strokes (`banc_proto::review`), never SVG nor HTML, and what a viewer types is only ever shown as text. The Tauri window is built with `build:window`, without this page. See [the server](docs/server.md#links-to-watch-an-export).
 - **Files of a project in Resolve** (`banc_session::rushes::import`, `banc_agent::project::importable`, `banc_server::in_resolve`): they come by themselves, once for the whole team. The server keeps the mark and gives the turn; it never asks a workstation to import. Take the turn, list, import, mark, in that order. Whatever publishes a file that already has a clip sets `Commit::in_resolve`. In doubt nothing is imported. See [adding rushes](docs/ingest.md#the-import).
 - **Home page** (`ui/src/invite/Home.svelte`): the page of the invitations when nothing follows `#`, and never for a damaged link (`pageState`). Same page, same policy: no request, and the language is the only thing kept. No link of the page may use a fragment. It presents Banc and nothing else: no form, no installer. See [the server](docs/server.md#the-home-page).
+- **Direct links** (`banc_link`, `banc_proto::direct`, `banc-check-udp`): the relay is only for when a direct path fails, and nobody opens a port: never propose one. The server and the workstations ask an outside service for their public address, and nothing else: it must never become a relay, nor see a name, a key or a file (tested in `crates/banc-link/tests`). The names of the services come from the server (`BANC_ADDRESS_DISCOVERY`, `off` for none) and are checked, like every address it gives (`direct::callable`). Build an endpoint of the agent or the server with `Discovery::configure`, and follow each connection with `Links::follow`. The tries after a fall are bounded (`plan`). `dev/direct-links.sh` tries it all between simulated routers: run it after a change here or of iroh. See [the server](docs/server.md#direct-links-with-no-open-port).
 - **Erasing an archived project** (`banc_proto::erase`, `banc_server::erasure`, `banc_agent::files::erase`): signed by the admin key over the digest of the exact list. The depot checks both before the first file. Never delete a file of the depot another way, and never in the name of the server. Any new place that uses a content must be added to `erasure::contents`. See [peer files](docs/peer-files.md#erasing-on-the-depot).
 
 ## Commits and CI

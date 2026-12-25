@@ -5,26 +5,36 @@
 //! waiting longer each time, up to 5 minutes. Stops for good when the
 //! server says the machine is revoked.
 
+use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use banc_link::{Discovery, Links};
+use banc_proto::collaborators::Team;
 use banc_proto::control::{self, close, AgentMessage, FrameError, ServerMessage};
-use banc_proto::local::Connection as ConnectionState;
+use banc_proto::direct::{self, Outside};
+use banc_proto::keys::PublicKey;
+use banc_proto::local::{self, Connection as ConnectionState, PeerWay, Ways};
 use banc_proto::machine::Inventory;
-use banc_proto::services::{Reply, Request, MAX_ADDRS};
+use banc_proto::services::{Reply, Request};
 use iroh::endpoint::{Connection, ConnectionError, Endpoint, RecvStream};
-use iroh::{EndpointAddr, RelayUrl};
+use iroh::{EndpointAddr, RelayUrl, Watcher};
 use tokio::sync::{watch, Notify};
 
 use crate::state::Enrolled;
-use crate::Shared;
+use crate::{lock, Shared};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(300);
 /// A connection that lasted this long resets the waiting time.
 const STABLE: Duration = Duration::from_secs(60);
+
+/// Several addresses change together, and an address is given back for an
+/// instant when a direct path is tried again.
+const MOVE_SETTLE: Duration = Duration::from_secs(1);
 
 /// How a session with the server ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -60,10 +70,89 @@ pub struct Link {
     pub library_open: watch::Sender<bool>,
     /// The project of the shared library open here, by Resolve's identifier.
     pub project_open: watch::Sender<Option<String>>,
+    /// How this machine is reached from outside.
+    pub discovery: Discovery,
+    /// The open connections, for how each one travels.
+    pub links: Arc<Links<Purpose>>,
+    /// Resolve has the shared library open: a direct path matters.
+    pub library_used: watch::Sender<bool>,
+    /// The names of the other workstations, to show.
+    names: crate::Mutex<HashMap<PublicKey, String>>,
+    /// What the server says of its own way out.
+    server_outside: watch::Sender<Outside>,
     pub calls: crate::collaborators::Calls,
 }
 
+/// What an open connection is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Server,
+    Peer(local::Purpose),
+}
+
 impl Link {
+    pub fn new(discovery: Discovery) -> Self {
+        Self {
+            discovery,
+            ..Self::default()
+        }
+    }
+
+    /// The way to the server, and those to other machines, as they are now.
+    pub fn ways(&self) -> Ways {
+        let there = *self.server_outside.borrow();
+        let (mut server, mut peers) = (None, Vec::<PeerWay>::new());
+        let server_key = self
+            .server
+            .borrow()
+            .as_ref()
+            .map(|server| server.remote_id());
+        let all = self.links.list(
+            self.discovery.outside(),
+            self.discovery.is_searching(),
+            |remote| {
+                if Some(*remote) == server_key {
+                    there
+                } else {
+                    Outside::Unknown
+                }
+            },
+        );
+        for link in all {
+            let purpose = match link.kind {
+                Purpose::Server => {
+                    server = Some(link.way);
+                    continue;
+                }
+                Purpose::Peer(purpose) => purpose,
+            };
+            // Several connections between two machines share their paths.
+            let known = peers
+                .iter()
+                .any(|peer| peer.key == link.remote && peer.purpose == purpose);
+            if !known {
+                peers.push(PeerWay {
+                    key: link.remote,
+                    name: lock(&self.names).get(&link.remote).cloned(),
+                    purpose,
+                    way: link.way,
+                });
+            }
+        }
+        Ways { server, peers }
+    }
+
+    /// Keeps the names that the server gave with the list of the team.
+    pub fn learn_names(&self, team: &Team) {
+        let named = team.machines.iter().filter(|one| !one.name.is_empty());
+        *lock(&self.names) = named.map(|one| (one.key, one.name.clone())).collect();
+    }
+
+    /// Follows a connection with another machine of the team.
+    pub fn follow(&self, purpose: local::Purpose, connection: &Connection) {
+        self.links.follow(Purpose::Peer(purpose), true, connection);
+    }
+
     pub async fn request(&self, request: Request) -> anyhow::Result<Reply> {
         let connection = self
             .server
@@ -123,14 +212,6 @@ pub fn relayed(connection: &Connection) -> bool {
         .any(|path| path.is_selected() && path.is_relay())
 }
 
-/// Round trip to the server on the path in use. The connection measures it
-/// for its own needs: nothing is sent for this.
-pub fn latency_ms(connection: &Connection) -> Option<u32> {
-    let paths = connection.paths();
-    let path = paths.iter().find(|path| path.is_selected())?;
-    u32::try_from(path.rtt().as_millis()).ok()
-}
-
 fn next_wait(wait: Duration) -> Duration {
     (wait * 2).min(LAST_RETRY)
 }
@@ -161,6 +242,7 @@ async fn session(
     let connection = tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(addr, control::ALPN))
         .await
         .map_err(|_| anyhow::anyhow!("timed out"))??;
+    link.links.follow(Purpose::Server, false, &connection);
     let mut inventory = shared.described();
     record_resolve(&inventory);
     let hello = AgentMessage::Hello {
@@ -192,8 +274,15 @@ async fn session(
                 backups,
                 erasures,
                 collaborators,
+                discovery,
             }))) => {
                 tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
+                match direct::hosts(&discovery) {
+                    Ok(hosts) => link.discovery.set_hosts(hosts),
+                    Err(error) => {
+                        tracing::warn!(name: "discovery_refused", "services of address discovery ignored: {error}");
+                    }
+                }
                 (
                     Duration::from_secs(heartbeat_secs.clamp(10, 3600)),
                     packages,
@@ -213,18 +302,12 @@ async fn session(
     link.own_address.send_replace(collaborators);
     link.tunnel
         .send_if_modified(|offered| std::mem::replace(offered, tunnel) != tunnel);
+    let mut registered = None;
     if services {
         link.server.send_replace(Some(connection.clone()));
-        let addresses = endpoint
-            .addr()
-            .ip_addrs()
-            .take(MAX_ADDRS)
-            .copied()
-            .collect();
-        if matches!(
-            link.request(Request::Ready { addresses }).await,
-            Ok(Reply::Ok)
-        ) {
+        let place = Place::now(endpoint, link);
+        if place.tell(link).await {
+            registered = Some(place);
             link.catalog.notify_one();
             if backups {
                 link.backups.send_replace(true);
@@ -254,8 +337,13 @@ async fn session(
     reports.mark_changed();
     let notices = listen(&mut recv, shared, link);
     tokio::pin!(notices);
+    let calls = follow_calls(link, registered.is_some());
+    let moves = follow_moves(endpoint, link, registered);
+    tokio::pin!(moves, calls);
     loop {
         tokio::select! {
+            () = &mut moves => {}
+            () = &mut calls => {}
             _ = ticker.tick() => {
                 let current = shared.described().settled(&inventory);
                 if current.resolve != inventory.resolve { record_resolve(&current); }
@@ -286,6 +374,65 @@ async fn session(
     }
 }
 
+/// Where the others may call this machine.
+#[derive(Clone, PartialEq, Eq)]
+struct Place {
+    addresses: Vec<SocketAddr>,
+    outside: Outside,
+}
+
+impl Place {
+    fn now(endpoint: &Endpoint, link: &Link) -> Self {
+        Self {
+            addresses: direct::announced(endpoint.addr().ip_addrs().copied()),
+            outside: link.discovery.outside(),
+        }
+    }
+
+    async fn tell(&self, link: &Link) -> bool {
+        let request = Request::Ready {
+            addresses: self.addresses.clone(),
+            outside: self.outside,
+        };
+        matches!(link.request(request).await, Ok(Reply::Ok))
+    }
+}
+
+/// Tells the server each time this machine tries for a direct link, which
+/// takes both. Never ends.
+async fn follow_calls(link: &Link, registered: bool) {
+    let mut calls = link.discovery.calls();
+    while registered && calls.changed().await.is_ok() {
+        // An older server refuses, and there is nothing else to do.
+        let _ = link.request(Request::Calling).await;
+    }
+    std::future::pending().await
+}
+
+/// Tells the server each time this machine is reached elsewhere. Never ends.
+/// `said` is `None` for a server that does not want to know.
+async fn follow_moves(endpoint: &Endpoint, link: &Link, said: Option<Place>) {
+    let Some(mut said) = said else {
+        return std::future::pending().await;
+    };
+    let mut addresses = endpoint.watch_addr();
+    let mut outside = link.discovery.subscribe();
+    // Something may have changed since.
+    outside.mark_changed();
+    loop {
+        tokio::select! {
+            Ok(_) = addresses.updated() => {}
+            Ok(()) = outside.changed() => {}
+            else => return std::future::pending().await,
+        }
+        tokio::time::sleep(MOVE_SETTLE).await;
+        let now = Place::now(endpoint, link);
+        if now != said && now.tell(link).await {
+            said = now;
+        }
+    }
+}
+
 /// Follows what the server announces, until its side of the stream ends. A
 /// message this version does not know is skipped.
 async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
@@ -309,6 +456,9 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
             Ok(Some(ServerMessage::RendersWaiting)) => shared.render_notices.any(),
             Ok(Some(ServerMessage::CollaboratorsChanged)) => {
                 link.collaborators.send_replace(());
+            }
+            Ok(Some(ServerMessage::Outside { outside })) => {
+                link.server_outside.send_replace(outside);
             }
             Ok(Some(ServerMessage::NewsWaiting)) => shared.news_notices.any(),
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use banc_platform::paths;
 use banc_platform::{command, machine};
+use banc_proto::direct::Why;
 use banc_proto::local::{AgentStatus, Connection, UpdatePhase, VolumeState};
 use banc_proto::machine::MachineRole;
 use banc_proto::packages::{PackageReport, PackageState};
@@ -163,6 +164,7 @@ pub fn checks(facts: &Facts) -> Vec<Check> {
         return checks;
     };
     checks.push(team(status));
+    checks.extend(direct(status));
     if !depot {
         checks.push(helper(facts));
         checks.push(disk(status));
@@ -264,7 +266,7 @@ fn team(status: &AgentStatus) -> Check {
         return Check::new(name, Mark::Fail, "this machine is not in a team")
             .hint("ask the admin for an invitation, then `banc enroll <link>`");
     };
-    let text = status::team(enrollment, status.latency_ms);
+    let text = status::team(enrollment, status);
     match enrollment.connection {
         Connection::Connected => Check::new(name, Mark::Ok, text),
         Connection::Connecting => Check::new(name, Mark::Fail, text).hint(format!(
@@ -274,6 +276,32 @@ fn team(status: &AgentStatus) -> Check {
         Connection::Revoked => Check::new(name, Mark::Fail, text)
             .hint("ask the admin for a new invitation, then `banc enroll <link>`"),
     }
+}
+
+/// Whether the link to the server is direct, and why not. Banc works through
+/// the relay too: never a failure. Nothing to say to an older service.
+fn direct(status: &AgentStatus) -> Option<Check> {
+    let name = "Link";
+    let way = status.ways.as_ref()?.server.as_ref()?;
+    if !way.relayed {
+        return Some(Check::new(name, Mark::Ok, "direct to the server"));
+    }
+    let why = way.why.unwrap_or(Why::Unknown);
+    let check = |mark| {
+        let text = format!("through the relay: {}", status::reason(why));
+        Check::new(name, mark, text)
+    };
+    Some(match why {
+        Why::Off | Why::Searching => check(Mark::Skip),
+        Why::BlockedHere => check(Mark::Warn)
+            .hint("a firewall stops outgoing UDP; nothing has to be opened for calls from outside"),
+        Why::BlockedThere => {
+            check(Mark::Warn).hint("tell the admin: `banc-check-udp` on the server says more")
+        }
+        Why::ChangingHere | Why::ChangingThere | Why::Unknown => {
+            check(Mark::Warn).hint("Banc works, only slower; nothing to do on this machine")
+        }
+    })
 }
 
 fn helper(facts: &Facts) -> Check {
@@ -532,6 +560,45 @@ mod tests {
                 assert!(check.hint.is_some(), "{check:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_relayed_link_says_why_and_is_no_failure() {
+        let link = |relayed, why| {
+            let mut facts = facts();
+            let way = banc_proto::direct::Way {
+                relayed,
+                since_secs: 60,
+                latency_ms: Some(12),
+                why,
+            };
+            facts.status.as_mut().unwrap().ways = Some(Box::new(banc_proto::local::Ways {
+                server: Some(way),
+                peers: Vec::new(),
+            }));
+            let found = checks(&facts).into_iter().find(|c| c.name == "Link");
+            found.unwrap()
+        };
+        assert_eq!(link(false, None).mark, Mark::Ok);
+        for (why, mark) in [
+            (Why::Off, Mark::Skip),
+            (Why::Searching, Mark::Skip),
+            (Why::BlockedHere, Mark::Warn),
+            (Why::BlockedThere, Mark::Warn),
+            (Why::ChangingHere, Mark::Warn),
+            (Why::ChangingThere, Mark::Warn),
+            (Why::Unknown, Mark::Warn),
+        ] {
+            let check = link(true, Some(why));
+            assert_eq!(check.mark, mark, "{why:?}");
+            assert!(check.text.contains(status::reason(why)), "{check:?}");
+            assert_eq!(check.hint.is_some(), mark == Mark::Warn, "{check:?}");
+        }
+
+        // An older service says nothing about it.
+        let mut facts = facts();
+        facts.status.as_mut().unwrap().ways = None;
+        assert!(checks(&facts).iter().all(|check| check.name != "Link"));
     }
 
     #[test]

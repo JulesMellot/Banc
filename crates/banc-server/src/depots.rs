@@ -40,7 +40,10 @@ impl Depots {
         // Not connected to the server: not called at all.
         let addresses = state.connections.addresses(&depot)?;
         let mut addr = EndpointAddr::new(depot);
-        for address in addresses {
+        let mine: Vec<_> = (network.endpoint.addr().ip_addrs())
+            .map(std::net::SocketAddr::ip)
+            .collect();
+        for address in banc_proto::direct::callable(&addresses, &mine) {
             addr = addr.with_ip_addr(address);
         }
         if let Some(relay) = &network.relay {

@@ -8,7 +8,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use banc_link::{Discovery, Links};
 use banc_proto::control::{self, close, AgentMessage, ServerMessage, HEARTBEAT_INTERVAL};
+use banc_proto::direct::{Outside, Way};
 use banc_proto::keys::PublicKey;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -28,9 +30,13 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: Duration = Duration::from_secs(HEARTBEAT_INTERVAL.as_secs() * 3);
 
 /// The open control connections, by machine key.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Registry {
     connections: Mutex<HashMap<PublicKey, Session>>,
+    /// How each of these connections travels.
+    pub(crate) links: Arc<Links<()>>,
+    /// How the server is reached from outside.
+    pub(crate) discovery: Arc<Discovery>,
     pub(crate) catalog: watch::Sender<()>,
     permissions: watch::Sender<()>,
     pub(crate) projects: watch::Sender<ProjectChanges>,
@@ -50,6 +56,8 @@ pub struct Registry {
 struct Session {
     connection: Connection,
     addresses: Option<Vec<SocketAddr>>,
+    /// What the machine says of its own way out.
+    outside: Outside,
 }
 
 impl Registry {
@@ -62,11 +70,13 @@ impl Registry {
     /// Records a connection. An older connection of the same machine is
     /// closed: an agent only keeps one.
     fn register(&self, key: PublicKey, connection: Connection) {
+        self.links.follow((), false, &connection);
         if let Some(old) = self.lock().insert(
             key,
             Session {
                 connection,
                 addresses: None,
+                outside: Outside::Unknown,
             },
         ) {
             old.connection
@@ -94,6 +104,7 @@ impl Registry {
         key: &PublicKey,
         session: usize,
         addresses: Vec<SocketAddr>,
+        outside: Outside,
     ) -> bool {
         let mut connections = self.lock();
         let Some(current) = connections.get_mut(key) else {
@@ -102,12 +113,33 @@ impl Registry {
         if current.connection.stable_id() != session {
             return false;
         }
-        current.addresses = Some(addresses);
+        (current.addresses, current.outside) = (Some(addresses), outside);
         true
     }
 
     pub(crate) fn addresses(&self, key: &PublicKey) -> Option<Vec<SocketAddr>> {
         self.lock().get(key)?.addresses.clone()
+    }
+
+    /// The way to each connected machine now. `why` is seen from the server.
+    pub fn ways(&self) -> HashMap<PublicKey, Way> {
+        let outside: HashMap<_, _> = {
+            let open = self.lock();
+            open.iter().map(|(key, one)| (*key, one.outside)).collect()
+        };
+        let there = |key: &PublicKey| outside.get(key).copied().unwrap_or_default();
+        let (here, searching) = (self.discovery.outside(), self.discovery.is_searching());
+        let mut ways = HashMap::<PublicKey, Way>::new();
+        for link in self.links.list(here, searching, there) {
+            // The latest one, while a machine replaces its connection.
+            let newer = ways
+                .get(&link.remote)
+                .is_none_or(|known| link.way.since_secs < known.since_secs);
+            if newer {
+                ways.insert(link.remote, link.way);
+            }
+        }
+        ways
     }
 
     /// An admin changed something about a project: every workstation looks.
@@ -270,6 +302,7 @@ async fn handshake(
         backups: true,
         erasures: true,
         collaborators: true,
+        discovery: state.discovery_hosts.clone(),
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -297,6 +330,8 @@ async fn announce(
     let mut erasures = registry.erasures.subscribe();
     let mut switchover = registry.switchover.subscribe();
     let mut collaborators = state.collaborators.subscribe();
+    let mut outside = registry.discovery.subscribe();
+    outside.mark_changed();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
@@ -325,6 +360,7 @@ async fn announce(
                 }
                 continue;
             }
+            _ = outside.changed() => ServerMessage::Outside { outside: *outside.borrow_and_update() },
             () = library::became_available(&mut library) => ServerMessage::LibraryAvailable,
         };
         if control::write_frame(&mut send, &notice).await.is_err() {

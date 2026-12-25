@@ -11,6 +11,7 @@ pub mod collaborators;
 pub mod control;
 pub mod detect;
 pub mod diagnostics;
+pub mod direct;
 pub mod enroll;
 pub mod erase;
 pub mod existing;

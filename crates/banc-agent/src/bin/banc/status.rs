@@ -1,8 +1,10 @@
 //! `banc status`: where Banc stands on this machine.
 
 use banc_platform::{machine, volume};
+use banc_proto::direct::{Way, Why};
 use banc_proto::local::{
-    AgentStatus, Connection, Enrollment, TunnelState, UpdatePhase, UpdateStatus, VolumeState,
+    AgentStatus, Connection, Enrollment, PeerWay, Purpose, TunnelState, UpdatePhase, UpdateStatus,
+    VolumeState,
 };
 use banc_proto::machine::{Inventory, MachineRole};
 use banc_proto::packages::{InstallerPhase, PackageReport, PackageState, WorkstationReport};
@@ -46,7 +48,8 @@ pub fn text(status: &AgentStatus, resolve_open: Option<bool>) -> String {
             machine_text(&status.inventory)
         ),
     ));
-    rows.push(("Team", team(enrollment, status.latency_ms)));
+    rows.push(("Team", team(enrollment, status)));
+    rows.extend(peers(status).into_iter().map(|one| ("", one)));
     if enrollment.machine_role != MachineRole::Depot {
         rows.push(("Projects", projects_disk(status)));
         rows.push(("Resolve", resolve(status, resolve_open)));
@@ -91,16 +94,80 @@ fn role(enrollment: &Enrollment) -> String {
     }
 }
 
-pub fn team(enrollment: &Enrollment, latency_ms: Option<u32>) -> String {
+pub fn team(enrollment: &Enrollment, status: &AgentStatus) -> String {
     let server = &enrollment.server;
     match enrollment.connection {
         Connection::Connected => {
-            let latency = latency_ms.map_or(String::new(), |ms| format!(", {ms} ms"));
-            format!("connected to {server}{latency}")
+            let known = status.ways.as_ref().and_then(|ways| ways.server.as_ref());
+            let link = match (known, status.latency_ms) {
+                (Some(known), _) => format!(", {}", way(known)),
+                (None, Some(ms)) => format!(", {ms} ms"),
+                (None, None) => String::new(),
+            };
+            format!("connected to {server}{link}")
         }
         Connection::Connecting => format!("NOT CONNECTED to {server}, trying"),
         Connection::Revoked => format!("revoked by the admin of {server}"),
     }
+}
+
+/// How a link travels now, since when, and why it is relayed.
+fn way(way: &Way) -> String {
+    let mut text = if way.relayed {
+        "through the relay".to_owned()
+    } else {
+        "direct".to_owned()
+    };
+    if let Some(ms) = way.latency_ms {
+        text.push_str(&format!(", {ms} ms"));
+    }
+    text.push_str(&format!(", for {}", lasting(way.since_secs)));
+    if let Some(why) = way.why.filter(|_| way.relayed) {
+        text.push_str(&format!(" ({})", reason(why)));
+    }
+    text
+}
+
+fn lasting(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        3600..86_400 => format!("{} h", secs / 3600),
+        _ => count((secs / 86_400) as usize, "day"),
+    }
+}
+
+/// Of this machine and the other one, as this machine sees them.
+pub fn reason(why: Why) -> &'static str {
+    match why {
+        Why::Off => "direct links are off on the server",
+        Why::BlockedHere => "UDP does not leave the network of this machine",
+        Why::ChangingHere => "the router here changes its port for each destination",
+        Why::BlockedThere => "UDP does not leave the network of the other side",
+        Why::ChangingThere => "the router of the other side changes its port for each destination",
+        Why::Searching => "Banc is looking for a direct path",
+        Why::Unknown => "no direct path was found",
+    }
+}
+
+/// One line for each open link to another machine.
+fn peers(status: &AgentStatus) -> Vec<String> {
+    let Some(ways) = &status.ways else {
+        return Vec::new();
+    };
+    let line = |peer: &PeerWay| {
+        let name = match &peer.name {
+            Some(name) => format!("\"{name}\""),
+            None => "another machine".to_owned(),
+        };
+        let purpose = match peer.purpose {
+            Purpose::Collaboration => "Resolve",
+            Purpose::Files => "files",
+            Purpose::Unknown => "other",
+        };
+        format!("{name} ({purpose}): {}", way(&peer.way))
+    };
+    ways.peers.iter().map(line).collect()
 }
 
 fn projects_disk(status: &AgentStatus) -> String {
@@ -286,6 +353,28 @@ pub mod tests {
             assert!(text.contains(part), "{part}\n{text}");
         }
         assert!(!text.contains("NOT") && !text.contains("FAILED"), "{text}");
+    }
+
+    #[test]
+    fn how_each_link_travels() {
+        let mut status = healthy();
+        status.ways = serde_json::from_value(json!({
+            "server": { "relayed": true, "since_secs": 200, "latency_ms": 56,
+                "why": "blocked_there" },
+            "peers": [{ "key": banc_proto::keys::SecretKey::from_bytes(&[2; 32]).public(),
+                "name": "PC-SAM", "purpose": "collaboration", "relayed": false,
+                "since_secs": 7300, "latency_ms": 14 }]
+        }))
+        .unwrap();
+        let text = text(&status, None);
+        for part in [
+            "through the relay, 56 ms, for 3 min (UDP does not leave the network of the other side)",
+            "\"PC-SAM\" (Resolve): direct, 14 ms, for 2 h",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert_eq!(lasting(86_400), "1 day");
+        assert_eq!(lasting(59), "59 s");
     }
 
     #[test]

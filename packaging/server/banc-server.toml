@@ -40,6 +40,12 @@ listen = "0.0.0.0:443"
 # connection. Empty: agents go through the relay.
 # public_addrs = ["203.0.113.5:443"]
 
+# The services that tell the server and the workstations their public
+# address, for direct links without an open port: names separated by commas.
+# Empty: two public relays of n0, asked for the address only. "off": nobody is
+# asked, and links between two homes go through the relay.
+# address_discovery = "off"
+
 [relay]
 # The team's iroh relay, run inside the server process. Only enrolled
 # machines may use it.

@@ -17,6 +17,9 @@ services:
       - BANC_INVITE_PAGE=${BANC_INVITE_PAGE:-}
       # Optional: disk space of the media cache, in GB. See docs/server.md.
       - BANC_CACHE_QUOTA_GB=${BANC_CACHE_QUOTA_GB:-0}
+      # Optional: who tells the machines their public address, for direct
+      # links without an open port, `off` for nobody. See docs/server.md.
+      - BANC_ADDRESS_DISCOVERY=${BANC_ADDRESS_DISCOVERY:-}
     expose:
       - "8080"
     volumes:

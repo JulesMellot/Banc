@@ -18,6 +18,9 @@ Options:
   --restore        read an opened backup from standard input, check it and
                    put it in place at the next start; what is there now is
                    kept in a folder next to it
+  --check-udp      ask the services of address discovery what they see of this
+                   machine, print it and exit; works without --config, and
+                   changes nothing
   --stderr         also copy the logs to standard error
   --version        print the version
   --help           print this help
@@ -40,6 +43,7 @@ pub enum Command {
         choose: bool,
     },
     Restore(PathBuf),
+    CheckUdp(Option<PathBuf>),
     Help,
     Version,
 }
@@ -54,6 +58,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut choose = false;
     let mut restore = false;
     let mut admin = None;
+    let mut check_udp = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("config") => config = Some(PathBuf::from(parser.value()?)),
@@ -61,12 +66,19 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("reset-password") => reset_password = true,
             Long("choose") => choose = true,
             Long("restore") => restore = true,
+            Long("check-udp") => check_udp = true,
             Long("admin") => admin = Some(parser.value()?.string()?),
             Long("stderr") => stderr = true,
             Long("version") => return Ok(Command::Version),
             Long("help") => return Ok(Command::Help),
             _ => return Err(arg.unexpected()),
         }
+    }
+    if check_udp {
+        if diagnostics || reset_password || restore || choose || admin.is_some() {
+            return Err("--check-udp goes alone".into());
+        }
+        return Ok(Command::CheckUdp(config));
     }
     let config = config.ok_or("the --config <file> option is required")?;
     if admin.is_some() && !reset_password {
@@ -168,6 +180,19 @@ mod tests {
         for other in ["--diagnostics", "--reset-password"] {
             assert!(parse_args(&[&base[..], &[other]].concat()).is_err());
         }
+    }
+
+    #[test]
+    fn check_udp_needs_nothing() {
+        assert_eq!(
+            parse_args(&["--check-udp"]).unwrap(),
+            Command::CheckUdp(None)
+        );
+        assert_eq!(
+            parse_args(&["--config", "c.toml", "--check-udp"]).unwrap(),
+            Command::CheckUdp(Some("c.toml".into()))
+        );
+        assert!(parse_args(&["--check-udp", "--restore"]).is_err());
     }
 
     #[test]

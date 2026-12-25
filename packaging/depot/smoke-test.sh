@@ -55,7 +55,7 @@ docker network create "$net" >/dev/null
 # Its own address, for the direct iroh connections.
 docker run -d --name "$server" --network "$net" -p 127.0.0.1::8080 -e BANC_DOMAIN=banc.test \
   --entrypoint sh "$server_image" \
-  -c 'BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
+  -c 'BANC_ADDRESS_DISCOVERY=off BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
 docker run -d --name "$caddy" --network "$net" --network-alias banc.test caddy:2-alpine \
   caddy reverse-proxy --from https://banc.test --to "$server:8080" --internal-certs >/dev/null
 api="http://$(docker port "$server" 8080/tcp | head -n 1)/api/v1"

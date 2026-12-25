@@ -17,6 +17,7 @@ banc-backup.workspace = true
 banc-blobs.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true
+banc-link.workspace = true
 banc-platform.workspace = true
 banc-proto.workspace = true
 banc-resolve.workspace = true

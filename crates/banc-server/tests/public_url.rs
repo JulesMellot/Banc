@@ -19,7 +19,7 @@ const PASSWORD: &str = "correct horse battery staple";
 async fn start(dir: &Path) -> Running {
     let text = format!(
         "data_dir = '{}'\n[http]\nlisten = \"127.0.0.1:0\"\n\
-         [iroh]\nlisten = \"127.0.0.1:0\"\n[relay]\nlisten = \"127.0.0.1:0\"\n",
+         [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n[relay]\nlisten = \"127.0.0.1:0\"\n",
         dir.join("data").display()
     );
     let config = Config::parse(&text, dir).unwrap();

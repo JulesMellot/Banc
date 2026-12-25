@@ -160,6 +160,7 @@ S'il est vraiment perdu, révoquez-le, puis installez-en un nouveau. Laissez les
 - L'**Accueil** liste ce qui demande votre attention, sous **À faire**.
 - Dans **Réglages**, le **Journal** garde les événements des 14 derniers jours. **Tout télécharger en JSON** prépare un fichier sans noms ni chemins, à joindre à une demande d'aide.
 - _Le projet a été supprimé dans Resolve_ : ouvrez-le dans **Projets** et cliquez sur **Supprimé dans Resolve ?** L'ouverture suivante en crée un autre, vide. S'il a déjà été archivé, il repart de sa dernière version.
+- _Tout est lent chez quelqu'un_ : dans la page de sa machine, **Liaison** dit si elle parle au serveur directement ou par le relais, plus lent. Vous n'avez aucun port à ouvrir. Si tout le monde passe par le relais, une [commande sur le serveur](../../packaging/server/README.md#direct-links) dit pourquoi.
 - _Mot de passe de l'administration web oublié_ : une [commande sur le serveur](../../packaging/server/README.md#forgotten-admin-password) en donne un nouveau, ou vous laisse le choisir.
 - _Un disque est presque plein_ : libérez de l'espace dans Banc, sur ce poste.
 - Dans **Réglages**, **Notifications** peut aussi écrire dans Discord, Slack ou ntfy. Les noms ne partent que si vous cochez **Envoyer aussi les noms**.

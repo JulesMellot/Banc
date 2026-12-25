@@ -181,6 +181,7 @@ mod tests {
             update: None,
             tunnel: banc_proto::local::TunnelState::default(),
             latency_ms: None,
+            ways: None,
             volume: banc_proto::local::VolumeStatus::default(),
         }
     }

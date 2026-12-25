@@ -79,6 +79,8 @@ An order has no expiry on the depot, because a depot may stay off for months. Th
 3. The [cache of the VPS](#the-cache-of-the-vps), when it has the file, and only while no direct source gives anything. A source that answers `Busy` gives nothing for now.
 4. The relay, one machine at a time, and only when neither a direct one nor the cache works. While a file comes through it, the agent looks for a direct path every 30 seconds, asks the server again who has the file, and stops the relayed transfer as soon as it finds one.
 
+**Machines in two homes** start through the relay, and get a [direct path](server.md#direct-links-with-no-open-port) within a second when their routers allow it.
+
 **Ranges.** A file under 16 MiB comes from one source at a time. A larger one comes from up to 4.
 
 - The first source is asked everything that is missing, in one request. A file with a single source costs what it did before.

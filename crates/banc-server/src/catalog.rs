@@ -133,13 +133,16 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 .collect();
             crate::diagnostics::append(&mut db, id, &records, now)?;
         }
-        Request::Ready { addresses } => {
-            if addresses.len() > MAX_ADDRS || !state.connections.ready(&key, session, addresses) {
+        Request::Ready { addresses, outside } => {
+            if addresses.len() > MAX_ADDRS
+                || !state.connections.ready(&key, session, addresses, outside)
+            {
                 return Ok(Reply::Refused);
             }
             state.connections.catalog.send_replace(());
             state.collaborators.moved(id);
         }
+        Request::Calling => state.connections.discovery.expect_call(),
         Request::Collaborators { elsewhere } => {
             let addresses = |key: &PublicKey| state.connections.addresses(key);
             return state
