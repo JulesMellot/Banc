@@ -41,6 +41,7 @@ The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian
 | `cargo xtask dist --target <target>` | Same for another target, option can be repeated |
 | `packaging/server/smoke-test.sh` | Starts the Compose setup locally and checks it, database included (ports 80 and 443 free, images built as in `pr.yml`) |
 | `packaging/depot/smoke-test.sh` | Starts a server and a depot in containers and finds a published file in the depot (images `banc-server:latest` and `banc-server:depot`, built as in `pr.yml`, no fixed port) |
+| `packaging/server/collaboration-test.sh` | Three workstations in one project of the shared library, with a simulated Resolve (images `banc-server:latest`, `banc-server:depot` and `banc-server:postgres`, built as in `pr.yml`, no fixed port) |
 | `cargo xtask idle-bench` | Memory and CPU at rest, on Linux: agent alone, agent enrolled, session helper with its icon (needs `dbus-daemon`) |
 | `cargo run --release -p banc-server --example safety_bench <new file>` | Fills a new database with 200 projects, 300,000 files and 1,000,000 locations, and times the first page of the web admin |
 | `cargo xtask pr-title "<title>"` | Checks a PR title |
@@ -52,7 +53,7 @@ The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian
 | `fmt` | `cargo fmt --all --check` |
 | `architecture` | Refuses any OS-specific code outside `banc-platform` |
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| `tests` | `cargo nextest run --workspace --locked`, then the doc tests |
+| `tests` | `cargo nextest run --workspace --locked`, then the doc tests. A test that lasts 3 minutes is ended and fails (`.config/nextest.toml`) |
 | `migrations` | Applies the migrations to an empty database and compares the schema with `migrations/schema.sql` |
 | `frontend` | In `ui/`: `pnpm install --frozen-lockfile`, `lint`, `check`, `test`, `build`, `build:invite` (the page of the invitations, in `ui/dist-invite`) |
 | `app` | Builds `ui/`, then in `ui/src-tauri`: `cargo fmt --check`, `clippy`, `test`, `cargo deny` |

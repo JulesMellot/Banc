@@ -144,9 +144,11 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let mut protocols = IrohRouter::builder(endpoint)
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
         .accept(delivery::ALPN, PackagesProtocol::new(state.clone()));
-    if let Some(library) = &state.library {
-        let tunnel = TunnelProtocol::new(state.clone(), library.postgres());
-        protocols = protocols.accept(banc_tunnel::ALPN, tunnel);
+    if state.library.is_some() {
+        let tunnel = TunnelProtocol::new(state.clone());
+        protocols = protocols
+            .accept(banc_tunnel::ALPN, tunnel.clone())
+            .accept(banc_tunnel::ALPN_OWN_ADDRESS, tunnel);
     }
     if state.cache.is_some() {
         protocols = protocols

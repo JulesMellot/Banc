@@ -33,6 +33,7 @@ Two optional containers next to the server, from one image (`packaging/server/po
 - **One account, one database**, both named `banc`. The account owns its database and is not a superuser: a workstation cannot run a program on the server through it. The superuser only answers on the Unix socket, whose volume the backup container shares.
 - **Password**: 40 hexadecimal characters generated at the first start, in the `password` file of the `banc-postgres-secret` volume. Its group, 10001, is the server's, so the server reads it through a read-only mount of that volume, and no other account can. Both images create the folder with the same rights, because a new volume takes those of the first container that mounts it. Deleting the file and restarting `banc-postgres` generates another, which the server hands out at the next request.
 - **Volumes**: `banc-postgres-data`, `banc-postgres-secret`, `banc-postgres-socket` (nothing to keep) and `banc-backups`, which the server reads for the [backup on the depot](#backups-on-the-depot). `banc-postgres-backup --loop` opens to group 10001 a volume made before that.
+- **Relay** (`banc-library-relay`): a small program of ours beside PostgreSQL, on the `relay.sock` socket of the same volume. See [An address per workstation](#an-address-per-workstation). PostgreSQL does not wait for it.
 - **Major versions**: the image's tag names it, because PostgreSQL 19 cannot read the files of 18. Moving on goes through a backup and a restore.
 - **Memory**: PostgreSQL is limited to 1 GB. See [measurements](measurements.md).
 
@@ -99,6 +100,9 @@ The shared library of Resolve is a PostgreSQL database that only the server can 
 # PostgreSQL of the shared library, host:port, as this server reaches it.
 # A name is looked up at each connection. Without this key, no tunnel.
 postgres = "banc-postgres:5432"
+# The relay beside PostgreSQL, which gives each workstation its own address.
+# Without it, two people cannot have the same project open.
+relay = "/var/lib/banc-postgres/relay.sock"
 # File holding the password of the library's account. The library is off until
 # this file exists. Without this key, the library is on at once, and Banc does
 # not know its password.
@@ -119,6 +123,19 @@ In Docker, `packaging/server/entrypoint.sh` always writes these keys. Without th
 - **Diagnostics.** `tunnel_opened` and `tunnel_closed` per workstation, `tunnel_refused`, and `tunnel_failed` with the fault `database_unreachable` when PostgreSQL does not answer.
 
 The agents learn from the welcome of the control channel (`tunnel: true`) that there is a database. They are not told which.
+
+### An address per workstation
+
+The Resolves of a project [look for each other](workstation.md#between-the-resolves-of-a-project) at the address from which PostgreSQL sees them. A connection made by this server has the server's address, the same for everyone. So the server goes through `banc-library-relay`, which runs in the container of PostgreSQL: it connects from the address it is given, and Linux gives the whole of `127.0.0.0/8` to a program that asks.
+
+- **The address is the server's choice**, from the number of the machine whose key opened the tunnel. The protocol of the tunnel has no field for it.
+- **Only this server reaches the relay**: a socket file in a folder closed to every account but PostgreSQL's and group 10001. It leads to `127.0.0.1:5432` and nowhere else.
+- **The password is still asked.** `pg_hba.conf` trusts no address, `127.0.0.1` included.
+- **Nothing to set.** No new network, port, volume or right: the volume of the password was already there, and the containers stay read-only and without capabilities.
+- **Without the relay**, an older PostgreSQL image for example, the server connects by itself as before, and says so once (`library_shared_address`). The library works, for one person at a time in a project.
+- **Older agents** use `banc/tunnel/1` and keep the shared address. Those that carry the connections between Resolves use `banc/tunnel/2`.
+
+The server also tells an agent who is in the team and who has the library open (`Request::Collaborators`), and announces each change. Nothing of it is stored: `banc_server::collaborators`.
 
 ### The library's password
 

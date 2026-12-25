@@ -41,13 +41,15 @@ jobs:
       - name: Build
         run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile -t "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" .
       - name: Build PostgreSQL
-        run: docker build -t "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}" packaging/server/postgres
+        run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile --target postgres -t "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}" .
       - name: Build the depot
         run: docker build --build-arg BANC_REVISION="$GITHUB_SHA" -f packaging/server/Dockerfile --target depot -t "$IMAGE:${GITHUB_SHA}-depot-${{ matrix.arch }}" .
       - name: Check
         run: packaging/server/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Check the depot
         run: packaging/depot/smoke-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-depot-${{ matrix.arch }}"
+      - name: Check the collaboration
+        run: packaging/server/collaboration-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-depot-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Check the restore
         run: packaging/server/restore-test.sh "$IMAGE:${GITHUB_SHA}-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-depot-${{ matrix.arch }}" "$IMAGE:${GITHUB_SHA}-${POSTGRES}-${{ matrix.arch }}"
       - name: Push

@@ -10,6 +10,7 @@ pub mod backup;
 pub mod cache;
 pub mod catalog;
 pub mod client_address;
+pub mod collaborators;
 pub mod config;
 pub mod control;
 pub mod damage;

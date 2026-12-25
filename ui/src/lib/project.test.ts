@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { SyncState } from './agent';
+import type { Apart, SyncState } from './agent';
 import type { Project } from './api';
 import { t } from './i18n';
 import {
@@ -133,6 +133,32 @@ describe('who is in a project', () => {
     ]);
     expect(whoIsIn(present, 8, 1).map((one) => one.key)).toEqual(['team.present']);
     expect(whoIsIn(present, 9, 1)).toEqual([]);
+  });
+
+  it('says what keeps two workstations from having it open together', () => {
+    const keys = (mine: Apart | undefined, theirs: Apart | undefined) =>
+      whoIsIn(
+        [
+          { ...at(7, 1, 'Paul'), apart: mine },
+          { ...at(7, 2, 'Léa'), apart: theirs },
+        ],
+        7,
+        1,
+      )
+        .map((one) => one.key)
+        .slice(0, -1);
+    expect(keys(undefined, undefined)).toEqual(['team.present']);
+    expect(keys(undefined, 'agent')).toEqual(['team.present_apart', 'team.apart.agent']);
+    expect(keys('port', undefined)).toEqual(['team.present_apart', 'team.apart.port_here']);
+    expect(keys(undefined, 'port')).toEqual(['team.present_apart', 'team.apart.port']);
+    expect(keys('agent', 'server')).toEqual(['team.present_apart', 'team.apart.server']);
+    expect(keys(undefined, 'unknown')).toEqual(['team.present_apart', 'team.apart.unknown']);
+  });
+
+  it('says nothing of it to someone alone in the project', () => {
+    expect(whoIsIn([{ ...at(7, 1, 'Paul'), apart: 'server' }], 7, 1)).toEqual([
+      { key: 'team.present_here' },
+    ]);
   });
 
   it('counts someone on two machines once', () => {

@@ -124,6 +124,13 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 return Ok(Reply::Refused);
             }
             state.connections.catalog.send_replace(());
+            state.collaborators.moved(id);
+        }
+        Request::Collaborators { elsewhere } => {
+            let addresses = |key: &PublicKey| state.connections.addresses(key);
+            return state
+                .collaborators
+                .answer(&db, &machine, elsewhere, addresses);
         }
         Request::Announce { hash, size } => {
             if size > banc_proto::services::MAX_SIZE || (size == 0) != (hash == Hash::of(&[])) {
@@ -283,8 +290,11 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 _ => None,
             };
             let before = position(&db)?;
-            let reply =
+            let mut reply =
                 crate::projects::answer(&mut db, &state.present, &machine, request, &uid, now)?;
+            if let project::Reply::Presence { present } = &mut reply {
+                state.collaborators.mark(present);
+            }
             // A commit sent twice changes nothing the second time.
             if let Some(project) = committed.filter(|_| position(&db).is_ok_and(|p| p != before)) {
                 state

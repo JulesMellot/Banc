@@ -72,6 +72,10 @@ pub enum ServerMessage {
         /// The server knows the requests of [`crate::erase`].
         #[serde(default)]
         erasures: bool,
+        /// The server gives each machine its own address in the shared
+        /// library, and knows the requests of [`crate::collaborators`].
+        #[serde(default)]
+        collaborators: bool,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
@@ -104,6 +108,10 @@ pub enum ServerMessage {
     /// notice: the session helper asks with [`crate::services::Request::News`],
     /// and looks again at the cards that waited for the depot.
     NewsWaiting,
+    /// Another machine opened or closed the shared library, or changed its
+    /// network. Only a notice: a workstation whose Resolve runs asks with
+    /// [`crate::services::Request::Collaborators`].
+    CollaboratorsChanged,
 }
 
 /// Close codes of the control connection.

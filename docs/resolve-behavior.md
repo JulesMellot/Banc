@@ -116,6 +116,38 @@ Resolve seems to need a moment after its settings changed, and a longer one on t
 
 On both systems, `MediaStorage` lists numbered PNG files one by one, and `AddItemListToMediaPool` makes a still of each. `ImportMedia([{"FilePath": ".../shot.%04d.png", "StartIndex": 1, "EndIndex": 3}])` makes one clip, whose path names the whole sequence. [What Banc does](ingest.md#image-sequences).
 
+## Several people in one project
+
+Seen on 2026-12-25 with the Mac (21.0.4) and the PC (21.1), in one project of the team's library, through the tunnel. The project opened on both, then the Mac's Resolve closed it. Its log:
+
+```
+Failed connecting to collaborator [name] on IP 10.0.8.4 port 50059
+Unable to establish network connections to all collaboration clients, close project
+```
+
+**Measured**
+
+- Each Resolve listens on `0.0.0.0:50059` once a project in collaboration is open, and stops when it closes.
+- It looks for the others at the address from which PostgreSQL sees them. `10.0.8.4` was the container of the Banc server, the same for everyone; before a redeployment it was `10.0.8.3`, and so was the address in the log.
+- A colleague that cannot be reached closes the project.
+- On Windows, a program can listen on `127.0.0.2:50059` next to a Resolve on `0.0.0.0:50059`, and gets what is sent to that address.
+
+**Said by Blackmagic's staff on their forum**: the ports go from 50059 to 50314, and Resolve takes the next one when one is busy.
+
+**Assumed, not measured**
+
+- A Resolve learns the port of a colleague, rather than trying the whole range. The log names one port, which suggests it, but both used the first one that day. **Banc depends on it** as soon as a Mac or a Linux workstation is in the project, since their ports are not the first ones. If Resolve tried the range from 50059, a PC looking for a Mac would find itself: only the four ports of a colleague are taken at their address, and the Resolve of the machine answers on the others.
+- A Resolve that finds its port taken by Banc takes the next one, on macOS and on Linux. That the system refuses it the port is measured (below), what Resolve then does is not.
+- A colleague whose address accepts, then cuts the connection at once, is taken for someone who left. If Resolve closes the project instead, the entry that a crashed Resolve leaves in the database is enough to keep the others out, until it is gone.
+- Nothing else goes from one Resolve to another, on UDP for example.
+
+**The systems, without Resolve**
+
+- Linux: a port listened on at one local address cannot be taken on all of them, whatever the options and the order.
+- macOS 26.7, on a GitHub machine with two users, 2026-12-25: a program of the administrator listens on 50059 to 50066 of one `127.77` address. A program of another user that then wants all the addresses gets 50067, on IPv4 or IPv6, with or without `SO_REUSEADDR` and `SO_REUSEPORT`. When the first one stops, it gets 50059 again.
+
+What Banc does with it: [the workstation](workstation.md#between-the-resolves-of-a-project). `packaging/server/collaboration-test.sh` plays it with a simulated Resolve that keeps to the measured part, and closes its project like the real one when the database gives everyone the same address.
+
 ## The checks
 
 `works` and `differs` are the statuses of the report. "not tried": it needed a rendered file.

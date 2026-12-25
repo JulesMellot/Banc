@@ -121,6 +121,12 @@ pub struct CollaborationConfig {
     /// reaches it. The only place the workstations' tunnels lead to. When
     /// absent, there is no tunnel.
     pub postgres: Option<String>,
+    /// Socket file of the relay that runs beside the database and gives each
+    /// machine its own address there (`banc_tunnel::relay`). While it does
+    /// not exist, or without this key, the machines reach the database at
+    /// `postgres`, all from the address of this server: one person at a time
+    /// in a project.
+    pub relay: Option<PathBuf>,
     /// File that holds the password of the library, written by the database's
     /// container. The library is offered to the workstations once this file
     /// exists, even if that is after the server started. When absent, the
@@ -265,6 +271,14 @@ impl Config {
             return Err(ConfigError::Invalid(
                 "collaboration.postgres must be host:port",
             ));
+        }
+        if let Some(socket) = &config.collaboration.relay {
+            if config.collaboration.postgres.is_none() || socket.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.relay needs a path, and collaboration.postgres",
+                ));
+            }
+            config.collaboration.relay = Some(base.join(socket));
         }
         if let Some(file) = &config.collaboration.password_file {
             if config.collaboration.postgres.is_none() || file.as_os_str().is_empty() {
@@ -486,6 +500,8 @@ mod tests {
         );
         for bad in [
             "password_file = \"/p\"",
+            "relay = \"/r\"",
+            "postgres = \"db:5432\"\nrelay = \"\"",
             "postgres = \"db:5432\"\npassword_file = \"\"",
             "postgres = \"db:5432\"\npassword_file = \"/p\"\ndump_request = \"/r\"",
             "postgres = \"db:5432\"\npassword_file = \"/p\"\nbackups_dir = \"/b\"\ndump_request = \"\"",

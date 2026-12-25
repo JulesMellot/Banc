@@ -6,6 +6,7 @@ use banc_agent::project::free::{Freed, Kept, Plan, Reason};
 use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
 use banc_agent::project::media::Media;
 use banc_agent::project::{IssueKind, Report};
+use banc_proto::collaborators::Apart;
 use banc_proto::local::{Request, Response, VolumeState};
 use banc_proto::project::{self, Class, Presence, Project, Reply};
 use serde_json::{json, Value};
@@ -134,7 +135,25 @@ fn presence_table(present: &[Presence], projects: &[Project]) -> String {
         let project = found.map_or_else(|| format!("project {}", one.project), title);
         rows.push(vec![project, one.user.clone(), one.machine.clone()]);
     }
-    out::table(&rows)
+    let mut text = out::table(&rows);
+    for one in present {
+        if let Some(apart) = one.apart {
+            text.push_str(&format!("\n{}", kept_apart(apart, &one.machine)));
+        }
+    }
+    text
+}
+
+fn kept_apart(apart: Apart, machine: &str) -> String {
+    let todo = match apart {
+        Apart::Agent => "update Banc there first",
+        Apart::Server => "update the server first",
+        Apart::Port => "close and open Resolve there first",
+        Apart::Unknown => "check that Banc is up to date everywhere",
+    };
+    format!(
+        "Do not open the project of {machine} at the same time, Resolve would close it: {todo}."
+    )
 }
 
 pub fn create(options: &Options, name: &str) -> anyhow::Result<Exit> {
@@ -735,10 +754,17 @@ mod tests {
             machine_id: 1,
             user: "Lea".to_owned(),
             machine: "MAC".to_owned(),
+            apart: None,
         };
         let text = presence_table(&[one(7), one(8)], &projects);
         assert!(text.contains("Film (Le film)  Lea     MAC"), "{text}");
         assert!(text.contains("project 8"));
+        assert!(!text.contains("at the same time"), "{text}");
+
+        let mut old = one(7);
+        old.apart = Some(Apart::Agent);
+        let text = presence_table(&[old], &projects);
+        assert!(text.contains("update Banc there first"), "{text}");
     }
 
     #[test]

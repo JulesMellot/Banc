@@ -60,7 +60,14 @@ impl Tunnel {
                                 })
                                 .ok()
                         };
-                        exit::serve(&connection, &target, admit, |_| {}).await
+                        let connect = move || {
+                            let target = target.clone();
+                            async move {
+                                let tcp = exit::direct(&target).await?;
+                                Ok(Box::new(tcp) as Box<dyn exit::Database>)
+                            }
+                        };
+                        exit::serve(&connection, connect, admit, |_| {}).await
                     });
                 }
             }

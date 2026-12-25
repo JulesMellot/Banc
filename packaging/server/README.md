@@ -81,6 +81,8 @@ There is nothing else to fill in: the password is generated at the first start. 
 
 The server notices the library within a few seconds, without a restart. On each workstation, open Banc with Resolve open: the window shows four values to paste once into Resolve, then opens the library by itself.
 
+Two people can only have the same project open if everything knows how to connect their Resolves: the server, PostgreSQL and Banc on each workstation. After an update from an older version, redeploy the application, which downloads both images again, then update Banc on the workstations. Until then the library works for one person at a time in a project, and Banc says which machine to update.
+
 To turn it off, remove the variable and deploy again. If `banc-postgres` and `banc-postgres-backup` are still running, stop the application and start it again. The data, the backups and the password stay in their volumes, so workstations still see a library, but an unreachable one.
 
 ### Backups

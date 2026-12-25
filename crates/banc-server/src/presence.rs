@@ -118,6 +118,7 @@ impl Present {
                 machine_id,
                 user,
                 machine,
+                apart: None,
             });
             if present.len() == MAX_PRESENT {
                 break;

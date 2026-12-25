@@ -36,6 +36,9 @@ pub struct Settings {
     pub resolve: ResolveState,
     /// See [`CHECK`].
     pub check: Duration,
+    /// Carries the connections between the Resolves too. An agent that does
+    /// not is served as an older one.
+    pub collaborators: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +47,7 @@ impl Default for Settings {
             address: banc_tunnel::LOCAL_ADDR,
             resolve: Arc::new(banc_platform::machine::resolve_state),
             check: CHECK,
+            collaborators: true,
         }
     }
 }
@@ -63,9 +67,10 @@ pub(crate) async fn run(
             return std::future::pending().await;
         }
         tokio::select! {
-            () = follow_resolve(endpoint, enrolled, shared, settings) => {}
+            () = follow_resolve(endpoint, enrolled, shared, link, settings) => {}
             _ = offered.wait_for(|offered| !*offered) => {}
         }
+        link.library_open.send_replace(false);
     }
 }
 
@@ -73,6 +78,7 @@ async fn follow_resolve(
     endpoint: &Endpoint,
     enrolled: &Enrolled,
     shared: &Arc<Shared>,
+    link: &Link,
     settings: &Settings,
 ) {
     shared.set_tunnel(TunnelState::WaitingForResolve);
@@ -109,10 +115,13 @@ async fn follow_resolve(
         };
         shared.set_tunnel(TunnelState::Open);
         tracing::info!(name: "tunnel_opened", address = %settings.address, "Resolve is open: tunnel to the shared library opened");
+        let linked = settings.collaborators && *link.own_address.borrow();
+        link.library_open.send_replace(linked);
         tokio::select! {
-            () = carry(endpoint, enrolled, shared, &listener, first) => {}
+            () = carry(endpoint, enrolled, shared, link, settings, &listener, first) => {}
             () = until_closed(settings) => {}
         }
+        link.library_open.send_replace(false);
         port = Some(listener);
         shared.set_tunnel(TunnelState::WaitingForResolve);
         tracing::info!(name: "tunnel_closed", "Resolve is closed: tunnel closed");
@@ -217,15 +226,24 @@ async fn carry(
     endpoint: &Endpoint,
     enrolled: &Enrolled,
     shared: &Arc<Shared>,
+    link: &Link,
+    settings: &Settings,
     listener: &TcpListener,
     first: Option<TcpStream>,
 ) {
     let addr = server_addr(enrolled);
     let endpoint = endpoint.clone();
+    let own_address = link.own_address.subscribe();
+    let collaborators = settings.collaborators;
     let dial = move || {
         let (endpoint, addr) = (endpoint.clone(), addr.clone());
+        let alpn = if collaborators && *own_address.borrow() {
+            banc_tunnel::ALPN_OWN_ADDRESS
+        } else {
+            banc_tunnel::ALPN
+        };
         async move {
-            tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(addr, banc_tunnel::ALPN))
+            tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(addr, alpn))
                 .await
                 .map_err(|_| "timed out".to_owned())?
                 .map_err(|error| error.to_string())
@@ -285,6 +303,7 @@ mod tests {
             address: "127.0.0.1:0".parse().unwrap(),
             resolve: Arc::new(|| None),
             check: Duration::from_millis(1),
+            collaborators: false,
         };
         let wait = Duration::from_millis(50);
         let mut port = None;

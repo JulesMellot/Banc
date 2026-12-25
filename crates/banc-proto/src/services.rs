@@ -104,6 +104,13 @@ pub enum Request {
     News {
         after: i64,
     },
+    /// The machines whose Resolve this one may have to reach. Never for a
+    /// depot. An older server closes the stream without a reply.
+    Collaborators {
+        /// The Resolve of this machine listens, but not on the ports where
+        /// the others look for it.
+        elsewhere: bool,
+    },
 }
 
 /// Most machines in a [`Reply::Holders`] and in a [`Request::Release`].
@@ -180,5 +187,8 @@ pub enum Reply {
         /// Up to where the server looked, even if nothing is left to tell.
         latest: i64,
         news: Vec<crate::news::News>,
+    },
+    Collaborators {
+        team: crate::collaborators::Team,
     },
 }

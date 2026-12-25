@@ -259,6 +259,7 @@ impl Station for Fake {
                     machine_id,
                     user: user.to_owned(),
                     machine: "Station".to_owned(),
+                    apart: None,
                 });
                 return Ok(Reply::Presence {
                     present: present.collect(),

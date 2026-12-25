@@ -9,6 +9,7 @@
 
 pub mod backup;
 pub mod changes;
+pub mod collaborators;
 pub mod control;
 pub mod detect;
 mod diagnostics;
@@ -504,11 +505,16 @@ async fn serve(
                 // Never ends by itself.
                 break Ok(());
             }
+            () = collaborators::run(&bound, relay_url(&enrolled), &config.state_dir, &link, config.tunnel.check), if enrolled.machine_role != MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
             () = &mut journal => break Ok(()),
             () = control::maintain(&bound, &enrolled, &shared, &link) => {
                 drop(journal);
                 *lock(&shared.files) = None;
                 shared.set_tunnel(TunnelState::Off);
+                collaborators::clean(&config.state_dir).await;
                 // Revoked: nothing left to do until a new invitation.
                 tokio::select! {
                     changed = receiver.changed() => {
@@ -534,6 +540,7 @@ async fn serve(
             }
         }
     };
+    collaborators::clean(&config.state_dir).await;
     // The agent only ends once its endpoint is gone: a client must not reach
     // an agent that will never answer.
     let _ = stop_local.send(());
@@ -563,6 +570,12 @@ fn load(config: &Config) -> anyhow::Result<Option<(Enrolled, SecretKey)>> {
     }
 }
 
+/// The relay of the team. [`bind`] refuses an address that is not one.
+fn relay_url(enrolled: &Enrolled) -> Option<RelayUrl> {
+    let url = enrolled.server_info.relay_url.as_deref()?;
+    RelayUrl::from_str(url).ok()
+}
+
 /// The machine's iroh endpoint, with the team's relay as home relay.
 async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
     let relay = enrolled
@@ -576,9 +589,13 @@ async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
         Some(url) => RelayMode::Custom(RelayMap::from(url)),
         None => RelayMode::Disabled,
     };
+    let mut protocols = vec![banc_blobs::transfer::ALPN.to_vec()];
+    if enrolled.machine_role != MachineRole::Depot {
+        protocols.push(banc_tunnel::peer::ALPN.to_vec());
+    }
     Endpoint::builder(presets::Minimal)
         .secret_key(key)
-        .alpns(vec![banc_blobs::transfer::ALPN.to_vec()])
+        .alpns(protocols)
         .relay_mode(relay_mode)
         .bind()
         .await

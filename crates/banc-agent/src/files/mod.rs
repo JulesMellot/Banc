@@ -27,9 +27,9 @@ use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
 use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
-use iroh::endpoint::{RecvStream, SendStream};
+use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -46,6 +46,9 @@ pub(crate) use local::{hold, receive, send, SourceBusy};
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(300);
 const PARALLEL: usize = 4;
+/// Connections taken at once, those to the Resolve of this machine included:
+/// they are handed over as soon as they are known.
+const INCOMING: usize = SERVED + 32;
 /// Connections served at once. A receiver may ask for its files here and
 /// elsewhere at the same time: more than its own [`PARALLEL`].
 const SERVED: usize = 8;
@@ -82,6 +85,21 @@ pub(crate) struct Files {
     team: Enrolled,
     filler: cache::Filler,
     ledger: traffic::Ledger,
+}
+
+/// Accepts a connection. One for the files comes with its place among
+/// [`SERVED`], and is refused without one; the others are between Resolves.
+async fn welcome(
+    incoming: Incoming,
+    slots: &Arc<Semaphore>,
+) -> Option<(Connection, Option<OwnedSemaphorePermit>)> {
+    let mut accepting = incoming.accept().ok()?;
+    let slot = if accepting.alpn().await.ok()? == banc_tunnel::peer::ALPN {
+        None
+    } else {
+        Some(slots.clone().try_acquire_owned().ok()?)
+    };
+    Some((accepting.await.ok()?, slot))
 }
 
 impl Files {
@@ -138,18 +156,23 @@ impl Files {
 
     async fn accept(self: &Arc<Self>) {
         let mut uploads = JoinSet::new();
+        let slots = Arc::new(Semaphore::new(SERVED));
         loop {
             tokio::select! {
                 Some(_) = uploads.join_next(), if !uploads.is_empty() => {}
                 incoming = self.endpoint.accept() => {
                     let Some(incoming) = incoming else { return };
-                    if uploads.len() >= SERVED {
+                    if uploads.len() >= INCOMING {
                         incoming.refuse();
                         continue;
                     }
-                    let files = self.clone();
+                    let (files, slots) = (self.clone(), slots.clone());
                     uploads.spawn(async move {
-                        let Ok(Ok(connection)) = timeout(HANDSHAKE, incoming).await else { return };
+                        let Ok(Some((connection, slot))) = timeout(HANDSHAKE, welcome(incoming, &slots)).await else { return };
+                        let Some(_slot) = slot else {
+                            files.link.calls.take(connection);
+                            return;
+                        };
                         let mut permissions = files.link.permissions.subscribe();
                         tokio::select! {
                             result = files.serve(&connection) => {
@@ -167,10 +190,7 @@ impl Files {
     }
 
     /// One request per stream, until the peer has no other.
-    async fn serve(
-        self: &Arc<Self>,
-        connection: &iroh::endpoint::Connection,
-    ) -> anyhow::Result<()> {
+    async fn serve(self: &Arc<Self>, connection: &Connection) -> anyhow::Result<()> {
         ensure!(
             connection.alpn() == transfer::ALPN,
             "unexpected file protocol"
@@ -207,7 +227,7 @@ impl Files {
 
     async fn serve_file(
         &self,
-        connection: &iroh::endpoint::Connection,
+        connection: &Connection,
         counter: Arc<Counter>,
         mut send: SendStream,
         mut recv: RecvStream,
@@ -281,6 +301,13 @@ impl Files {
     }
 
     pub async fn project(&self, request: project::Request) -> anyhow::Result<project::Reply> {
+        if let project::Request::Present { resolve, .. } = &request {
+            self.link.project_open.send_if_modified(|open| {
+                let changed = open != resolve;
+                open.clone_from(resolve);
+                changed
+            });
+        }
         match self.link.request(Request::Project { request }).await? {
             Reply::Project { reply } => Ok(reply),
             _ => anyhow::bail!("the server refused this machine"),
@@ -369,11 +396,7 @@ impl Files {
         Ok(entry)
     }
 
-    async fn connect(
-        &self,
-        source: &Source,
-        relay: bool,
-    ) -> anyhow::Result<iroh::endpoint::Connection> {
+    async fn connect(&self, source: &Source, relay: bool) -> anyhow::Result<Connection> {
         let mut addr = EndpointAddr::new(source.key);
         for address in &source.addresses {
             addr = addr.with_ip_addr(*address);
@@ -453,7 +476,7 @@ fn unix_now() -> i64 {
 }
 
 /// A large transfer may run for hours. Limit inactivity instead of duration.
-async fn stalled(connection: &iroh::endpoint::Connection, receiving: bool) {
+async fn stalled(connection: &Connection, receiving: bool) {
     let progress = || {
         let stats = connection.stats();
         if receiving {

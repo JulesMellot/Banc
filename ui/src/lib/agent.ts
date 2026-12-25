@@ -311,12 +311,18 @@ export function openNotes(
   return notes;
 }
 
+/** Why a workstation cannot have a project open with others: its Banc is too
+ * old, the server is, or its Resolve listens elsewhere than expected. */
+export type Apart = 'agent' | 'server' | 'port' | 'unknown';
+
 /** A workstation that has a project open in Resolve. */
 export interface Presence {
   project: number;
   machine_id: number;
   user: string;
   machine: string;
+  /** Absent: nothing known against it. */
+  apart?: Apart;
 }
 
 /** About the files deleted here to free some space, when the project opens. */

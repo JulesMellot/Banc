@@ -3,6 +3,9 @@
 # The NAS depot (packaging/depot) is a target of the same file, so that both
 # programs share the dependencies compiled once:
 #   docker build -f packaging/server/Dockerfile --target depot -t banc-server:depot .
+# So is the shared library (packaging/server/postgres), which needs a small
+# program of ours beside PostgreSQL:
+#   docker build -f packaging/server/Dockerfile --target postgres -t banc-server:postgres .
 
 FROM node:22-trixie-slim AS admin
 WORKDIR /src/ui
@@ -24,7 +27,8 @@ COPY ui/src/lib/i18n/ ui/src/lib/i18n/
 ARG BANC_REVISION
 # Optional: fewer jobs on a small machine.
 ARG CARGO_BUILD_JOBS
-RUN cargo build --release --locked -p banc-server --bin banc-server
+RUN cargo build --release --locked -p banc-server --bin banc-server \
+    -p banc-tunnel --bin banc-library-relay
 
 # Only built for the depot target.
 FROM server AS agent
@@ -52,6 +56,30 @@ USER banc
 VOLUME /var/lib/banc
 # No EXPOSE: the depot only connects outwards.
 ENTRYPOINT ["/usr/local/bin/banc-depot"]
+
+# The team's shared Resolve library: PostgreSQL, its hourly backups and the
+# command that restores one. The major version is also in the image's tag
+# (postgres-18): the data of one major version cannot be read by the next.
+FROM postgres:18-trixie AS postgres
+LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
+# Same group id as the server's image, which reads the library's password and
+# its latest backup.
+RUN groupadd --gid 10001 banc && usermod --append --groups banc postgres \
+    && install -d -o postgres -g banc -m 2750 /var/lib/banc-postgres /var/lib/banc-backups \
+    && install -d -o 10001 -g banc -m 0755 /var/lib/banc-backup-requests
+COPY --from=server /src/target/release/banc-library-relay /usr/local/bin/banc-library-relay
+COPY packaging/server/postgres/pg_hba.conf /etc/banc-postgres/pg_hba.conf
+COPY --chmod=0755 packaging/server/postgres/create-library.sh /docker-entrypoint-initdb.d/create-library.sh
+COPY --chmod=0755 packaging/server/postgres/entrypoint.sh /usr/local/bin/banc-postgres
+COPY --chmod=0755 packaging/server/postgres/backup.sh /usr/local/bin/banc-postgres-backup
+COPY --chmod=0755 packaging/server/postgres/restore.sh /usr/local/bin/banc-postgres-restore
+COPY --chmod=0755 packaging/server/postgres/password.sh /usr/local/bin/banc-postgres-password
+USER postgres
+VOLUME ["/var/lib/banc-postgres", "/var/lib/banc-backups"]
+# Over TCP: during the first start, PostgreSQL only answers on its socket.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=6 \
+    CMD ["pg_isready", "--quiet", "--host=127.0.0.1", "--username=banc", "--dbname=banc"]
+ENTRYPOINT ["/usr/local/bin/banc-postgres"]
 
 FROM debian:trixie-slim
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
