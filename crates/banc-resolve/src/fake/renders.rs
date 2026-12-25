@@ -63,7 +63,7 @@ impl World {
         if self.rendering.is_some() {
             return refused(NotRendered::Rendering);
         }
-        let fault = self.render_fault;
+        let (fault, unsaved) = (self.render_fault, self.unsaved);
         let preset = self.presets.get(&order.preset).cloned();
         let project = match self.enter(&order.place)? {
             Ok(project) => project,
@@ -86,10 +86,12 @@ impl World {
         let Some(preset) = preset else {
             return refused(NotRendered::Preset);
         };
-        if matches!(
-            fault,
-            Some(RenderFault::Refused | RenderFault::SettingsLost)
-        ) {
+        if unsaved
+            || matches!(
+                fault,
+                Some(RenderFault::Refused | RenderFault::SettingsLost)
+            )
+        {
             return refused(NotRendered::Refused);
         }
         let first = timeline.items.iter().find_map(|item| item.clip.as_ref());
@@ -133,7 +135,10 @@ impl World {
         if !is_temporary(&order.name) || order.name == crate::renders::TAG {
             return Err(not_ours());
         }
-        let hidden = self.rendering.is_some();
+        let hidden = match self.library_is_told() {
+            Err(BridgeError::Rendering) => true,
+            other => other.map(|()| false)?,
+        };
         if !hidden && !self.database.is(&order.library) {
             return Ok(Removing::OtherLibrary);
         }
@@ -170,7 +175,11 @@ impl World {
         if self.fault == Some(super::Fault::Closed) {
             return Ok(Quitting::Quitting);
         }
-        self.answers()?;
+        match self.library_is_told() {
+            // The project that renders is open.
+            Ok(()) | Err(BridgeError::Rendering) => {}
+            Err(error) => return Err(error),
+        }
         if self.leave(false).is_some() {
             return Ok(Quitting::ProjectOpen);
         }

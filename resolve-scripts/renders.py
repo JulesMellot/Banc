@@ -122,7 +122,8 @@ def start(resolve, request):
         return {"state": "not_started", "reason": "not_reloaded"}
     found = prepare(session, request)
     if isinstance(found, dict):
-        if session.change(session.project, "StartRendering", [found["JobId"]]):
+        ready = rushes.settle(session)
+        if ready and session.change(session.project, "StartRendering", [found["JobId"]]):
             return {"state": "started", "job": found["JobId"]}
         found = "refused"
     return {"state": "not_started", "reason": found}
@@ -186,6 +187,8 @@ def delete(library, name, was_open):
 def leave(resolve, _request):
     """Closes Resolve if no project is open. Never saves nor closes one."""
     manager = bridge.need(resolve, "GetProjectManager")
+    # Fails while a dialog waits: Resolve would not close.
+    bridge.library_now(manager)
     if bridge.keep_open(manager, False) is not None:
         return {"state": "project_open"}
     bridge.call(resolve, "Quit")

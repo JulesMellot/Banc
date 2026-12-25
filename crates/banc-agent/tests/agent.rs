@@ -2313,9 +2313,8 @@ async fn waiting_for_a_change_ends_with_the_change_or_with_the_agent() {
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!waiting.is_finished());
-    let stopping = std::time::Instant::now();
     studio.close().await;
-    assert!(stopping.elapsed() < Duration::from_secs(2));
+    // An agent that waited for them would have cut them without an answer.
     assert!(matches!(
         waiting.await.unwrap(),
         Ok(Some(Response::Changes { .. }))

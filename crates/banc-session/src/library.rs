@@ -534,6 +534,10 @@ mod tests {
             assert_eq!(here.look(), State::Joined);
         }
         let mut here = workstation();
+        here.bridge.world.dialog = true;
+        let reason = "dialog_open";
+        assert_eq!(here.look(), State::Unverified { reason });
+        let mut here = workstation();
         here.bridge.world.other_databases.push(Database {
             address: None,
             ..wanted()

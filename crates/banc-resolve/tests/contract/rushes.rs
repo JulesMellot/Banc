@@ -239,6 +239,9 @@ contract!(
     rushes_that_a_colleague_imported_are_known,
     what_does_not_come_in_is_listed,
     a_locked_bin_means_later,
+    images_are_a_sequence_only_without_a_doubt,
+    a_sequence_that_grows_is_the_same_one,
+    images_that_are_there_one_by_one_stay_so,
     assets_come_into_the_bins_of_their_folders,
     the_clips_that_use_rushes,
 );
@@ -330,6 +333,7 @@ fn a_refusal_leaves_everything_as_it_was(case: &mut dyn Case) {
             |world| world.render_fault = Some(RenderFault::Refused),
             NotStarted::Refused,
         ),
+        (|world| world.unsaved = true, NotStarted::Refused),
     ] {
         case.change(&|world| world.clone_from(&first));
         case.change(&change);
@@ -508,7 +512,7 @@ fn a_bin_that_holds_something_else_stays(case: &mut dyn Case) {
     assert_eq!(project.render.jobs.len(), 1);
 }
 
-const CARD: [&str; 7] = [
+const CARD: [&str; 9] = [
     "CLIP/A001.mov",
     "CLIP/A002.mxf",
     "CLIP/INDEX.XML",
@@ -516,6 +520,8 @@ const CARD: [&str; 7] = [
     "SEQ/shot.0001.dpx",
     "SEQ/shot.0002.dpx",
     "SEQ/shot.0003.dpx",
+    "SEQ/shot.0004.dpx",
+    "SEQ/shot.0005.dpx",
 ];
 
 fn card(bench: &Bench) {
@@ -533,7 +539,7 @@ fn rushes_come_into_their_bin_once(case: &mut dyn Case) {
     assert_eq!(done.refused, [""; 0]);
     assert_eq!(done.unread.names, ["Rushes/D03/CamA/CLIP/INDEX.XML"]);
     let world = case.world();
-    let names = ["A001.mov", "A002.mxf", "shot.[0001-0003].dpx"];
+    let names = ["A001.mov", "A002.mxf", "shot.[0001-0005].dpx"];
     assert_eq!(in_bin(&world), names);
     // The person stays where they were.
     let (was, is) = (&before.projects[0], &world.projects[0]);
@@ -599,7 +605,7 @@ fn rushes_that_a_colleague_imported_are_known(case: &mut dyn Case) {
             ("m2", r"B:\Film\Rushes\D03\CamA\CLIP\A002.mxf"),
             (
                 "m3",
-                "/Volumes/Banc/Film/Rushes/D03/CamA/SEQ/shot.[0001-0003].dpx",
+                "/Volumes/Banc/Film/Rushes/D03/CamA/SEQ/shot.[0001-0005].dpx",
             ),
             ("m4", "/Volumes/Banc/Pub/Rushes/D03/CamA/CLIP/A003.mov"),
         ] {
@@ -640,6 +646,100 @@ fn a_locked_bin_means_later(case: &mut dyn Case) {
         (0, vec![vec!["D03".to_owned(), "CamA".to_owned()]])
     );
     assert_eq!(case.world(), before);
+}
+
+/// Images of the camera's folder, by their numbers.
+fn images(bench: &Bench, before: &str, numbers: &[&str], after: &str) -> Vec<String> {
+    let names = numbers
+        .iter()
+        .map(|number| format!("{before}{number}{after}"));
+    names
+        .inspect(|name| {
+            bench.write(&format!("Rushes/D03/CamA/{name}"));
+        })
+        .collect()
+}
+
+fn import_all(case: &mut dyn Case, bench: &Bench, files: &[String]) -> RushesImported {
+    let files: Vec<_> = files.iter().map(String::as_str).collect();
+    imported(case, &bench.import(&files))
+}
+
+const FIVE: [&str; 5] = ["0001", "0002", "0003", "0004", "0005"];
+
+fn images_are_a_sequence_only_without_a_doubt(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let mut files = Vec::new();
+    for (before, numbers, after) in [
+        // Two sequences around a hole, the second one too short.
+        (
+            "hole.",
+            &["0001", "0002", "0003", "0004", "0005", "0007", "0008"][..],
+            ".dpx",
+        ),
+        // Of a camera, a phone, or a format of photos.
+        ("DSC_", &FIVE, ".png"),
+        ("IMG_", &FIVE, ".png"),
+        ("photo.", &FIVE, ".jpg"),
+        // Too few digits, a date, a sign of the patterns, a small series.
+        ("logo", &["01", "02", "03", "04", "05"], ".png"),
+        (
+            "plan ",
+            &["20261201", "20261202", "20261203", "20261204", "20261205"],
+            ".png",
+        ),
+        ("100%.", &FIVE, ".png"),
+        ("short.", &FIVE[..4], ".png"),
+        // Several lengths of numbers.
+        (
+            "wide.",
+            &["099998", "099999", "100000", "100001", "100002"],
+            ".png",
+        ),
+    ] {
+        files.extend(images(&bench, before, numbers, after));
+    }
+    let done = import_all(case, &bench, &files);
+    let world = case.world();
+    let sequences: Vec<_> = in_bin(&world)
+        .into_iter()
+        .filter(|name| name.contains('['))
+        .collect();
+    assert_eq!(
+        sequences,
+        ["hole.[0001-0005].dpx", "wide.[099998-100002].png"]
+    );
+    assert_eq!(done.imported, files.len() - 2 * 4);
+    assert_eq!((done.refused.len(), done.unread.count), (0, 0));
+
+    let done = import_all(case, &bench, &files);
+    assert_eq!((done.imported, done.already), (0, files.len() - 2 * 4));
+    assert_eq!(case.world(), world);
+}
+
+fn a_sequence_that_grows_is_the_same_one(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let mut files = images(&bench, "shot.", &FIVE, ".dpx");
+    assert_eq!(import_all(case, &bench, &files).imported, 1);
+    let world = case.world();
+    files.extend(images(&bench, "shot.", &["0006", "0007"], ".dpx"));
+    let done = import_all(case, &bench, &files);
+    assert_eq!((done.imported, done.already), (0, 1));
+    assert_eq!(case.world(), world);
+}
+
+/// What versions before this one imported.
+fn images_that_are_there_one_by_one_stay_so(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let files = images(&bench, "shot.", &FIVE, ".dpx");
+    let path = bench.at("Rushes/D03/CamA/shot.0002.dpx");
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        root.add_clip("c1", "shot.0002.dpx", path.to_str());
+    });
+    let done = import_all(case, &bench, &files);
+    assert_eq!((done.imported, done.already), (4, 1));
+    assert!(in_bin(&case.world()).iter().all(|name| !name.contains('[')));
 }
 
 fn assets_come_into_the_bins_of_their_folders(case: &mut dyn Case) {
@@ -745,6 +845,63 @@ fn the_clips_that_use_rushes(case: &mut dyn Case) {
 
 // What only the script can meet.
 
+/// An image that nobody verified is a hole.
+#[test]
+fn a_sequence_never_holds_an_image_that_is_not_verified() {
+    let mut case = Simulated::new();
+    let bench = Bench::new(&mut case);
+    let files = images(&bench, "shot.", &FIVE, ".dpx");
+    images(&bench, "shot.", &["0006"], ".dpx");
+    assert_eq!(import_all(&mut case, &bench, &files).imported, 1);
+    assert_eq!(in_bin(&case.world()), ["shot.[0001-0005].dpx"]);
+
+    let mut case = Simulated::new();
+    let bench = Bench::new(&mut case);
+    let mut files = images(&bench, "shot.", &FIVE, ".dpx");
+    files.remove(2);
+    assert_eq!(import_all(&mut case, &bench, &files).imported, 4);
+    assert_eq!(in_bin(&case.world()).len(), 4, "0003 is not there");
+}
+
+#[test]
+fn a_sequence_that_resolve_refuses_comes_in_as_images() {
+    let mut case = simulated("no_patterns");
+    let bench = Bench::new(&mut case);
+    let files = images(&bench, "shot.", &FIVE, ".dpx");
+    let done = import_all(&mut case, &bench, &files);
+    assert_eq!((done.imported, done.more), (5, false));
+    assert_eq!(in_bin(&case.world()).len(), 5);
+    let done = import_all(&mut case, &bench, &files);
+    assert_eq!((done.imported, done.already), (0, 5));
+}
+
+/// The Mac needed six tries.
+#[test]
+fn a_job_that_resolve_is_slow_to_give() {
+    let mut case = Simulated::new();
+    let bench = Bench::new(&mut case);
+    let path = bench.rush(&mut case, "c1", "A001.mov");
+    case.change(&|world| world.jobs_refused = 6);
+    started(&mut case, &bench.start("c1", &path));
+    let calls = case.calls();
+    let added = calls.iter().filter(|call| *call == "AddRenderJob").count();
+    assert_eq!(added, 3, "one, and two only to compare the settings");
+    assert_eq!(case.world().projects[0].render.jobs.len(), 2);
+}
+
+/// Added, but Resolve did not say so: found in the queue, never added again.
+#[test]
+fn a_job_added_in_silence_is_not_added_twice() {
+    let mut case = simulated("job_added_in_silence");
+    let bench = Bench::new(&mut case);
+    let path = bench.rush(&mut case, "c1", "A001.mov");
+    started(&mut case, &bench.start("c1", &path));
+    let calls = case.calls();
+    let added = calls.iter().filter(|call| *call == "AddRenderJob").count();
+    assert_eq!(added, 3);
+    assert_eq!(case.world().projects[0].render.jobs.len(), 2);
+}
+
 /// Another process of Banc, on the same Resolve.
 fn again(cut: &Simulated, fault: Option<&str>) -> Simulated {
     let mut case = Simulated::with(fault, vec![python()], Duration::from_secs(60));
@@ -842,7 +999,10 @@ fn only_our_job_is_started_and_deleted() {
     assert_eq!(count("StartRendering"), 1);
     assert_eq!(count("AddRenderJob"), 3, "two only to compare the settings");
     assert_eq!(count("DeleteRenderJob"), 2);
-    assert_eq!(count("SaveProject"), 0);
+    // Between the last change and the render, and at no other time.
+    assert_eq!(count("SaveProject"), 1);
+    let save = calls.iter().position(|call| call == "SaveProject").unwrap();
+    assert_eq!(calls[save + 1], "StartRendering");
 }
 
 #[test]

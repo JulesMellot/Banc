@@ -10,8 +10,9 @@ BANC_SIMULATED_FAULT adds what only a script can meet: `not_loadable`,
 `timeline_moves`, `created_by_another`, `library_leaves`,
 `project_leaves`, `silent_library`, `render_starts` and `render_ends` (while
 the bridge reads), `job_added_in_silence`, `status_lost`, and `cut_after:<n>`,
-which ends the script right after its n-th change, or `leaves_after:<n>`, when
-the person opens another project.
+which ends the script right after its n-th change, `leaves_after:<n>`, when
+the person opens another project, or `dialog_with:<name>`, when Resolve shows
+an error in a dialog during this change.
 
 A media file may be a JSON object with its properties (`fake::Media`).
 
@@ -19,6 +20,10 @@ While it renders, it answers as measured on real ones (the table of
 docs/resolve-behavior.md): no library, no page, nothing saved nor imported,
 until a stop is really over. Any other change ends the script with an error:
 nobody knows what Resolve does then, so Banc must not ask for it.
+
+A dialog that waits for a person hides the library in the same way, without a
+render, and the call that opened it never returns. Any change then ends the
+script with an error too.
 """
 
 import json
@@ -53,12 +58,30 @@ def rendering():
     return WORLD["rendering"] is not None
 
 
+def hidden():
+    """What a render and a dialog have in common."""
+    return rendering() or WORLD["dialog"]
+
+
+def open_dialog(name):
+    """The call never returns: nobody answers."""
+    WORLD["dialog"] = True
+    write_world()
+    with open(PATH + ".calls", "a", encoding="utf-8") as file:
+        file.write(name + "\n")
+    time.sleep(600)
+
+
 def write_world():
     with open(PATH, "w", encoding="utf-8") as file:
         json.dump(WORLD, file)
 
 
 def changed(name):
+    if WORLD["dialog"]:
+        sys.stderr.write(f"{name} was called while a dialog waits\n")
+        sys.stderr.flush()
+        os._exit(7)
     if rendering() and name not in OF_A_RENDER:
         sys.stderr.write(f"{name} was called during a render\n")
         sys.stderr.flush()
@@ -66,6 +89,9 @@ def changed(name):
     CHANGES.append(name)
     if FAULT == f"leaves_after:{len(CHANGES)}":
         WORLD["current_project"] = "another"
+    if FAULT == f"dialog_with:{name}":
+        WORLD["dialog"] = True
+        WORLD["rendering"] = None
     write_world()
     with open(PATH + ".calls", "a", encoding="utf-8") as file:
         file.write(name + "\n")
@@ -131,8 +157,9 @@ def current_bin(project):
 
 def numbered(images):
     """The path of an image sequence given by its pattern."""
-    span = f"[{images['StartIndex']:04d}-{images['EndIndex']:04d}]"
-    return images["FilePath"].replace("%04d", span)
+    pattern = re.search(r"%0(\d)d", images["FilePath"])
+    first, last = (f"{images[name]:0{pattern.group(1)}d}" for name in ("StartIndex", "EndIndex"))
+    return images["FilePath"].replace(pattern.group(), f"[{first}-{last}]")
 
 
 def add_media(project, paths):
@@ -166,25 +193,13 @@ class MediaStorage(Remote):
         return [path for path in found if os.path.isdir(path)]
 
     def GetFileList(self, folder):
-        """An image sequence is one entry, and what is not a medium is not listed."""
-        entries = []
-        sequences = {}
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if os.path.isdir(path) or not name.lower().endswith(MEDIA):
-                continue
-            image = re.match(r"^(.*?)(\d+)(\.\w+)$", path)
-            if image and name.lower().endswith(IMAGES):
-                sequences.setdefault((image.group(1), image.group(3)), []).append(image.group(2))
-            else:
-                entries.append(path)
-        for (before, after), numbers in sequences.items():
-            found = f"[{numbers[0]}-{numbers[-1]}]" if len(numbers) > 1 else numbers[0]
-            entries.append(before + found + after)
-        return entries
+        """The images of a sequence are listed one by one. Only media are."""
+        media = (name for name in sorted(os.listdir(folder)) if name.lower().endswith(MEDIA))
+        paths = (os.path.join(folder, name) for name in media)
+        return [path for path in paths if not os.path.isdir(path)]
 
     def AddItemListToMediaPool(self, paths):
-        if rendering():
+        if hidden():
             return None
         project = ProjectManager({}).GetCurrentProject()
         clips = add_media(project.data, paths)
@@ -359,8 +374,10 @@ class MediaPool(Remote):
         return Folder(self.project["root"], self.project)
 
     def ImportMedia(self, paths):
-        if rendering():
+        if hidden():
             return None
+        if FAULT == "no_patterns" and not all(isinstance(file, str) for file in paths):
+            return []
         clips = add_media(self.project, paths)
         changed("ImportMedia")
         return clips
@@ -403,7 +420,17 @@ class MediaPool(Remote):
         for folder in bins(self.project["root"]):
             folder["clips"] = [clip for clip in folder["clips"] if clip["id"] not in identifiers]
 
+    def makes(self, function, name):
+        """No timeline with some characters, and a dialog for a name that is taken."""
+        if "/" in name or ":" in name:
+            return False
+        if any(one["name"] == name for one in self.project["timelines"]):
+            open_dialog(function)
+        return True
+
     def CreateEmptyTimeline(self, name):
+        if not self.makes("CreateEmptyTimeline", name):
+            return None
         timeline = {"id": str(uuid.uuid4()), "name": name, "items": []}
         self.project["timelines"].append(timeline)
         self.project["current_timeline"] = timeline["id"]
@@ -446,6 +473,8 @@ class MediaPool(Remote):
         return True
 
     def CreateTimelineFromClips(self, name, clips):
+        if not self.makes("CreateTimelineFromClips", name):
+            return None
         items = []
         start = TIMELINE_START
         for clip in clips:
@@ -590,7 +619,7 @@ class Project(Remote):
     def AddRenderJob(self):
         timeline = self.GetCurrentTimeline()
         target = self.data["settings"].get("TargetDir")
-        if timeline is None or not target or rendering():
+        if timeline is None or not target or hidden():
             return ""
         if WORLD["jobs_refused"]:
             # As a real one does now and then, for no reason that shows.
@@ -749,7 +778,13 @@ class ProjectManager(Remote):
         return None
 
     def SaveProject(self):
-        if rendering():
+        if hidden():
+            return None
+        project = self.GetCurrentProject()
+        if project is not None and not project.data["saved"]:
+            # It asks for a name.
+            WORLD["dialog"] = True
+            write_world()
             return None
         if FAULT == "unsaved" or WORLD["unsaved"]:
             return False
@@ -765,6 +800,7 @@ class ProjectManager(Remote):
             "folder": ProjectManager.folder,
             "saved": True,
             "locked": False,
+            "in_use": False,
             "settings": {},
             "root": {"name": "Master", "clips": [], "bins": []},
             "timelines": [],
@@ -789,6 +825,9 @@ class ProjectManager(Remote):
         project = self.by_name(name)
         if project is None or project["locked"]:
             return None
+        if project["in_use"]:
+            # It offers to open it for reading only.
+            open_dialog("LoadProject")
         WORLD["current_project"] = project["id"]
         WORLD["opened"].append(project["id"])
         changed("LoadProject")
@@ -832,7 +871,7 @@ class ProjectManager(Remote):
         return described
 
     def GetDatabaseList(self):
-        if rendering():
+        if hidden():
             return None
         return [self.describe(item) for item in [WORLD["database"], *WORLD["other_databases"]]]
 
@@ -851,7 +890,7 @@ class ProjectManager(Remote):
         return found
 
     def GetCurrentDatabase(self):
-        if rendering() or FAULT == "silent_library":
+        if hidden() or FAULT == "silent_library":
             return None
         described = self.describe(WORLD["database"])
         if FAULT == "database_switched" and self.reads > 0:
@@ -880,7 +919,7 @@ class Resolve(Remote):
         return MediaStorage({})
 
     def GetCurrentPage(self):
-        return None if rendering() else WORLD["page"]
+        return None if hidden() else WORLD["page"]
 
     def Quit(self):
         WORLD["fault"] = "closed"
@@ -893,7 +932,20 @@ class Resolve(Remote):
         return True
 
 
+def shorten_waits():
+    """What this one hides, it hides at once and for good."""
+    for module, name, seconds in (
+        ("bridge", "HIDDEN_SECONDS", 0.2),
+        ("bridge", "HIDDEN_PAUSE", 0.05),
+        ("bridge_check", "TIME_TO_ANSWER", 1),
+        ("rushes", "SETTLE_SECONDS", 0),
+    ):
+        if module in sys.modules:
+            setattr(sys.modules[module], name, seconds)
+
+
 def scriptapp(_name):
+    shorten_waits()
     if FAULT == "noise":
         # As a native library does, below Python's own output.
         os.write(1, b"library loaded\n")

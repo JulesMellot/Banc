@@ -609,6 +609,8 @@ fn the_pause_is_renewed_and_ends() {
     assert_eq!(pause.after(&busy, 0), Some(BUSY_LIMIT));
     assert_eq!(pause.after(&busy, 60), Some(BUSY_LIMIT));
     assert_eq!(pause.after(&silent, 120), Some(BUSY_LIMIT));
+    let dialog = Err(BridgeError::DialogOpen);
+    assert_eq!(pause.after(&dialog, 150), Some(BUSY_LIMIT));
     assert_eq!(pause.after(&idle, 180), Some(Duration::ZERO));
     assert_eq!(pause.after(&idle, 240), None, "said once");
     // Resolve that never answers again does not silence the workstation.

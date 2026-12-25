@@ -71,6 +71,10 @@ pub struct World {
     /// Identifier of the job being rendered. Meanwhile Resolve does not say
     /// which library is open, and changes nothing.
     pub rendering: Option<String>,
+    /// A dialog waits for a person. It hides the library as a render does,
+    /// and nothing can be changed before the answer.
+    #[serde(default)]
+    pub dialog: bool,
     /// Looks at the render until a stop is over. The fake stops at once.
     #[serde(default)]
     pub stopping: u32,
@@ -122,6 +126,10 @@ pub struct Project {
     pub saved: bool,
     /// Resolve does not open it.
     pub locked: bool,
+    /// Open on another workstation, without collaboration: Resolve shows a
+    /// dialog, and the call never returns.
+    #[serde(default)]
+    pub in_use: bool,
     pub settings: BTreeMap<String, String>,
     /// The Media Pool.
     pub root: Bin,
@@ -211,6 +219,7 @@ impl Default for World {
             unreadable: Vec::new(),
             page: "edit".to_owned(),
             rendering: None,
+            dialog: false,
             stopping: 0,
             jobs_refused: 0,
             render_fault: None,
@@ -231,6 +240,7 @@ impl World {
             folder: String::new(),
             saved: true,
             locked: false,
+            in_use: false,
             settings: BTreeMap::new(),
             root: Bin::default(),
             timelines: Vec::new(),
@@ -258,11 +268,10 @@ impl World {
     fn library_is_told(&self) -> Result<(), BridgeError> {
         self.answers()?;
         match self.rendering {
-            None => Ok(()),
             Some(_) if self.open_project().is_some() => Err(BridgeError::Rendering),
-            Some(_) => Err(BridgeError::Refused(
-                "a render without a project".to_owned(),
-            )),
+            None if !self.dialog => Ok(()),
+            // A render needs a project: without one, nothing explains the silence.
+            _ => Err(BridgeError::DialogOpen),
         }
     }
 
@@ -270,14 +279,19 @@ impl World {
         self.projects.iter().find(|p| p.saved && p.name == name)
     }
 
-    fn load(&mut self, id: &str) {
+    fn load(&mut self, id: &str) -> Result<(), BridgeError> {
+        if self.projects.iter().any(|one| one.id == id && one.in_use) {
+            self.dialog = true;
+            return Err(BridgeError::TimedOut(FAKE_LIMIT));
+        }
         self.opened.push(id.to_owned());
         self.current_project = Some(id.to_owned());
+        Ok(())
     }
 
     /// Opens the projects one after the other, those with the name first,
     /// until the right one.
-    fn search(&mut self, id: &str, name: &str) -> Opening {
+    fn search(&mut self, id: &str, name: &str) -> Result<Opening, BridgeError> {
         let mut searched = false;
         for same_name in [true, false] {
             let mut refused = false;
@@ -289,21 +303,21 @@ impl World {
                     refused |= same_name;
                     continue;
                 }
-                self.load(&project.id);
+                self.load(&project.id)?;
                 searched = true;
                 if project.id == id {
                     let project = project.describe();
                     let created = false;
-                    return Opening::Opened { project, created };
+                    return Ok(Opening::Opened { project, created });
                 }
             }
             if refused {
                 self.leave_searched(searched);
-                return Opening::NotLoaded;
+                return Ok(Opening::NotLoaded);
             }
         }
         self.leave_searched(searched);
-        Opening::NotFound
+        Ok(Opening::NotFound)
     }
 
     /// The search closes the last project it opened.
@@ -685,7 +699,7 @@ impl Bridge for FakeBridge {
             None => {}
         }
         let name = match &order.target {
-            Target::Known { id, name } => return Ok(world.search(id, name)),
+            Target::Known { id, name } => return world.search(id, name),
             Target::New { name } => name,
         };
         if let Some(project) = world.saved_as(name) {
@@ -693,7 +707,7 @@ impl Bridge for FakeBridge {
                 return Ok(Opening::NotLoaded);
             }
             let project = project.describe();
-            world.load(&project.id);
+            world.load(&project.id)?;
             let created = false;
             return Ok(Opening::Opened { project, created });
         }

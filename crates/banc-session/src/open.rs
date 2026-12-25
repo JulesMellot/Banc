@@ -449,6 +449,7 @@ fn look(here: &mut impl Station, agreed: bool, started: bool) -> Result<Option<S
             })));
         }
         Err(BridgeError::Refused(_)) => return Ok(Some(blocked("resolve_busy"))),
+        Err(BridgeError::DialogOpen) => return Ok(Some(blocked("resolve_dialog"))),
         Err(BridgeError::TimedOut(_)) if started => return Ok(Some(blocked("resolve_busy"))),
         Err(error) => failed(&error),
     })
@@ -460,6 +461,7 @@ fn failed(error: &BridgeError) -> State {
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
         BridgeError::Rendering => "resolve_rendering",
+        BridgeError::DialogOpen => "resolve_dialog",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
     })
@@ -546,17 +548,22 @@ fn enter(
             leave: leave.clone(),
         };
         say(State::Opening);
-        let opening = here.bridge().open(&order).map_err(|error| failed(&error))?;
+        let opening = here.bridge().open(&order).map_err(|error| match error {
+            // What Resolve does with a project open elsewhere, when the
+            // collaboration is off: a dialog, and no answer.
+            BridgeError::TimedOut(_) | BridgeError::DialogOpen => {
+                in_use(here, project.id).unwrap_or_else(|| failed(&error))
+            }
+            _ => failed(&error),
+        })?;
         let (opened, created) = match opening {
             Opening::Opened { project, created } => (project, created),
             Opening::OtherLibrary => return Err(blocked("library_not_selected")),
             Opening::ProjectOpen => return Err(blocked("project_open")),
             Opening::ProjectNotSaved => return Err(blocked("project_not_saved")),
             Opening::NotLoaded => {
-                let people = others(here, project.id, project::Request::Presence);
-                if let Some(detail) = people.filter(|people| !people.is_empty()) {
-                    let reason = "in_use";
-                    return Err(State::Blocked { reason, detail });
+                if let Some(who) = in_use(here, project.id) {
+                    return Err(who);
                 }
                 let name = target.map_or(provisional, |project| project.name);
                 return Err(blocked_by("not_loaded", name));
@@ -643,6 +650,14 @@ fn enter(
         });
     }
     Err(blocked("resolve_busy"))
+}
+
+/// Who has a project that Resolve did not open. `None` if nobody is known to.
+fn in_use(here: &mut impl Station, project: i64) -> Option<State> {
+    let people = others(here, project, project::Request::Presence);
+    let detail = people.filter(|people| !people.is_empty())?;
+    let reason = "in_use";
+    Some(State::Blocked { reason, detail })
 }
 
 /// Puts an archived project back in the library, from its last version and

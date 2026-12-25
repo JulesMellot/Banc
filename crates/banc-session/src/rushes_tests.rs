@@ -521,6 +521,20 @@ fn a_render_of_a_person_is_never_disturbed() {
 }
 
 #[test]
+fn a_dialog_that_waits_is_not_the_failure_of_a_clip() {
+    let mut fake = Fake::new(&["A001.mov"]);
+    fake.known(Step::Import);
+    fake.bridge.world.dialog = true;
+    for step in [Step::Import, Step::Plan, Step::Render] {
+        let answer = fake.answer(step);
+        assert_eq!(reason_of(&answer), ("resolve_dialog", vec![]));
+    }
+    fake.bridge.world.dialog = false;
+    let run = fake.render();
+    assert_eq!((run.done, run.end), (1, Some(End::Done)));
+}
+
+#[test]
 fn it_stops_when_asked() {
     let mut fake = Fake::new(&["A001.mov", "A002.mov"]).at(1, |fake| {
         assert!(fake.known(Step::Stop).stopping);

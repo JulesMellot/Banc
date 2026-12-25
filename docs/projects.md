@@ -170,7 +170,7 @@ A colorist can restore, which takes nothing away from anyone, but not retire. Th
 4. Resolve goes to the team's library.
 5. The project is opened, or created there, then set up.
 
-While Resolve renders, it changes neither library nor project: the window says to wait for the end (`resolve_rendering`).
+While Resolve renders, it changes neither library nor project: the window says to wait for the end (`resolve_rendering`). When Resolve [seems to wait for an answer](resolve-bridge.md#while-a-dialog-waits), it says to look at Resolve and answer (`resolve_dialog`).
 
 **At the same time as something else.** Only one synchronization runs in a project, whoever started it. An opening waits for the other one for 2 minutes, then says that the project is being synchronized: publishing a big card can take longer than that. A [card being copied](ingest.md) does not prevent the opening, which publishes the files already verified on the way. One opening at a time per user.
 
@@ -214,7 +214,7 @@ Resolve keeps the cache and stills folders in the project, which is shared. Thei
 
 Resolve does the sharing and the locking. Banc adds four things around it.
 
-**Turning collaboration on.** Resolve's documented scripting interface has no function for it, nor any to read whether it is on. The window gives the instruction once, to the person who created the project: File > Multiple User Collaboration. If Resolve refuses a project that someone else has open, the window names that person and gives the same instruction (`in_use`).
+**Turning collaboration on.** Resolve's documented scripting interface has no function for it, nor any to read whether it is on. The window gives the instruction once, to the person who created the project: File > Multiple User Collaboration. If Resolve refuses a project that someone else has open, the window names that person and gives the same instruction (`in_use`). Without collaboration, Resolve refuses with a dialog that offers to open the project for reading only, and never answers Banc: after 3 minutes the window says the same, and to choose **Annuler** in Resolve. Banc does not see that someone chose to read only.
 
 **Who has it open.** The window shows it beside the name of each project in the list, before anyone clicks.
 

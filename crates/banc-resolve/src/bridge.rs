@@ -616,7 +616,9 @@ pub enum BridgeError {
     #[error("DaVinci Resolve is not running")]
     ResolveClosed,
     /// Resolve runs and does not answer. It gives the same silence while it
-    /// starts, and in the free edition: say so to the user only if it lasts.
+    /// starts, while only its project manager is on the screen, after the
+    /// computer slept, and in the free edition: say so to the user only if it
+    /// lasts, and never as if the setting were the only cause.
     #[error("DaVinci Resolve does not accept external scripting")]
     ScriptingDisabled,
     #[error("no usable Python 3: {0}")]
@@ -625,6 +627,12 @@ pub enum BridgeError {
     /// imports nothing: ask again once the render is over. Nothing was done.
     #[error("DaVinci Resolve is rendering")]
     Rendering,
+    /// Resolve hides its library as in a render, and renders nothing: most
+    /// likely a dialog waits for a person. That is deduced, so say it with
+    /// caution. Banc never answers a dialog. It says nothing of what was
+    /// asked for: ask again later.
+    #[error("DaVinci Resolve seems to wait for an answer to a dialog")]
+    DialogOpen,
     /// Resolve answered no, or nothing.
     #[error("refused by DaVinci Resolve: {0}")]
     Refused(String),
@@ -644,6 +652,7 @@ impl BridgeError {
             Self::ScriptingDisabled => "scripting_disabled",
             Self::PythonMissing(_) => "python_missing",
             Self::Rendering => "rendering",
+            Self::DialogOpen => "dialog_open",
             Self::Refused(_) => "refused",
             Self::TimedOut(_) => "timed_out",
             Self::Failed(_) => "failed",

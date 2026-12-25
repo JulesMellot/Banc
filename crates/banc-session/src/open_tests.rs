@@ -860,6 +860,30 @@ fn a_project_resolve_does_not_share_says_who_has_it() {
     assert!(here.told.is_empty(), "it is not open here");
 }
 
+/// The collaboration is off: Resolve shows a dialog, and never answers.
+#[test]
+fn a_project_open_elsewhere_says_who_has_it() {
+    let at_work = || {
+        let mut here = at_work();
+        here.link = Some(resolve("p1", "Film"));
+        here.world().open_new("p1", "Film").in_use = true;
+        here.world().current_project = None;
+        here
+    };
+    let mut here = at_work();
+    here.others = Some(vec![(2, "Léa")]);
+    assert_eq!(here.open(), blocked_by("in_use", "Léa"));
+    assert!(here.told.is_empty(), "it is not open here");
+    // Nobody is known to have it.
+    let mut here = at_work();
+    assert_eq!(here.open(), blocked("resolve_busy"));
+    // The dialog is still there at the next try.
+    assert_eq!(here.open(), blocked("resolve_dialog"));
+    here.world().dialog = false;
+    here.world().projects[0].in_use = false;
+    assert!(matches!(here.open(), State::Opened { .. }));
+}
+
 #[test]
 fn the_lines_of_a_synchronization() {
     let dir = tempfile::tempdir().unwrap();

@@ -514,6 +514,25 @@ fn a_render_does_not_use_up_the_tries() {
 }
 
 #[test]
+fn a_dialog_in_resolve_only_delays_a_version() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().no_export = true;
+    desk.session(&mut keeper);
+    desk.world().no_export = false;
+    desk.opens(None);
+    desk.world().dialog = true;
+    let volume = desk.volume();
+    for _ in 0..10 {
+        keeper.look(&mut desk, &volume, None);
+    }
+    assert!(desk.state().due);
+    assert_eq!(desk.asked(""), blocked("resolve_dialog"));
+    desk.world().dialog = false;
+    desk.look(&mut keeper);
+    assert_eq!(desk.versions.len(), 1);
+}
+
+#[test]
 fn only_the_project_of_the_team_gets_versions() {
     let (mut desk, mut keeper) = (desk(), Keeper::default());
     desk.opens(Some("pub"));

@@ -500,6 +500,9 @@ fn a_silence_of_resolve_loses_nothing() {
     fake.bridge.world.current_project = None;
     assert_eq!(fake.try_bring(None), blocked("existing_closed"));
     fake.bridge.world.current_project = Some("p1".to_owned());
+    fake.bridge.world.dialog = true;
+    assert_eq!(fake.try_bring(None), blocked("resolve_dialog"));
+    fake.bridge.world.dialog = false;
     assert!(matches!(fake.try_bring(None), Answer::Finished { .. }));
 }
 

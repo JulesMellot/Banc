@@ -675,8 +675,10 @@ impl Consolidator {
         let now = desk.now();
         let outcomes = match desk.bridge().replace(&order) {
             Ok(Replacing::Tried { outcomes }) => outcomes,
-            // Nothing was tried. A render ends, and the next look tries.
-            Ok(Replacing::OtherLibrary | Replacing::OtherProject) | Err(BridgeError::Rendering) => {
+            // Nothing was tried. A render ends, a person answers a dialog, and
+            // the next look tries.
+            Ok(Replacing::OtherLibrary | Replacing::OtherProject)
+            | Err(BridgeError::Rendering | BridgeError::DialogOpen) => {
                 state.trying = before;
                 return;
             }

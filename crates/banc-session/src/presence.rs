@@ -584,6 +584,10 @@ mod tests {
             assert_eq!(look(film.clone(), &mut bridge), kept, "{fault:?}");
         }
         bridge.world.fault = None;
+        // Nobody knows better meanwhile: the project is still there.
+        bridge.world.dialog = true;
+        assert_eq!(look(film.clone(), &mut bridge), film);
+        bridge.world.dialog = false;
         // Shared, but another team's.
         bridge.world.database.address = Some("192.168.1.10".to_owned());
         assert_eq!(look(film.clone(), &mut bridge), None);

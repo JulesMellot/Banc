@@ -53,14 +53,30 @@ Banc only looks at the projects of the shared database (decided 2026-12-22). For
 
 [Measured](resolve-behavior.md#during-a-render) on a Mac and a PC: during any render, Resolve does not say which library is open, and neither saves nor imports. The project, its identifier, its timelines and its queue still answer.
 
-- **A render, or a failure.** The library counts as hidden by a render only if `GetCurrentDatabase` gives nothing and `IsRenderingInProgress` is exactly true, in the same look. Anything else is `Refused`, as before. A render that starts or ends in the middle makes the script look a second time.
+- **A render, or a failure.** The library counts as hidden by a render only if `GetCurrentDatabase` gives nothing and `IsRenderingInProgress` is exactly true, in the same look. Without a render, [a dialog waits](#while-a-dialog-waits). A render that starts or ends in the middle makes the script look a second time.
 - **What is told.** `Watch::team_project` is the identifier of a project that the caller saw in the team's library before the render. If that one is open, it is described as usual, with `database` at `None`. Any other project is withheld, name and queue included: all that is known is that Resolve renders (`Observation::is_rendering`).
 - **What changes something** stops before doing anything: `BridgeError::Rendering`, or `NotStarted` for a render that Banc wants to start.
 - **Banc's own renders** are followed, and stopped, by the identifier of their project and the tag of their job. `StopRendering` is the only change made during a render, and only when no job but ours can be running. It gives no answer, and the render ends 0.3 to 0.8 s later: Banc waits for that, up to 10 seconds, then checks the library again before it cleans.
 
+### While a dialog waits
+
+[Measured](resolve-behavior.md#dialogs): a dialog hides the library like a render, but nothing renders. The script asks again for 10 seconds, then gives `BridgeError::DialogOpen`. This is deduced, never seen, so every text says "seems".
+
+- **Banc never answers a dialog.** A person looks at Resolve, answers, and tries again.
+- **It is not a failure.** Whoever gets `DialogOpen` tries later: no clip, render, version or replacement counts as refused. The background observation keeps the project it knew.
+- **A no is checked.** When a call that changes something gives nothing, the script asks for the library once more: with a dialog open, Resolve refuses everything, and that is no answer.
+- **The dialogs that can be foreseen are avoided.** `bridge.timeline_name_is_free` looks at the timelines of the whole project before one is made, and refuses `/` and `:`. A project without a name is never saved.
+- **A project open elsewhere** cannot be known before. `LoadProject` never returns, the call ends with `TimedOut`, and the next one gives `DialogOpen`. The window then [says who has the project](projects.md#several-people-in-one-project).
+
 ### Adding a job
 
-`AddRenderJob` sometimes gives nothing at once, though the settings are right, and gives a job a second later. `rushes.add_job` is the only way to add one. It tries for 3 seconds, and compares the queue with the one from before each new try: a job that came in silence is taken, never added twice.
+`AddRenderJob` often gives nothing [for a moment](resolve-behavior.md#adding-a-job) after the settings changed. `rushes.add_job` is the only way to add one. It tries every quarter of a second for 10 seconds, four times what was measured, and compares the queue with the one from before each new try: a job that came in silence is taken, never added twice.
+
+### Starting a render
+
+`rushes.settle` goes between the last change and `StartRendering`: it waits 2 seconds, then saves the project, so that Resolve has nothing left to save as the render starts. It is there for [a save that failed](resolve-behavior.md#a-save-that-fails) on a Mac, and nothing proves yet that it is enough. If Resolve does not save, nothing is rendered.
+
+For a proxy, this saves the open project of the person, who asked for the proxies. Nothing else in Banc's work on the rushes saves it.
 
 ### New clips
 
@@ -210,7 +226,7 @@ Six commands, in `rushes.py` and `banc_resolve::rushes`. [Adding rushes](ingest.
 3. sets those of the proxy and adds the job to render;
 4. loads the preset, and sets the target folder again;
 5. adds another job, and compares it with the first one. Any difference is `SettingsLost`;
-6. deletes these two jobs and the preset, brings back the page, the timeline and the bin, then starts the render.
+6. deletes these two jobs and the preset, brings back the page, the timeline and the bin, [saves](#starting-a-render), then starts the render.
 
 A person who has no target folder gets `NoTarget` before any setting changes: an empty folder could not be put back.
 
@@ -239,11 +255,12 @@ Four commands, in `renders.py` and `banc_resolve::renders`, for [the render queu
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
 | `Rendering` | Resolve renders, and nothing was changed | [see above](#while-resolve-renders) |
+| `DialogOpen` | Resolve seems to wait for an answer to a dialog | [see above](#while-a-dialog-waits) |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
 | `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources`, `replace` and the commands of the rushes, except `follow_proxy` |
 | `Failed` | a bug or a damaged installation | anything else |
 
-Resolve gives the same silence when scripting is off, while it starts, and in the free edition. The interface should mention the setting only when `ScriptingDisabled` lasts. Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
+Resolve gives the same silence when scripting is off, while it starts, while [only its project manager is open](resolve-behavior.md#no-connection-at-all), after the computer slept, and in the free edition. The interface should speak only when `ScriptingDisabled` lasts, and first ask to open a project, then to look at the setting. If Banc still has to turn the setting on, it says that instead (`settings_pending`). Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
 
 ### Rules for the callers
 
@@ -293,10 +310,14 @@ A test of another crate uses `FakeBridge` and arranges `FakeBridge::world`.
 
 `banc-session bridge-check` tries on a real Resolve what section 12 of the plan assumes, and prints a JSON report. It saves the open project, creates a temporary one, works in it, deletes it and opens the first one again. It stops before doing anything if the open project cannot be saved, or if Resolve renders.
 
-After each check it waits for the real end of its renders, even if the check failed, and until Resolve says again which library is open. Otherwise the next checks are `not_tried`. It cleans up in the same order, and tries for a few seconds: the render ends, the temporary project closes, the first one opens again, the temporary one is deleted. If someone opened another project meanwhile, that one stays open.
+After each check it waits for the real end of its renders, even if the check failed, and until Resolve says again which library is open. It gives Resolve 20 seconds for that. Otherwise the next checks are `not_tried`. It cleans up in the same order, and tries for a few seconds: the render ends, the temporary project closes, the first one opens again, the temporary one is deleted. If someone opened another project meanwhile, that one stays open.
+
+The project without a name that Resolve starts with is not saved, which would open a dialog, and not opened again.
+
+`library_lost` lists each time Resolve hid its library without a render: the check, the last 12 calls that changed something, with how long each took and how long before, and how long the library stayed hidden. Names of functions only. `during_render` comes late, so that it cannot be the cause of what another check finds.
 
 1. Open Resolve on a saved project, on a local library. Nobody else should be working in the project. Run it once more with the shared library open: only that shows how Resolve writes its address.
-2. Run the command, and do not touch Resolve until it ends (six minutes at most):
+2. Run the command, and do not touch Resolve until it ends (eight minutes at most):
 
    ```sh
    banc bridge-check --json > bridge-check.json
@@ -304,7 +325,7 @@ After each check it waits for the real end of its renders, even if the check fai
 
    It asks before it starts. Without `--json`, it prints one line per check. `banc report` also takes the last one made. In a terminal of the machine itself: over SSH, Resolve is not reached.
 
-3. Check that Resolve is back on the first project, and that no `Banc bridge-check ...` project is left. `cleanup` says so in the report. If the command was interrupted, delete that project by hand.
+3. Check that Resolve is back on the first project, and that no `Banc bridge-check ...` project is left. `cleanup` says so in the report. If the command was interrupted, delete that project by hand. If `dialog_waits` is true, nothing was put back: answer the message in Resolve, open your project, delete the temporary one, then run the command again.
 4. Add the result to [`resolve-behavior.md`](resolve-behavior.md).
 
 The report contains no path, no project name and no database name. Only the message of a `python_missing` error names paths, those of the interpreters tried. Each check has a status: `works`, `differs` (Resolve does something else, see `facts`), `failed` (an error) or `not_tried` (with the reason). Exit code 1 means there is no report, and `error` says why.

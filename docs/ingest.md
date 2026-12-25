@@ -170,11 +170,23 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 
 - **Which files**: those of the cards whose copy is complete, read back, and unchanged since, and [the assets dropped](#dropping-anything). They must have been copied on this workstation.
 - **Bins**: `D03`, `CamA`, then `Carte01`: the folders of the card. A card right under `CamA/`, copied by an older version, goes to the bin of the camera, and what was imported there stays. `banc_agent::project::ingest::plan::bins` is the only place that names them.
-- **Bins of the assets**: their folders, `Audio`, `Graphics` or `Media` first. Banc gives only the files that it copied, not the others of the folder. Resolve should read numbered images as one sequence. On Windows with 21.1 it listed three numbered PNG files one by one: they would then come in as separate stills, and a person imports the sequence in Resolve.
+- **Bins of the assets**: their folders, `Audio`, `Graphics` or `Media` first. Banc gives only the files that it copied, not the others of the folder.
 - **One click**: with Resolve open, the plan has a box, and the import follows the copy. If it could not be done, the window says why, and that files are not in Resolve yet.
-- **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip or an image sequence is one entry. An entry comes in only if every file of it is verified.
+- **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip is one entry, and Banc groups [the images of a sequence](#image-sequences). An entry comes in only if every file of it is verified.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone. So a second click, another workstation or a cut in the middle adds nothing twice, and a bin that exists is used.
 - What Resolve refuses, and the files that it does not read, are listed. If Resolve does not make a bin or does not add to it, a colleague may hold it: the window says to try later.
+
+#### Image sequences
+
+Resolve [lists them one image at a time](resolve-behavior.md#image-sequences). Banc gives it the pattern of the names instead, and gets one clip. In doubt, the images come in one by one (`runs_of_images` in `rushes.py`):
+
+- **A sequence** has the same folder, the same name before the number, the same extension, 4 to 7 digits, always as many, and at least 5 images that follow each other.
+- **Formats**: CIN, DPX, EXR, PNG, TGA, TIFF. Never JPEG nor raw formats, and never names like `IMG_`, `DSC_`, `DJI_` or `Scan`: those are photos.
+- **A hole** makes two sequences. So does an image that Banc did not verify: nothing goes over it.
+- **A `%`** in the path: one by one, since Resolve would read it as a part of the pattern.
+- **A sequence that grew** is the same one, and is not imported again. A person gives the new length to its clip in Resolve.
+- **Images already there one by one**, from an older version of Banc: the others come in the same way.
+- **If Resolve refuses the pattern**, the images come in one by one.
 
 ### The proxies
 
@@ -184,7 +196,7 @@ For each clip:
 
 1. Resolve must not be rendering, and the disk must have room. During a render, Resolve hides its library and refuses every change.
 2. Banc writes in `.banc/proxies/state.json` what it is about to make in Resolve.
-3. It makes a temporary bin and timeline, adds its job, puts the render settings of the person back, and starts this job only.
+3. It makes a temporary bin and timeline, adds its job, puts the render settings of the person back, [saves the project](resolve-bridge.md#starting-a-render), and starts this job only.
 4. It asks how the render goes every 5 seconds. At 100% without error, there must be one file, whose size is stable. A stop waits until Resolve says that the render is over, then cleans.
 5. Resolve reads this file: number of frames, frame rate and start timecode must be those of the original. The original must not have changed.
 6. The file goes from `.banc/proxies/` to `Proxy/` beside the original, under the name of the original, in one step that fails if the name is taken. **The synchronization sees it only now.**

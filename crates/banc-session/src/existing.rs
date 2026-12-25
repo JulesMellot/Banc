@@ -18,7 +18,9 @@ use banc_proto::existing::{Copied, End, Kind, Match, Place as Fate, Plan, Progre
 use banc_proto::existing::{Request, Wanted};
 use banc_proto::hash::Hash;
 use banc_proto::project::LOCAL_DIR;
-use banc_resolve::bridge::{Bridge, ProxySwap, Replace, Replacement, Replacing, Swap, Watch};
+use banc_resolve::bridge::{
+    Bridge, BridgeError, ProxySwap, Replace, Replacement, Replacing, Swap, Watch,
+};
 use banc_resolve::media::{self, Candidate, Compare, Comparing, Likeness, Media, Pool, Used};
 use banc_resolve::rushes::Place;
 use serde::{Deserialize, Serialize};
@@ -1021,6 +1023,12 @@ fn replace(
                 memory.trying.clear();
                 memory.save(&folder).map_err(|_| error("project_disk"))?;
                 return Err(blocked("existing_closed"));
+            }
+            // Nothing was tried.
+            Err(failure @ (BridgeError::Rendering | BridgeError::DialogOpen)) => {
+                memory.trying.clear();
+                memory.save(&folder).map_err(|_| error("project_disk"))?;
+                return Err(failed(&failure));
             }
             // Perhaps done, perhaps not: they stay in `trying`.
             Err(failure) => return Err(failed(&failure)),

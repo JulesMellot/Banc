@@ -434,7 +434,13 @@ fn a_render_does_not_change_the_project_of_a_person() {
     let mut case = Simulated::new();
     open_render(&mut case, dir.path());
     case.bridge.start_render(&start(dir.path())).unwrap();
-    assert!(!case.calls().contains(&"SaveProject".to_owned()));
+    // The temporary one, for Resolve to have nothing to save as it renders.
+    let calls = case.calls();
+    assert_eq!(
+        calls.iter().filter(|call| *call == "SaveProject").count(),
+        1
+    );
+    assert_eq!(calls[calls.len() - 2..], ["SaveProject", "StartRendering"]);
 }
 
 /// Whatever call was the last one, the project goes the next time.
