@@ -22,6 +22,7 @@ use banc_platform::logging::{capture, LogConfig};
 use banc_platform::package::Layout;
 use banc_platform::paths::{self, Scope};
 use banc_platform::secrets::SecretStore;
+use banc_platform::service::Reloaded;
 use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{Creation, InviteInput, Request, Response};
@@ -137,6 +138,7 @@ fn start() -> anyhow::Result<u32> {
             Ok(0)
         }
         args::Command::ApplyUpdate(pending) => apply_update(&pending),
+        args::Command::ReloadService => reload_service(),
         args::Command::SetUpPackage => set_up_package(),
         args::Command::RemovePackage => {
             package::tear_down(&package_layout()?, &ThisMachine)?;
@@ -433,6 +435,27 @@ fn apply_update(pending: &std::path::Path) -> anyhow::Result<u32> {
         .runtime
         .block_on(capture::forward(rx, service.socket.clone()));
     banc_platform::service::finish_updater();
+    Ok(0)
+}
+
+/// Runs in a job of its own, outside the service. A failure makes launchd
+/// start it again: the service must not stay out.
+fn reload_service() -> anyhow::Result<u32> {
+    let log = LogConfig::new(paths::log_dir(Scope::System)?, "banc-agent-update");
+    let (tx, mut rx) = capture::channel();
+    let _log_guard = capture::init(&log, Component::Updater, tx)?;
+    match banc_platform::service::reload().context("loading the service again")? {
+        Reloaded::NotNeeded => {}
+        Reloaded::Done => {
+            tracing::info!(name: "service_reloaded", "the service runs at full speed");
+        }
+        failed @ (Reloaded::Kept | Reloaded::WentBack) => {
+            tracing::warn!(name: "service_reload_failed", outcome = ?failed, "the service runs as before, slowly, until this Mac restarts");
+        }
+    }
+    rx.close();
+    client_runtime()?.block_on(capture::forward(rx, paths::agent_socket()));
+    banc_platform::service::finish_reload();
     Ok(0)
 }
 

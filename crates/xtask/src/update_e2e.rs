@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
 use banc_platform::paths::{self, Scope};
+use banc_platform::service;
 use banc_proto::keys::SecretKey;
 
 use crate::cmd::{cargo, output, run, say};
@@ -268,6 +269,41 @@ fn update_folder() -> PathBuf {
     install_root().with_file_name(name)
 }
 
+/// A Mac installed by a version that asked launchd for a slow service: the
+/// service brings itself back with the corrected list.
+fn leaves_the_slow_type() -> anyhow::Result<()> {
+    let label = service::LAUNCHD_LABEL;
+    let list = format!("/Library/LaunchDaemons/{label}.plist");
+    let job = format!("system/{label}");
+    let launchctl = |args: &[&str]| run(Command::new("/bin/launchctl").args(args));
+    let print = || output(Command::new("/bin/launchctl").args(["print", &job]));
+    let is_slow = || print().is_ok_and(|text| text.contains("spawn type = background"));
+
+    let current = std::fs::read_to_string(&list)?;
+    let old = current.replace("<string>Standard</string>", "<string>Background</string>");
+    if old == current {
+        bail!("the list of the service has no type to change");
+    }
+    launchctl(&["bootout", &job])?;
+    wait_for("the service is out", Duration::from_secs(30), || {
+        print().is_err()
+    })?;
+    std::fs::write(&list, old)?;
+    launchctl(&["bootstrap", "system", &list])?;
+    if !is_slow() {
+        bail!("launchd does not say that the service is slow");
+    }
+    wait_for(
+        "the service left the slow type by itself",
+        Duration::from_secs(120),
+        || print().is_ok() && !is_slow() && running_version().as_deref() == Some(FIRST),
+    )?;
+    let reload = format!("system/{}", service::RELOAD_LABEL);
+    wait_for("its job is gone", Duration::from_secs(30), || {
+        output(Command::new("/bin/launchctl").args(["print", &reload])).is_err()
+    })
+}
+
 fn scenario(work: &Path) -> anyhow::Result<()> {
     let site = work.join("site");
     let builds = work.join("builds");
@@ -298,6 +334,10 @@ fn scenario(work: &Path) -> anyhow::Result<()> {
         wait_for("the service is back", Duration::from_secs(30), || {
             running_version().as_deref() == Some(FIRST)
         })?;
+    }
+
+    if cfg!(target_os = "macos") {
+        leaves_the_slow_type()?;
     }
 
     // 2. A working version replaces it, once a person agrees.

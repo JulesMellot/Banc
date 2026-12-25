@@ -80,9 +80,7 @@ impl Settings {
         if current.is_development() {
             return Ok(None);
         }
-        let test_interval = CHECK_SECS
-            .and_then(|secs| secs.parse().ok())
-            .map(Duration::from_secs);
+        let test_interval = test_interval();
         let program = banc_platform::process::program().context("locating the agent binary")?;
         Ok(Some(Self {
             current,
@@ -106,6 +104,11 @@ impl Settings {
     fn failed_file(&self) -> PathBuf {
         failed_file(&self.state_dir)
     }
+}
+
+/// Set in the builds of the update tests only.
+pub(crate) fn test_interval() -> Option<Duration> {
+    CHECK_SECS?.parse().ok().map(Duration::from_secs)
 }
 
 pub fn failed_file(state_dir: &Path) -> PathBuf {
@@ -323,6 +326,11 @@ fn is_unattended(state_dir: &Path) -> bool {
         .ok()
         .flatten()
         .is_some_and(|enrolled| enrolled.machine_role == MachineRole::Depot)
+}
+
+/// Whether a copy of the agent is replacing the programs, or has just done it.
+pub(crate) fn is_in_progress(program: &Path) -> bool {
+    apply::install_root(program).is_some_and(|root| is_running(&Work::for_root(&root)))
 }
 
 /// An update in progress: its copy of the agent is at work.

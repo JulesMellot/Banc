@@ -223,6 +223,7 @@ impl Files {
         tracing::debug!(name: "upload_started", item, size, "sending a file to the cache");
         let counter = Arc::new(Counter::default());
         let result = {
+            let _upload = self.sending.start();
             let mut paced = self.uplink.paced(connection, counter, false, &mut send);
             transfer::serve_request(&self.store, request, &mut paced).await
         };
