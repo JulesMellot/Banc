@@ -34,6 +34,7 @@ cleanup() {
   fi
   for name in $stations; do
     docker rm -f -v "$net-$name-resolve" "$net-$name" >/dev/null 2>&1 || true
+    docker volume rm "$net-$name" >/dev/null 2>&1 || true
   done
   docker rm -f -v "$server" "$postgres" "$caddy" "$relay" >/dev/null 2>&1 || true
   docker volume rm "$net-secret" >/dev/null 2>&1 || true
@@ -130,6 +131,7 @@ connected() {
 # A workstation is the depot's agent with another invitation.
 station() {
   docker run -d --name "$net-$1" --network "$net-$2" --init \
+    -v "$net-$1:/var/lib/banc" \
     -v "$work/root.crt:/root.crt:ro" -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$1" \
     -e BANC_INVITE="$(invite "$1")" "$depot_image" >/dev/null
 }
