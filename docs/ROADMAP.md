@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**44 lots of 45 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**45 lots of 46 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -88,6 +88,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.9 | An invitation that helps to install everything | 7.3, 8.4 | L | `ui`, server, platform, CI |
 | 8.10 | What the bridge does while Resolve renders | 4.8, 6.1, 6.3 | M | bridge, scripts, session |
 | 8.11 | Dialogs, sequences and slow jobs of a real Resolve | 8.10 | M | bridge, scripts, session |
+| 8.14 | A home page in French and English | 8.9 | M | `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -462,6 +463,12 @@ Plan: section 5, "NAS depot".
 - **Not solved**: [a save that fails](resolve-behavior.md#a-save-that-fails) on the Mac, as a render starts. Banc now saves before each of its renders, on a guess.
 - **By hand**: the self-test again on both machines, then steps 3 and 5 of session 3, and 1 and 3 of session 4, with a folder of numbered images. Open on one machine a project that the other has open without collaboration: the window names who has it.
 
+### 8.14 A home page in French and English
+
+- **Built**: the address of the invitations, opened without one, shows [a home page](server.md#the-home-page) that presents Banc: one day of an invented team as a timeline that can be played, when a card can be wiped, the same tools everywhere, and whose machines these are. French or English, like the browser or as chosen.
+- **Left out**: a field to paste an invitation, the installers and the list of what was tested, removed after a first look. One line at the bottom says that Banc is still being tested: change `site.foot.state` in both languages when it no longer is.
+- **By hand**: the page on a real phone, and in Safari and Firefox. The preview of a link in a chat.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -511,6 +518,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.9 An invitation that helps to install everything
 - [x] 8.10 What the bridge does while Resolve renders
 - [x] 8.11 Dialogs, sequences and slow jobs of a real Resolve
+- [x] 8.14 A home page in French and English
 
 ## 7. What only a person can do
 

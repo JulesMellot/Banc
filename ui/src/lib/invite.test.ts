@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import cases from '../../../crates/banc-proto/tests/invitations.json';
+import day from '../invite/Day.svelte?raw';
+import home from '../invite/Home.svelte?raw';
 import html from '../invite/index.html?raw';
 import page from '../invite/Page.svelte?raw';
 import main from '../invite/main.ts?raw';
+import parts from '../invite/Parts.svelte?raw';
+import screen from '../invite/Screen.svelte?raw';
+import vite from '../../vite.invite.config.js?raw';
 import {
   bancLink,
   downloadsOf,
@@ -58,12 +63,13 @@ describe('an invitation', () => {
 });
 
 describe('the page', () => {
-  it('tells a cut link from no link', () => {
+  it('is the home page without a link only, never with a cut one', () => {
     expect(pageState(pageLink(PAGE, invitation)).state).toBe('ready');
     expect(pageState(pageLink(PAGE, invitation).slice(0, -3)).state).toBe('broken');
     expect(pageState(`${PAGE}#hello`).state).toBe('broken');
-    expect(pageState(PAGE).state).toBe('none');
-    expect(pageState(`${PAGE}#`).state).toBe('none');
+    expect(pageState(PAGE).state).toBe('home');
+    expect(pageState(`${PAGE}#`).state).toBe('home');
+    expect(pageState(`${PAGE}?from=chat`).state).toBe('home');
   });
 
   // The invitation opens a door: the page keeps it to itself.
@@ -81,12 +87,27 @@ describe('the page', () => {
     expect(html).toContain('<meta name="referrer" content="no-referrer" />');
     // Before anything is loaded.
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<link'));
-    expect(html).not.toMatch(/https?:/);
-    for (const code of [page, main]) {
-      expect(code).not.toMatch(
-        /fetch|XMLHttp|sendBeacon|WebSocket|Storage|cookie|console|import\(|https?:|\{@html/,
-      );
+    // Only for whoever shows a preview of the link. The page loads nothing of it.
+    expect(html.replace(/<meta property="og:(url|image)" [^>]+>/g, '')).not.toMatch(/https?:/);
+    const forbidden =
+      /fetch\(|XMLHttp|sendBeacon|WebSocket|Storage|cookie|console|import\(|https?:|\{@html/;
+    expect(page).not.toMatch(forbidden);
+    expect(main.replace("import('./Home.svelte')", '')).not.toMatch(forbidden);
+    for (const code of [day, parts, screen]) {
+      expect(code).not.toMatch(forbidden);
     }
+    // Links to the repository, that a person clicks.
+    expect(home.replace("'https://github.com/JulesMellot/Banc'", '')).not.toMatch(forbidden);
+    // Its policy refuses a style written in a line.
+    for (const code of [page, home, day, parts, screen]) {
+      expect(code).not.toMatch(/\sstyle=/);
+    }
+  });
+
+  it('gives a preview that says nothing of an invitation', () => {
+    const image = /property="og:image" content="([^"]+)"/.exec(html)?.[1];
+    expect(image).toBe('https://julesmellot.github.io/Banc/preview.png');
+    expect(vite).toContain("fileName: 'preview.png'");
   });
 
   it('carries the sign that the server looks for', () => {

@@ -5,6 +5,7 @@
 <p align="center"><b>A remote DaVinci Resolve team working as if it shared one edit suite.</b></p>
 
 <p align="center">
+<a href="https://julesmellot.github.io/Banc/">Home page</a> ·
 <a href="https://github.com/JulesMellot/Banc/releases/latest">Download</a> ·
 <a href="https://github.com/JulesMellot/Banc/wiki">Wiki</a> ·
 <a href="docs/guides/monteur.md">Guide du monteur (FR)</a> ·
