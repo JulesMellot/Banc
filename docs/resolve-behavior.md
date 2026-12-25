@@ -170,6 +170,7 @@ Banc therefore says it when two versions are in the library, and connects to a R
 
 - Linux: a port listened on at one local address cannot be taken on all of them, whatever the options and the order.
 - macOS 26.7, on a GitHub machine with two users, 2026-12-25: a program of the administrator listens on 50059 to 50066 of one `127.77` address. A program of another user that then wants all the addresses gets 50067, on IPv4 or IPv6, with or without `SO_REUSEADDR` and `SO_REUSEPORT`. When the first one stops, it gets 50059 again.
+- macOS, Linux and Windows let a program connect to 127.0.0.1 from a `127.77` address, once macOS has that address. The other side sees it. Tested on Linux and on a GitHub Mac by the tests of `banc_tunnel::peer`, which also run on Windows in CI.
 
 What Banc does with it: [the workstation](workstation.md#between-the-resolves-of-a-project). `packaging/server/collaboration-test.sh` plays it with a simulated Resolve that keeps to the measured part, and closes its project like the real one when the database gives everyone the same address.
 
