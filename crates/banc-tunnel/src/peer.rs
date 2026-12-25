@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use tokio::io::AsyncReadExt;
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::task::JoinSet;
 
 use crate::entry::{CloseOnDrop, Failure, Shared};
@@ -132,8 +132,9 @@ pub fn reset(tcp: TcpStream) {
 
 /// Serves another workstation until its iroh connection ends. `expected` are
 /// the ports where the Resolve of this machine may be: the only ones that
-/// can be reached.
-pub async fn serve(connection: &Connection, expected: RangeInclusive<u16>) {
+/// can be reached. That Resolve sees `caller`, the address that stands for
+/// the other workstation, if this machine has it.
+pub async fn serve(connection: &Connection, caller: Ipv4Addr, expected: RangeInclusive<u16>) {
     let mut streams = JoinSet::new();
     loop {
         tokio::select! {
@@ -146,7 +147,7 @@ pub async fn serve(connection: &Connection, expected: RangeInclusive<u16>) {
                 }
                 let expected = expected.clone();
                 streams.spawn(async move {
-                    if answer(&mut send, &mut recv, &expected).await.is_err() {
+                    if answer(&mut send, &mut recv, caller, &expected).await.is_err() {
                         abort(&mut send, &mut recv);
                     }
                 });
@@ -158,6 +159,7 @@ pub async fn serve(connection: &Connection, expected: RangeInclusive<u16>) {
 async fn answer(
     send: &mut SendStream,
     recv: &mut RecvStream,
+    caller: Ipv4Addr,
     expected: &RangeInclusive<u16>,
 ) -> std::io::Result<()> {
     let port = tokio::time::timeout(ANSWER, recv.read_u16()).await??;
@@ -166,7 +168,7 @@ async fn answer(
     }
     // Never another address: the agent itself listens on those that stand
     // for the colleagues.
-    let connecting = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+    let connecting = connect_from(caller, port);
     let Ok(Ok(mut tcp)) = tokio::time::timeout(LOCAL, connecting).await else {
         return refuse(send, Status::NobodyThere).await;
     };
@@ -177,6 +179,17 @@ async fn answer(
         reset(tcp);
     }
     result
+}
+
+/// Connects to a program of this machine, from `caller` rather than
+/// 127.0.0.1: Resolve would otherwise take every colleague for the same one.
+async fn connect_from(caller: Ipv4Addr, port: u16) -> std::io::Result<TcpStream> {
+    let socket = TcpSocket::new_v4()?;
+    if socket.bind((caller, 0).into()).is_err() {
+        // Better a colleague without their address than none.
+        return TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await;
+    }
+    socket.connect((Ipv4Addr::LOCALHOST, port).into()).await
 }
 
 async fn refuse(send: &mut SendStream, status: Status) -> std::io::Result<()> {

@@ -31,6 +31,10 @@ struct Pair {
 
 impl Pair {
     async fn new(expected: RangeInclusive<u16>) -> Self {
+        Self::called_from(Ipv4Addr::LOCALHOST, expected).await
+    }
+
+    async fn called_from(caller: Ipv4Addr, expected: RangeInclusive<u16>) -> Self {
         let (here, there) = (endpoint().await, endpoint().await);
         let mut addr = EndpointAddr::new(there.id());
         for socket in there.bound_sockets() {
@@ -43,7 +47,7 @@ impl Pair {
                     let expected = expected.clone();
                     tokio::spawn(async move {
                         let connection = incoming.await.unwrap();
-                        serve(&connection, expected).await;
+                        serve(&connection, caller, expected).await;
                     });
                 }
             }
@@ -152,4 +156,30 @@ async fn a_workstation_that_is_gone_is_a_reset() {
     let result = way.carry(accepted.unwrap().0, 50059).await;
     assert!(matches!(result, Err(Lost::Unreachable(_))));
     assert_reset(&mut client.unwrap()).await;
+}
+
+/// The address from which a Resolve sees a colleague that stands for `caller`.
+async fn seen_from(caller: Ipv4Addr) -> std::net::IpAddr {
+    let resolve = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = resolve.local_addr().unwrap().port();
+    let pair = Pair::called_from(caller, port..=port).await;
+    let (_tcp, _carried) = pair.call(port).await;
+    let accepted = tokio::time::timeout(Duration::from_secs(5), resolve.accept()).await;
+    accepted.expect("nobody called").unwrap().1.ip()
+}
+
+#[tokio::test]
+async fn a_colleague_calls_from_their_own_address() {
+    let own = Ipv4Addr::new(127, 77, 0, 2);
+    // macOS has it only once an administrator has added it.
+    if banc_platform::loopback::is_present(own.into()) {
+        assert_eq!(seen_from(own).await, own);
+    }
+}
+
+#[tokio::test]
+async fn a_colleague_whose_address_is_missing_is_connected_all_the_same() {
+    // Of no machine: kept for documentation.
+    let missing = Ipv4Addr::new(192, 0, 2, 1);
+    assert_eq!(seen_from(missing).await, Ipv4Addr::LOCALHOST);
 }

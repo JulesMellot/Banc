@@ -335,13 +335,16 @@ impl Station<'_> {
         let Some(team) = &self.team else {
             return close(&call);
         };
-        if !self.colleagues.contains_key(&key) {
+        let Some(colleague) = self.colleagues.get(&key) else {
             tracing::warn!(name: "collaborator_refused", "a machine that is not in the team was refused");
             return close(&call);
-        }
+        };
+        let caller = colleague.info.address;
         let expected = window(team.first_port);
+        // For our Resolve to see the call come from there.
+        self.aliases.ensure(caller.into()).await;
         let task = self.served.spawn(async move {
-            peer::serve(&call, expected).await;
+            peer::serve(&call, caller, expected).await;
         });
         if let Some(old) = self.serving.insert(key, task) {
             old.abort();
