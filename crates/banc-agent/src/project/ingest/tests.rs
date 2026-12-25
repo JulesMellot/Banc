@@ -748,3 +748,32 @@ fn a_card_that_was_not_copied_whole_stays_out_of_resolve() {
     fs::write(&report, cut.join("\n")).unwrap();
     assert_eq!(ready(&bench.volume(), "Film").unwrap().0, []);
 }
+
+/// Even a whole card, once it came with a project begun without Banc.
+#[test]
+fn the_rushes_of_an_existing_project_are_no_card() {
+    let bench = Bench::new();
+    let order = Order {
+        loose: true,
+        existing: true,
+        ..bench.order()
+    };
+    assert_eq!(bench.copy_as(&order, |_| {}).unwrap(), Outcome::Copied);
+    let report = bench.reports().pop().unwrap();
+    assert!(report.started.loose && report.started.existing);
+    // They have their clips: Resolve waits for nothing.
+    let reports = folder_of_reports(&bench.volume().join("Film"));
+    assert!(!reports.join(ARRIVED).exists());
+    assert_eq!(ready(&bench.volume(), "Film").unwrap().0.len(), 0);
+    // Their day says nothing of the day of other cards.
+    let team = Team::known(&bench.volume(), &bench.project).unwrap();
+    let known = |bench: &Bench| days(&bench.volume(), &bench.project, &team).unwrap().known;
+    assert!(known(&bench).is_empty());
+
+    // The same card, brought as a card since.
+    let order = Order::card(bench.card(), 4, "b".to_owned());
+    assert_eq!(bench.copy_as(&order, |_| {}).unwrap(), Outcome::Copied);
+    assert!(reports.join(ARRIVED).exists());
+    assert_eq!(ready(&bench.volume(), "Film").unwrap().0.len(), 1);
+    assert!(!known(&bench).is_empty());
+}

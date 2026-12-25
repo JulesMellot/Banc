@@ -12,6 +12,7 @@ pub mod detect;
 pub mod diagnostics;
 pub mod enroll;
 pub mod erase;
+pub mod existing;
 pub mod hash;
 pub mod invite;
 pub mod keys;

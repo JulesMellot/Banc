@@ -37,6 +37,7 @@ impl Studio {
             path: (*path).to_owned(),
             agreed: false,
             timeline: None,
+            folder: None,
         };
         let items: Vec<_> = paths.iter().map(item).collect();
         let found = self.try_bring(&items).await.unwrap();
@@ -176,6 +177,7 @@ async fn what_must_wait_or_stay_is_not_copied() {
         path: path.to_owned(),
         agreed,
         timeline: None,
+        folder: None,
     };
     let options = Limits {
         quiet: Duration::from_secs(60),
@@ -220,6 +222,7 @@ async fn nothing_is_copied_while_something_else_works_on_the_project() {
         path,
         agreed: false,
         timeline: None,
+        folder: None,
     }];
     for (file, code) in [
         (".banc/lock", "project_syncing"),

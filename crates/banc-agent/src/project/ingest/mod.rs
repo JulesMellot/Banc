@@ -66,6 +66,9 @@ pub struct Order {
     pub only: Option<BTreeSet<String>>,
     /// Rushes that are no whole card: the source must not be formatted.
     pub loose: bool,
+    /// Rushes of a project that was begun without Banc: not in the list of the
+    /// cards, nor imported into Resolve, where their clips are already.
+    pub existing: bool,
 }
 
 impl Order {
@@ -77,10 +80,11 @@ impl Order {
             camera,
             only: None,
             loose: false,
+            existing: false,
         }
     }
 
-    fn read(&self, source: &Path, folder: &str) -> io::Result<Card> {
+    pub(super) fn read(&self, source: &Path, folder: &str) -> io::Result<Card> {
         match &self.only {
             Some(only) => Card::of(source, folder, only),
             None => Card::read(source, folder),
@@ -277,7 +281,7 @@ fn on_disk(source: &Path, path: &str) -> PathBuf {
 }
 
 /// The first and the last bytes of a file.
-fn ends(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+pub(super) fn ends(path: &Path, size: u64) -> io::Result<Vec<u8>> {
     let mut file = File::open(path)?;
     let mut read = Vec::new();
     Read::by_ref(&mut file).take(END).read_to_end(&mut read)?;
@@ -467,6 +471,10 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
     let root = folder_of(volume, &project.name)?;
     let mut days = super::sort::Days::default();
     for report in journal::read_all(&folder_of_reports(&root)) {
+        // All of an existing project is on day 1, whenever it was shot.
+        if report.started.existing {
+            continue;
+        }
         // A copy keeps the date of its source.
         let dates = report
             .files
@@ -480,6 +488,23 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
     let paths = team.0.keys().chain(&on_disk).map(String::as_str);
     days.last = paths.filter_map(plan::day_of).max();
     Ok(days)
+}
+
+/// What a copy for an existing project left of this very list of files: its
+/// folder, the bytes that are there, and whether that is all of them.
+pub(super) fn already(root: &Path, card: &Card) -> Option<(String, u64, bool)> {
+    let mark = card.mark()?;
+    let reports = journal::read_all(&folder_of_reports(root));
+    let ours = |one: &&Ingest| one.started.existing && one.started.card == Some(mark);
+    let ingest = reports.iter().rev().find(ours)?;
+    let is_there = |file: &&Copied| {
+        let stamp = place(root, &file.path).ok().map(|path| Stamp::of(&path));
+        matches!(stamp, Some(Ok(stamp)) if stamp == file.stamp)
+    };
+    let there: Vec<_> = ingest.files.iter().filter(is_there).collect();
+    let bytes = there.iter().map(|file| file.stamp.size).sum();
+    let whole = ingest.complete.is_some() && there.len() == card.files.len();
+    Some((ingest.started.folder.clone(), bytes, whole))
 }
 
 /// Copies every file of the source and verifies the copies, in a folder for
@@ -557,12 +582,13 @@ pub fn copy(
         source: source.clone(),
         day: order.day,
         camera: order.camera.to_ascii_uppercase(),
-        folder,
+        folder: folder.clone(),
         files: card.files.len(),
         bytes: card.bytes(),
         left_out: card.left_out.clone(),
         card: card.mark(),
         loose: order.loose,
+        existing: order.existing,
     };
     let mut journal = Journal::create(&reports, &started).context("writing the report")?;
     let ended = run.copy(order, &asked.camera, card, &mut journal);
@@ -575,7 +601,8 @@ pub fn copy(
         .add(&line)
         .and_then(|()| journal.sync())
         .context("writing the report")?;
-    if outcome == Outcome::Copied {
+    // The clips of an existing project are in Resolve already.
+    if outcome == Outcome::Copied && !order.existing {
         arrived(&reports).context("writing the report")?;
     }
     Ok(outcome)
@@ -1019,6 +1046,8 @@ pub fn ready(volume: &Path, name: &str) -> Result<(Vec<Ready>, Vec<String>)> {
         // The clip of one card would show another one to the others.
         ingest.find_dispute(|path| team_hash(&index, path));
         let whole = ingest.complete.is_some() && ingest.stopped.is_none();
+        // The clips of an existing project are in its own bins.
+        let whole = whole && !ingest.started.existing;
         if !whole
             || !ingest
                 .files
@@ -1107,6 +1136,7 @@ pub async fn check_within(
         .is_none();
     let mut ingests = journal::read_all(&reports);
     let newest = ingests.last().map(|ingest| ingest.file.clone());
+    ingests.retain(|ingest| !ingest.started.existing);
     let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
     for ingest in &mut ingests {
         ingest.find_dispute(|path| team_hash(&index, path));

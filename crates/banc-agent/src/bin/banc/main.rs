@@ -10,6 +10,7 @@ mod add;
 mod args;
 mod child;
 mod doctor;
+mod existing;
 mod logs;
 mod out;
 mod project;
@@ -68,6 +69,12 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
         Command::Cards { name } => project::cards(options, &name),
         Command::Free { name } => project::free(options, &name),
         Command::Open { name, close, freed } => resolve::open(options, &name, close, freed),
+        Command::Import {
+            name,
+            step,
+            search,
+            close,
+        } => existing::import(options, &name, &step, search.as_deref(), close),
         Command::Versions { name, step } => resolve::versions(options, &name, &step),
         Command::BridgeCheck => resolve::bridge_check(options),
         Command::Enroll { invite, name } => service::enroll(options, invite, name),

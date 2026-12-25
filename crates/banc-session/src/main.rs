@@ -65,6 +65,11 @@ enum Task {
         name: String,
         step: consolidation::Step,
     },
+    Existing {
+        name: String,
+        agreed: bool,
+        step: open::existing::Step,
+    },
     Library(library::Step),
     Open {
         name: String,
@@ -122,6 +127,12 @@ fn run() -> anyhow::Result<ExitCode> {
             name,
             step,
         } => (options, Some(Task::Consolidation { name, step })),
+        args::Command::Existing {
+            options,
+            name,
+            agreed,
+            step,
+        } => (options, Some(Task::Existing { name, agreed, step })),
         args::Command::Library { options, step } => (options, Some(Task::Library(step))),
         args::Command::Open {
             options,
@@ -177,6 +188,11 @@ fn run() -> anyhow::Result<ExitCode> {
         Some(Task::Consolidation { name, step }) => {
             let answer = consolidation(&name, step, &socket, options.volume)?;
             return print(&format!("{}\n", serde_json::to_string(&answer)?));
+        }
+        Some(Task::Existing { name, agreed, step }) => {
+            let settings = consolidation_settings()?;
+            open::existing::run(&name, step, agreed, settings, rx, socket, options.volume)?;
+            return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Library(step)) => {
             library::run(step, rx, socket)?;

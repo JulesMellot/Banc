@@ -11,21 +11,21 @@ use crate::child::{part, Call, Program};
 use crate::out::{self, count, Exit};
 use crate::text;
 
-fn session(options: &Options, args: &[&str]) -> Call {
+pub(crate) fn session(options: &Options, args: &[&str]) -> Call {
     Call::new(Program::Session, options).args(args)
 }
 
-fn words(value: &Value) -> Vec<String> {
+pub(crate) fn words(value: &Value) -> Vec<String> {
     let all = value.as_array().into_iter().flatten();
     all.filter_map(|word| word.as_str().map(str::to_owned))
         .collect()
 }
 
-fn word<'a>(answer: &'a Value, key: &str) -> &'a str {
+pub(crate) fn word<'a>(answer: &'a Value, key: &str) -> &'a str {
     answer[key].as_str().unwrap_or_default()
 }
 
-fn why(answer: &Value) -> String {
+pub(crate) fn why(answer: &Value) -> String {
     text::blocked(word(answer, "reason"), &words(&answer["detail"]))
 }
 
@@ -56,7 +56,7 @@ pub fn open(options: &Options, name: &str, close: bool, freed: Freed) -> anyhow:
     Ok(Exit::Failed)
 }
 
-fn opening_text(state: &Value) -> Option<String> {
+pub(crate) fn opening_text(state: &Value) -> Option<String> {
     Some(match word(state, "state") {
         "synchronizing" => format!("synchronizing: {} of {}", state["done"], state["total"]),
         "starting_resolve" => "starting DaVinci Resolve".to_owned(),

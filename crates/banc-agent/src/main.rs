@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use banc_agent::package;
-use banc_agent::project::{self, bring, consolidate, free, hand_over, ingest, media, originals};
+use banc_agent::project::{
+    self, bring, consolidate, existing, free, hand_over, ingest, media, originals,
+};
 use banc_agent::update::{self, apply};
 use banc_platform::command::{self, Placed};
 use banc_platform::logging::{capture, LogConfig};
@@ -518,6 +520,9 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
         } => consolidate_project(socket, &name, volume, exports)
             .await
             .map(|files| serde_json::json!({ "type": "consolidated", "files": files })),
+        args::ProjectAction::Existing { name, volume, look } => {
+            existing_project(socket, &name, volume, look).await
+        }
         args::ProjectAction::Rushes { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -633,6 +638,32 @@ async fn consolidate_project(
         consolidate::Options::of_the_team(socket).await?
     };
     consolidate::consolidate(socket, &volume, &found, &items, &options).await
+}
+
+async fn existing_project(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    look: bool,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let request: banc_proto::existing::Request = read_input()?;
+    let found = project::find(socket, name).await?;
+    // Asked before, by the synchronization that made the folder.
+    let volume = match volume {
+        Some(volume) => volume,
+        None => project::volume(socket, Creation::Never).await?,
+    };
+    if look {
+        let plan = existing::plan(&volume, &found, &request)?;
+        return Ok(serde_json::json!({ "type": "plan", "plan": plan }));
+    }
+    let options = existing::Options::default();
+    let files = existing::copy(socket, &volume, &found, &request, &options, |progress| {
+        let line = serde_json::json!({ "type": "progress", "progress": progress });
+        let _ = print(&format!("{line}\n"));
+    })
+    .await?;
+    Ok(serde_json::json!({ "type": "copied", "files": files }))
 }
 
 async fn leave(

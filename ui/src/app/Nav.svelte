@@ -3,6 +3,8 @@
   export type Screen =
     | { name: 'project'; id: number }
     | { name: 'new' | 'archives' | 'renders' | 'station' | 'sign' | 'key' }
+    /** `project`: one that was begun already, to go on with. */
+    | { name: 'existing'; project: string | null }
     | { name: 'erase'; wake: number };
 </script>
 
@@ -73,6 +75,7 @@
         {/each}
       </ul>
       {@render item(t('window.new'), { name: 'new' }, isShown('new'))}
+      {@render item(t('window.existing'), { name: 'existing', project: null }, isShown('existing'))}
       {#if projects.archived.length > 0}
         {@render item(t('window.archives'), { name: 'archives' }, inArchives)}
       {/if}

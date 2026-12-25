@@ -11,6 +11,7 @@ To add a check: write a function that takes the Workbench and returns
 import math
 import os
 import platform
+import re
 import shutil
 import struct
 import tempfile
@@ -21,6 +22,7 @@ import zipfile
 import zlib
 
 import bridge
+import media
 import renders
 import rushes
 
@@ -302,18 +304,17 @@ def check_replace_command(bench):
     colored = bool(bridge.call(bench.tone, "SetClipColor", "Orange"))
     marked = bool(bridge.call(bench.tone, "AddMarker", 1, "Blue", "Banc", "", 1))
     identifier = bridge.need(bench.tone, "GetMediaId")
-    before = {"clips": {identifier}}
-    before["uses"] = bridge.uses_of(bench.project, before["clips"])
+    uses = bridge.uses_of(bench.project, {identifier})
     own_path = bridge.clip_path(bench.tone)
 
     def replace(source, target):
-        order = {"from": source, "to": target}
-        return bridge.replace_clip(bench.project, bench.tone, order, lambda: True, before)
+        order = {"id": identifier, "from": source, "to": target}
+        return bridge.replace_clip(bench.project, bench.tone, order, lambda: True)
 
     facts = {
         "color_given": colored,
         "marker_given": marked,
-        "used_in_two_timelines": len({use[0] for use in before["uses"]}) > 1,
+        "used_in_two_timelines": len({use[0] for use in uses}) > 1,
         "outcome": replace(own_path, copy),
         "color_kept": bridge.call(bench.tone, "GetClipColor") == "Orange",
     }
@@ -700,6 +701,90 @@ def check_render_command(bench):
     return verdict(facts, *facts)
 
 
+def check_existing_media(bench):
+    """What brings a project into Banc: the whole Media Pool, files compared, clips
+    that follow their copy with a proxy, or without the file they had."""
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the rendered file"}
+    suffix = os.path.splitext(bench.rendered)[1]
+    names = ("own", "copy", "proxy", "proxy-copy", "gone", "found")
+    files = {name: bench.path("existing", name, "C001" + suffix) for name in names}
+    for file in files.values():
+        shutil.copyfile(bench.rendered, file)
+    session = BenchSession(bench)
+    clip, gone = bench.import_file(files["own"]), bench.import_file(files["gone"])
+    bench.timeline("existing", clip)
+    bridge.call(clip, "LinkProxyMedia", files["proxy"])
+    os.remove(files["gone"])
+    listed = {one["id"]: one for one in media.media_of(bench.project)["clips"]}
+    own = listed.get(bridge.need(clip, "GetMediaId"), {})
+
+    def compare(which, file):
+        order = {
+            "clip": bridge.need(which, "GetMediaId"),
+            "path": bridge.clip_path(which),
+            "file": file,
+            "exact": True,
+        }
+        request = {"tag": "Banc media check", "files": [order], "seconds": 30}
+        return media.compare_files(session, request)[0]
+
+    def replace(which, file, **more):
+        order = {
+            "id": bridge.need(which, "GetMediaId"),
+            "from": bridge.clip_path(which),
+            "to": file,
+            **more,
+        }
+        return bridge.replace_clip(bench.project, which, order, lambda: True)
+
+    facts = {
+        "listed": same_file(own.get("path"), files["own"]),
+        "proxy_listed": same_file(own.get("proxy"), files["proxy"]),
+        "copy": compare(clip, files["copy"]),
+        # Recorded: what Resolve remembers of a file that is gone, and says of a sound.
+        "file_gone": compare(gone, files["found"]),
+        "sound": compare(bench.tone, bench.path("media", "tone.wav")),
+        "nothing_left": not any(
+            bridge.need(one, "GetName") == "Banc media check"
+            for one in bridge.call(bridge.need(bench.pool, "GetRootFolder"), "GetSubFolderList")
+            or []
+        ),
+        "with_proxy": replace(
+            clip, files["copy"], proxy={"from": own.get("proxy"), "to": files["proxy-copy"]}
+        ),
+        "without_file": replace(gone, files["found"], offline=True),
+    }
+    facts["same"] = facts["copy"] == "same"
+    facts["proxy_followed"] = facts["with_proxy"] == "replaced"
+    facts["file_found_again"] = facts["without_file"] == "replaced"
+    needed = ("listed", "proxy_listed", "same", "nothing_left", "proxy_followed")
+    return verdict(facts, *needed, "file_found_again")
+
+
+def check_drp_version(bench):
+    """The version of Resolve that a .drp says it comes from: Banc reads it before it
+    imports one, and goes on without it."""
+    name, path = bridge.need(bench.project, "GetName"), bench.path("version", "1.drp")
+    if not bridge.call(bench.manager, "SaveProject"):
+        return NOT_TRIED, {"reason": "the temporary project could not be saved"}
+    bridge.call(bench.manager, "ExportProject", name, path, True)
+    facts = {"exported": os.path.isfile(path), "is_zip": zipfile.is_zipfile(path)}
+    if not facts["is_zip"]:
+        return DIFFERS, facts
+    with zipfile.ZipFile(path) as archive:
+        # Recorded: the names of the files are Resolve's own.
+        facts["files"] = sorted(one for one in archive.namelist() if "/" not in one)[:10]
+        content = archive.read("project.xml")[:4096] if "project.xml" in facts["files"] else b""
+    found = re.search(rb'DbAppVer="([0-9.]+)"', content)
+    facts["version"] = found.group(1).decode("ascii") if found else None
+    ours = str(bridge.need(bench.resolve, "GetVersionString"))
+    facts["same_version"] = bool(found) and ours.startswith(
+        ".".join(facts["version"].split(".")[:2])
+    )
+    return verdict(facts, "exported", "same_version")
+
+
 def check_current_database(bench):
     """The type and the address decide whether Banc looks at a project."""
     database = bridge.current_database(bench.manager)
@@ -877,6 +962,8 @@ CHECKS = (
     ("asset_bins", check_asset_bins),
     ("proxy_command", check_proxy_command),
     ("render_command", check_render_command),
+    ("existing_media", check_existing_media),
+    ("drp_version", check_drp_version),
     ("current_database", check_current_database),
     ("settings_with_a_timeline", check_settings_with_a_timeline),
     ("project_name", check_project_name),

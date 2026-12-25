@@ -23,6 +23,7 @@ use crate::bridge::{
     Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
     RENDERS_PER_CALL,
 };
+use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
@@ -54,6 +55,7 @@ type Module = (&'static str, &'static str);
 
 const BRIDGE: Module = ("bridge", include_str!("../../../resolve-scripts/bridge.py"));
 const RUSHES: Module = ("rushes", include_str!("../../../resolve-scripts/rushes.py"));
+const MEDIA: Module = ("media", include_str!("../../../resolve-scripts/media.py"));
 const RENDERS: Module = (
     "renders",
     include_str!("../../../resolve-scripts/renders.py"),
@@ -161,7 +163,7 @@ impl ScriptBridge {
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
         self.call(
-            &[BRIDGE, RUSHES, RENDERS, BRIDGE_CHECK],
+            &[BRIDGE, RUSHES, RENDERS, MEDIA, BRIDGE_CHECK],
             &json!({}),
             CHECK_LIMIT,
         )
@@ -191,6 +193,19 @@ impl ScriptBridge {
         request["command"] = json!(command);
         request["seconds"] = json!(RUSHES_LIMIT.as_secs());
         read(self.call(&[BRIDGE, RUSHES], &request, limit)?)
+    }
+
+    /// One command of `media.py`.
+    fn ask_media<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        request["seconds"] = json!(RUSHES_LIMIT.as_secs());
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, MEDIA], &request, limit)?)
     }
 
     /// One command of `renders.py`.
@@ -453,6 +468,14 @@ impl Bridge for ScriptBridge {
 
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
         self.ask_rushes("attach_proxies", order, self.settings.open_limit)
+    }
+
+    fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {
+        self.ask_media("list_media", place)
+    }
+
+    fn compare(&mut self, order: &Compare) -> Result<Comparing, BridgeError> {
+        self.ask_media("compare_media", order)
     }
 
     fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError> {

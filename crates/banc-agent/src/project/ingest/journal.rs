@@ -39,6 +39,10 @@ pub struct Started {
     /// Rushes that are no whole card: nobody is told to format anything.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loose: bool,
+    /// Of a project that was begun without Banc: neither in the list of the
+    /// cards, nor imported into Resolve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
 }
 
 /// A file of the card, present and verified in the project.

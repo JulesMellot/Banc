@@ -23,7 +23,7 @@ use super::Stamp;
 /// [`CAMERA_FOLDERS`].
 const CARD_FOLDERS: &[&str] = &["avf_info", "bpav", "dcim", "mp_root", "pana_grp"];
 /// Holds one of the others.
-const PRIVATE: &str = "private";
+pub(super) const PRIVATE: &str = "private";
 /// Formats of one file per image: each clip has its folder.
 const FRAMES: &[&str] = &["ari", "arx", "dng"];
 /// What cameras write beside a clip.
@@ -250,7 +250,7 @@ fn has(list: &[&str], path: &str) -> bool {
     list.contains(&&*parts(path).1)
 }
 
-fn is_card_folder(name: &str) -> bool {
+pub(super) fn is_card_folder(name: &str) -> bool {
     let name = lower(name);
     CAMERA_FOLDERS.contains(&&*name) || CARD_FOLDERS.contains(&&*name)
 }

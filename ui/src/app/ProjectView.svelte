@@ -13,6 +13,7 @@
   import { isAllAtNas, standing, whoIsIn } from '../lib/project';
   import { nextTab } from '../lib/tabs';
   import DiskChoice from './DiskChoice.svelte';
+  import ExistingNote from './ExistingNote.svelte';
   import ExportsTab from './ExportsTab.svelte';
   import FilesTab from './FilesTab.svelte';
   import Imports from './Imports.svelte';
@@ -33,6 +34,7 @@
     seen,
     onSeen,
     onRenders,
+    onExisting,
   }: {
     banc: Commands;
     projects: Projects;
@@ -47,6 +49,8 @@
     seen: number;
     onSeen: () => void;
     onRenders: () => void;
+    /** Goes on with a project begun without Banc. */
+    onExisting: () => void;
   } = $props();
 
   const name = $derived(project.title ?? project.name);
@@ -171,6 +175,9 @@
     </div>
   {/if}
   <ProjectNews {projects} {project} {media} {resolveOpen} {seen} {onSeen} />
+  {#if here && !archived}
+    <ExistingNote {banc} {project} {shown} disabled={projects.busy} onSee={onExisting} />
+  {/if}
   {#if here && !archived}<Imports {banc} {projects} {project} part="questions" />{/if}
 
   <div class="tabs" role="tablist" aria-label={t('projects.tabs')}>

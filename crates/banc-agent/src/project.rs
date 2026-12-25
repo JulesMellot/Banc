@@ -36,6 +36,7 @@ use crate::files::SourceBusy;
 
 pub mod bring;
 pub mod consolidate;
+pub mod existing;
 pub mod free;
 pub mod hand_over;
 pub mod ingest;

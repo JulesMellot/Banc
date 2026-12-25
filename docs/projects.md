@@ -308,6 +308,71 @@ Banc does not save the project. If it is closed without being saved, the clip ha
 - macOS may ask the person, once, to let Banc read Downloads, Desktop or an external disk. Without that, the file is listed as unreadable.
 - Files that arrive a few at a time each stay under the limit, even if their total does not.
 
+## A project begun without Banc
+
+"Ajouter un projet existant" in the window, or `banc import <project> <file.drp>`. The person exports the project from Resolve and gives the `.drp` and a name. That is the only way in: Banc [does not look](resolve-bridge.md#shared-database-only) at the projects of a local library, and a `.drp` serves one of any library.
+
+Banc works on a copy, and only reads the first project's files. It frees and deletes nothing: the workstation keeps its files where they were, and a copy of them in the Banc volume. The others and the depot get theirs like any file of a project.
+
+### The project
+
+`banc-session existing` (`open/existing.rs`) does this, before it touches any file:
+
+1. The `.drp` is read. A damaged zip is refused, and so is one from a later `major.minor` of Resolve than the one here (`DbAppVer` in its `project.xml`). A file of another shape is left to Resolve.
+2. The shared library is reached, with the same steps and the same refusals as [opening a project](#opening-in-resolve). Nothing is created for a workstation that cannot go on.
+3. The project of the team is created. A name that exists is refused: Banc never brings a project into another one. `existing.json`, in the user's Banc folder, says which projects this workstation was creating, so that a cut here is not taken for someone else's.
+4. The `.drp` is kept in `.banc/existing/project.drp`, then imported under the provisional name and linked by Resolve's identifier, with the [turn that the server gives](#two-people-at-once). Its settings stay as they are, except the folders that Banc sets at each opening.
+
+### The plan
+
+Banc reads the whole Media Pool (`Bridge::media`), not one timeline, and shows what it will do. Nothing is copied before a person agrees. Several clips on one file make one copy.
+
+| File | Where it goes |
+|---|---|
+| In a camera card (`AVCHD`, `DCIM`, `PRIVATE`, `CONTENTS`, `XDROOT`, `.RDC`...), or a camera format | `Rushes/D01/CamREPRISE/Carte01`, through [the copy of a card](ingest.md#the-copy). The whole card, with its structure. A camera file that is in no card goes with the others of its folder that the project uses, and with their descriptions |
+| Video in another folder | `Media/`, or the rushes if the person checks this folder. Checked at first when its name starts with "rush" |
+| Sound, still image | `Audio/`, `Graphics/`, by [the rules of the consolidation](#which-file-goes-where) |
+| Image sequence | Copied whole, and listed: Resolve is not known to replace one well, so the person relinks it |
+| Proxy | `Proxy/` beside its original, only if Resolve finds the same length, frame rate and start in both. Otherwise left out, and counted |
+| Clip with synchronized sound | Its files are copied, and it is listed: replacing its file could drop the sound |
+| Compound, multicam and Fusion clip | Named: Resolve tells nothing of what it holds. The clips it was made from are in the Media Pool |
+| Unknown type, impossible name, sequence with a hole, rush of another project | Left out and listed, with the reason |
+
+These cards are not in the list of "Copier une carte", and Banc never says that one of them can be formatted.
+
+**Missing files.** They are listed with the path that Resolve expects, and the person gives a folder to look in. The same name is not enough. Resolve reads each candidate (`Bridge::compare`), and it is found when the length, the frame rate, the start and the size of the image are the same. A sound, a still, a sequence, or two candidates with different contents are a doubt: Banc shows them, and only takes the one that a person picks. The same name with other values is said, and never taken. Files on an external or a network disk are not missing.
+
+### The copy and the clips
+
+1. Files are copied, verified and published by the programs of the cards and of the consolidation. The disk must have room for all of it before the first one.
+2. Then the clips are pointed at their copies by [`Bridge::replace`](resolve-bridge.md#replacing-the-file-of-a-clip), and never before their file is published. Clips whose first file is offline come last, in calls of their own.
+3. A version of the project is made.
+
+The safety stop is the one of the consolidation, both ways. After a difference, no clip is replaced any more on this workstation, and the project still works there, on its first files. The window says how many clips are left. "J'ai vérifié, reprendre", then "Reprendre", goes on.
+
+**The checkbox "Faire pointer les plans vers les copies"** means here what it means everywhere on this workstation: files are copied and published, and no clip is touched. One switch does not get two meanings. The plan says so before the person agrees, and the project stays marked as not finished, because the others would see its clips offline.
+
+The background consolidation leaves the project alone until the first pass has ended. Afterwards it ignores the files that have their copy, and follows the new ones as usual.
+
+### What a cut leaves
+
+`.banc/existing/state.json` has the stage, the choice of the person and what Resolve said of each file. The same command goes on from there. The window shows "Reprendre" in the project, and `banc import <project>` does the same.
+
+| Cut during | At the next pass |
+|---|---|
+| The creation of the project | The project created here is found again, by `existing.json` |
+| The import of the `.drp` | A project with the provisional name is that one: opened, not imported again |
+| Between the import and the link | The same project is linked. If a colleague linked theirs first, theirs is used, and the name of ours is shown |
+| The plan | It is made again. Nothing was copied |
+| The copies | The same card goes on in the same folder, and a file already there is recognized |
+| The replacement | A clip on its first file is replaced. One on its new file was never compared: same stop as the consolidation, and a person looks |
+
+### Not covered
+
+- Picking a project that is already in the shared library. Resolve only tells the identifier of the project it has open, so a list could not say for sure which ones Banc already has. Export it to a `.drp`.
+- The files that a Fusion composition loads by itself, and those inside a compound clip that are not in the Media Pool. The compound clips are named for this reason.
+- LUTs, fonts and plugins of the first workstation: they go in the [packages](workstation.md#packages-installed-without-banc) of the team.
+
 ## Renders made in Resolve
 
 Someone renders in Resolve, to any folder. When the render ends, Banc copies the file to `Exports/`, publishes it with its timeline, author and date, and **Exports** lists it under the project, in the window and in the web admin. Nobody clicks. Banc only reads the render queue: it never adds, starts, stops, changes or deletes a job.

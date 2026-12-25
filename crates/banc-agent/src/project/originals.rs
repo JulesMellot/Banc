@@ -259,11 +259,11 @@ impl<'a> Sequence<'a> {
         format!("{start}{first:0digits$}{end}")
     }
 
-    fn length(&self) -> u64 {
+    pub(super) fn length(&self) -> u64 {
         (self.last - self.first).saturating_add(1)
     }
 
-    fn holds(&self, path: &str) -> bool {
+    pub(super) fn holds(&self, path: &str) -> bool {
         let digits = path
             .strip_prefix(self.start)
             .and_then(|rest| rest.strip_suffix(self.end));

@@ -2,6 +2,7 @@
 
 pub mod ask;
 pub mod consolidation;
+pub mod existing;
 pub mod jobs;
 pub mod notify;
 pub mod originals;

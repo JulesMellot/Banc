@@ -13,6 +13,7 @@ Checks (`cargo xtask check python`): `ruff check`, `ruff format --check`, then c
 |---|---|
 | `bridge.py` | The commands of the bridge, and the functions the others share |
 | `rushes.py` | The import of the rushes and their proxies |
+| `media.py` | All the media of a project, and the comparison of a file with a clip |
 | `bridge_check.py` | The self-test, `banc-session bridge-check` |
 | `simulated/Modules/DaVinciResolveScript.py` | Stands in for Resolve's module in the tests of `banc-resolve`. Not embedded. |
 | `diagnostic.py` | Workstation diagnostics, run by hand |

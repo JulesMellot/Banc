@@ -24,6 +24,8 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `asset_bins` | Sounds and images come into bins that follow their folders, once, and the person stays in their bin | to do | to do | to do |
 | `media_storage` | Resolve lists a folder of the disk, groups an image sequence in one entry, and adds entries to a bin | to do | to do | to do |
 | `proxy_command` | A proxy made by Banc's own commands: only our job runs, the jobs, settings and target folder of before are back, the file has the duration, frame rate and timecode of the original, and the link is read back | to do | to do | to do |
+| `existing_media` | The Media Pool lists every clip with its file and proxy. Resolve gives the length, frame rate, start and size of a file imported to be compared, and still gives those of a clip whose file is gone. Nothing of the comparison stays | to do | to do | to do |
+| `drp_version` | An exported `.drp` is a zip whose `project.xml` carries the version of Resolve in `DbAppVer`. Otherwise Banc leaves the refusal of a later version to Resolve | to do | to do | to do |
 | `current_database` | Type and address of the current library. Run it once on a shared library too: without an address, Banc would take it for a local one | to do | to do | to do |
 | `select_library` | The current library is found in Resolve's list, described the same way, can be selected, and no project counts as open afterwards. Run it on a shared library too: `address_form` says how Resolve writes the address | to do | to do | to do |
 | `settings_with_a_timeline` | What Resolve answers when the frame rate is changed once a timeline exists. Banc never does it | to do | to do | to do |

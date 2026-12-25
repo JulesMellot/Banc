@@ -72,6 +72,10 @@ pub struct Item {
     /// Of a render.
     #[serde(default)]
     pub timeline: Option<String>,
+    /// Where it goes in the project, for a file whose type does not tell: a
+    /// proxy goes beside its original.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -170,6 +174,15 @@ impl Options {
         }
     }
 
+    /// Someone saw the list of these files and their size, and agreed.
+    pub fn agreed() -> Self {
+        Self {
+            quiet: SETTLE,
+            ask_above: u64::MAX,
+            ..Self::default()
+        }
+    }
+
     /// With the limit of the signed manifest.
     pub async fn of_the_team(socket: &Path) -> Result<Self> {
         let Response::Status(status) = ask(socket, &Request::Status).await? else {
@@ -244,6 +257,13 @@ impl Copies {
     }
 }
 
+/// Whether this source has its copy in the project already.
+pub(super) fn has_copy(root: &Path, path: &str, source: Stamp) -> bool {
+    Copies::load(root, COPIES)
+        .of(root, path, Some(source))
+        .is_some()
+}
+
 /// The content of the copies, for the synchronization that publishes them.
 pub(super) fn copied(root: &Path) -> BTreeMap<String, (Stamp, Hash)> {
     let copies = [COPIES, EXPORTS].map(|file| Copies::load(root, file).all.into_values());
@@ -275,7 +295,7 @@ enum Look {
         /// Without links.
         path: PathBuf,
         stamp: Stamp,
-        folder: &'static str,
+        folder: String,
     },
     /// A render in `Exports/`, by its path there, valid or not.
     Export {
@@ -285,8 +305,9 @@ enum Look {
     },
 }
 
-/// `real` is the folder of the project, without links.
-fn look(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
+/// `real` is the folder of the project, without links. `folder` is
+/// [`Item::folder`].
+fn look(raw: &str, volume: &str, real: &Path, project: &str, folder: Option<&str>) -> Look {
     let known = Look::Known;
     if inside(raw, &[volume], project).is_some() {
         return known(Outcome::Inside);
@@ -330,18 +351,19 @@ fn look(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
             skipped(Skip::NotAFile)
         };
     }
-    match folder_for(&real_path) {
+    let folder = folder.filter(|folder| valid_path(folder));
+    match folder.map_or_else(|| folder_for(&real_path), Ok) {
         Ok(folder) => Look::File {
             path: real_path,
             stamp,
-            folder,
+            folder: folder.to_owned(),
         },
         Err(reason) => skipped(reason),
     }
 }
 
 /// `Audio`, `Graphics` or `Media`, by the extension alone.
-fn folder_for(path: &Path) -> Result<&'static str, Skip> {
+pub(super) fn folder_for(path: &Path) -> Result<&'static str, Skip> {
     let lower = |name: Option<&std::ffi::OsStr>| {
         name.map(|name| name.to_string_lossy().to_lowercase())
             .unwrap_or_default()
@@ -424,7 +446,7 @@ fn look_at_render(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
         return Look::File {
             path,
             stamp,
-            folder: "Exports",
+            folder: "Exports".to_owned(),
         };
     };
     let names: Vec<_> = relative.iter().map(|name| name.to_string_lossy()).collect();
@@ -775,12 +797,12 @@ pub async fn consolidate(
     let looks: Vec<Look> = items
         .iter()
         .map(|item| {
-            let look = if options.exports {
-                look_at_render
+            if options.exports {
+                look_at_render(&item.path, &volume_text, &real, &project.name)
             } else {
-                look
-            };
-            look(&item.path, &volume_text, &real, &project.name)
+                let folder = item.folder.as_deref();
+                look(&item.path, &volume_text, &real, &project.name, folder)
+            }
         })
         .collect();
     let mut names = Names::default();
@@ -1008,6 +1030,7 @@ mod tests {
             "/no/volume",
             Path::new("/no/volume/Film"),
             "Film",
+            None,
         )
     }
 

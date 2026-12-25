@@ -283,6 +283,13 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 3. Banc creates the folder tree in the Banc volume and declares it to the server.
 4. Banc creates the project in Resolve by script. In the shared library, never in the local database.
 
+### Bringing in a project begun without Banc
+
+1. In Banc, "Add an existing project": the `.drp` that the person exported from Resolve, and a name.
+2. Banc creates its project and imports the `.drp` as a new one in the shared library. The first project is never opened, changed or linked.
+3. It shows what the whole project uses: what is copied and where, what is missing, what cannot be taken and why. A person agrees.
+4. Copies are verified and published, then the clips point at them, with the safeguards of consolidation. The workstation keeps its first files.
+
 ### Adding rushes
 
 Anything can be dropped at once on the project (lot 8.7): Banc sorts it into cards, rushes, sound, images and videos, shows where each group goes, and copies once the person agrees ([adding rushes](ingest.md#dropping-anything)).
@@ -456,6 +463,10 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Files of the current timeline | Paths of the clips, nested timelines followed through `GetMediaPoolItem` | Compound and multicam clips that cannot be opened are named; all the rushes of the project can still be fetched |
 | Exporting a version | `ExportProject` by name once the project is closed, if the name is there once; compared with the newest version by what the `.drp` holds | Exported at the next opening; at most one automatic version per quarter of an hour, the last state never lost |
 | Restoring a version | `ImportProject` under a new name, read back in the list of projects | Nothing is replaced: the window says that it was not imported |
+| Bringing in a project begun without Banc | `ImportProject` of the `.drp` under a provisional name, then the rules of a new project | Nothing is linked: the window says that Resolve did not take the file |
+| Version of a `.drp` | `DbAppVer` in its `project.xml` | Resolve refuses the file itself |
+| Recognizing a missing file, or a proxy | Resolve reads the file in a bin of its own, and its length, frame rate, start and size of image are compared | A doubt: a person picks the file, or the proxy is left out |
+| Replacing hundreds of clips | One comparison of every timeline for a group of clips, the first one alone | The whole group goes back, and replacing stops |
 | Collaboration mode | No documented function: one instruction in the window, when the project is created or when Resolve refuses it | The person turns it on in Resolve |
 | Latency of collaboration | Warning above 40 ms | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
 | Upgrading the shared library | The first updated workstation opens it, alone, with a person there. Upgraded when the bridge sees the library open in the new version | The admin confirms it. Going back restores the dump made just before |

@@ -49,6 +49,18 @@ Sous **Médias**, une barre pleine est sur votre poste, une barre vide est seule
 - Le nom à côté d'un projet dit qui l'a ouvert dans Resolve. C'est une information, pas un verrou.
 - Sans Internet, la bibliothèque est inaccessible.
 
+## Ajouter un projet déjà commencé
+
+Pour un projet commencé sans Banc, où que soient ses fichiers. Banc travaille sur une copie : votre projet et ses fichiers de départ ne changent pas.
+
+1. Dans le gestionnaire de projets de Resolve, faites un clic droit sur le projet, puis « Export Project ».
+2. Dans Banc, cliquez sur **Ajouter un projet existant**. Choisissez le fichier `.drp`, donnez un nom, puis **Préparer la copie**.
+3. Banc ouvre sa copie dans Resolve et montre ce qu'il va copier. Pour des **Fichiers introuvables**, cliquez sur **Chercher dans un dossier**. Si Banc hésite, c'est vous qui choisissez.
+4. Sous **Dossiers de vidéos**, cochez ceux qui contiennent des rushes.
+5. Cliquez sur **Copier 263 fichiers**. Laissez Resolve ouvert sur ce projet jusqu'à la fin. Vous pouvez fermer la fenêtre de Banc.
+
+Ensuite, travaillez dans la copie, pas dans l'ancien projet. S'il reste quelque chose, la page du projet propose **Voir ce qui reste** ou **Reprendre**. Sous **À faire dans Resolve**, Banc nomme les plans qu'il ne peut pas terminer seul.
+
 ## Ajouter des fichiers
 
 Déposez tout sur le projet, dans la fenêtre de Banc : cartes, rushes, sons, images, dossiers entiers. Vous pouvez aussi cliquer sur **Choisir des dossiers** ou **Choisir des fichiers**, sous **Médias**.

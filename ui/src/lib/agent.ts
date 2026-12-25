@@ -12,6 +12,7 @@ import type {
   ProjectTemplate,
   WorkstationReport,
 } from './api';
+import type { ExistingAnswer, ExistingStep } from './existing';
 import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
 import { fileSize } from './manifest';
@@ -1237,6 +1238,9 @@ export function commands(call: Invoke = invoke) {
     lookAtDrop: (project: string) => run<Unfinished | null>('drop_look', { project }),
     forgetDrop: (project: string) => run<Unfinished | null>('drop_forget', { project }),
     chooseSource: () => run<string | null>('ingest_choose'),
+    chooseDrp: () => run<string | null>('existing_choose'),
+    existingProject: (name: string, step: ExistingStep, closeProject = false) =>
+      run<ExistingAnswer>('existing_project', { name, step, closeProject }),
     planCard: (project: string, card: Card) =>
       run<Destination>('ingest_plan', { project, ...card }),
     copyCard: (project: string, card: Card) =>
