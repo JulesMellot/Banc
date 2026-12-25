@@ -43,8 +43,9 @@
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
 }
 
-/* Dark, for the window: it sits beside Resolve. */
-:root[data-theme='dark'] {
+/* Dark, for the window: it sits beside Resolve. Also for a part of a page that
+   shows the window. */
+[data-theme='dark'] {
   color-scheme: dark;
   --bg: oklch(0.2 0.006 250);
   --side: oklch(0.165 0.006 250);

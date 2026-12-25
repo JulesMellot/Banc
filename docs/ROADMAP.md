@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.13 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.14 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**46 lots of 47 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**47 lots of 48 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -90,6 +90,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.11 | Dialogs, sequences and slow jobs of a real Resolve | 8.10 | M | bridge, scripts, session |
 | 8.12 | What the first real workstations showed | 3.3, 4.5, 8.10 | M | resolve, platform, agent, session |
 | 8.13 | The Resolves of a project reach each other | 5.2, 5.4 | L | tunnel, agent, server, packaging |
+| 8.14 | A home page in French and English | 8.9 | M | `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -481,6 +482,12 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Not solved**: how Resolve takes a colleague who left without closing, and whether it learns their port, which Banc needs, or tries them all. Nothing but a real Resolve can tell. If it tries them all, the agent has to take the lower ports of each colleague too.
 - **By hand**: steps 6 to 9 of session 3, after a redeployment of the server and an update of Banc on both machines.
 
+### 8.14 A home page in French and English
+
+- **Built**: the address of the invitations, opened without one, shows [a home page](server.md#the-home-page) that presents Banc: one day of an invented team as a timeline that can be played, when a card can be wiped, the same tools everywhere, and whose machines these are. French or English, like the browser or as chosen.
+- **Left out**: a field to paste an invitation, the installers and the list of what was tested, removed after a first look. One line at the bottom says that Banc is still being tested: change `site.foot.state` in both languages when it no longer is.
+- **By hand**: the page on a real phone, and in Safari and Firefox. The preview of a link in a chat.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -532,6 +539,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.11 Dialogs, sequences and slow jobs of a real Resolve
 - [x] 8.12 What the first real workstations showed
 - [x] 8.13 The Resolves of a project reach each other
+- [x] 8.14 A home page in French and English
 
 ## 7. What only a person can do
 

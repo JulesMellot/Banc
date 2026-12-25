@@ -120,9 +120,9 @@
 
 <header>{t('app.name')}</header>
 <main>
-  {#if shown.state === 'none' || shown.state === 'broken'}
-    <h1>{t(`page.${shown.state}_title`)}</h1>
-    <p>{t(`page.${shown.state}`)}</p>
+  {#if shown.state !== 'ready'}
+    <h1>{t('page.broken_title')}</h1>
+    <p>{t('page.broken')}</p>
   {:else if system === 'phone'}
     <h1>{t('page.phone_title')}</h1>
     <p>{t('page.phone')}</p>

@@ -145,9 +145,28 @@ sees it once. Same tokens and type, light or dark like the system.
 - Check it at 1000 and 390 px, on a Mac, Windows, a phone and an unknown
   system.
 
+## The home page
+
+`src/invite/Home.svelte`, for whoever opens the same address without an
+invitation. It is laid out as an edit suite: the Banc window is the viewer, and
+under it a timeline has one track per machine (`Day.svelte`, `Screen.svelte`).
+
+- What is drawn follows from one position of the playhead, through `lib/day.ts`.
+  Same rule as in the window: filled is here, outlined is not. The card is
+  "safe" only once the NAS has all of it, there too.
+- The words in the drawn window are those of the real one, compared by a test.
+- The day plays once on a computer. On a phone, the timeline stays in sight and
+  reading moves it. With reduced motion, nothing moves by itself.
+- The texts under the timeline say all that it shows: it is not read aloud.
+- Under it, `Parts.svelte`: three parts, each with its own drawing. No cards.
+- It presents. No form, no installer, no documentation: links lead there.
+- Invented people and projects, no figure, no praise.
+- Check it at 1440, 1000 and 390 px, light and dark, in both languages.
+
 ## Words
 
-In French, in `src/lib/i18n/fr.json`, with these rules:
+In French, in `src/lib/i18n/fr.json`, with these rules (the home page is also in
+English, in `en.json`):
 
 - Short, direct, "vous". One idea per sentence. Say what happened, then what to
   do.

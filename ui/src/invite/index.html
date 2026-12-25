@@ -11,14 +11,37 @@
     <!-- The server looks for this line before it gives the address of the page. -->
     <meta name="banc-invitation" content="1" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Installer Banc et rejoindre l'équipe." />
+    <!-- The same for an invitation and without one: what fetches a preview never
+         sees what follows the #. -->
+    <meta
+      name="description"
+      content="Installez Banc avec votre invitation, ou voyez comment une équipe partage ses projets, ses rushes et ses rendus."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Banc" />
+    <meta property="og:title" content="Banc, pour travailler en équipe sur DaVinci Resolve" />
+    <meta
+      property="og:description"
+      content="Installez Banc avec votre invitation, ou voyez comment une équipe partage ses projets, ses rushes et ses rendus."
+    />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:url" content="https://julesmellot.github.io/Banc/" />
+    <meta property="og:image" content="https://julesmellot.github.io/Banc/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Banc" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./favicon.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" sizes="any" />
-    <title>Rejoindre l'équipe sur Banc</title>
+    <title>Banc</title>
   </head>
   <body>
     <div id="page"></div>
-    <noscript>Cette page a besoin de JavaScript pour lire votre invitation.</noscript>
+    <noscript>
+      <p>Cette page a besoin de JavaScript pour lire votre invitation.</p>
+      <p lang="en">This page needs JavaScript to read your invitation.</p>
+    </noscript>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

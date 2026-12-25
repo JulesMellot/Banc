@@ -74,13 +74,22 @@ admin's Banc app        web admin              server                      agent
 
 **It is not on this server, on purpose.** The page hands out an installer. A compromised server that served the page could hand out another one, and the signature of the manifest would protect nothing. The page and the installers come from the same place, GitHub, where a Banc server has no access. The admin sees the address of the page at the start of the link, and should see this one.
 
-- The invitation is in the fragment of the address, after `#`. A browser never sends that part, neither to GitHub nor in a `Referer`. The page asks nothing to anyone once loaded, keeps nothing, and its policy (`Content-Security-Policy`) forbids any connection.
+- The invitation is in the fragment of the address, after `#`. A browser never sends that part, neither to GitHub nor in a `Referer`. The page asks nothing to anyone once loaded, keeps nothing of the invitation, and its policy (`Content-Security-Policy`) forbids any connection.
 - GitHub Pages sends no headers of our choice, so the policy is in a `<meta>`. What only a header can do is missing: another site could show the page in a frame.
 - The installers are written in the page when it is built, from the files of the release. No API is called when it is read.
 
 **A dead link is never given.** Before each invitation of a person, the server loads the page (5 seconds at most, without the invitation) and looks for its mark, `<meta name="banc-invitation">`. If it is not there, the link is a `banc://` one, the answer says `page_missing`, and the web admin tells that it only works where Banc is installed. The server also writes `invite_page_missing` in the journal.
 
 `invite_page` in the configuration gives the address of the page. Without it, invitations are `banc://` links. The Docker image sets the address above: `BANC_INVITE_PAGE` changes it, and `off` turns it off.
+
+#### The home page
+
+The same address without anything after `#` shows the home page: what Banc is, one day of an invented team as a timeline, and what it changes for a team. It has no field for an invitation and no installer: the link received does that. `pageState` in `ui/src/lib/invite.ts` decides: a damaged link always gets its error, never the home page.
+
+- It is the same page that reads invitations, so the same rules hold: no request, no script or picture from elsewhere, the same policy.
+- The only thing kept in the browser is the language, once chosen (`banc-language`). Without a choice it follows the browser. The page of an invitation stays in French, like the application whose buttons it quotes.
+- It is a file apart, which an invited person does not load.
+- The preview of a link (`og:` tags, `ui/src/invite/preview.png`) is the same with and without an invitation: whoever fetches it never sees the fragment. `preview.html` beside it is its drawing.
 
 ## Tunnel to PostgreSQL
 

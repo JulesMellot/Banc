@@ -32,7 +32,7 @@ function tokens(selector: string): Map<string, number> {
 
 describe.each([
   ['light', ':root'],
-  ['dark', ":root[data-theme='dark']"],
+  ['dark', "[data-theme='dark']"],
 ])('the %s theme', (_, selector) => {
   const theme = tokens(selector);
   const contrast = (one: string, two: string) => {
