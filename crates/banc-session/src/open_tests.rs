@@ -4,7 +4,7 @@ use banc_proto::machine::{Inventory, MachineRole, PersonRole, ResolveInstall};
 use banc_proto::packages::{PackageReport, PackageState, WorkstationReport};
 use banc_proto::project::Presence;
 use banc_proto::switchover::Standing;
-use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat};
+use banc_proto::template::{Color, ColorManagement, FrameRate, ProxyFormat};
 use banc_resolve::bridge::{Database, DatabaseKind};
 use banc_resolve::fake::{FakeBridge, Fault, World};
 
@@ -122,6 +122,8 @@ fn workstation() -> Fake {
             frame_rate: FrameRate::F25,
             color: ColorManagement::DavinciYrgb,
             proxy: ProxyFormat::DnxhrLb,
+            details: Color::default(),
+            scaling: None,
         }),
         version: None,
         others: Some(Vec::new()),

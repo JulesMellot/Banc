@@ -410,9 +410,71 @@ export interface FileRevision {
 }
 
 /** The closed lists of `banc_proto::template`. */
-export const frameRates = ['23.976', '24', '25', '29.97', '30', '50', '59.94', '60'] as const;
-export const colorManagements = ['davinci_yrgb', 'davinci_yrgb_color_managed', 'aces_cct'] as const;
-export const proxyFormats = ['dnxhr_lb', 'dnxhr_sq'] as const;
+export const frameRates = [
+  '23.976',
+  '24',
+  '25',
+  '29.97',
+  '30',
+  '47.952',
+  '48',
+  '50',
+  '59.94',
+  '60',
+  '100',
+  '119.88',
+  '120',
+] as const;
+export const colorManagements = [
+  'davinci_yrgb',
+  'davinci_yrgb_color_managed',
+  'aces_cct',
+  'aces_cc',
+] as const;
+export const proxyFormats = [
+  'dnxhr_lb',
+  'dnxhr_sq',
+  'dnxhr_hq',
+  'dnxhr_hqx',
+  'prores_proxy',
+  'prores_lt',
+  'prores_422',
+  'prores_hq',
+  'h264',
+  'h265',
+] as const;
+export const screenSpaces = [
+  'rec709_gamma24',
+  'rec709_gamma22',
+  'rec709_a',
+  'srgb',
+  'p3_d65',
+  'rec2100_pq',
+  'rec2100_hlg',
+] as const;
+export const workingSpaces = ['davinci_wide_gamut', ...screenSpaces] as const;
+export const cameraSpaces = [
+  'arri_logc3',
+  'arri_logc4',
+  'canon_log2',
+  'canon_log3',
+  'dji_dlog',
+  'panasonic_vlog',
+  'sony_slog3',
+  'sony_slog3_cine',
+] as const;
+export const toneMappings = ['none', 'simple', 'luminance', 'davinci', 'saturation'] as const;
+export const acesOutputs = ['rec709', 'p3_d65', 'rec2100_pq'] as const;
+export const scalings = ['fit', 'fill', 'stretch', 'center'] as const;
+
+/** What is left out stays as Resolve has it. */
+export interface ColorDetails {
+  input?: (typeof cameraSpaces)[number] | (typeof workingSpaces)[number];
+  timeline?: (typeof workingSpaces)[number];
+  output?: (typeof screenSpaces)[number];
+  tone_mapping?: (typeof toneMappings)[number];
+  aces_output?: (typeof acesOutputs)[number];
+}
 
 export interface TemplateSettings {
   width: number;
@@ -420,6 +482,9 @@ export interface TemplateSettings {
   frame_rate: (typeof frameRates)[number];
   color: (typeof colorManagements)[number];
   proxy: (typeof proxyFormats)[number];
+  /** Older servers have none. */
+  details?: ColorDetails;
+  scaling?: (typeof scalings)[number];
 }
 
 export interface NewTemplate extends TemplateSettings {

@@ -32,7 +32,7 @@ use banc_proto::manifest::{
 };
 use banc_proto::packages::{Found, PackageState, WorkstationReport};
 use banc_proto::project::{Project, Reply, ResolveLink, ResolveProject};
-use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat, Template};
+use banc_proto::template::{Color, ColorManagement, FrameRate, ProxyFormat, Template};
 use banc_server::config::Config as ServerConfig;
 use banc_server::server::{self, Running};
 use banc_server::store;
@@ -1553,6 +1553,8 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
         frame_rate: FrameRate::F25,
         color: ColorManagement::DavinciYrgb,
         proxy: ProxyFormat::default(),
+        details: Color::default(),
+        scaling: None,
     };
     {
         let mut db = studio.server.running.state.db();

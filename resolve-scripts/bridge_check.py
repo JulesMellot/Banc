@@ -139,6 +139,27 @@ def check_project_id(bench):
     return verdict(facts, "saved", "id_kept")
 
 
+SCREENS = (
+    "Rec.709 Gamma 2.2",
+    "sRGB",
+    "P3-D65",
+    "Rec.2100 ST2084",
+    "Rec.2100 HLG",
+    "Rec.709 Gamma 2.4",
+)
+CAMERAS = (
+    "ARRI LogC3",
+    "ARRI LogC4",
+    "S-Gamut3/S-Log3",
+    "S-Gamut3.Cine/S-Log3",
+    "Canon Cinema Gamut/Canon Log 2",
+    "Canon Cinema Gamut/Canon Log 3",
+    "Panasonic V-Gamut/V-Log",
+    "DJI D-Gamut/D-Log",
+    "Rec.709 Gamma 2.4",
+)
+
+
 def check_project_settings(bench):
     """What Banc gives a new project, while it holds nothing."""
     cache = os.path.dirname(bench.path("cache", "file"))
@@ -147,7 +168,9 @@ def check_project_settings(bench):
         ("colorScienceMode", "acescct"),
         ("colorScienceMode", "davinciYRGB"),
         ("timelineFrameRate", "23.976"),
+        ("timelineFrameRate", "119.88"),
         ("timelineFrameRate", "25"),
+        ("timelineInputResMismatchBehavior", "scaleToCrop"),
         ("timelineResolutionWidth", "3840"),
         ("timelineResolutionHeight", "2160"),
         ("perfCacheClipsLocation", cache),
@@ -159,6 +182,34 @@ def check_project_settings(bench):
     for key, value in settings:
         name = key if value == cache else f"{key}={value}"
         facts[name] = bridge.apply_setting(bench.project, key, value) != "refused"
+    return verdict(facts, *facts)
+
+
+def check_color_settings(bench):
+    """Every space that a template can give. The names of the cameras are not confirmed."""
+    settings = [
+        ("colorScienceMode", "davinciYRGB"),
+        ("separateColorSpaceAndGamma", "0"),
+        ("colorSpaceTimeline", "Rec.709 Gamma 2.4"),
+        ("colorSpaceOutput", "Rec.709-A"),
+        ("colorScienceMode", "davinciYRGBColorManagedv2"),
+        ("isAutoColorManage", "0"),
+        ("rcmPresetMode", "Custom"),
+        ("separateColorSpaceAndGamma", "0"),
+        ("colorSpaceTimeline", "DaVinci WG/Intermediate"),
+    ]
+    settings += [("colorSpaceOutput", name) for name in SCREENS]
+    settings += [("colorSpaceInput", name) for name in CAMERAS]
+    tones = ("None", "Simple", "Luminance Mapping", "Saturation Preserving", "DaVinci")
+    settings += [("colorSpaceOutputToneMapping", name) for name in tones]
+    settings += [("colorScienceMode", "acescc"), ("colorScienceMode", "acescct")]
+    outputs = ("Rec.709 BT.1886", "P3-D65", "Rec.2100 ST2084 (1000 nit)")
+    settings += [("colorAcesODT", name) for name in outputs]
+    settings.append(("colorScienceMode", "davinciYRGB"))
+    facts = {}
+    for key, value in settings:
+        accepted = bridge.apply_setting(bench.project, key, value) != "refused"
+        facts[f"{key}={value}"] = accepted
     return verdict(facts, *facts)
 
 
@@ -773,6 +824,7 @@ def check_select_library(bench):
 CHECKS = (
     ("project_id", check_project_id),
     ("project_settings", check_project_settings),
+    ("color_settings", check_color_settings),
     ("foreign_folder", check_foreign_folder),
     ("collaboration_setting", check_collaboration_setting),
     ("new_clips", check_new_clips),
