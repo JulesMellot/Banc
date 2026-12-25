@@ -2,43 +2,36 @@
 
 <h1 align="center">Banc</h1>
 
-<p align="center"><b>A team of editors on DaVinci Resolve, each at home, working as if they shared one edit suite.</b></p>
+<p align="center"><b>A remote DaVinci Resolve team working as if it shared one edit suite.</b></p>
 
 <p align="center">
 <a href="https://github.com/JulesMellot/Banc/releases/latest">Download</a> ·
-<a href="docs/guides/monteur.md">Guide du monteur</a> ·
-<a href="docs/guides/administrateur.md">Guide de l'administrateur</a>
+<a href="https://github.com/JulesMellot/Banc/wiki">Wiki</a> ·
+<a href="docs/guides/monteur.md">Guide du monteur (FR)</a> ·
+<a href="docs/guides/administrateur.md">Guide de l'administrateur (FR)</a>
 </p>
 
-Banc sets up every Resolve workstation the same way, sends the media to the people who need it, and keeps a copy of everything on your NAS. It runs on macOS, Windows and Linux, with one small server and no VPN.
-
-> [!WARNING]
-> **Banc has not been used yet with a real DaVinci Resolve, nor by a real team.** Its features are written and pass automatic tests. The [tests on real machines](docs/ROADMAP.md#7-what-only-a-person-can-do) are next. Until then, use copies of projects and keep your usual backups.
+Banc sets up every DaVinci Resolve workstation the same way, transfers media peer-to-peer to whoever needs it, and keeps a verified copy on your NAS. It runs on **macOS, Windows, and Linux**, with one small self-hosted server and **no VPN**.
 
 ![A project in the Banc window: its media, here or only on the NAS, and which camera cards may be formatted](docs/guides/images/projet.png)
 
-<sub>The interface is in French.</sub>
+<sub>The interface is currently in French.</sub>
 
-## What it does
+## Why Banc?
 
-**For editors**
+Teams usually glue together 3 to 5 tools to edit remotely in DaVinci Resolve. Banc replaces them with one lightweight agent (~15 MB RAM at rest) and a single Docker server.
 
-- **Join with a link.** Install Banc, click the invitation. It installs the plugins, fonts, LUTs and templates of the team.
-- **Open a project in one click.** Banc fetches the proxies, sounds and graphics, then starts Resolve on the shared project. Several people can work in it at the same time.
-- **Copy a camera card safely.** Every file is read back and compared. Banc says when the card can be formatted, and only once the NAS has proved that it holds every file.
-- **Import from anywhere.** A sound dragged from Downloads is copied into the project and reaches the team.
-- **Fetch the originals of one timeline** for the grade, instead of all the rushes.
-- **Ask for a render**, for tonight or on another machine.
-- **Go back** to an earlier version of the edit, or of any file.
-
-**For the admin**
-
-- **One page answers "can we lose something today?"**, and names the files that exist in one place only.
-- **Encrypted backups** of the server, every night, on the NAS.
-- **A new version of Resolve on a date you choose**, for everyone, after a confirmed backup.
-- **Archive a finished project**, free the disks, reopen it complete later.
-
-![The first page of the web admin: "Tout est à l'abri", everything is safe](docs/guides/images/vue-d-ensemble.png)
+| | **Banc** | Blackmagic Cloud | LucidLink | Hedge PostLab + OffShoot | Syncthing / Resilio |
+|---|---|---|---|---|---|
+| **Self-hosted** | Yes (2 GB VPS + NAS) | No | No | Partial (BYO storage) | Yes |
+| **No per-seat fee** | Free (non-commercial) | Paid per user/storage | Paid per seat/TB | Paid per seat | Free / Paid |
+| **No VPN / open ports** | Yes (`iroh` P2P + relay) | Yes | Yes | N/A | Yes |
+| **Ordinary local disks (no FUSE)** | Yes | Yes | No (virtual drive) | Yes | Yes |
+| **Shared Resolve library (Postgres)** | Built-in tunnel | Built-in | DIY | No | No |
+| **Plugins, fonts, LUTs & updates** | Signed manifests | No | No | No | No |
+| **Safe card offload (checksum)** | Verified by NAS | No | No | OffShoot | No |
+| **Timeline originals on demand** | Yes | Cloud sync | Streamed | No | Manual |
+| **Remote render queue** | Built-in | No | No | No | No |
 
 ## How it works
 
@@ -52,90 +45,48 @@ Banc sets up every Resolve workstation the same way, sends the media to the peop
         └────────── files, directly between them ────┘
 ```
 
-- **The server** says who is in the team and what each project contains. Files only go through it when two machines cannot reach each other.
-- **The NAS**, or depot, keeps a copy of every published file.
-- **Each workstation** runs a small service, an icon, and a window that you open when you need it.
+- **Server**: coordinates the team, hosts the web admin and optional shared Resolve PostgreSQL library. Runs on a 2 GB VPS (Coolify, Dokploy, or plain Docker).
+- **NAS (depot)**: one Docker container (`ghcr.io/julesmellot/banc-server:latest-depot`) on Synology, QNAP, or any 64-bit host. Keeps a permanent copy of every published file and nightly encrypted backups.
+- **Workstations**: a background service (`< 15 MB` RAM at rest), a tray icon (`< 10 MB`), and a window opened only on demand. Nothing runs while Resolve is closed.
+- **Security**: the server cannot execute anything on workstations. Every manifest, package, and update is signed on the admin's computer with a key that never leaves it.
 
-### What you can count on
-
-- **Nothing published is deleted without the admin.** A file only leaves a workstation when someone asks, once the depot has proved its copy.
-- **The server cannot install anything on a workstation.** Every package is signed on the admin's computer, with a key that never leaves it.
-- **No open port** on the workstations or the NAS. Every machine connects outwards.
-- **Ordinary disks.** No virtual drive, no kernel extension.
-- **It stays out of the way.** The service takes less than 15 MB of memory at rest, and nothing is published by itself while Resolve is closed.
+![The first page of the web admin: "Tout est à l'abri", everything is safe](docs/guides/images/vue-d-ensemble.png)
 
 ## Get started
 
-You need a domain name, a server with 2 GB of memory, a NAS that runs Docker, and Resolve Studio on each workstation.
+1. **Deploy the server** — Coolify, Dokploy, or Docker Compose ([Wiki: Getting Started (Admin)](https://github.com/JulesMellot/Banc/wiki/Getting-Started-Admin)).
+2. **Set up the NAS depot** — Synology, QNAP, or Docker ([Wiki: NAS Depot](https://github.com/JulesMellot/Banc/wiki/NAS-Depot)).
+3. **Install & invite your team** — download from the [latest release](https://github.com/JulesMellot/Banc/releases/latest) and send each editor an invitation link ([Wiki: Getting Started (Editor)](https://github.com/JulesMellot/Banc/wiki/Getting-Started-Editor)).
 
-1. **Server.** On Coolify or Dokploy, deploy this repository's `docker-compose.yml` and give it your domain. [All the steps](packaging/server/README.md), plain VPS included. Turn on the [shared library](packaging/server/README.md#the-shared-resolve-library): opening projects needs it.
-2. **Your workstation.** Install Banc from the [latest release](https://github.com/JulesMellot/Banc/releases/latest), then create the admin key.
-3. **NAS.** Install the depot: see [below](#install-the-nas).
-4. **Team.** Send each person an invitation link.
+Full documentation is on the **[Wiki](https://github.com/JulesMellot/Banc/wiki)**:
+[How It Works](https://github.com/JulesMellot/Banc/wiki/How-It-Works) ·
+[Backups & Recovery](https://github.com/JulesMellot/Banc/wiki/Backups-and-Recovery) ·
+[CLI Reference](https://github.com/JulesMellot/Banc/wiki/CLI-Reference) ·
+[FAQ & Limitations](https://github.com/JulesMellot/Banc/wiki/FAQ-and-Limitations)
 
-The [admin's guide](docs/guides/administrateur.md) goes through all of it. The installers are not signed yet, so macOS and Windows show a warning the first time: the [editors' guide](docs/guides/monteur.md#installer-et-rejoindre-léquipe) says what to click.
+## Early testers wanted
 
-### Install the NAS
+> [!WARNING]
+> **Banc has not yet been tested with a real DaVinci Resolve installation or by a real team.** Everything is implemented and passes automated tests, and the [real-machine checks](docs/ROADMAP.md#7-what-only-a-person-can-do) are next. Use copies of projects and keep your usual backups.
 
-The depot is one container, `ghcr.io/julesmellot/banc-server:latest-depot`, for 64-bit Synology, QNAP or any machine with Docker. It opens no port, and there is nothing to change on the router.
-
-1. In the web admin, click **Équipe**, then **Inviter le NAS**, and copy the link.
-2. On the NAS, create a project named `banc-depot` and paste the content of [`compose.yaml`](packaging/depot/compose.yaml) into it:
-   - **Synology** (DSM 7.2 or later): Container Manager > Project > Create;
-   - **QNAP**: Container Station 3 > Applications > Create.
-3. Put the link between the quotes of `BANC_INVITE`, then start the project.
-
-The web admin then shows the NAS online, and it fetches by itself what the team has already published. Leave room for all the files of the team: the depot keeps everything. The [depot's guide](packaging/depot/README.md) covers the choice of the folder, which is to be made before the first start, updates and backups.
-
-### From a terminal
-
-Banc installs the command `banc` with the application, on macOS, Windows and Linux. It helps to try things on several computers, or over SSH.
-
-```bash
-banc status          # where Banc stands on this machine
-banc doctor          # what does not work, and what to do about it
-banc sync Film       # publish and fetch the files of a project
-banc report          # one file to send for help, without keys nor passwords
-```
-
-`banc --help` lists the rest. It only acts on the machine where it is typed. [More about it](docs/workstation.md#the-banc-command).
-
-### Know before you start
-
-- Banc only sees the projects of the team's shared library, never those of a local Resolve library.
-- Collaboration has to be turned on by hand, once per project, in Resolve.
-- The disk that holds the projects is chosen once and cannot be changed yet.
+If you want to help test Banc on macOS, Windows, Linux, or a Synology/QNAP NAS:
+- Pick an item from the [manual test checklist](docs/ROADMAP.md#7-what-only-a-person-can-do).
+- Run `banc report` to generate a redacted diagnostic bundle (no keys or passwords included).
+- Open a [GitHub Issue](https://github.com/JulesMellot/Banc/issues) with your OS, Resolve version, what worked, and what broke.
 
 ## For developers
 
-Rust, [iroh](https://iroh.computer) and SQLite, with Svelte and Tauri for the interface.
+Rust, [iroh](https://iroh.computer), SQLite, Svelte, and Tauri.
 
 ```bash
-cargo xtask hooks   # check commit messages
-cargo xtask check   # everything CI runs on a pull request
+cargo xtask hooks   # enable commit-msg hook
+cargo xtask check   # run all PR checks
 ```
 
-Start with [`CLAUDE.md`](CLAUDE.md) for the principles and decisions, and [`docs/development.md`](docs/development.md) for the tools. The specification is [`docs/PLAN.md`](docs/PLAN.md), and the status [`docs/ROADMAP.md`](docs/ROADMAP.md).
-
-<details>
-<summary>Technical notes, by subject</summary>
-
-| Subject | Notes |
-|---|---|
-| Server, enrollment, HTTP API | [`server.md`](docs/server.md) |
-| Agent, window, tray icon | [`workstation.md`](docs/workstation.md) |
-| Projects, revisions, versions | [`projects.md`](docs/projects.md) |
-| Transfers, depot, cache | [`peer-files.md`](docs/peer-files.md) |
-| Camera cards and proxies | [`ingest.md`](docs/ingest.md) |
-| Render queue | [`render-queue.md`](docs/render-queue.md) |
-| Notifications | [`notifications.md`](docs/notifications.md) |
-| Talking to Resolve | [`resolve-bridge.md`](docs/resolve-bridge.md), [`resolve-behavior.md`](docs/resolve-behavior.md), [`resolve-preferences.md`](docs/resolve-preferences.md) |
-| Reports for support | [`diagnostics.md`](docs/diagnostics.md) |
-| CI and releases | [`ci.md`](docs/ci.md) |
-| Memory and CPU at rest | [`measurements.md`](docs/measurements.md) |
-
-</details>
+See the [Technical Documentation index](https://github.com/JulesMellot/Banc/wiki/Technical-Documentation) on the wiki, or [`CLAUDE.md`](CLAUDE.md) and [`docs/development.md`](docs/development.md) in this repository.
 
 ## License
 
-Proprietary. All rights reserved.
+Banc is free to use, modify, and share for **non-commercial purposes** under the [PolyForm Noncommercial License 1.0.0](LICENSE) (personal projects, experiments, hobbies, education, research, charities, and non-profits).
+
+**Using Banc for a commercial project or business?** Please reach out by opening an issue or contacting [@JulesMellot](https://github.com/JulesMellot) to discuss a commercial license.

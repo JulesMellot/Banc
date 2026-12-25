@@ -9,7 +9,7 @@ Name: banc
 Version: %{banc_version}
 Release: 1
 Summary: DaVinci Resolve workstations of an editing team
-License: Proprietary
+License: PolyForm-Noncommercial-1.0.0
 URL: https://github.com/JulesMellot/Banc
 Vendor: Banc
 Packager: Banc (https://github.com/JulesMellot/Banc)
