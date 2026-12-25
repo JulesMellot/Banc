@@ -43,6 +43,7 @@ TIME_TO_END = 5
 TIME_TO_ANSWER = 20
 # For Resolve to let go of a project.
 TIME_TO_LET_GO = 5
+FILES_BESIDE = 40
 IMAGES_OF_A_SEQUENCE = 5
 COMPLETE = 100
 RATE = 48000
@@ -787,10 +788,9 @@ def check_media_storage(bench):
     folder = os.path.dirname(bench.path("card", "file"))
     listed = [os.path.basename(entry) for entry in rushes.media_entries(storage, folder)]
     session = BenchSession(bench)
-    request = {"roots": [folder], "skip": []}
-    part = {"folder": folder, "deep": True, "bins": ["card"], "files": names}
+    part = {"folder": folder, "deep": True, "bins": ["card"], "files": names, "fresh": names}
     known = rushes.Known(bench.project, [folder])
-    wanted, _, _ = rushes.sort_entries(session, request, part, known)
+    wanted = rushes.sort_entries(session, part, known).wanted
     facts = {
         # Recorded: how Resolve writes them. These names are the test's.
         "listed": listed,
@@ -800,9 +800,8 @@ def check_media_storage(bench):
     place = rushes.Place(session)
     try:
         # More than one if Resolve refused the sequence.
-        facts["given"] = len(
-            rushes.import_folder(session, part, wanted, time.monotonic() + 10) or []
-        )
+        _, given = rushes.import_folder(session, part, wanted, time.monotonic() + 10)
+        facts["given"] = len(given)
         clips = bridge.call(rushes.bin_of(session, part["bins"]), "GetClipList") or []
     finally:
         place.restore()
@@ -810,8 +809,8 @@ def check_media_storage(bench):
     facts["one_clip"] = len(clips) == 1
     facts["path_names_all"] = any(len(rushes.files_of(path)) == len(names) for path in paths)
     known = rushes.Known(bench.project, [folder])
-    wanted, already, _ = rushes.sort_entries(session, request, part, known)
-    facts["found_again"] = wanted == [] and already > 0
+    found = rushes.sort_entries(session, part, known)
+    facts["found_again"] = found.wanted == [] and found.already > 0
     return verdict(facts, "only_media", "one_entry", "one_clip", "path_names_all", "found_again")
 
 
@@ -823,7 +822,6 @@ def check_asset_bins(bench):
     names = {"Audio/Voix": "tone.wav", "Graphics": "logo.png"}
     session = BenchSession(bench)
     before = bridge.call(bench.pool, "GetCurrentFolder")
-    request = {"roots": [root], "skip": []}
     place = rushes.Place(session)
     facts = {"listed": True, "in_its_bin": True, "found_again": True}
     try:
@@ -833,22 +831,60 @@ def check_asset_bins(bench):
                 "deep": False,
                 "bins": folder.split("/"),
                 "files": [f"{folder}/{name}"],
+                "fresh": [f"{folder}/{name}"],
             }
             known = rushes.Known(bench.project, [root])
-            wanted, _, _ = rushes.sort_entries(session, request, part, known)
+            wanted = rushes.sort_entries(session, part, known).wanted
             facts["listed"] = facts["listed"] and len(wanted) == 1
             rushes.import_folder(session, part, wanted, time.monotonic() + 10)
             clips = bridge.call(rushes.bin_of(session, part["bins"]), "GetClipList") or []
             there = [bridge.need(clip, "GetName") for clip in clips]
             facts["in_its_bin"] = facts["in_its_bin"] and there == [name]
             known = rushes.Known(bench.project, [root])
-            wanted, already, _ = rushes.sort_entries(session, request, part, known)
-            facts["found_again"] = facts["found_again"] and (wanted, already) == ([], 1)
+            found = rushes.sort_entries(session, part, known)
+            again = (found.wanted, found.already) == ([], 1)
+            facts["found_again"] = facts["found_again"] and again
     finally:
         place.restore()
     now = bridge.call(bench.pool, "GetCurrentFolder")
     facts["person_left_in_place"] = bridge.need(now, "GetName") == bridge.need(before, "GetName")
     return verdict(facts, *facts)
+
+
+def check_import_beside(bench):
+    """Files that come in by themselves leave the bin and the clip of a person as they were."""
+    names = [f"beside{number:02d}.wav" for number in range(FILES_BESIDE)]
+    for name in names:
+        write_tone(bench.path("beside", name), 1, 440)
+    folder = os.path.dirname(bench.path("beside", "file"))
+    session = BenchSession(bench)
+    root = bridge.need(bench.pool, "GetRootFolder")
+    bridge.call(bench.pool, "SetCurrentFolder", root)
+    write_tone(bench.path("originals", "selected.wav"), 1, 440)
+    clip = bench.import_file(bench.path("originals", "selected.wav"))
+    facts = {
+        "selection_is_told": bridge.has(bench.pool, "GetSelectedClips"),
+        "selection_can_be_set": bridge.has(bench.pool, "SetSelectedClip"),
+        "bins_have_identifiers": bridge.has(root, "GetUniqueId"),
+    }
+    if facts["selection_can_be_set"]:
+        bridge.call(bench.pool, "SetSelectedClip", clip)
+    glance = rushes.Glance(session)
+    part = {"folder": folder, "deep": False, "bins": ["beside"], "files": names, "fresh": names}
+    wanted = rushes.sort_entries(session, part, rushes.Known(bench.project, [folder])).wanted
+    before = time.monotonic()
+    ours, given = rushes.import_folder(session, part, wanted, before + 60)
+    # Recorded: what a batch costs, and what the change of bin does.
+    facts["milliseconds_per_file"] = round(1000 * (time.monotonic() - before) / len(names))
+    facts["selected_after_the_import"] = len(rushes.selected_clips(session))
+    facts["all_given"] = len(given) == len(names)
+    facts["shown_bin_is_known"] = not rushes.has_moved(session, ours)
+    glance.restore(ours)
+    now = bridge.call(bench.pool, "GetCurrentFolder")
+    facts["bin_kept"] = bridge.need(now, "GetName") == bridge.need(root, "GetName")
+    selected = [bridge.need(one, "GetMediaId") for one in rushes.selected_clips(session)]
+    facts["clip_kept"] = selected == [bridge.need(clip, "GetMediaId")]
+    return verdict(facts, "all_given", "shown_bin_is_known", "bin_kept", "clip_kept")
 
 
 def render_as_banc_does(bench, session, request, facts):
@@ -1240,6 +1276,7 @@ CHECKS = (
     ("proxy_link", check_proxy_link),
     ("media_storage", check_media_storage),
     ("asset_bins", check_asset_bins),
+    ("import_beside", check_import_beside),
     ("proxy_command", check_proxy_command),
     ("render_command", check_render_command),
     ("existing_media", check_existing_media),

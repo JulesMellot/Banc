@@ -45,7 +45,6 @@ const brought = (more: Partial<Brought> = {}): Brought => ({
   renamed_total: 0,
   publish_error: null,
   complete: true,
-  import: false,
   ...more,
 });
 const keys = (one: DropGroup) => doubts(one).map((doubt) => doubt.key);
@@ -113,12 +112,11 @@ describe('the plan of dropped files', () => {
   });
 
   it('sends back the plan that was shown', () => {
-    expect(wish(['/a'])).toEqual({ sources: ['/a'], choices: [], mark: null, import: false });
-    expect(wish(['/a'], plan(), [group().choice], true)).toEqual({
+    expect(wish(['/a'])).toEqual({ sources: ['/a'], choices: [], mark: null });
+    expect(wish(['/a'], plan(), [group().choice])).toEqual({
       sources: ['/a'],
       choices: [group().choice],
       mark: 'm',
-      import: true,
     });
   });
 });

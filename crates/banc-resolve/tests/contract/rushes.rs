@@ -94,8 +94,13 @@ impl Bench {
                     .iter()
                     .map(|name| format!("Rushes/D03/CamA/{name}"))
                     .collect(),
+                fresh: files
+                    .iter()
+                    .map(|name| format!("Rushes/D03/CamA/{name}"))
+                    .collect(),
             }],
-            skip: Vec::new(),
+            quiet: true,
+            seconds: 60,
         }
     }
 
@@ -106,6 +111,10 @@ impl Bench {
             deep: false,
             bins: folder.split('/').map(str::to_owned).collect(),
             files: files
+                .iter()
+                .map(|name| format!("{folder}/{name}"))
+                .collect(),
+            fresh: files
                 .iter()
                 .map(|name| format!("{folder}/{name}"))
                 .collect(),
@@ -241,6 +250,8 @@ contract!(
     a_locked_bin_means_later,
     images_are_a_sequence_only_without_a_doubt,
     a_sequence_that_grows_is_the_same_one,
+    a_sequence_that_a_person_deleted_stays_away,
+    the_person_keeps_their_selection,
     images_that_are_there_one_by_one_stay_so,
     assets_come_into_the_bins_of_their_folders,
     the_clips_that_use_rushes,
@@ -537,7 +548,12 @@ fn rushes_come_into_their_bin_once(case: &mut dyn Case) {
     let done = imported(case, &bench.import(&CARD));
     assert_eq!((done.imported, done.already, done.more), (3, 0, false));
     assert_eq!(done.refused, [""; 0]);
-    assert_eq!(done.unread.names, ["Rushes/D03/CamA/CLIP/INDEX.XML"]);
+    let beside = ["CLIP/INDEX.XML", "CLIP/Proxy/A001.mov"];
+    assert_eq!(
+        done.unread,
+        beside.map(|name| format!("Rushes/D03/CamA/{name}"))
+    );
+    assert_eq!(done.there.len(), 7, "the images of the sequence too");
     let world = case.world();
     let names = ["A001.mov", "A002.mxf", "shot.[0001-0005].dpx"];
     assert_eq!(in_bin(&world), names);
@@ -624,12 +640,11 @@ fn what_does_not_come_in_is_listed(case: &mut dyn Case) {
     case.change(&|world| world.unreadable.push("A002.mxf".to_owned()));
     let done = imported(case, &bench.import(&CARD));
     assert_eq!(done.imported, 2);
-    assert_eq!(done.refused, ["rushes/d03/cama/clip/a002.mxf"]);
+    assert_eq!(done.refused, ["Rushes/D03/CamA/CLIP/A002.mxf"]);
     assert_eq!(in_bin(&case.world()).len(), 2);
-    let order = ImportRushes {
-        skip: done.refused,
-        ..bench.import(&CARD)
-    };
+    let mut order = bench.import(&CARD);
+    let fresh = &mut order.folders[0].fresh;
+    fresh.retain(|path| !done.refused.contains(path));
     let done = imported(case, &order);
     assert_eq!((done.imported, done.already), (0, 2));
     assert_eq!(done.refused, [""; 0], "not tried again");
@@ -710,7 +725,7 @@ fn images_are_a_sequence_only_without_a_doubt(case: &mut dyn Case) {
         ["hole.[0001-0005].dpx", "wide.[099998-100002].png"]
     );
     assert_eq!(done.imported, files.len() - 2 * 4);
-    assert_eq!((done.refused.len(), done.unread.count), (0, 0));
+    assert_eq!((done.refused.len(), done.unread.len()), (0, 0));
 
     let done = import_all(case, &bench, &files);
     assert_eq!((done.imported, done.already), (0, files.len() - 2 * 4));
@@ -726,6 +741,55 @@ fn a_sequence_that_grows_is_the_same_one(case: &mut dyn Case) {
     let done = import_all(case, &bench, &files);
     assert_eq!((done.imported, done.already), (0, 1));
     assert_eq!(case.world(), world);
+}
+
+/// An image of it had a clip: nothing of the sequence comes back.
+fn a_sequence_that_a_person_deleted_stays_away(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    let mut files = images(&bench, "shot.", &FIVE, ".dpx");
+    files.push("logo.png".to_owned());
+    bench.write("Rushes/D03/CamA/logo.png");
+    let files: Vec<_> = files.iter().map(String::as_str).collect();
+    let mut order = bench.import(&files);
+    let had_a_clip = order.folders[0].fresh.remove(0);
+    assert!(had_a_clip.ends_with("shot.0001.dpx"));
+    let done = imported(case, &order);
+    assert_eq!((done.imported, done.already, done.apart.len()), (1, 0, 4));
+    assert_eq!(in_bin(&case.world()), ["logo.png"]);
+    // Nor a clip alone.
+    order.folders[0].fresh.clear();
+    let world = case.world();
+    assert_eq!(imported(case, &order), RushesImported::default());
+    assert_eq!(case.world(), world);
+}
+
+fn the_person_keeps_their_selection(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    card(&bench);
+    let select = |case: &mut dyn Case, clips: &[&str]| {
+        case.change(&|world| {
+            world.selected = clips.iter().map(|&clip| clip.to_owned()).collect();
+        });
+    };
+    for clip in ["c1", "c2"] {
+        case.change(&|world| world.projects[0].root.add_clip(clip, clip, None));
+    }
+    select(case, &["c1", "c2"]);
+    let before = case.world();
+    let mut order = bench.import(&CARD);
+    let answer = case.bridge().import_rushes(&order).unwrap();
+    assert_eq!(answer, Importing::Selecting);
+    assert_eq!(case.world(), before);
+    select(case, &["c1"]);
+    assert_eq!(imported(case, &order).imported, 3);
+    assert_eq!(case.world().selected, ["c1"]);
+
+    // Someone clicked: they know that something happens.
+    select(case, &["c1", "c2"]);
+    bench.write("Rushes/D03/CamA/A009.mov");
+    order = bench.import(&["A009.mov"]);
+    order.quiet = false;
+    assert_eq!(imported(case, &order).imported, 1);
 }
 
 /// What versions before this one imported.
@@ -772,7 +836,7 @@ fn assets_come_into_the_bins_of_their_folders(case: &mut dyn Case) {
     ]);
     let done = imported(case, &order);
     assert_eq!((done.imported, done.already, done.more), (2, 1, false));
-    assert_eq!(done.unread.names, ["Graphics/logo.xyz"]);
+    assert_eq!(done.unread, ["Graphics/logo.xyz"]);
     let world = case.world();
     let bin = |bins: &[Bin], name: &str| {
         let mut found = bins.iter().filter(|bin| bin.name == name);
@@ -957,6 +1021,45 @@ fn an_import_that_is_cut_is_finished_by_the_next_call() {
         let mut next = again(&case, None);
         imported(&mut next, &bench.import(&CARD));
         assert_eq!(in_bin(&next.world()).len(), 3, "cut {cut}");
+    }
+}
+
+/// The time is over after each folder, or the person opens another bin.
+#[test]
+fn a_long_import_takes_several_calls() {
+    for fault in [None, Some("moves_after:4")] {
+        let mut case = Simulated::with(fault, vec![python()], Duration::from_secs(60));
+        let bench = Bench::new(&mut case);
+        let names: Vec<_> = (0..45).map(|number| format!("{number:02}.wav")).collect();
+        for name in &names {
+            bench.write(&format!("Audio/{name}"));
+        }
+        bench.write("Graphics/logo.png");
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let mut order = bench.assets(&[("Audio", &names), ("Graphics", &["logo.png"])]);
+        order.seconds = if fault.is_some() { 60 } else { 0 };
+        let mut calls = 0;
+        loop {
+            calls += 1;
+            let done = imported(&mut case, &order);
+            for folder in &mut order.folders {
+                folder.fresh.retain(|path| !done.there.contains(path));
+            }
+            order.folders.retain(|folder| !folder.fresh.is_empty());
+            assert!(!done.there.is_empty(), "each call brings something");
+            assert_eq!(done.more, !order.folders.is_empty());
+            if !done.more {
+                break;
+            }
+        }
+        assert!(calls > 1, "{fault:?}");
+        let world = case.world();
+        let root = &world.projects[0].root;
+        assert!(root.clips.is_empty(), "nothing in the bin of the person");
+        let clips = root.bins.iter().map(|bin| bin.clips.len());
+        assert_eq!(clips.sum::<usize>(), 46);
+        // Where they went, or where they were.
+        assert_ne!(world.projects[0].current_bin, "Audio");
     }
 }
 

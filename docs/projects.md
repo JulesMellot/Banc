@@ -169,6 +169,7 @@ A colorist can restore, which takes nothing away from anyone, but not retire. Th
 3. Resolve is started if it is closed, once. It gets 60 seconds to appear and 4 minutes to be ready. A Resolve already open gets a minute to answer.
 4. Resolve goes to the team's library.
 5. The project is opened, or created there, then set up.
+6. Its files [come into the Media Pool](ingest.md#the-import), in bins like its folders. The opening does not wait for the end.
 
 While Resolve renders, it changes neither library nor project: the window says to wait for the end (`resolve_rendering`). When Resolve [seems to wait for an answer](resolve-bridge.md#while-a-dialog-waits), it says to look at Resolve and answer (`resolve_dialog`).
 

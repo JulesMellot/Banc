@@ -26,9 +26,10 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Context;
 use banc_blobs::Hash;
 use banc_proto::local::{Content, Request, Response};
-use banc_proto::project::{Class, Project, ARRIVED, INGESTS, LOCAL_DIR};
+use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
+use super::importable::Report;
 use super::{ask, check_open, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 use depot::Questions;
 use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
@@ -129,11 +130,6 @@ pub(super) fn copied(root: &Path) -> BTreeMap<String, (Stamp, Hash)> {
     let mut copied = journal::contents(&reports);
     copied.extend(assets::contents(&reports));
     copied
-}
-
-/// Something new is in the project, that Resolve does not have yet.
-fn arrived(reports: &Path) -> io::Result<()> {
-    fs::write(reports.join(ARRIVED), now().to_string())
 }
 
 // ---------------------------------------------------------------- the copy
@@ -601,10 +597,6 @@ pub fn copy(
         .add(&line)
         .and_then(|()| journal.sync())
         .context("writing the report")?;
-    // The clips of an existing project are in Resolve already.
-    if outcome == Outcome::Copied && !order.existing {
-        arrived(&reports).context("writing the report")?;
-    }
     Ok(outcome)
 }
 
@@ -999,83 +991,44 @@ fn judge(
     }
 }
 
-/// The files of the cards that Resolve can have.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Ready {
-    /// In the project: `Rushes/D03/CamA/Carte01`.
-    pub folder: String,
-    pub bins: Vec<String>,
-    /// In the project. Without those freed on purpose.
-    pub files: BTreeSet<String>,
-}
-
-/// The sounds, images and videos that someone dropped, and that are still
-/// here, by folder.
-pub fn ready_assets(volume: &Path, name: &str) -> Result<Vec<Ready>> {
-    let root = folder_of(volume, name)?;
-    let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
-    let mut folders: BTreeMap<String, Ready> = BTreeMap::new();
-    for (path, (stamp, _)) in assets::contents(&folder_of_reports(&root)) {
-        let now = place(&root, &path).ok().and_then(|at| Stamp::of(&at).ok());
-        // A new revision of it is still this file.
-        let known = index.here.get(&path).map(|known| known.stamp);
-        let Some((folder, _)) = path.rsplit_once('/') else {
-            continue;
-        };
-        if now.is_none() || (now != Some(stamp) && now != known) {
-            continue;
-        }
-        let ready = folders.entry(folder.to_owned()).or_insert_with(|| Ready {
-            folder: folder.to_owned(),
-            bins: folder.split('/').map(str::to_owned).collect(),
-            files: BTreeSet::new(),
-        });
-        ready.files.insert(path.clone());
+/// Whether a card is being copied into this project.
+pub(super) fn is_copying(root: &Path) -> Result<bool> {
+    let reports = folder_of_reports(root);
+    if !reports.is_dir() {
+        return Ok(false);
     }
-    Ok(folders.into_values().collect())
+    let lock = lock(&reports, false).context("looking at the copies")?;
+    Ok(lock.is_none())
 }
 
-/// The cards copied whole, whose every file is still what was verified, and
-/// the proxies that the team has and this workstation has not. Does not ask
-/// the depot, nor the server.
-pub fn ready(volume: &Path, name: &str) -> Result<(Vec<Ready>, Vec<String>)> {
-    let root = folder_of(volume, name)?;
-    let index = Index::load(&root.join(LOCAL_DIR).join(super::INDEX))?.unwrap_or_default();
-    let mut cards: BTreeMap<String, Ready> = BTreeMap::new();
-    for mut ingest in journal::read_all(&folder_of_reports(&root)) {
+/// Whether the folders of the cards copied here are whole, and every file
+/// still what was verified.
+pub(super) fn reported(root: &Path, index: &Index) -> BTreeMap<String, Report> {
+    let mut found = BTreeMap::new();
+    for mut ingest in journal::read_all(&folder_of_reports(root)) {
         // The clip of one card would show another one to the others.
-        ingest.find_dispute(|path| team_hash(&index, path));
-        let whole = ingest.complete.is_some() && ingest.stopped.is_none();
-        // The clips of an existing project are in its own bins.
-        let whole = whole && !ingest.started.existing;
-        if !whole
-            || !ingest
-                .files
-                .iter()
-                .all(|file| is_unchanged(&root, &index, file))
-        {
-            continue;
+        ingest.find_dispute(|path| team_hash(index, path));
+        let whole = ingest.complete.is_some()
+            && ingest.stopped.is_none()
+            // The clips of an existing project are in its own bins.
+            && !ingest.started.existing
+            && ingest.files.iter().all(|file| is_unchanged(root, index, file));
+        let report = found.entry(ingest.started.folder).or_insert(Report::Held);
+        if whole {
+            *report = Report::Whole;
         }
-        let here = |file: &&Copied| !index.freed.contains_key(&file.path);
-        let files = ingest.files.iter().filter(here);
-        let folder = ingest.started.folder;
-        cards
-            .entry(folder.clone())
-            .or_insert_with(|| Ready {
-                bins: plan::bins(&folder),
-                folder,
-                files: BTreeSet::new(),
-            })
-            .files
-            .extend(files.map(|file| file.path.clone()));
     }
-    let away = index.team.iter().filter(|(path, remote)| {
-        !remote.retired
-            && Class::of(path) == Class::Proxy
-            && place(&root, path).is_ok_and(|path| !path.exists())
-    });
-    let away = away.map(|(path, _)| path.clone()).collect();
-    Ok((cards.into_values().collect(), away))
+    found
+}
+
+/// The rushes of a project that was begun without Banc: they have their
+/// clips already.
+pub(super) fn from_resolve(root: &Path) -> impl Iterator<Item = (String, Hash)> {
+    let reports = journal::read_all(&folder_of_reports(root)).into_iter();
+    let existing = reports.filter(|report| report.started.existing);
+    existing
+        .flat_map(|report| report.files)
+        .map(|file| (file.path, file.hash))
 }
 
 fn team_hash(index: &Index, path: &str) -> Option<Hash> {

@@ -20,6 +20,7 @@ pub mod depots;
 pub mod diagnostics;
 pub mod erasure;
 pub mod history;
+mod in_resolve;
 pub mod invite_page;
 pub mod library;
 pub mod news;

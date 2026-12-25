@@ -560,8 +560,6 @@ export interface DropWish {
   choices: DropChoice[];
   /** Of the plan that was shown. */
   mark: string | null;
-  /** Put it in Resolve too. */
-  import: boolean;
 }
 
 export interface DropGroup {
@@ -617,7 +615,6 @@ export interface Brought {
   renamed_total: number;
   publish_error: string | null;
   complete: boolean;
-  import: boolean;
 }
 
 /** A copy that was cut, or that runs without this window. */
@@ -625,7 +622,6 @@ export interface Unfinished {
   at: number;
   running: boolean;
   sources: string[];
-  import: boolean;
 }
 
 /** Where a card would go. `again`: it seems to be there already. */
@@ -821,10 +817,12 @@ export interface RushesState {
   /** Proxies are being made, by a program that does not need the window. */
   running: boolean;
   stopping: boolean;
+  /** Files are being put in bins, by a program of its own too. */
+  importing: boolean;
+  /** A person stopped that. */
+  paused: boolean;
   /** The last import. */
   import: RushesImport | null;
-  /** Files were copied since. An older helper does not say. */
-  to_import?: boolean;
   /** The last proxies. */
   run: ProxyRun | null;
   /** Something of Banc is still in Resolve. */
@@ -834,13 +832,19 @@ export interface RushesState {
 }
 
 export interface RushesImport {
+  /** 0 when there never was one: only `elsewhere` and `end` count. */
   at: number;
+  /** Files, while it runs. */
+  total: number;
+  done: number;
+  /** Clips, then. */
   imported: number;
   already: number;
   refused: ClipListing;
   unread: ClipListing;
-  /** Bins that Resolve did not make. */
-  later: string[];
+  /** Folders whose rushes are only on other machines. */
+  elsewhere: string[];
+  end: { how: 'done' | 'stopped' } | { how: 'waiting'; reason: string; detail: string[] } | null;
 }
 
 export interface ProxyRun {
@@ -877,7 +881,9 @@ export type RushesStep = 'import' | 'plan' | 'render' | 'stop' | 'resume';
 export function rushesBlock(reason: string, detail: string[] = []): Message {
   const keys = ['rushes', 'versions'].map((area) => `${area}.blocked.${reason}`);
   const key = [...keys, `error.${reason}`].find(hasMessage);
-  return key === undefined ? openBlock({ state: 'blocked', reason, detail }) : { key };
+  return key === undefined
+    ? openBlock({ state: 'blocked', reason, detail })
+    : { key, values: { detail: detail.join(', ') } };
 }
 
 /** How the last proxies ended. */

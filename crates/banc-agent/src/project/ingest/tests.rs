@@ -6,6 +6,14 @@ struct Bench {
 }
 
 impl Bench {
+    /// The folders of the cards, and what their reports say.
+    fn reported(&self) -> Vec<(String, Report)> {
+        let root = self.volume().join("Film");
+        let index = Index::load(&root.join(LOCAL_DIR).join(super::super::INDEX));
+        let index = index.unwrap().unwrap_or_default();
+        reported(&root, &index).into_iter().collect()
+    }
+
     /// A card with two clips, and an empty volume.
     fn new() -> Self {
         let bench = Self {
@@ -413,13 +421,8 @@ fn cards_copied_by_the_version_before_keep_working() {
     bench.copy().unwrap();
     bench.as_before();
     let old = snapshot(&bench.under_camera(""));
-    let folder = |ready: &Ready| (ready.folder.clone(), ready.bins.len());
-    let cards = || {
-        let (cards, _) = ready(&bench.volume(), "Film").unwrap();
-        cards.iter().map(folder).collect::<Vec<_>>()
-    };
-    let before = ("Rushes/D03/CamA".to_owned(), 2);
-    assert_eq!(cards(), std::slice::from_ref(&before));
+    let before = ("Rushes/D03/CamA".to_owned(), Report::Whole);
+    assert_eq!(bench.reported(), std::slice::from_ref(&before));
     let report = bench.reports().pop().unwrap();
     assert_eq!(report.started.card, None);
     assert!(report.complete.is_some());
@@ -428,8 +431,8 @@ fn cards_copied_by_the_version_before_keep_working() {
     assert_eq!(snapshot(&bench.under_camera("")), old);
     bench.on_card("CLIP/A002.mov", b"of another card");
     bench.copy_to("Carte01", false);
-    let next = ("Rushes/D03/CamA/Carte01".to_owned(), 3);
-    assert_eq!(cards(), [before, next]);
+    let next = ("Rushes/D03/CamA/Carte01".to_owned(), Report::Whole);
+    assert_eq!(bench.reported(), [before, next]);
 }
 
 /// Cut before the update, in a folder that already had another card.
@@ -475,7 +478,7 @@ fn a_folder_given_to_two_cards_is_said_and_the_card_goes_elsewhere() {
     let stopped = cards[0].stopped.as_ref().unwrap();
     assert_eq!(stopped.code, "ingest_folder_taken");
     assert_eq!(stopped.path, theirs[0].0);
-    assert_eq!(ready(&bench.volume(), "Film").unwrap().0, []);
+    assert_eq!(bench.reported()[0].1, Report::Held);
 
     // "Reprendre la copie".
     bench.copy_to("Carte02", false);
@@ -712,24 +715,28 @@ fn a_deep_card_is_copied_and_its_source_can_be_asked_again() {
 #[test]
 fn only_whole_and_unchanged_cards_go_to_resolve() {
     let bench = Bench::new();
-    let ready = || ready(&bench.volume(), "Film").unwrap().0;
-    assert_eq!(ready(), []);
+    assert_eq!(bench.reported(), []);
     bench.copy().unwrap();
-    let files = ["CLIP/A001.mov", "CLIP/A002.mov", "INDEX.XML"];
-    let expected = Ready {
-        folder: "Rushes/D03/CamA/Carte01".to_owned(),
-        bins: ["D03", "CamA", "Carte01"].map(str::to_owned).to_vec(),
-        files: files
-            .iter()
-            .map(|name| format!("Rushes/D03/CamA/Carte01/{name}"))
-            .collect(),
-    };
-    assert_eq!(ready(), [expected]);
+    let card = "Rushes/D03/CamA/Carte01".to_owned();
+    assert_eq!(bench.reported(), [(card.clone(), Report::Whole)]);
     // One damaged file holds the card back.
     bench.put("CLIP/A002.mov", b"other content");
-    assert_eq!(ready(), []);
+    assert_eq!(bench.reported(), [(card.clone(), Report::Held)]);
     fs::remove_file(bench.here("CLIP/A002.mov")).unwrap();
-    assert_eq!(ready(), []);
+    assert_eq!(bench.reported(), [(card, Report::Held)]);
+}
+
+#[test]
+fn a_copy_that_runs_is_seen() {
+    let bench = Bench::new();
+    let root = bench.volume().join("Film");
+    assert!(!is_copying(&root).unwrap(), "nothing was ever copied");
+    bench.copy().unwrap();
+    assert!(!is_copying(&root).unwrap());
+    let lock = lock_for_copy(&folder_of_reports(&root)).unwrap();
+    assert!(is_copying(&root).unwrap());
+    drop(lock);
+    assert!(!is_copying(&root).unwrap());
 }
 
 #[test]
@@ -746,7 +753,7 @@ fn a_card_that_was_not_copied_whole_stays_out_of_resolve() {
     let text = fs::read_to_string(&report).unwrap();
     let cut: Vec<_> = text.lines().filter(|l| !l.contains("complete")).collect();
     fs::write(&report, cut.join("\n")).unwrap();
-    assert_eq!(ready(&bench.volume(), "Film").unwrap().0, []);
+    assert_eq!(bench.reported()[0].1, Report::Held);
 }
 
 /// Even a whole card, once it came with a project begun without Banc.
@@ -761,10 +768,10 @@ fn the_rushes_of_an_existing_project_are_no_card() {
     assert_eq!(bench.copy_as(&order, |_| {}).unwrap(), Outcome::Copied);
     let report = bench.reports().pop().unwrap();
     assert!(report.started.loose && report.started.existing);
-    // They have their clips: Resolve waits for nothing.
-    let reports = folder_of_reports(&bench.volume().join("Film"));
-    assert!(!reports.join(ARRIVED).exists());
-    assert_eq!(ready(&bench.volume(), "Film").unwrap().0.len(), 0);
+    // They have their clips: nothing to import, and the team is told so.
+    let root = bench.volume().join("Film");
+    assert_eq!(bench.reported()[0].1, Report::Held);
+    assert_eq!(from_resolve(&root).count(), 3);
     // Their day says nothing of the day of other cards.
     let team = Team::known(&bench.volume(), &bench.project).unwrap();
     let known = |bench: &Bench| days(&bench.volume(), &bench.project, &team).unwrap().known;
@@ -773,7 +780,7 @@ fn the_rushes_of_an_existing_project_are_no_card() {
     // The same card, brought as a card since.
     let order = Order::card(bench.card(), 4, "b".to_owned());
     assert_eq!(bench.copy_as(&order, |_| {}).unwrap(), Outcome::Copied);
-    assert!(reports.join(ARRIVED).exists());
-    assert_eq!(ready(&bench.volume(), "Film").unwrap().0.len(), 1);
+    assert_eq!(bench.reported()[1].1, Report::Whole);
+    assert_eq!(from_resolve(&root).count(), 3);
     assert!(!known(&bench).is_empty());
 }

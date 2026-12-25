@@ -44,6 +44,8 @@ use tokio::task::JoinHandle;
 mod archive;
 #[path = "agent/cache.rs"]
 mod cache;
+#[path = "agent/importable.rs"]
+mod importable;
 #[path = "agent/ingest.rs"]
 mod ingest;
 #[path = "agent/news.rs"]

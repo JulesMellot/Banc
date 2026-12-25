@@ -366,6 +366,11 @@ impl Consolidator {
         }
     }
 
+    /// Files are being copied, to replace clips by them.
+    pub fn is_working(&self) -> bool {
+        self.job.is_some()
+    }
+
     /// For the observation of each minute: the clips are only read in a
     /// project of Banc, and only the new ones.
     pub fn watched(&self) -> Option<&ClipIndex> {

@@ -39,6 +39,7 @@ pub mod consolidate;
 pub mod existing;
 pub mod free;
 pub mod hand_over;
+pub mod importable;
 pub mod ingest;
 pub mod media;
 pub mod originals;
@@ -750,6 +751,9 @@ pub async fn sync(
         project,
         options,
         index,
+        in_resolve: consolidate::from_resolve(&root)
+            .chain(ingest::from_resolve(&root))
+            .collect(),
         report: Report {
             folder: root.clone(),
             ..Report::default()
@@ -860,6 +864,8 @@ struct Run<'a> {
     /// On the same disk as the project, so that a rename is enough.
     work: PathBuf,
     index: Index,
+    /// The files that come from clips of Resolve, with their content.
+    in_resolve: BTreeSet<(String, Hash)>,
     report: Report,
     saved: Instant,
 }
@@ -1344,6 +1350,7 @@ impl Run<'_> {
             base,
             timeline: consolidate::timeline_of(&self.root, path, file.hash),
             by_hand: self.options.by_hand,
+            in_resolve: self.in_resolve.contains(&(path.to_owned(), file.hash)),
         };
         let (kept_as, revision) = match ask_server(self.socket, request).await {
             Ok(Reply::Committed { path, revision }) => (path, revision),

@@ -1,4 +1,5 @@
-<!-- The rushes in Resolve: import them, then make their proxies. On a click. -->
+<!-- The files of the project in Resolve: Banc brings them by itself, and makes
+     the proxies on a click. -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
 
@@ -11,14 +12,16 @@
     RushesState,
     RushesStep,
   } from '../lib/agent';
+  import { bringing } from '../lib/bringing';
   import { duration, errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import { whenText } from '../lib/when';
   import Listing from './Listing.svelte';
 
-  /** Only while proxies are made. */
   const LOOK_EVERY_MS = 5000;
+  /** While nothing goes on: Banc may start by itself. */
+  const QUIET_LOOKS = 4;
 
   let {
     banc,
@@ -45,7 +48,9 @@
 
   const run = $derived(known?.run ?? null);
   const running = $derived(known?.running ?? false);
-  const imported = $derived(known?.import ?? null);
+  const importing = $derived(known?.importing ?? false);
+  const imported = $derived(known?.import?.at ? known.import : null);
+  const files = $derived(bringing(known, resolveOpen));
   const blocked = $derived(block === null ? null : rushesBlock(block.reason, block.detail));
   const ended = $derived(run === null || running ? null : proxyEnd(run));
 
@@ -76,6 +81,18 @@
     working = false;
   }
 
+  /** Leaves what the person reads in place. */
+  async function look() {
+    try {
+      const answer = await banc.rushes(project);
+      if (answer.state === 'known') {
+        known = answer;
+      }
+    } catch {
+      // The next one may answer.
+    }
+  }
+
   $effect(() => {
     void copies;
     untrack(() => {
@@ -86,9 +103,12 @@
   });
 
   onMount(() => {
+    let count = 0;
     const timer = setInterval(() => {
-      if (running && !working && shown) {
-        void does();
+      count += 1;
+      const isBusy = running || importing || working;
+      if (shown && (isBusy || (resolveOpen && count % QUIET_LOOKS === 0))) {
+        void look();
       }
     }, LOOK_EVERY_MS);
     return () => clearInterval(timer);
@@ -103,15 +123,17 @@
 
 <div class="part">
   <h3>{t('rushes.title')}</h3>
-  {#if running}
+  {#if running || importing}
     <button onclick={() => does('stop')} disabled={known?.stopping}>
       {t(known?.stopping ? 'rushes.stopping' : 'rushes.stop')}
     </button>
   {:else}
     <div class="actions">
-      <button onclick={() => does('import')} disabled={working || !resolveOpen}>
-        {t('rushes.import')}
-      </button>
+      {#if files?.again}
+        <button onclick={() => does('import')} disabled={working || !resolveOpen}>
+          {t(files.again)}
+        </button>
+      {/if}
       <button onclick={() => does('plan')} disabled={working || !resolveOpen}>
         {t('rushes.proxies')}
       </button>
@@ -131,12 +153,19 @@
     </p>
     <progress max="100" value={run.percent} aria-label={t('rushes.proxies')}></progress>
     <p class="muted">{t('rushes.background')}</p>
+  {:else if importing && known?.import}
+    <p>
+      {t('rushes.importing', { done: known.import.done, total: known.import.total })}
+    </p>
+    <progress max={known.import.total} value={known.import.done} aria-label={t('rushes.title')}
+    ></progress>
+    <p class="muted">{t('rushes.importing.background')}</p>
   {:else}
     <p class="muted">{t(resolveOpen ? 'rushes.intro' : 'rushes.need_resolve')}</p>
   {/if}
 
-  {#if known?.to_import && !running}<p class="warn">{t('rushes.to_import')}</p>{/if}
-  {#if working && !running}<p>{t('rushes.working')}</p>{/if}
+  {#if files?.line}<p class={files.level}>{t(files.line.key, files.line.values)}</p>{/if}
+  {#if working && !running && !importing}<p>{t('rushes.working')}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if blocked}<p role="alert">{t(blocked.key, blocked.values)}</p>{/if}
 
@@ -186,7 +215,7 @@
       </div>
     </div>
   {:else}
-    {#if imported}
+    {#if imported && !importing}
       <p class="muted">
         {t('rushes.imported', {
           when: whenText(imported.at, now),
@@ -194,15 +223,15 @@
           already: imported.already,
         })}
       </p>
-      {#if imported.later.length > 0}
-        <p class="warn">{t('rushes.later', { bins: imported.later.join(', ') })}</p>
-      {/if}
       {#if imported.refused.count > 0}
         <Listing text="rushes.refused" names={imported.refused.names} n={imported.refused.count} />
       {/if}
       {#if imported.unread.count > 0}
         <Listing text="rushes.unread" names={imported.unread.names} n={imported.unread.count} />
       {/if}
+    {/if}
+    {#if known?.import && known.import.elsewhere.length > 0}
+      <Listing text="rushes.elsewhere" names={known.import.elsewhere} />
     {/if}
     {#if run && ended}
       <p>{t(ended.key, ended.values)}</p>

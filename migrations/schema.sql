@@ -253,7 +253,7 @@ CREATE TABLE project_files (
     path_key TEXT NOT NULL,
     blob_id INTEGER NOT NULL REFERENCES blobs (id),
     revision INTEGER NOT NULL,
-    change INTEGER NOT NULL, retired_at INTEGER,
+    change INTEGER NOT NULL, retired_at INTEGER, in_resolve_at INTEGER,
     UNIQUE (project_id, path_key)
 );
 
@@ -329,7 +329,8 @@ CREATE TABLE resolve_projects (
     name TEXT,
     machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
     at INTEGER NOT NULL
-);
+, importer_id INTEGER
+    REFERENCES machines (id) ON DELETE SET NULL, importing_at INTEGER);
 
 CREATE TABLE restores (
     id INTEGER PRIMARY KEY,

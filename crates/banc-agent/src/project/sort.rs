@@ -246,7 +246,7 @@ fn parts(path: &str) -> (&str, String) {
         .map_or((name, String::new()), |(stem, end)| (stem, lower(end)))
 }
 
-fn has(list: &[&str], path: &str) -> bool {
+pub(super) fn has(list: &[&str], path: &str) -> bool {
     list.contains(&&*parts(path).1)
 }
 

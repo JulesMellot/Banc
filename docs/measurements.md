@@ -434,3 +434,14 @@ Memory with viewers who each take 2 MB/s at a different place of the film, over 
 The 25th is refused with `review_busy`. The first byte came in 5 to 42 ms. The memory does not go back down at once, but it does not grow either: rounds of 24 viewers, one after the other, stayed at 87 MB at most from a new start, and at 104 MB on a server that had worked for longer.
 
 Not measured: a real line between the depot and the VPS, and the processor of a small VPS. While the depot receives a large file, it writes its progress to the disk every 64 MB and answers nobody during that time: up to several seconds were seen on this disk. The page tries again by itself.
+
+## A big project comes into Resolve, 2026-12-25
+
+`import_rushes` against the simulated Resolve, in Python on Linux: 13,000 files, which are 3,000 sounds in 60 folders and 10 sequences of 1,000 images, so 3,010 clips.
+
+| Time given to a call | Calls | Longest call | All of them |
+|---|---|---|---|
+| 10 s, as in Banc | 1 | 3.8 s | 3.8 s |
+| 1 s | 4 | 1.2 s | 4.2 s |
+
+This is only what Banc itself costs: starting Python, sorting the files, reading the bins again. The simulated Resolve reads no media, so nothing here says how long a real one takes. The second line shows that a call stops soon after its time, and that the calls add nothing twice. The time per file on a real Resolve comes from the check `import_beside` of the self-test.

@@ -234,15 +234,10 @@ fn everything_goes_to_its_place_and_the_sources_are_left_as_they_were() {
         .source("Tournage/J2/CamB/PRIVATE/M4ROOT/CLIP/C0001.MP4")
         .exists());
     assert_eq!(bench.unfinished(), None);
-    // The synchronization does not read them again, Resolve gets them.
-    let reports = folder_of_reports(&bench.here(""));
-    assert!(reports.join(banc_proto::project::ARRIVED).exists());
+    // The synchronization does not read them again.
     let stamp = Stamp::of(&bench.here("Graphics/logo.png")).unwrap();
     let copied = ingest::copied(&bench.here(""));
     assert_eq!(copied["Graphics/logo.png"], (stamp, Hash::of(b"logo")));
-    let ready = ingest::ready_assets(&bench.volume(), "Film").unwrap();
-    assert_eq!(ready[0].bins, ["Audio", "Tournage", "Musiques", "Été"]);
-    assert_eq!(ready[1].bins, ["Graphics"]);
 }
 
 #[test]
@@ -535,8 +530,7 @@ fn a_cut_copy_goes_on_with_the_same_answers() {
     bench.drop("in/card/DCIM/100/C0001.MP4", b"one");
     bench.drop("in/a.wav", b"a");
     bench.drop("in/b.wav", b"bee");
-    let mut wish = bench.decided(&["in"], |choice| choice.day = 7);
-    wish.import = true;
+    let wish = bench.decided(&["in"], |choice| choice.day = 7);
     // Killed while the first sound is copied.
     let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let stop = |progress: Progress| assert!(!progress.path.ends_with("a.wav"), "cut");
@@ -546,7 +540,7 @@ fn a_cut_copy_goes_on_with_the_same_answers() {
     let work = folder_of_reports(&bench.here("")).join("tmp");
     assert!(work.join("file").exists());
     let unfinished = bench.unfinished().unwrap();
-    assert!(!unfinished.running && unfinished.import);
+    assert!(!unfinished.running);
     assert_eq!(unfinished.sources, wish.sources);
     assert_eq!(
         bench.read("Rushes/D07/CamA/Carte01/DCIM/100/C0001.MP4"),
@@ -554,7 +548,7 @@ fn a_cut_copy_goes_on_with_the_same_answers() {
     );
 
     let brought = bench.resume().unwrap();
-    assert!(brought.complete && brought.import);
+    assert!(brought.complete);
     assert_eq!(brought.cards[0].ended, Ended::Copied);
     assert_eq!(bench.read("Audio/in/b.wav"), "bee");
     assert_eq!(bench.all().len(), 3);
@@ -616,9 +610,8 @@ fn a_name_changed_by_the_publication_is_followed() {
     bench
         .copy_with(bench.wish(&["a.wav"]), |_| {}, publish)
         .unwrap();
-    let ready = ingest::ready_assets(&bench.volume(), "Film").unwrap();
-    let files: Vec<&String> = ready.iter().flat_map(|folder| &folder.files).collect();
-    assert_eq!(files, ["Audio/a (Léa).wav"]);
+    let copied = ingest::copied(&bench.here(""));
+    assert_eq!(copied.keys().collect::<Vec<_>>(), ["Audio/a (Léa).wav"]);
 }
 
 #[test]

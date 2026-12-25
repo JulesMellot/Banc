@@ -59,6 +59,7 @@ Usage:
                                            the same for finished renders, which
                                            go to the exports of the project
   banc-agent project rushes [--volume <dir>] <name>
+  banc-agent project importable [--volume <dir>] <name>
                                            list the copied cards that Resolve can
                                            import
   banc-agent project restore --revision <n> --base <n> <name> <path>
@@ -176,6 +177,10 @@ pub enum ProjectAction {
         look: bool,
     },
     Rushes {
+        name: String,
+        volume: Option<PathBuf>,
+    },
+    Importable {
         name: String,
         volume: Option<PathBuf>,
     },
@@ -367,6 +372,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         "existing",
         "export",
         "rushes",
+        "importable",
         "hand-over",
     ]
     .into_iter()
@@ -490,6 +496,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }),
         (Some("project"), [action, name]) if action == "rushes" => Ok(Command::Project {
             action: ProjectAction::Rushes {
+                name: name.clone(),
+                volume,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "importable" => Ok(Command::Project {
+            action: ProjectAction::Importable {
                 name: name.clone(),
                 volume,
             },
@@ -904,17 +917,25 @@ mod tests {
     }
 
     #[test]
-    fn rushes_of_a_project() {
-        let args = ["project", "rushes", "--volume", "/v", "--", "Film"];
-        let expected = Command::Project {
-            action: ProjectAction::Rushes {
-                name: "Film".to_owned(),
-                volume: Some(PathBuf::from("/v")),
-            },
-            socket: None,
-        };
-        assert_eq!(parse_args(&args).unwrap(), expected);
-        assert!(parse_args(&["project", "rushes"]).is_err());
+    fn what_resolve_can_receive_from_a_project() {
+        let name = "Film".to_owned();
+        let volume = Some(PathBuf::from("/v"));
+        for (command, action) in [
+            (
+                "rushes",
+                ProjectAction::Rushes {
+                    name: name.clone(),
+                    volume: volume.clone(),
+                },
+            ),
+            ("importable", ProjectAction::Importable { name, volume }),
+        ] {
+            let args = ["project", command, "--volume", "/v", "--", "Film"];
+            let socket = None;
+            let expected = Command::Project { action, socket };
+            assert_eq!(parse_args(&args).unwrap(), expected);
+            assert!(parse_args(&["project", command]).is_err());
+        }
     }
 
     #[test]

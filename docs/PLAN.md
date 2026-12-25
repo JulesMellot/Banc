@@ -310,7 +310,7 @@ Or one card, with the "Add rushes" button in Banc:
 1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `Rushes/D03/CamA/Carte01/`, one folder per card, whose number it chooses (decided 2026-12-24), keeping the card's original structure.
 2. Copy verified by hash. The card is never modified. A report is kept in `.banc/`.
 3. Originals sent to the depot.
-4. Clips imported into the open project by script, into bins by day, camera and card, on a click.
+4. Clips imported into the open project by script, into bins by day, camera and card, without a click ([once for the whole team](ingest.md#once-for-the-whole-team)).
 5. Proxy generation (see below) and publication, on a click.
 6. "Two verified copies" message once the depot has confirmed everything.
 
@@ -432,6 +432,7 @@ A render machine is a bonus. Everything works without one.
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. While Resolve renders, it only follows the render. |
 | The same, with a shared library | One idle connection to each workstation that has the library open too. It carries what the Resolves send each other. On macOS, one local address per workstation of the team. All of it goes when Resolve closes. |
+| The same, and files came into the open project | They come into its Media Pool, one machine of the team at a time, in calls of about 10 seconds, then back to the observation a minute. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |
 | Proxy generation, on a person's click | Resolve is asked every 5 seconds how the render goes, until the last proxy. One bridge call at a time, and the observation a minute goes on between them. |
 | A render waits in the queue | The server says so every 5 minutes at most. The session helper looks once whether Resolve is closed and nobody is there. |
@@ -466,8 +467,8 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 |---|---|---|
 | Python for the bridge | Any Python 3 that loads `fusionscript`; 3.12 and 3.14 did. Scripts keep to 3.7 syntax. | "Python missing" in the window; the admin adds Python to the manifest |
 | Replacing a clip used in a timeline | `ReplaceClip`, comparing the timeline before and after | Point back at the original path, stop replacing on this Resolve version; the file is published anyway |
-| Bin locked by someone else | Try again later. For the import of the rushes, the person clicks again | The file is published anyway |
-| Importing the rushes | `GetFileList` and `AddItemListToMediaPool` on the folders of the card, so that spanned clips come as Resolve reads them, and `ImportMedia` with a pattern for image sequences, which it lists one image at a time | What Resolve does not take is listed, the person imports it |
+| Bin locked by someone else | Try again later | The file is published anyway |
+| Importing the rushes | `GetFileList` and `AddItemListToMediaPool` on the folders of the card, so that spanned clips come as Resolve reads them, and `ImportMedia` with a pattern for image sequences, which it lists one image at a time | What Resolve does not take is listed, the person tries again or imports it |
 | Proxy generation | The API renders timelines, not clips: one temporary timeline, named `Banc proxy ...`, and one job per clip, DNxHR LB in `.mov`, format set in the project template. Only this job is started, by its identifier. | List the clips that failed; accept proxies made with any other tool, or by hand in Deliver, in `Proxy/`: the same button checks and links them |
 | Following a render that hides the library | The project known before the render, by its identifier. Reading only, and `StopRendering` for a render proven to be Banc's | Only "Resolve renders" is known: the uploads wait, the rest follows the end |
 | Render settings of the person | There is no `GetRenderSettings`. A job that is never started and a temporary preset hold them; they are loaded again before our render starts, and compared by adding a second job | No other proxy on this version of Resolve until a person says so |

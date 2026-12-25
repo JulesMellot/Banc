@@ -114,7 +114,7 @@ pub fn import(options: &Options, name: &str) -> anyhow::Result<Exit> {
     if !options.json {
         out::line(&import_text(import))?;
     }
-    let is_whole = words(&import["later"]).is_empty() && number(&import["refused"]["count"]) == 0;
+    let is_whole = import["end"]["how"] == "done" && number(&import["refused"]["count"]) == 0;
     Ok(Exit::good_if(is_whole))
 }
 
@@ -133,12 +133,10 @@ fn import_text(import: &Value) -> String {
     if !refused.is_empty() {
         lines.push(format!("Refused by Resolve: {}", refused.join(", ")));
     }
-    let later = words(&import["later"]);
-    if !later.is_empty() {
-        let bins = later.join(", ");
-        lines.push(format!(
-            "Someone else holds these bins, try again later: {bins}"
-        ));
+    match import["end"]["how"].as_str() {
+        Some("waiting") => lines.push(format!("Not finished. {}", why(&import["end"]))),
+        Some("stopped") => lines.push("Stopped by a person before the end.".to_owned()),
+        _ => {}
     }
     lines.join("\n")
 }
@@ -308,13 +306,14 @@ mod tests {
     #[test]
     fn what_resolve_got() {
         let import = json!({
-            "imported": 1, "already": 2, "later": ["Audio / Voix"],
+            "imported": 1, "already": 2,
+            "end": { "how": "waiting", "reason": "bins_held", "detail": ["Audio / Voix"] },
             "refused": { "count": 1, "names": ["audio/a.xyz"] }
         });
         assert_eq!(
             import_text(&import),
             "In Resolve: 1 clip added, 2 there already.\nRefused by Resolve: audio/a.xyz\n\
-             Someone else holds these bins, try again later: Audio / Voix"
+             Not finished. Someone else holds these bins: Audio / Voix. Banc tries again while the project is open."
         );
     }
 

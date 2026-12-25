@@ -33,7 +33,8 @@ Usage: banc-session [options]
        banc-session originals [options] <name>
        banc-session preferences [--confirm] [options]
        banc-session renders [options] <name>
-       banc-session rushes [--import | --plan | --render | --stop | --resume]
+       banc-session rushes [--import | --automatic | --plan | --render |
+                         --stop | --resume]
                          [options] <name>
        banc-session versions [--before <n>] [options] <name>
        banc-session versions --publish [--comment <text>] [options] <name>
@@ -88,10 +89,12 @@ renders lists the renders of the queue of a project that the team does not
 have, and why, as a JSON state.
 
 rushes says what became of the rushes of a project in DaVinci Resolve, as a JSON
-state. --import adds the cards copied entirely to bins of the open project.
+state. --import adds the files of the open project that no one has imported to
+bins like its folders, and tries again what failed. --automatic does it when
+nobody asked, unless a person stopped it.
 --plan says which proxies are missing, and changes nothing that a person made.
 --render makes them, one after the other: it prints its state, then works until
-the end, and Resolve cannot be used meanwhile. --stop ends it. --resume allows
+the end, and Resolve cannot be used meanwhile. --stop ends it, or the import. --resume allows
 renders again after render settings were not given back.
 
 versions lists the versions of a project, newest first, and prints a JSON
@@ -280,6 +283,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long(option) if command == Some("rushes") && rushes == rushes::Step::Look => {
                 rushes = match option {
                     "import" => rushes::Step::Import,
+                    "automatic" => rushes::Step::Automatic,
                     "plan" => rushes::Step::Plan,
                     "render" => rushes::Step::Render,
                     "stop" => rushes::Step::Stop,
@@ -673,6 +677,7 @@ mod tests {
         for (args, step) in [
             (&["rushes", "Film"][..], Step::Look),
             (&["rushes", "--import", "--", "Film"], Step::Import),
+            (&["rushes", "--automatic", "Film"], Step::Automatic),
             (&["rushes", "--plan", "Film"], Step::Plan),
             (&["rushes", "--render", "Film"], Step::Render),
             (&["rushes", "--stop", "Film"], Step::Stop),
