@@ -18,6 +18,7 @@ MODULE_NOT_LOADED = "module_not_loaded"
 NO_ANSWER = "no_answer"
 REFUSED = "refused"
 RENDERING = "rendering"
+DIALOG = "dialog"
 FAILED = "failed"
 
 # Folders inside folders that Banc looks into, in Resolve's project manager.
@@ -40,6 +41,12 @@ LARGEST_GROUP = 50
 # How long Resolve has to end a render it was told to stop: under a second on
 # the ones that were measured.
 STOP_SECONDS = 10
+# How long the library may stay hidden without a render before Banc takes it for
+# a dialog that waits: over a slow link, Resolve may need a moment to answer.
+HIDDEN_SECONDS = 10
+HIDDEN_PAUSE = 0.5
+# Resolve makes no timeline with one of these in its name.
+NOT_IN_A_TIMELINE_NAME = "/:"
 # Outcomes after which no other clip is tried.
 STOPS = ("undone", "not_undone", "unchecked")
 
@@ -177,6 +184,20 @@ def linked_audio(clip):
         return []
 
 
+def timeline_name_is_free(project, name):
+    """Whether a timeline can be created with this name.
+
+    With one that is taken, in any bin, Resolve shows a dialog and the call
+    never returns. So this is asked before every creation of a timeline.
+    """
+    if not name or any(character in name for character in NOT_IN_A_TIMELINE_NAME):
+        return False
+    count = int(need(project, "GetTimelineCount"))
+    timelines = (need(project, "GetTimelineByIndex", n) for n in range(1, count + 1))
+    # In doubt, two names that only differ by case are the same.
+    return all(need(one, "GetName").lower() != name.lower() for one in timelines)
+
+
 def timelines_by_clip(project):
     """The timelines by the identifier of their clip in the Media Pool.
 
@@ -268,16 +289,21 @@ def library_now(manager):
 
     During a render Resolve answers nothing to GetCurrentDatabase, and does
     not save, import or change page either (docs/resolve-behavior.md). Without
-    a render, the same silence is an error.
+    a render, the same silence that lasts is most likely a dialog that waits
+    for a person. Banc never answers one.
     """
-    for _ in range(2):
+    deadline = time.monotonic() + HIDDEN_SECONDS
+    while True:
+        # Read first: the render may end between the two questions below.
+        is_last = time.monotonic() > deadline
         database = call(manager, "GetCurrentDatabase")
         if database is not None:
             return describe_database(database)
         if is_rendering(call(manager, "GetCurrentProject")):
             return None
-        # The render may have ended between the two questions: once more.
-    raise BridgeError(REFUSED, "GetCurrentDatabase returned nothing")
+        if is_last:
+            raise BridgeError(DIALOG, "the library is hidden, and nothing renders")
+        time.sleep(HIDDEN_PAUSE)
 
 
 def current_database(manager):
@@ -520,7 +546,11 @@ def keep_open(manager, agreed):
         return None
     if not agreed:
         return "project_open"
-    if not saved or not call(manager, "SaveProject"):
+    if not saved:
+        return "project_not_saved"
+    if not call(manager, "SaveProject"):
+        # Says so if it is a dialog that waits.
+        current_database(manager)
         return "project_not_saved"
     return None
 
@@ -564,7 +594,14 @@ class Library:
         """Like `call`, for what opens, creates or closes a project."""
         if not self.is_open():
             raise BridgeError(REFUSED, "another library was opened during the call")
-        return call(self.manager, name, *args)
+        return self.unless_hidden(call(self.manager, name, *args))
+
+    def unless_hidden(self, answer):
+        """The answer of a change. A no is only one if Resolve still answers:
+        with a dialog open, or in a render, it refuses everything."""
+        if not answer:
+            current_database(self.manager)
+        return answer
 
     def open_id(self):
         project = call(self.manager, "GetCurrentProject")
@@ -1063,10 +1100,10 @@ def replace_clips(resolve, request):
         try:
             return library.is_open() and library.open_id() == request["project"]
         except BridgeError as error:
-            if error.kind != RENDERING:
+            if error.kind not in (RENDERING, DIALOG):
                 raise
-            # The person started a render between two clips: nothing more can
-            # be changed, nor compared.
+            # The person started a render between two clips, or a dialog
+            # waits: nothing more can be changed, nor compared.
             return False
 
     if library.open_id() != request["project"]:
@@ -1083,7 +1120,8 @@ def replace_clips(resolve, request):
     outcomes = []
     orders, size = request["clips"], 1
     while len(outcomes) < len(orders):
-        if outcomes and time.monotonic() > deadline:
+        if outcomes and (time.monotonic() > deadline or not is_open()):
+            # The clips that were not tried have no outcome.
             break
         group = orders[len(outcomes) : len(outcomes) + size]
         outcomes += replace_group(clips, group, is_open, timelines)

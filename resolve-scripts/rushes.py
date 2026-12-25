@@ -15,15 +15,24 @@ COMPLETE = 100
 # Entries given to Resolve at once: what a cut call may leave half done.
 BATCH = 20
 NAMES_KEPT = 20
-# Resolve now and then gives no job, for no reason that shows, and one a
-# second later.
-JOB_SECONDS = 3
-JOB_PAUSE = 0.5
+# After a change of the settings, Resolve gives no job for a moment: up to
+# 1 second on a PC and 2.5 on a Mac, the slowest that were measured.
+JOB_SECONDS = 10
+JOB_PAUSE = 0.25
+# Before a render, for Resolve to end by itself the save of what was just made.
+SETTLE_SECONDS = 2
 UNMANAGED = "davinciYRGB"
 # Left by cameras beside the clips, and made by programs: not rushes.
 SKIPPED_FOLDERS = ("proxy", "sub", "thmbnl")
 SEQUENCE = re.compile(r"^(.*)\[(\d+)-(\d+)\]([^/]*)$")
 NUMBERED = re.compile(r"^(.*?)(\d+)([^\d/]*)$")
+# Numbered images that Banc gives to Resolve as one clip (`runs_of_images`).
+# Programs write these formats. Not JPEG nor raw formats: those are photos.
+SEQUENCE_FORMATS = (".cin", ".dpx", ".exr", ".png", ".tga", ".tif", ".tiff")
+IMAGE = re.compile(r"^(.*?)(\d{4,7})(\.[A-Za-z]+)$")
+SHORTEST_SEQUENCE = 5
+# How cameras, phones and scanners start the names of their pictures.
+PHOTOS = re.compile(r"^(_?MG|IMG|DSC[A-Z]?|DJI|GOPR|G|GP|MVI|P|PXL|SCAN)[ ._-]?$", re.IGNORECASE)
 # In the description of a render job, what is new for each one.
 OWN_OF_A_JOB = ("JobId", "RenderJobName")
 
@@ -68,7 +77,7 @@ class Session:
     def change(self, target, name, *args):
         if self.elsewhere() is not None:
             raise bridge.BridgeError(bridge.REFUSED, "another project was opened during the call")
-        return bridge.call(target, name, *args)
+        return self.library.unless_hidden(bridge.call(target, name, *args))
 
     def stop(self):
         """Stops the render, the one change made without a library to check.
@@ -87,6 +96,14 @@ def attempt(function, *args):
         return function(*args)
     except Exception:
         return None
+
+
+def is_same_thing(first, second):
+    """False in doubt: a bin has no identifier in every version of Resolve."""
+    if first is None or not bridge.has(first, "GetUniqueId"):
+        return False
+    identifier = attempt(bridge.call, first, "GetUniqueId")
+    return bool(identifier) and identifier == attempt(bridge.call, second, "GetUniqueId")
 
 
 class Place:
@@ -109,7 +126,11 @@ class Place:
             (session.project, "SetCurrentTimeline", self.timeline),
             (session.pool, "SetCurrentFolder", self.bin),
         ):
-            if value is not None and attempt(bridge.call, value, "GetName") not in (None, without):
+            if value is None or attempt(bridge.call, value, "GetName") in (None, without):
+                continue
+            # Nothing is changed around a render that does not have to be.
+            now = attempt(self.read, target, name.replace("Set", "Get", 1))
+            if not is_same_thing(now, value):
                 attempt(session.change, target, name, value)
         if self.page and self.read(session.resolve, "GetCurrentPage") != self.page:
             attempt(session.change, session.resolve, "OpenPage", self.page)
@@ -186,6 +207,71 @@ def media_entries(storage, folder, deep=True):
                 folders.append(child)
 
 
+def image_of(path):
+    """Prefix, digits and extension of an image that may be one of a sequence."""
+    found = IMAGE.match(path)
+    if found is None or "%" in path:
+        # Resolve is given a pattern: another `%` would be read as a part of it.
+        return None
+    before, _, after = found.groups()
+    name = before.replace("\\", "/").rsplit("/", 1)[-1]
+    # A digit before: a longer number, as a date.
+    if after.lower() not in SEQUENCE_FORMATS or PHOTOS.match(name) or name[-1:].isdigit():
+        return None
+    return found.groups()
+
+
+def runs_of_images(paths):
+    """The image sequences among the entries of a folder, as lists of paths.
+
+    Resolve lists the images one by one (docs/resolve-behavior.md). A sequence
+    has one prefix, one number of digits, one extension, and no hole: with one,
+    each side is a sequence. In doubt, the images stay apart.
+    """
+    groups = {}
+    for path in paths:
+        found = image_of(path)
+        if found is not None:
+            before, digits, after = found
+            groups.setdefault((before, len(digits), after), {})[int(digits)] = path
+    runs = []
+    for images in groups.values():
+        run = []
+        for value in sorted(images):
+            if value - 1 not in images:
+                run = []
+                runs.append(run)
+            run.append(images[value])
+    return [run for run in runs if len(run) >= SHORTEST_SEQUENCE]
+
+
+def sequence_of(run):
+    """The entry that names all these images, and what `ImportMedia` takes."""
+    before, first, after = IMAGE.match(run[0]).groups()
+    last = IMAGE.match(run[-1]).group(2)
+    pattern = {
+        "FilePath": f"{before}%0{len(first)}d{after}",
+        "StartIndex": int(first),
+        "EndIndex": int(last),
+    }
+    return f"{before}[{first}-{last}]{after}", pattern
+
+
+def grouped(listed, is_alone):
+    """Entries with what to give to Resolve for them: a path, or a pattern.
+
+    `is_alone` tells an image that must not become a part of a sequence.
+    """
+    listed = list(listed)
+    instead = {}
+    for run in runs_of_images(listed):
+        if not any(is_alone(path) for path in run):
+            instead.update(dict.fromkeys(run))
+            instead[run[0]] = sequence_of(run)
+    entries = (instead.get(path, (path, path)) for path in listed)
+    return [entry for entry in entries if entry is not None]
+
+
 def bin_of(session, names):
     """The bin with this path, made if it is not there. None if Resolve refuses."""
     folder = bridge.need(session.pool, "GetRootFolder")
@@ -205,17 +291,24 @@ def sort_entries(session, request, part, known):
     skip = {plain(entry) for entry in request["skip"]}
     storage = bridge.need(session.resolve, "GetMediaStorage")
     wanted, already, read = [], 0, set()
-    for path in media_entries(storage, part["folder"], part["deep"]):
-        entry = inside(path, roots)
-        files = [] if entry is None else files_of(entry)
-        # Added beside the others by someone: Banc did not verify it.
-        if not files or any(name not in verified for name in files):
-            continue
-        read.update(files)
+
+    def is_verified(path):
+        """False for what someone added beside the others. Before the grouping:
+        such an image is a hole, and no sequence goes over it."""
+        return all(name in verified for name in files_of(inside(path, roots) or path))
+
+    def is_alone(path):
+        """In the Media Pool as a still, as an older version of Banc did."""
+        return inside(path, roots) in known.files
+
+    listed = media_entries(storage, part["folder"], part["deep"])
+    for name, source in grouped(filter(is_verified, listed), is_alone):
+        entry = inside(name, roots)
+        read.update(files_of(entry))
         if known.has(entry):
             already += 1
         elif entry not in skip:
-            wanted.append((entry, path))
+            wanted.append((entry, source))
     unread = [
         path
         for name, path in verified.items()
@@ -225,10 +318,16 @@ def sort_entries(session, request, part, known):
     return wanted, already, unread
 
 
+def images_of(pattern):
+    numbers = range(pattern["StartIndex"], pattern["EndIndex"] + 1)
+    return [pattern["FilePath"] % number for number in numbers]
+
+
 def import_folder(session, part, wanted, deadline):
     """Gives entries to Resolve in the bin of their folder, for as long as there is time.
 
     Returns those it was given, None if Resolve does not make or open the bin.
+    A sequence that Resolve refuses becomes its images, in `wanted` too.
     """
     folder = bin_of(session, part["bins"])
     if folder is None or not session.change(session.pool, "SetCurrentFolder", folder):
@@ -236,7 +335,19 @@ def import_folder(session, part, wanted, deadline):
     storage = bridge.need(session.resolve, "GetMediaStorage")
     tried = []
     while len(tried) < len(wanted) and not (tried and time.monotonic() > deadline):
-        batch = wanted[len(tried) : len(tried) + BATCH]
+        entry, source = wanted[len(tried)]
+        if isinstance(source, dict):
+            if session.change(session.pool, "ImportMedia", [source]):
+                tried.append((entry, source))
+            else:
+                images = zip(files_of(entry), images_of(source))
+                wanted[len(tried) : len(tried) + 1] = images
+            continue
+        batch = []
+        for entry, source in wanted[len(tried) : len(tried) + BATCH]:
+            if isinstance(source, dict):
+                break
+            batch.append((entry, source))
         session.change(storage, "AddItemListToMediaPool", [path for _, path in batch])
         tried += batch
     return tried
@@ -354,8 +465,8 @@ def add_job(session, tag):
 def add_job_counted(session, tag):
     """The same, and how many times Resolve was asked.
 
-    The list of the jobs is compared before each new try, so as never to add
-    two.
+    The list of the jobs is compared before each new try, after the pause, so
+    as never to add two.
     """
     project = session.project
     before = bridge.render_jobs(project)
@@ -363,6 +474,7 @@ def add_job_counted(session, tag):
     deadline = time.monotonic() + JOB_SECONDS
     tries = 0
     while True:
+        is_last = time.monotonic() > deadline
         tries += 1
         identifier = session.change(project, "AddRenderJob")
         if identifier:
@@ -371,6 +483,7 @@ def add_job_counted(session, tag):
                 # Nothing would tell it from a person's job later.
                 session.change(project, "DeleteRenderJob", identifier)
             return found, tries
+        time.sleep(JOB_PAUSE)
         now = bridge.render_jobs(project)
         if before is None or now is None:
             return None, tries
@@ -379,9 +492,8 @@ def add_job_counted(session, tag):
             # Added after all, or by the person: only the tag tells.
             is_ours = len(new) == 1 and new[0].get("TimelineName") == tag
             return new[0] if is_ours else None, tries
-        if time.monotonic() > deadline:
+        if is_last:
             return None, tries
-        time.sleep(JOB_PAUSE)
 
 
 def comparable(job):
@@ -484,6 +596,8 @@ def add_proxy_job(session, request, codec, rate):
 def make_timeline(session, request, clip, rate):
     """A timeline that holds the clip alone. Gives why not, or None."""
     project, pool, tag = session.project, session.pool, request["tag"]
+    if not bridge.timeline_name_is_free(project, tag):
+        return "refused"
     folder = bin_of(session, [tag])
     if folder is None or not session.change(pool, "SetCurrentFolder", folder):
         return "held"
@@ -531,6 +645,18 @@ def prepare(session, request):
     )
 
 
+def settle(session):
+    """Leaves nothing for Resolve to save when a render starts. False if it did not save.
+
+    On a Mac far from its library, Resolve twice failed to save a timeline
+    made 4 seconds before, as its render started, and then waited in a dialog
+    (docs/resolve-behavior.md). That two saves met is a guess: this keeps them
+    apart, and is not proven to be enough.
+    """
+    time.sleep(SETTLE_SECONDS)
+    return bool(session.change(session.manager, "SaveProject"))
+
+
 def start_proxy(resolve, request):
     """Starts the render of one clip, and only it. Does not wait for its end."""
     session = Session(resolve, request)
@@ -548,7 +674,8 @@ def start_proxy(resolve, request):
         # Before the render: Resolve must not change timeline during one.
         place.restore()
     if isinstance(found, dict):
-        if session.change(session.project, "StartRendering", [found["JobId"]]):
+        ready = settle(session)
+        if ready and session.change(session.project, "StartRendering", [found["JobId"]]):
             return {"state": "started", "job": found["JobId"], "page": place.page}
         found = "refused"
     if clean(session, request["tag"], request["output"]) == "settings_lost":
@@ -599,7 +726,9 @@ def clean_pool(session, tag, output):
         if checked:
             session.change(pool, "DeleteClips", checked)
         if not (bridge.call(folder, "GetClipList") or bridge.call(folder, "GetSubFolderList")):
-            session.change(pool, "SetCurrentFolder", root)
+            shown = Place.read(pool, "GetCurrentFolder")
+            if shown is None or bridge.call(shown, "GetName") in (None, tag):
+                session.change(pool, "SetCurrentFolder", root)
             session.change(pool, "DeleteFolders", [folder])
     return not bins()
 
@@ -619,10 +748,10 @@ def clean(session, tag, output):
     timelines = [bridge.need(project, "GetTimelineByIndex", n) for n in range(1, count + 1)]
     ours = next((one for one in timelines if bridge.need(one, "GetName") == tag), None)
     state = "clean"
-    if ours is not None and jobs_of(project, tag):
+    if ours is not None and jobs_of(project, tag) and has_preset(project, tag):
         # The two jobs that are compared must come from the same timeline.
         session.change(project, "SetCurrentTimeline", ours)
-        if has_preset(project, tag) and not put_settings_back(session, tag, output):
+        if not put_settings_back(session, tag, output):
             state = "settings_lost"
     if has_preset(project, tag):
         session.change(project, "DeleteRenderPreset", tag)
@@ -746,7 +875,10 @@ def attach_proxies(resolve, request):
                 break
             outcomes.append(attach_one(session, folder, order, clips, request["link"]))
     finally:
-        attempt(clean_pool, session, request["tag"], request["output"])
+        # With a job left, the timeline is the one that was just rendered: the
+        # sweep that follows deletes the job first, then all the rest at once.
+        if not attempt(jobs_of, session.project, request["tag"]):
+            attempt(clean_pool, session, request["tag"], request["output"])
         place.restore(without=request["tag"])
     return {"state": "tried", "outcomes": outcomes}
 

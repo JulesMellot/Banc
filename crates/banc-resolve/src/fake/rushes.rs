@@ -18,6 +18,9 @@ use crate::settings::Key;
 
 const IMAGES: [&str; 3] = ["dpx", "png", "jpg"];
 const MEDIA: [&str; 4] = ["mov", "mp4", "mxf", "wav"];
+const SEQUENCES: [&str; 7] = ["cin", "dpx", "exr", "png", "tga", "tif", "tiff"];
+/// Some of those of `rushes.py`.
+const PHOTOS: [&str; 3] = ["dsc", "img", "_mg"];
 
 /// What a render does instead of ending well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,35 +124,76 @@ macro_rules! elsewhere {
     };
 }
 
-/// The entries that Resolve lists for these files, with the files of each:
-/// numbered images are one.
-fn group(files: &[String]) -> Vec<(String, Vec<&String>)> {
-    type Group<'a> = (String, Vec<&'a String>);
-    let mut entries: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+/// Prefix, number and extension of an image that may be one of a sequence,
+/// with the rules of `image_of` in `rushes.py`.
+fn image_of(file: &str) -> Option<(&str, &str, &str)> {
+    let (name, extension) = file.rsplit_once('.')?;
+    let digits = name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (before, number) = name.split_at(digits);
+    let prefix = before.rsplit('/').next().unwrap_or(before);
+    let prefix = prefix.trim_end_matches([' ', '.', '_', '-']).to_lowercase();
+    let is_image = SEQUENCES.contains(&&*extension.to_lowercase());
+    let is_photo = PHOTOS.contains(&&*prefix);
+    let possible = is_image && !is_photo && !file.contains('%') && (4..=7).contains(&number.len());
+    possible.then_some((before, number, extension))
+}
+
+/// What Banc gives to Resolve for these files, with the files of each entry:
+/// five images that follow each other or more are one. `stills` are in the
+/// Media Pool one by one.
+fn group<'a>(files: &'a [String], stills: &[String]) -> Vec<(String, Vec<&'a String>)> {
+    let mut images: BTreeMap<_, BTreeMap<u32, &String>> = BTreeMap::new();
     for file in files {
-        let (name, extension) = file.rsplit_once('.').unwrap_or((file, ""));
-        let extension = extension.to_lowercase();
-        let digits = name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-        let key = if IMAGES.contains(&&*extension) && digits < name.len() {
-            format!("{}*.{extension}", &name[..digits])
-        } else if IMAGES.contains(&&*extension) || MEDIA.contains(&&*extension) {
-            file.clone()
-        } else {
-            continue;
-        };
-        entries.entry(key).or_default().push(file);
+        if let Some((before, number, extension)) = image_of(file) {
+            let key = (before, number.len(), extension);
+            let value = number.parse().unwrap_or_default();
+            images.entry(key).or_default().insert(value, file);
+        }
     }
-    fn name((key, files): Group<'_>) -> Group<'_> {
-        let entry = match (key.split_once('*'), files.first(), files.last()) {
-            (Some((before, after)), Some(first), Some(last)) if files.len() > 1 => {
-                let number = |file: &str| file[before.len()..file.len() - after.len()].to_owned();
-                format!("{before}[{}-{}]{after}", number(first), number(last))
+    let mut runs: Vec<Vec<&String>> = Vec::new();
+    for images in images.values() {
+        let mut last = None;
+        for (value, file) in images {
+            match runs.last_mut().filter(|_| last == value.checked_sub(1)) {
+                Some(run) if last.is_some() => run.push(file),
+                _ => runs.push(vec![file]),
             }
-            _ => files[0].clone(),
-        };
-        (entry, files)
+            last = Some(*value);
+        }
     }
-    entries.into_iter().map(name).collect()
+    let is_still = |file: &&String| stills.contains(&file.to_lowercase());
+    runs.retain(|run| run.len() >= 5 && !run.iter().any(is_still));
+    let is_read = |file: &&String| {
+        let extension = file.rsplit_once('.').unwrap_or_default().1.to_lowercase();
+        IMAGES.contains(&&*extension) || MEDIA.contains(&&*extension)
+    };
+    let alone = files.iter().filter(is_read);
+    let alone = alone.filter(|file| !runs.iter().any(|run| run.contains(file)));
+    let mut entries: Vec<_> = alone.map(|file| (file.clone(), vec![file])).collect();
+    for run in runs {
+        let last = run.last().and_then(|file| image_of(file));
+        if let (Some((before, first, extension)), Some((_, last, _))) = (image_of(run[0]), last) {
+            entries.push((format!("{before}[{first}-{last}].{extension}"), run));
+        }
+    }
+    entries
+}
+
+/// A sequence that grew, or lost images, is the same one.
+fn is_known(entry: &str, known: &[String]) -> bool {
+    fn span(entry: &str) -> Option<(&str, u32, u32, &str)> {
+        let (before, rest) = entry.split_once('[')?;
+        let (numbers, after) = rest.split_once(']')?;
+        let (first, last) = numbers.split_once('-')?;
+        Some((before, first.parse().ok()?, last.parse().ok()?, after))
+    }
+    let Some((before, first, last, after)) = span(entry) else {
+        return known.iter().any(|one| one == entry);
+    };
+    known
+        .iter()
+        .filter_map(|one| span(one))
+        .any(|one| (one.0, one.3) == (before, after) && one.1 <= last && first <= one.2)
 }
 
 /// In lower case, without the folder of the project.
@@ -188,13 +232,13 @@ impl Bin {
     ) -> bool {
         let mut wanted = Vec::new();
         let mut read = Vec::new();
-        for (entry, files) in group(&part.files) {
+        for (entry, files) in group(&part.files, known) {
             let is_proxy = part.deep && files.iter().any(|file| file.contains("/Proxy/"));
             read.extend(files);
             if is_proxy {
                 continue;
             }
-            if known.contains(&entry.to_lowercase()) {
+            if is_known(&entry.to_lowercase(), known) {
                 done.already += 1;
             } else if !order.skip.contains(&entry.to_lowercase()) {
                 wanted.push(entry);
@@ -322,7 +366,7 @@ impl World {
         if self.rendering.is_some() {
             return refused(NotStarted::Rendering);
         }
-        let (locked, fault) = (self.bins_locked, self.render_fault);
+        let (locked, fault, unsaved) = (self.bins_locked, self.render_fault, self.unsaved);
         let page = self.page.clone();
         let fixed = self
             .fixed_settings
@@ -360,6 +404,7 @@ impl World {
                 return refused(NotStarted::SettingsLost);
             }
             Some(RenderFault::Refused) => return refused(NotStarted::Refused),
+            _ if unsaved => return refused(NotStarted::Refused),
             _ => {}
         }
         let settings = [

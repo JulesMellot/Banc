@@ -345,6 +345,7 @@ describe('opening in Resolve', () => {
     expect(key('other_project')).toBe('rushes.blocked.other_project');
     expect(key('never_opened')).toBe('versions.blocked.never_opened');
     expect(key('resolve_busy')).toBe('open.blocked.resolve_busy');
+    expect(key('resolve_dialog')).toBe('open.blocked.resolve_dialog');
     // The end of a run has no detail.
     expect(key('volume_missing')).toBe('error.volume_missing');
     expect(key('error', ['project_disk'])).toBe('error.project_disk');

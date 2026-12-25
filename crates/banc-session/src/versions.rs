@@ -513,7 +513,8 @@ impl Keeper {
                 tracing::warn!(name: "version_not_made", fault = "not_found", "a project closed in Resolve was not found again: no version");
             }
             // Later, for as long as it takes: Resolve did not refuse.
-            Ok((Exported::OtherLibrary, _)) | Err(BridgeError::Rendering) => {}
+            Ok((Exported::OtherLibrary, _))
+            | Err(BridgeError::Rendering | BridgeError::DialogOpen) => {}
             Ok(_) | Err(_) => {
                 *tries += 1;
                 if *tries == TRIES {
@@ -759,6 +760,7 @@ pub(crate) fn reason(error: &BridgeError) -> &'static str {
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
         BridgeError::Rendering => "resolve_rendering",
+        BridgeError::DialogOpen => "resolve_dialog",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
     }

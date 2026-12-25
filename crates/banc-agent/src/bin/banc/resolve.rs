@@ -226,7 +226,7 @@ pub fn last_check() -> anyhow::Result<PathBuf> {
 
 pub fn bridge_check(options: &Options) -> anyhow::Result<Exit> {
     let question = "This saves and closes the project open in Resolve, works in a temporary one \
-                    for up to six minutes, then opens the first one again. Do not use Resolve \
+                    for up to eight minutes, then opens the first one again. Do not use Resolve \
                     meanwhile. Go on?";
     if !out::agrees(question, options.yes)? {
         return Ok(Exit::Declined);
@@ -278,6 +278,14 @@ fn check_text(report: &Value) -> (String, Exit) {
     }
     let cleanup = &report["cleanup"];
     let mut lines = vec![out::table(&rows)];
+    if cleanup["dialog_waits"] == true {
+        lines.push(
+            "Resolve seems to wait for an answer to a message: look at it and answer, then run \
+             this again. Nothing was put back."
+                .to_owned(),
+        );
+        good = false;
+    }
     if cleanup["previous_project_reopened"] == false {
         lines.push("The project that was open could not be opened again: it was saved.".to_owned());
         good = false;
@@ -403,5 +411,10 @@ mod tests {
         let mut left = report("works");
         left["cleanup"]["leftover_projects"] = json!(["Banc bridge-check 1"]);
         assert_eq!(check_text(&left).1, Exit::Failed);
+        let mut dialog = report("works");
+        dialog["cleanup"]["dialog_waits"] = json!(true);
+        let (text, exit) = check_text(&dialog);
+        assert_eq!(exit, Exit::Failed);
+        assert!(text.contains("answer to a message"), "{text}");
     }
 }

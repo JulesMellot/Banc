@@ -589,10 +589,14 @@ fn follow(here: &mut dyn Station, place: Place, job: String) -> Result<(), Stop>
         let progress = match here.bridge().follow_proxy(&order) {
             Ok(Following::Job(progress)) => progress,
             Ok(_) | Err(BridgeError::ResolveClosed) => return Err(Stop::GiveBack),
-            Err(_) => {
+            Err(error) => {
                 silent += 1;
                 if silent > SILENT_LOOKS {
-                    return Err(Stop::failed(Failure::ResolveFailed));
+                    return Err(match error {
+                        // A person has to answer here. Another machine may do it.
+                        BridgeError::DialogOpen => Stop::GiveBack,
+                        _ => Stop::failed(Failure::ResolveFailed),
+                    });
                 }
                 continue;
             }

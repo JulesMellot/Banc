@@ -41,7 +41,7 @@ const REPLACE_LIMIT: Duration = Duration::from_secs(60);
 /// After this long, no other rush is imported or compared in the same call.
 const RUSHES_LIMIT: Duration = Duration::from_secs(60);
 /// The self-test stops by itself before, to clean up.
-const CHECK_LIMIT: Duration = Duration::from_secs(360);
+const CHECK_LIMIT: Duration = Duration::from_secs(480);
 /// Time given to one Python to load Resolve's module.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
 /// How long the Pythons that did not work are not tried again.
@@ -511,6 +511,7 @@ fn failure(kind: &str, detail: String) -> Failure {
         "no_answer" => BridgeError::ScriptingDisabled.into(),
         "refused" => BridgeError::Refused(detail).into(),
         "rendering" => BridgeError::Rendering.into(),
+        "dialog" => BridgeError::DialogOpen.into(),
         _ => BridgeError::Failed(detail).into(),
     }
 }

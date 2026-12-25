@@ -406,6 +406,23 @@ fn a_render_that_someone_stops_is_given_back() {
     fake.assert_clean();
 }
 
+/// Resolve shows an error as the render starts: only a person here can answer.
+#[test]
+fn a_dialog_gives_the_render_to_another_machine() {
+    let mut fake = Fake::with_job().at("pause", |fake| {
+        fake.bridge.world.rendering = None;
+        fake.bridge.world.dialog = true;
+    });
+    assert_eq!(fake.offer(), After::Rest);
+    assert_eq!(fake.said, [Outcome::GivenBack]);
+    let dir = fake.state_dir();
+    assert!(sweep_again(&mut fake, &dir), "nothing is removed before");
+    assert_eq!(fake.library().len(), 2);
+    fake.bridge.world.dialog = false;
+    assert!(!sweep_again(&mut fake, &dir));
+    fake.assert_clean();
+}
+
 #[test]
 fn a_lost_lease_publishes_nothing() {
     for step in ["sync", "originals", "pause", "report"] {

@@ -204,6 +204,7 @@ contract!(
     the_render_queue_is_read,
     a_render_hides_the_library,
     nothing_changes_during_a_render,
+    nothing_changes_while_a_dialog_waits,
     an_unknown_render_queue_is_not_an_empty_one,
     a_long_render_queue_stays_cheap,
     errors_are_told_apart,
@@ -1607,12 +1608,29 @@ fn a_render_hides_the_library(case: &mut dyn Case) {
 }
 
 fn nothing_changes_during_a_render(case: &mut dyn Case) {
+    let rendering = |world: &mut World| world.rendering = Some("theirs".to_owned());
+    nothing_changes(case, &rendering, &BridgeError::Rendering);
+}
+
+fn nothing_changes_while_a_dialog_waits(case: &mut dyn Case) {
+    let dialog = |world: &mut World| world.dialog = true;
+    nothing_changes(case, &dialog, &BridgeError::DialogOpen);
+    assert_eq!(BridgeError::DialogOpen.code(), "dialog_open");
+    let none = BTreeSet::new();
+    let bridge = case.bridge();
+    // Unlike a render, it hides why.
+    let seen = bridge.observe(&renders(&none)).map(drop);
+    assert_eq!(seen, Err(BridgeError::DialogOpen));
+    assert_eq!(bridge.quit().map(drop), Err(BridgeError::DialogOpen));
+}
+
+fn nothing_changes(case: &mut dyn Case, hide: &dyn Fn(&mut World), expected: &BridgeError) {
     with_projects(case, &[("p1", "Film", ""), ("p2", "Pub", "")]);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("Film.drp");
     case.change(&|world| {
         world.current_project = Some("p1".to_owned());
-        world.rendering = Some("theirs".to_owned());
+        hide(world);
     });
     let before = case.world();
     let bridge = case.bridge();
@@ -1662,7 +1680,7 @@ fn nothing_changes_during_a_render(case: &mut dyn Case) {
         bridge.media(&place).map(drop),
     ];
     for (index, answer) in answers.into_iter().enumerate() {
-        assert_eq!(answer, Err(BridgeError::Rendering), "{index}");
+        assert_eq!(answer, Err(expected.clone()), "{index}");
     }
     assert_eq!(BridgeError::Rendering.code(), "rendering");
     assert!(!file.exists());
@@ -1673,7 +1691,34 @@ fn nothing_changes_during_a_render(case: &mut dyn Case) {
 #[test]
 fn a_silent_library_is_an_error() {
     let error = fails_with("silent_library");
-    assert!(matches!(&error, BridgeError::Refused(_)), "{error}");
+    assert_eq!(error, BridgeError::DialogOpen);
+}
+
+/// Open on another workstation: the dialog that Resolve shows is not
+/// answered, and the next calls say that it waits.
+fn a_project_in_use_opens_a_dialog(case: &mut dyn Case) {
+    with_projects(case, &[("p1", "Film", "")]);
+    case.change(&|world| {
+        world.current_project = None;
+        world.projects[0].in_use = true;
+    });
+    let opened = order(known("p1", "Film"), Leave::Never);
+    let error = case.bridge().open(&opened).unwrap_err();
+    assert!(matches!(error, BridgeError::TimedOut(_)), "{error}");
+    assert_eq!(case.world().current_project, None);
+    let again = case.bridge().open(&opened).map(drop);
+    assert_eq!(again, Err(BridgeError::DialogOpen));
+}
+
+#[test]
+fn a_project_in_use_opens_a_dialog_of_the_fake() {
+    a_project_in_use_opens_a_dialog(&mut FakeBridge::default());
+}
+
+#[test]
+fn a_project_in_use_opens_a_dialog_of_the_script() {
+    let limit = Duration::from_secs(3);
+    a_project_in_use_opens_a_dialog(&mut Simulated::with(None, vec![python()], limit));
 }
 
 #[test]
@@ -2008,6 +2053,56 @@ fn the_self_test_leaves_resolve_as_it_was() {
             assert!(!text.contains(private), "{private}: {text}");
         }
     }
+}
+
+/// The project without a name of a Resolve just started: to save it would open
+/// a dialog.
+#[test]
+fn the_self_test_leaves_a_blank_project_unsaved() {
+    let mut case = Simulated::new();
+    case.change(&|world| world.open_new("new", "Untitled Project").saved = false);
+    let report = case.bridge.check().unwrap();
+    assert_eq!(case.calls()[0], "CreateProject");
+    assert_eq!(report["cleanup"]["previous_project_reopened"], Value::Null);
+    assert_eq!(report["cleanup"]["dialog_waits"], false);
+    assert_eq!(report["library_lost"], serde_json::json!([]));
+}
+
+/// As on the Mac: an error of Resolve in a dialog, in the middle.
+#[test]
+fn the_self_test_tells_after_which_call_a_dialog_came() {
+    let mut case = simulated("dialog_with:CreateEmptyTimeline");
+    with_clips(&mut case);
+    let report = case.bridge.check().unwrap();
+    assert_eq!(checked(&report, "proxy_command")["status"], "failed");
+    assert_eq!(checked(&report, "render_command")["status"], "not_tried");
+    let lost = report["library_lost"].as_array().unwrap();
+    assert_eq!(
+        (lost.len(), &lost[0]["check"]),
+        (1, &"proxy_command".into())
+    );
+    let calls = lost[0]["last_calls"].as_array().unwrap();
+    let last = calls.last().unwrap().as_str().unwrap();
+    assert!(last.starts_with("CreateEmptyTimeline "), "{last}");
+    let cleanup = &report["cleanup"];
+    assert_eq!(cleanup["dialog_waits"], true);
+    assert_eq!(cleanup["previous_project_reopened"], false);
+    assert_eq!(cleanup["leftover_projects"].as_array().unwrap().len(), 1);
+    assert_eq!(case.calls().last().unwrap(), "CreateEmptyTimeline");
+}
+
+/// The first check that renders: nothing changes between the start of the
+/// render and the moment the library disappears.
+#[test]
+fn the_self_test_sees_a_dialog_that_comes_during_a_render() {
+    let mut case = simulated("dialog_with:Rendered");
+    with_clips(&mut case);
+    let report = case.bridge.check().unwrap();
+    let lost = &report["library_lost"][0];
+    assert_eq!(lost["check"], "render", "{report:#}");
+    let last = lost["last_calls"].as_array().unwrap().last().unwrap();
+    assert!(last.as_str().unwrap().starts_with("StartRendering "));
+    assert_eq!(report["cleanup"]["dialog_waits"], true);
 }
 
 /// What happened on the first real one: a check that failed during its render
