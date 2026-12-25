@@ -399,6 +399,7 @@ mod tests {
     fn item(line: &str, notice: Option<&str>) -> Item {
         let mut item = Item::new(Tray {
             icon_rgba: vec![1, 2, 3, 4],
+            mask_rgba: Vec::new(),
             icon_size: 1,
             open_label: "Ouvrir".to_owned(),
             quit_label: "Quitter".to_owned(),

@@ -51,6 +51,8 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 const REPORT_TIME: Duration = Duration::from_secs(2);
 /// The tray icon, 32×32 RGBA.
 static ICON: &[u8] = include_bytes!("../icons/tray-32.rgba");
+/// Its bare shape, for the menu bar of macOS.
+static ICON_MASK: &[u8] = include_bytes!("../icons/tray-mask-32.rgba");
 
 /// What the program does instead of staying in the session.
 enum Task {
@@ -287,6 +289,7 @@ fn run() -> anyhow::Result<ExitCode> {
     let text = Text::load();
     let icon = Tray {
         icon_rgba: ICON.to_vec(),
+        mask_rgba: ICON_MASK.to_vec(),
         icon_size: 32,
         open_label: text.get("tray.open"),
         quit_label: text.get("tray.quit"),

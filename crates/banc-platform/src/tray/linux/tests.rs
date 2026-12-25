@@ -69,6 +69,7 @@ async fn dbus_send(socket: &Path, icon: &str, path: &str, call: &[&str]) -> Stri
 fn tray() -> Tray {
     Tray {
         icon_rgba: vec![9; 32 * 32 * 4],
+        mask_rgba: Vec::new(),
         icon_size: 32,
         open_label: "Ouvrir Banc".to_owned(),
         quit_label: "Quitter".to_owned(),
