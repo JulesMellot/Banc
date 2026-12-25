@@ -43,6 +43,13 @@ OKLCH, and the build adds plain values for older engines. The window is dark
 `lib/colors.test.ts` checks the contrast of both themes (WCAG AA). A new token
 that carries text goes in it.
 
+## Icon
+
+A B made of two clips against a playhead, orange on a dark tile. The same
+drawing everywhere: application, tray, tab of the browser. The menu bar of
+macOS shows its bare shape in the color of the system. `src-tauri/icons/make.py`
+writes all the files: change the drawing there, never in a file.
+
 ## Type
 
 Archivo, variable in weight and width, bundled (`@fontsource-variable/archivo`,
