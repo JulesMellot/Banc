@@ -8,6 +8,8 @@
 # BANC_IROH_PORT    optional, public UDP port that leads to UDP 443 here
 # BANC_TRUSTED_PROXIES  optional, addresses or networks of the proxy in front,
 #                   separated by commas, whose X-Forwarded-For is believed
+# BANC_INVITE_PAGE  optional, address of the page that an invitation links to;
+#                   nothing: Banc's own. `off`: invitations are banc:// links
 # BANC_CACHE_QUOTA_GB  optional, disk space of the media cache, in GB; 0 or
 #                   nothing: no cache
 # BANC_LOG_LEVEL    optional, error, warn, info, debug or trace
@@ -21,6 +23,7 @@ domain=${domain%%/*}
 public_ip=${BANC_PUBLIC_IP:-}
 iroh_port=${BANC_IROH_PORT:-443}
 trusted_proxies=${BANC_TRUSTED_PROXIES:-}
+invite_page=${BANC_INVITE_PAGE:-https://julesmellot.github.io/Banc/}
 cache_quota=${BANC_CACHE_QUOTA_GB:-0}
 log_level=${BANC_LOG_LEVEL:-info}
 
@@ -40,6 +43,9 @@ case "$iroh_port" in
 esac
 case "$trusted_proxies" in
   *[!0-9A-Fa-f.:/,]*) refuse "BANC_TRUSTED_PROXIES is not a list of networks: $trusted_proxies" ;;
+esac
+case "$invite_page" in
+  *[!A-Za-z0-9.:/_~-]*) refuse "BANC_INVITE_PAGE is not an address: $invite_page" ;;
 esac
 case "$cache_quota" in
   *[!0-9]*) refuse "BANC_CACHE_QUOTA_GB is not a number of GB: $cache_quota" ;;
@@ -64,10 +70,16 @@ if [ -n "$domain" ]; then
   public_url="public_url = \"https://$domain\""
 fi
 
+page=""
+if [ "$invite_page" != off ]; then
+  page="invite_page = \"$invite_page\""
+fi
+
 config=/run/banc/banc-server.toml
 cat >"$config" <<TOML
 data_dir = "/var/lib/banc"
 $public_url
+$page
 
 [http]
 listen = "0.0.0.0:8080"

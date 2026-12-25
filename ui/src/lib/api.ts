@@ -146,6 +146,9 @@ export interface InviteCreated {
   link: string;
   key: string;
   server: string;
+  /** The page of the invitations does not answer: `link` only opens Banc.
+   * Absent from an older server. */
+  page_missing?: boolean;
 }
 
 export interface NewInvite {

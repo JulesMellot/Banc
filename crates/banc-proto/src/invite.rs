@@ -1,6 +1,11 @@
-//! Invitations: the `banc://join` link and the key to copy.
+//! Invitations: the link to a page, the `banc://join` link and the key to copy.
 //!
-//! Link: `banc://join?u=<server URL>&k=<token>&a=<admin key fingerprint>`.
+//! What an admin sends: `https://<page>#u=<server URL>&k=<token>&a=<admin key
+//! fingerprint>`. The page helps to install Banc. The invitation is in the
+//! fragment, which a browser keeps to itself: whoever hosts the page never
+//! receives it.
+//! What the page opens, and what a depot is given:
+//! `banc://join?` with the same three values.
 //! Key to copy, for someone who pastes the URL by hand: `<token>-<fingerprint>`.
 //! Either way the workstation learns the server, a single-use token, and the
 //! fingerprint of the admin key that every manifest must be signed with.
@@ -96,8 +101,17 @@ pub struct Invite {
 impl Invite {
     /// The `banc://join` link.
     pub fn link(&self) -> String {
+        format!("{LINK_PREFIX}{}", self.values())
+    }
+
+    /// The link to the page that helps to install Banc. `page` is its address.
+    pub fn page_link(&self, page: &str) -> String {
+        format!("{page}#{}", self.values())
+    }
+
+    fn values(&self) -> String {
         format!(
-            "{LINK_PREFIX}u={}&k={}&a={}",
+            "u={}&k={}&a={}",
             text::percent_encode(&self.server),
             self.token,
             self.fingerprint
@@ -109,11 +123,10 @@ impl Invite {
         format!("{}-{}", self.token, self.fingerprint)
     }
 
+    /// Either link. Where the page is does not matter: only what the admin
+    /// put after `#` is read, and nothing is fetched.
     pub fn parse_link(link: &str) -> Result<Self, InviteError> {
-        let query = link
-            .trim()
-            .strip_prefix(LINK_PREFIX)
-            .ok_or(InviteError::NotALink)?;
+        let query = values_of(link.trim()).ok_or(InviteError::NotALink)?;
         let (mut server, mut token, mut fingerprint) = (None, None, None);
         for pair in query.split('&') {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
@@ -149,6 +162,17 @@ impl Invite {
             fingerprint: fingerprint.parse().map_err(|_| InviteError::Fingerprint)?,
         })
     }
+}
+
+/// The part of a link that holds the invitation.
+fn values_of(link: &str) -> Option<&str> {
+    if let Some(query) = link.strip_prefix(LINK_PREFIX) {
+        return Some(query);
+    }
+    let (page, values) = link.split_once('#')?;
+    // The same rule as for a server: https, or this machine in development.
+    let address = page.split('?').next().unwrap_or_default();
+    normalize_server(address).is_ok().then_some(values)
 }
 
 /// Checks a server base URL and removes its trailing slashes. Plain http is
@@ -274,6 +298,53 @@ mod tests {
         ];
         for (link, expected) in cases {
             assert_eq!(Invite::parse_link(&link), Err(expected), "{link}");
+        }
+    }
+
+    #[test]
+    fn page_link_round_trip() {
+        let invite = invite();
+        let link = invite.page_link("https://example.github.io/Banc/");
+        assert!(
+            link.starts_with("https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k=")
+        );
+        assert_eq!(Invite::parse_link(&link), Ok(invite));
+    }
+
+    /// The page reads the same file: both readers agree.
+    #[test]
+    fn the_links_that_the_page_reads_too() {
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            server: String,
+            token: String,
+            fingerprint: String,
+            valid: Vec<String>,
+            refused: Vec<(String, String)>,
+        }
+        let cases: Cases = serde_json::from_str(include_str!("../tests/invitations.json")).unwrap();
+        let fill = |link: &str| {
+            link.replace("{k}", &cases.token)
+                .replace("{a}", &cases.fingerprint)
+        };
+        for link in &cases.valid {
+            let invite = Invite::parse_link(&fill(link)).unwrap();
+            assert_eq!(invite.server, cases.server, "{link}");
+            assert_eq!(invite.token.to_string(), cases.token, "{link}");
+            assert_eq!(invite.fingerprint.to_string(), cases.fingerprint, "{link}");
+        }
+        for (link, why) in &cases.refused {
+            let error = match Invite::parse_link(&fill(link)) {
+                Ok(_) => "valid",
+                Err(InviteError::NotALink) => "not_a_link",
+                Err(InviteError::Missing(_)) => "missing",
+                Err(InviteError::Repeated(_)) => "repeated",
+                Err(InviteError::Server) => "server",
+                Err(InviteError::Insecure) => "insecure",
+                Err(InviteError::Token) => "token",
+                Err(InviteError::Fingerprint) => "fingerprint",
+            };
+            assert_eq!(error, why, "{link}");
         }
     }
 

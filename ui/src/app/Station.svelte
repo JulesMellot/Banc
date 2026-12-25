@@ -4,6 +4,8 @@
   import type { Project } from '../lib/api';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { todo, type Setup } from '../lib/todo';
+  import DiskChoice from './DiskChoice.svelte';
   import type { Screen } from './Nav.svelte';
   import type { Projects } from './projects.svelte';
   import Row from './Row.svelte';
@@ -18,7 +20,8 @@
 
   let {
     banc,
-    status,
+    setup,
+    settled,
     appVersion,
     projects,
     settings,
@@ -30,7 +33,9 @@
     onGo,
   }: {
     banc: Commands;
-    status: AgentStatus;
+    setup: Setup;
+    /** Nothing is left, neither for the person nor for Banc. */
+    settled: boolean;
     appVersion: string;
     projects: Projects;
     settings: Settings;
@@ -42,6 +47,8 @@
     onGo: (screen: Screen) => void;
   } = $props();
 
+  const status = $derived(setup.status);
+  const left = $derived(todo(setup));
   let choosing = $state(false);
   let about = $state(false);
   const space = $derived(projects.space);
@@ -52,10 +59,44 @@
 </script>
 
 <h1>{t('window.station')}</h1>
-<div class="rows">
-  {#if works}<StationResolve {banc} {status} {onChanged} />{/if}
+
+{#snippet resolveRow()}<StationResolve {banc} {status} {onChanged} />{/snippet}
+{#snippet packagesRow()}
   {#if status.packages}<StationPackages {banc} packages={status.packages} {onChanged} />{/if}
-  {#if works}
+{/snippet}
+{#snippet settingsRow()}<StationSettings {settings} />{/snippet}
+{#snippet libraryRow()}<StationLibrary {banc} {library} />{/snippet}
+{#snippet diskToChoose()}
+  <Row title={t('workstation.disk')}>
+    <p class="warn">{t('todo.disk')}</p>
+    {#snippet more()}
+      {#if projects.disks}
+        <DiskChoice {banc} list={projects.disks} onReady={projects.onSettled} />
+      {/if}
+    {/snippet}
+  </Row>
+{/snippet}
+
+{#if left.length > 0}
+  <section class="todo">
+    <h2>{t('todo.title')}</h2>
+    <div class="rows">
+      {#if left.includes('disk')}{@render diskToChoose()}{/if}
+      {#if left.includes('resolve')}{@render resolveRow()}{/if}
+      {#if left.includes('packages')}{@render packagesRow()}{/if}
+      {#if left.includes('settings')}{@render settingsRow()}{/if}
+      {#if left.includes('library')}{@render libraryRow()}{/if}
+    </div>
+  </section>
+{:else if setup.fresh}
+  <p class="fresh" class:ok={settled} role="status">
+    {t(settled ? 'todo.ready' : 'todo.wait')}
+  </p>
+{/if}
+<div class="rows">
+  {#if works && !left.includes('resolve')}{@render resolveRow()}{/if}
+  {#if !left.includes('packages')}{@render packagesRow()}{/if}
+  {#if works && !left.includes('disk')}
     <Row title={t('workstation.disk')}>
       {#if volume === 'missing'}
         <p class="bad">{t('workstation.disk_missing')}</p>
@@ -97,8 +138,8 @@
   {/if}
   <StationBanc {banc} {status} {appVersion} {onChanged} />
   {#if works}
-    <StationSettings {settings} />
-    <StationLibrary {banc} {library} />
+    {#if !left.includes('settings')}{@render settingsRow()}{/if}
+    {#if !left.includes('library')}{@render libraryRow()}{/if}
     {#if (projects.list ?? []).length > 0}<StationLeave {banc} {projects} />{/if}
   {/if}
   <Row title={t('workstation.admin')}>
@@ -128,6 +169,12 @@
 </div>
 
 <style>
+  .todo {
+    margin: 18px 0 30px;
+  }
+  .fresh {
+    margin: 12px 0 0;
+  }
   .rows {
     margin-top: 12px;
   }

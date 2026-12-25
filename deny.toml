@@ -35,6 +35,10 @@ confidence-threshold = 0.9
 # Mozilla's root certificates, as data. Allowed for this crate only.
 exceptions = [
   { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+  # The clipboard of the window, on Windows. Permissive, and a program needs no
+  # notice for it.
+  { crate = "clipboard-win", allow = ["BSL-1.0"] },
+  { crate = "error-code", allow = ["BSL-1.0"] },
   # Build-time only, in tao's Linux dependencies (see skip-tree).
   { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]

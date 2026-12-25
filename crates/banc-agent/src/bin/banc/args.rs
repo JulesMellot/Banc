@@ -19,7 +19,7 @@ This machine
                                the last lines of the service and of the helper
   report [--output <file>]     write status, doctor and logs to one file to send
                                for help, without keys nor passwords
-  enroll <link>                join a team with a banc://join link
+  enroll <link>                join a team with an invitation link
   enroll --server <url> --key <key>
                                the same with the address and the key;
                                --name <name> names this machine

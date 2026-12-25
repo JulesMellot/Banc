@@ -113,8 +113,33 @@ fn is_end(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>')
 }
 
-/// `banc://` links, which hold an invitation.
+/// What holds an invitation: `banc://` links, and what follows `#` in the
+/// address of a page.
 fn without_links(line: &str) -> String {
+    without_fragments(&without_own_links(line))
+}
+
+fn without_fragments(line: &str) -> String {
+    let mut done = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        done.push_str(before);
+        let (address, next) = after.split_at(after.find(is_end).unwrap_or(after.len()));
+        match address.split_once('#') {
+            Some((page, _)) => {
+                done.push_str(page);
+                done.push('#');
+                done.push_str(REMOVED);
+            }
+            None => done.push_str(address),
+        }
+        rest = next;
+    }
+    done + rest
+}
+
+fn without_own_links(line: &str) -> String {
     let mut done = String::new();
     let mut rest = line;
     while let Some(at) = find_word(rest, "banc://") {
@@ -269,6 +294,17 @@ mod tests {
         let secrets = [
             invite.link(),
             format!("joined with {}!", invite.link().to_uppercase()),
+            invite.page_link("https://example.github.io/Banc/"),
+            format!(
+                "<{}>",
+                invite
+                    .page_link("https://example.github.io/Banc/")
+                    .to_uppercase()
+            ),
+            // As a mail service rewrites it.
+            invite
+                .page_link("https://mail.example.com/?to=https://example.github.io/Banc/")
+                .replace(['#', '=', '&'], "%26"),
             invite.key(),
             hex.clone(),
             format!("key ({hex})"),
@@ -308,6 +344,7 @@ mod tests {
             "tokens and passwords are never written here",
             "SMALL WORDS OF FIVES",
             "Windows 11 (10.0.26100)",
+            "item #3 of https://banc.example.com/a and #4",
         ] {
             assert_eq!(redact(line), format!("{line}\n"));
         }

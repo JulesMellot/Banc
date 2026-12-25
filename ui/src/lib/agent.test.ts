@@ -55,13 +55,12 @@ describe('commands', () => {
       calls.push([command, args]);
       return undefined as T;
     });
-    await client.enrollWithKey('https://banc.example.com', 'abc-def', 'Station 3');
+    await client.keepInvitation('https://banc.example.com', 'abc-def');
+    await client.enrollWithLink('banc://join?test', 'Station 3');
     await client.adminKeyConfirm('7K3QD');
     expect(calls).toEqual([
-      [
-        'enroll',
-        { link: null, server: 'https://banc.example.com', key: 'abc-def', name: 'Station 3' },
-      ],
+      ['keep_invitation', { first: 'https://banc.example.com', key: 'abc-def' }],
+      ['enroll', { link: 'banc://join?test', name: 'Station 3' }],
       ['admin_key_confirm', { lastGroup: '7K3QD' }],
     ]);
   });

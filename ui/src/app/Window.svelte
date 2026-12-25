@@ -19,14 +19,15 @@
   import { t } from '../lib/i18n';
   import { isPlace, notices, type Notice, type Place } from '../lib/notices';
   import type { ExistingProgress } from '../lib/existing';
+  import { isMember, showsJoin, type Joined } from '../lib/join';
   import { chosenProject } from '../lib/project';
   import { recall, remember } from '../lib/remember';
+  import { isSettled, todo, type Setup } from '../lib/todo';
   import AdminKey from './AdminKey.svelte';
   import Archives from './Archives.svelte';
   import Erase from './Erase.svelte';
   import { Existing } from './existing.svelte';
   import ExistingProject from './ExistingProject.svelte';
-  import Install from './Install.svelte';
   import Join from './Join.svelte';
   import Nav, { type Screen } from './Nav.svelte';
   import NewProject from './NewProject.svelte';
@@ -62,6 +63,13 @@
   let silent = $state<Silence | null>(null);
   let silentSince = 0;
   let link = $state<string | null>(null);
+  let joining = $state(false);
+  /** Just joined: what is left to do comes first, until all is done. */
+  let fresh = $state(recall('fresh', false));
+  /** The invitation of the last try. */
+  let tried: string | null = null;
+  /** An invitation was clicked on a machine that is in a team. */
+  let unused = $state(false);
   let error = $state('');
   let appVersion = $state('');
   let holdsAdminKey = $state(false);
@@ -75,13 +83,15 @@
 
   const enrollment = $derived(status?.enrollment ?? null);
   const works = $derived(enrollment !== null && enrollment.machine_role !== 'depot');
-  const member = $derived(enrollment !== null && enrollment.connection !== 'revoked');
+  const member = $derived(isMember(status));
   const connected = $derived(enrollment?.connection === 'connected');
   const signs = $derived(member && holdsAdminKey);
   const resolveOpen = $derived((status?.tunnel ?? 'off') === 'open');
   const server = $derived(enrollment?.server ?? '');
 
-  const first = $derived<Screen>(works ? firstProject(projects.active) : { name: 'station' });
+  const first = $derived<Screen>(
+    works && !fresh ? firstProject(projects.active) : { name: 'station' },
+  );
   const now = $derived<Screen>(screen ?? first);
   const place = $derived<Place | null>(
     now.name === 'project'
@@ -113,12 +123,29 @@
     all.filter((notice) => notice.place === 'station' && notice.level !== 'info').length,
   );
 
+  const setup = $derived<Setup | null>(
+    status && {
+      status,
+      disks: projects.disks,
+      settings: settings.value,
+      library: library.value,
+      silent: library.silent,
+      fresh,
+    },
+  );
+  const settled = $derived(setup !== null && isSettled(setup));
+
   function firstProject(active: Project[]): Screen {
     const project = chosenProject(active, recall<number | null>('project', null));
     return project ? { name: 'project', id: project.id } : { name: 'new' };
   }
 
   function go(next: Screen) {
+    // All was said, on the screen that is left.
+    if (now.name === 'station' && setup && todo(setup).length === 0) {
+      setFresh(false);
+    }
+    unused = false;
     screen = next;
     if (next.name === 'project') {
       remember('project', next.id);
@@ -206,10 +233,31 @@
     }
   }
 
-  function onJoined(next: AgentStatus) {
+  function setFresh(next: boolean) {
+    if (next !== fresh) {
+      fresh = next;
+      remember('fresh', next);
+    }
+  }
+
+  /** Another invitation, or none any more. */
+  function onLink(next: string | null) {
+    link = next;
+    if (next === null) {
+      void banc.forgetInvitation(false).catch(() => undefined);
+    }
+  }
+
+  function onJoined({ status: next, joined }: Joined) {
     status = next;
+    silent = null;
     link = null;
     screen = null;
+    unused = !joined;
+    if (joined) {
+      setFresh(true);
+    }
+    void banc.forgetInvitation(joined).catch(() => undefined);
   }
 
   onMount(() => {
@@ -243,6 +291,16 @@
     };
   });
 
+  // It changes nothing on a machine that is already in a team, except when it
+  // is the one that served and the answer was lost on its way.
+  $effect(() => {
+    if (joining) {
+      tried = link;
+    } else if (status && member && link !== null) {
+      onJoined({ status, joined: tried === link });
+    }
+  });
+
   $effect(() => {
     projects.volume = status?.volume?.state ?? 'unknown';
   });
@@ -272,6 +330,14 @@
       clearInterval(people);
       window.removeEventListener('focus', back);
     };
+  });
+
+  // The disk of the projects, without waiting for the first one.
+  const noVolume = $derived(connected && works && status?.volume?.state === 'absent');
+  $effect(() => {
+    if (fresh && noVolume) {
+      untrack(() => void projects.settleDisk());
+    }
   });
 
   // Resolve's settings, once its volume may have been created.
@@ -352,23 +418,30 @@
     <AdminKey {banc} {server} />
     <footer>{@render alone()}</footer>
   </main>
-{:else if silent}
+{:else if showsJoin({ busy: joining, status, silent })}
   <main class="alone">
-    {#if silent === 'missing'}
-      <Install {banc} onInstalled={refresh} />
-    {:else}
-      <Silent {banc} state={silent} onRestarted={refresh} />
-    {/if}
+    <Join
+      {banc}
+      {status}
+      missing={silent === 'missing'}
+      {link}
+      {appVersion}
+      bind:busy={joining}
+      {onLink}
+      onChanged={(next) => (status = next)}
+      {onJoined}
+      onRefresh={refresh}
+    />
+    <footer>{@render alone()}</footer>
+  </main>
+{:else if silent && silent !== 'missing'}
+  <main class="alone">
+    <Silent {banc} state={silent} onRestarted={refresh} />
     <footer>{@render alone()}</footer>
   </main>
 {:else if status === null}
   <main class="alone">
     {#if error}<p role="alert">{error}</p>{:else}<p class="muted">{t('common.loading')}</p>{/if}
-  </main>
-{:else if !member}
-  <main class="alone">
-    <Join {banc} {status} {link} {appVersion} onChanged={(next) => (status = next)} {onJoined} />
-    <footer>{@render alone()}</footer>
   </main>
 {:else if enrollment}
   <div class="window">
@@ -378,6 +451,7 @@
       <main>
         <div class="page">
           {#if error}<p role="alert">{error}</p>{/if}
+          {#if unused}<p class="warn" role="status">{t('join.unused')}</p>{/if}
           {#if works && projects.error}
             <p role="alert">
               {projects.error}
@@ -451,10 +525,11 @@
           {:else if now.name === 'key'}
             <AdminKey {banc} {server} />
           {/if}
-          {#if now.name === 'station'}
+          {#if now.name === 'station' && setup}
             <Station
               {banc}
-              {status}
+              {setup}
+              {settled}
               {appVersion}
               {projects}
               {settings}

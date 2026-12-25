@@ -274,7 +274,8 @@ async fn a_machine_joins_and_reports() {
     let new = Agent::start(&studio.dir.path().join("new"));
     new.ask(&Request::Status).await;
     let invite = studio.server.invite_for(9, MachineRole::Workstation);
-    let link = invite.link();
+    // What an admin sends. `banc://` links stay tested by the other tests.
+    let link = invite.page_link("https://example.github.io/Banc/");
     let socket = new.socket.to_str().unwrap().to_owned();
     // The last --socket wins.
     let banc = |args: &[&str]| {
@@ -305,7 +306,10 @@ async fn a_machine_joins_and_reports() {
 
     let logs = studio.dir.path().join("logs");
     std::fs::create_dir(&logs).unwrap();
-    let line = format!("2026-12-24T10:00:00.000000Z  INFO banc_agent: got {link}\n");
+    let line = format!(
+        "2026-12-24T10:00:00.000000Z  INFO banc_agent: got {link} {}\n",
+        invite.link()
+    );
     std::fs::write(logs.join("banc-agent.2026-12-24.log"), line).unwrap();
     let logs = logs.to_str().unwrap();
     banc(&["logs", "--log-dir", logs])
@@ -324,7 +328,7 @@ async fn a_machine_joins_and_reports() {
     for part in [
         "==== doctor",
         "\"PC-NEW\"",
-        "banc_agent: got banc://[removed]",
+        "banc_agent: got https://example.github.io/Banc/#[removed] banc://[removed]",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Starts the depot's agent, and joins the team the first time.
 #
-# BANC_INVITE  the invitation link (banc://join?...), read only while the
-#              depot belongs to no team
+# BANC_INVITE  the invitation link (banc://join?..., or the https:// one of a
+#              workstation), read only while the depot belongs to no team
 # BANC_NAME    optional, the name shown in the web admin
 #
 # The agent runs without --service: it never looks for a new version of

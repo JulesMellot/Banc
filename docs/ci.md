@@ -13,6 +13,7 @@
 | `nightly.yml` | every night at 2:17 UTC | `platforms.yml` with Linux, the day's advisories, caches of closed PRs dropped, issue opened on failure |
 | `bundles.yml` | called by `release.yml`, by hand, or by a PR that changes the bundles | Installers and update files for macOS (two architectures), Windows and Linux; then the Linux packages installed, updated and removed on five systems. A release waits for all of it |
 | `server-image.yml` | every push to `main`, version tags, by hand | The server, PostgreSQL and depot images for amd64 and arm64, tested on each, then published as tags of one ghcr package |
+| `invite-page.yml` | called by `release.yml` once the version is published, or by hand on `main` | [The page that an invitation links to](server.md#the-page-of-an-invitation), built with the installers of that release and deployed on GitHub Pages |
 | `release.yml` | every push to `main` | Computes the version from the commit titles, runs `ci.yml`, `full.yml` and `bundles.yml`, signs `update.json`, publishes the GitHub release |
 
 The jobs call `cargo xtask check <step>`. A check is changed in `crates/xtask`, not in the YAML.
@@ -37,6 +38,8 @@ The title has its own file because otherwise a corrected title would rerun the o
 
 A squash-merged PR gives `main` one commit, named after the PR title. `feat` publishes a minor version, `fix`, `perf` and `refactor` a patch; `docs`, `ci`, `test`, `build` and `chore` publish nothing. The first version is `0.1.0`.
 
+The page of the invitations follows each release. Its installers are the files that the release really has: a missing one stops the workflow, and the page of the version before stays. With GitHub Pages off, the workflow says so and ends well. If the deployment failed, run `invite-page.yml` again by hand: it takes the latest release.
+
 The release key signs what workstations install. Its private half is the `BANC_RELEASE_KEY` secret of the repository, with a copy to keep in a password manager: if it is lost, every workstation has to be reinstalled by hand with a new public key.
 
 ## GitHub settings to apply once
@@ -46,6 +49,7 @@ These settings live in GitHub, not in the repository. No tool from this phase ca
 1. **Protection of `main`.** In Settings, Rules, Rulesets, choose "Import a ruleset" and give it `.github/rulesets/main.json`. The file forbids direct pushes, force pushes and deletion. It requires a PR up to date with `main`, squash-merged, with the `PR ready` and `PR title` checks green. If an older version of the ruleset is already imported (with the `PR prête` and `Titre de la PR` checks), edit it or import this one again: otherwise no PR can be merged, because those checks no longer exist.
 2. **Squash merge.** In Settings, General, Pull Requests, keep only "Allow squash merging" and choose "Pull request title" as the default message.
 3. **Dependabot.** In Settings, Advanced Security, enable "Dependabot alerts" and "Dependabot version updates".
+4. **GitHub Pages.** In Settings, Pages, choose "GitHub Actions" as the source. The `github-pages` environment only accepts deployments from `main`.
 
 On a private repository, GitHub only enforces rulesets from the Pro or Team plan upwards. With a free account, the protection imports but blocks nothing. Check by trying a direct push to `main` after the import.
 

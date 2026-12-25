@@ -62,10 +62,24 @@ admin's Banc app        web admin              server                      agent
 ```
 
 1. **Admin key.** The admin's Banc application generates the key pair, keeps the private key in the keychain and sends the public key with a signature that proves possession (`AdminKeyRegistration`). Replacing a registered key requires `replace: true`; pending invitations then become obsolete.
-2. **Invitation.** 32 random bytes, single use, valid 7 days. The server stores the BLAKE3 hash of the token only, so the link is shown once. The link carries the fingerprint of the admin key: the first 16 bytes of a BLAKE3 key derivation of the public key, in base32. The key to copy is `<token>-<fingerprint>`.
+2. **Invitation.** 32 random bytes, single use, valid 7 days. The server stores the BLAKE3 hash of the token only, so the link is shown once. For a person, it leads to [a page that helps to install Banc](#the-page-of-an-invitation). For a depot, it is a `banc://` link to paste. The link carries the fingerprint of the admin key: the first 16 bytes of a BLAKE3 key derivation of the public key, in base32. The key to copy is `<token>-<fingerprint>`.
 3. **Enrollment.** The agent generates its machine key, signs the token and its public key with it, and posts the request. The server consumes the invitation and records the machine in one transaction. A key already known, even revoked, is refused: a machine that comes back enrolls with a new key.
 4. **Control channel.** The agent connects to the server's iroh endpoint. The handshake proves the machine key; the server closes any connection from a key that is not enrolled or is revoked. The agent says hello with its version and inventory (hostname, OS version, Resolve), then sends a heartbeat every 5 minutes and a report when the inventory changes. Three missed heartbeats close the connection.
 5. **Revocation.** The admin revokes a machine: its connection is closed at once, the relay refuses it, and it cannot reconnect.
+
+### The page of an invitation
+
+`https://julesmellot.github.io/Banc/#u=…&k=…&a=…` holds the same values as `banc://join?u=…&k=…&a=…`. The page (`ui/src/invite`) recognizes the computer, gives the right installer, copies the invitation in the same click, and opens Banc with the `banc://` link. `banc_proto::invite` reads both links, in Rust, and `ui/src/lib/invite.ts` does on the page: `crates/banc-proto/tests/invitations.json` keeps them in agreement.
+
+**It is not on this server, on purpose.** The page hands out an installer. A compromised server that served the page could hand out another one, and the signature of the manifest would protect nothing. The page and the installers come from the same place, GitHub, where a Banc server has no access. The admin sees the address of the page at the start of the link, and should see this one.
+
+- The invitation is in the fragment of the address, after `#`. A browser never sends that part, neither to GitHub nor in a `Referer`. The page asks nothing to anyone once loaded, keeps nothing, and its policy (`Content-Security-Policy`) forbids any connection.
+- GitHub Pages sends no headers of our choice, so the policy is in a `<meta>`. What only a header can do is missing: another site could show the page in a frame.
+- The installers are written in the page when it is built, from the files of the release. No API is called when it is read.
+
+**A dead link is never given.** Before each invitation of a person, the server loads the page (5 seconds at most, without the invitation) and looks for its mark, `<meta name="banc-invitation">`. If it is not there, the link is a `banc://` one, the answer says `page_missing`, and the web admin tells that it only works where Banc is installed. The server also writes `invite_page_missing` in the journal.
+
+`invite_page` in the configuration gives the address of the page. Without it, invitations are `banc://` links. The Docker image sets the address above: `BANC_INVITE_PAGE` changes it, and `off` turns it off.
 
 ## Tunnel to PostgreSQL
 
@@ -281,7 +295,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/diagnostics` | yes | Latest 100 events. Optional `machine_id`, `level`, `component`, `before` (exclusive event ID). `export=true` downloads all matching events with a technical snapshot. |
 | `POST /api/v1/admin/diagnostics` | yes | Report an uncaught web interface error with only `rejection` (boolean), `line` and `column` (unsigned integers). |
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |
-| `GET`, `POST /api/v1/admin/invites` | yes | List, create (answer contains the link and the key, once) |
+| `GET`, `POST /api/v1/admin/invites` | yes | List, create (answer contains the link and the key, once; `page_missing` when the page of the invitations does not answer) |
 | `POST /api/v1/admin/invites/{id}/revoke` | yes | Cancel a pending invitation |
 | `GET /api/v1/admin/machines` | yes | Machines, with `online` and the last inventory |
 | `POST /api/v1/admin/machines/{id}/revoke` | yes | Revoke a machine and cut its connection |

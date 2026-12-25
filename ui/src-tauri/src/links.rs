@@ -1,17 +1,18 @@
 //! `banc://` links: the one that opened the window, and those clicked while
-//! it is open.
+//! it is open. The invitation is kept until it has been used, whichever way it
+//! came: see [`crate::invitation`].
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
+
+use crate::invitation::Invitations;
 
 /// What the links received ask for, until the interface takes it: it may not
 /// listen yet when the link is the one that opened the window.
 #[derive(Default)]
 pub struct Links {
-    invitation: Mutex<Option<String>>,
     erase: AtomicBool,
     publish: AtomicBool,
 }
@@ -74,20 +75,9 @@ fn remember(app: &AppHandle, url: String) {
         links.publish.store(true, Ordering::Relaxed);
         return;
     }
-    if !url.starts_with(banc_proto::invite::LINK_PREFIX) {
-        return;
+    if url.starts_with(banc_proto::invite::LINK_PREFIX) {
+        app.state::<Invitations>().receive(app, url);
     }
-    *links.invitation.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
-}
-
-/// The link not yet handled by the interface, if any.
-#[tauri::command]
-pub fn pending_link(links: tauri::State<'_, Links>) -> Option<String> {
-    links
-        .invitation
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take()
 }
 
 /// Whether the web admin asked to delete the content of a project, said once.

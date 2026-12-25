@@ -16,6 +16,7 @@ mod error;
 mod existing;
 mod history;
 mod ingest;
+mod invitation;
 mod library;
 mod links;
 mod open;
@@ -55,6 +56,7 @@ fn main() {
         .manage(admin::PendingManifest::default())
         .manage(erase::PendingErasure::default())
         .manage(links::Links::default())
+        .manage(invitation::Invitations::default())
         .setup(move |app| {
             tauri::async_runtime::spawn(capture::forward(rx, agent::endpoint()));
             tracing::info!(name: "window_opened", "window opened");
@@ -108,7 +110,10 @@ fn main() {
             existing::existing_project,
             library::library_step,
             library::library_values,
-            links::pending_link,
+            invitation::pending_link,
+            invitation::copied_invitation,
+            invitation::keep_invitation,
+            invitation::forget_invitation,
             preferences::resolve_settings,
             preferences::resolve_settings_confirm,
             open::project_open,

@@ -1137,10 +1137,7 @@ export function commands(call: Invoke = invoke) {
 
   return {
     status: () => run<AgentStatus>('agent_status'),
-    enrollWithLink: (link: string, name: string) =>
-      run<AgentStatus>('enroll', { link, name, server: null, key: null }),
-    enrollWithKey: (server: string, key: string, name: string) =>
-      run<AgentStatus>('enroll', { link: null, server, key, name }),
+    enrollWithLink: (link: string, name: string) => run<AgentStatus>('enroll', { link, name }),
     confirmManual: (id: string) => run<AgentStatus>('confirm_manual', { id }),
     checkUpdate: () => run<AgentStatus>('check_update'),
     installUpdate: () => run<AgentStatus>('install_update'),
@@ -1152,7 +1149,13 @@ export function commands(call: Invoke = invoke) {
     installAgent: () => run<void>('install_agent'),
     hostname: () => run<string>('hostname'),
     readLink: (link: string) => run<LinkSummary>('read_link', { link }),
+    /** The invitation to use, kept until it is forgotten. */
     pendingLink: () => run<string | null>('pending_link'),
+    /** Reads the clipboard: only for a click. */
+    copiedInvitation: () => run<string | null>('copied_invitation'),
+    /** A link, or the address of the server and the key. */
+    keepInvitation: (first: string, key: string) => run<string>('keep_invitation', { first, key }),
+    forgetInvitation: (joined: boolean) => run<void>('forget_invitation', { joined }),
     adminKeyStatus: () => run<KeyInfo | null>('admin_key_status'),
     adminKeyGenerate: () => run<NewKey>('admin_key_generate'),
     adminKeyConfirm: (lastGroup: string) => run<KeyInfo>('admin_key_confirm', { lastGroup }),

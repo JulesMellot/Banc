@@ -17,6 +17,7 @@ import {
 import type { Project } from '../lib/api';
 import { errorMessage, nowSeconds } from '../lib/format';
 import type { Media } from '../lib/project';
+import { onlyDisk } from '../lib/todo';
 
 /** What the person started and has to wait for. One thing at a time. */
 type Work = 'sync' | 'open' | 'disk' | 'free' | 'leave' | 'existing';
@@ -49,6 +50,8 @@ export class Projects {
   failure = $state<Record<number, string>>({});
   /** The question about the disk, and what waits for its answer. */
   choice = $state<{ project: number; list: DiskList; then: () => void } | null>(null);
+  /** The disks, once asked for a workstation without a volume. */
+  disks = $state<DiskList | null>(null);
   /** What was said about the freed files, for the questions that follow. */
   freedChoice = $state<FreedChoice | null>(null);
   /** The state in `volume` comes every few seconds. */
@@ -152,6 +155,34 @@ export class Projects {
     this.chosen = true;
     this.choice = null;
     then?.();
+  };
+
+  /**
+   * Prepares the disk before any project, so that Resolve can be set up at
+   * once. Alone when there is one disk. If it fails, the first project tries
+   * again and says why.
+   */
+  settleDisk = async (): Promise<void> => {
+    try {
+      const list = await this.banc.volumeDisks();
+      const only = onlyDisk(list);
+      if (only !== null) {
+        await this.banc.prepareVolume(only);
+        this.onSettled();
+      } else {
+        this.disks = list;
+      }
+    } catch {
+      // The logs have it.
+    }
+  };
+
+  /** The volume was created before any project. */
+  onSettled = (): void => {
+    this.chosen = true;
+    this.disks = null;
+    this.synced += 1;
+    void this.measure();
   };
 
   sync = async (project: Project, originals: boolean): Promise<void> => {

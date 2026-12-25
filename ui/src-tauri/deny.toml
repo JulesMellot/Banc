@@ -28,6 +28,8 @@ confidence-threshold = 0.9
 # Crate by crate: the web engine's CSS parsing (MPL-2.0, file-level
 # copyleft, used unmodified), and two permissive licenses.
 exceptions = [
+  { crate = "clipboard-win", allow = ["BSL-1.0"] },
+  { crate = "error-code", allow = ["BSL-1.0"] },
   { crate = "cssparser", allow = ["MPL-2.0"] },
   { crate = "cssparser-macros", allow = ["MPL-2.0"] },
   { crate = "dtoa-short", allow = ["MPL-2.0"] },
@@ -54,6 +56,7 @@ skip = [
   { crate = "indexmap@1.9.3", reason = "tauri" },
   { crate = "miniz_oxide@0.8.9", reason = "tauri" },
   { crate = "system-deps@7.0.8", reason = "soup3-sys (webkit2gtk, Linux) is behind the gtk-rs 0.19 crates" },
+  { crate = "windows-sys@0.52.0", reason = "arboard, the clipboard on Windows" },
   { crate = "syn@2.0.119", reason = "syn 3 arrives with iroh-base, the rest is on syn 2" },
 ]
 deny = [

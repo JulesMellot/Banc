@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+arboard = { workspace = true, optional = true }
 banc-proto.workspace = true
 getrandom.workspace = true
 gethostname.workspace = true
@@ -24,6 +25,8 @@ tracing-subscriber.workspace = true
 [features]
 # The session helper's tray icon.
 tray = ["dep:tray-icon", "dep:tao", "tokio/rt", "tokio/io-util"]
+# The window's: the invitation copied by the page.
+clipboard = ["dep:arboard", "dep:objc2-app-kit"]
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tao = { workspace = true, optional = true }
@@ -35,6 +38,7 @@ rustix = { workspace = true, features = ["process", "termios", "thread"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store.workspace = true
 keyring-core.workspace = true
+objc2-app-kit = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["event", "process"] }
 serde_json.workspace = true
 

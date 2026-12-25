@@ -33,18 +33,18 @@ One request per connection, framed like the control channel (`banc_proto::contro
 - `confirm_manual`: a person followed the instructions of a manual package ([with detection rules](#packages-installed-without-banc), Banc looks for it);
 - `install_resolve`: a person agreed to install [the Resolve of the manifest](#the-installer-of-resolve), or asks to try again after a failure. The request names no version and no file;
 - `resolve_installer`: after a failure, checks the installer again and answers with its path, for the window to open it. The caller chooses nothing;
-- `enroll`: a `banc://join` link, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
+- `enroll`: a link of an invitation, `banc://` or `https://`, or a server address and the key to copy, and an optional machine name. Refused while the machine belongs to a team. A machine the server has revoked can join again with a new invitation: it gets a new machine key, and the revoked one stays revoked.
 
 Nothing on this endpoint runs a command chosen by the caller.
 
 ## Joining a team
 
 ```
-user clicks banc://join?u=…&k=…&a=…
-    │
+user clicks the link: a page helps to install Banc, then opens banc://join?u=…&k=…&a=…
+    │                  (or the window takes the invitation that the page copied)
     ▼
 window (deep link) ── reads the link, shows the server and the admin key fingerprint
-    │  "Rejoindre"
+    │  one button: installs the service if it is missing, then joins
     ▼
 agent (local endpoint)
     │ generates the machine key
@@ -57,7 +57,17 @@ iroh connection to the server: hello, heartbeat every 5 minutes
 
 If the server's admin key does not match the fingerprint, the agent refuses and keeps nothing: the link pointed to the wrong server, or the server is not trustworthy. The window says so (`error.admin_key_mismatch`).
 
-If the service is not registered, the window offers to install it. A registered service that does not answer is only restarting, most often for an update: the window says so and waits, and offers a restart (administrator password) after 45 seconds, or 5 minutes during an update. The OS asks for the administrator password once (`banc_platform::elevate`), then runs `banc-agent service install`, which registers and starts the service: systemd unit `banc-agent.service`, launchd daemon `com.banc.agent`, Windows service `BancAgent`.
+The page is described in [the server](server.md#the-page-of-an-invitation).
+
+**One button** (`joinTeam`, `ui/src/lib/join.ts`). It starts from what is there: it installs the service if it is missing, waits for it, then joins. After a failure the same button goes on from there, with the same invitation. An invitation that can never serve (used, expired, revoked) gives way to another one.
+
+**The invitation is kept** (`ui/src-tauri/src/invitation.rs`) from the moment it arrives until it has served, so that a first start or a restart does not lose it: in the memory of the window and, under `invitation`, where the admin key is. If the keychain refuses, it lasts as long as the window. A link opened on a machine that is already in a team changes nothing, and the window says so.
+
+**The copied invitation.** Without a link, the main button reads the clipboard, on that click and never otherwise: a recent macOS may ask the person whether Banc can paste. Only what `Invite::parse_link` accepts is kept. Any web page can write in the clipboard, so the team is shown and a second click joins it. Once it has joined, the window empties the clipboard if nothing was copied since. An invitation that came by the link leaves the clipboard as it is, because looking at it could ask the person again.
+
+**After joining**, "Ce poste" starts with **Il reste à faire** (`ui/src/lib/todo.ts`): only what a person must do, among the disk of the projects, Resolve, the software to install by hand, the settings of Resolve and the shared library. With a single disk, the window has the volume prepared at once, without waiting for the first project, so that Resolve can be set up right away.
+
+If the service is not registered, the window offers to install it, also without an invitation for a machine that was already in its team. A registered service that does not answer is only restarting, most often for an update: the window says so and waits, and offers a restart (administrator password) after 45 seconds, or 5 minutes during an update. The OS asks for the administrator password once (`banc_platform::elevate`), then runs `banc-agent service install`, which registers and starts the service: systemd unit `banc-agent.service`, launchd daemon `com.banc.agent`, Windows service `BancAgent`.
 
 The launchd daemon has the type `Standard`, never `Background`, which made the transfers of a Mac five times slower ([measurements](measurements.md)). An agent registered before that corrects its file at its start, and launchd reads it at the next start of the Mac.
 
@@ -350,7 +360,7 @@ ssh lea@pc-lea banc sync Film
 
 ### Asking for help
 
-`banc report` writes one file: `status`, `doctor`, the last 1,000 lines of the logs, and the last `bridge-check` made by this user. It takes out invitations, keys, tokens, passwords and recovery codes, and cuts hashes to their first characters. Names of people, machines, projects and files stay: read it before you send it.
+`banc report` writes one file: `status`, `doctor`, the last 1,000 lines of the logs, and the last `bridge-check` made by this user. It takes out invitations (everything after the `#` of a web address), keys, tokens, passwords and recovery codes, and cuts hashes to their first characters. Names of people, machines, projects and files stay: read it before you send it.
 
 `banc logs` reads the logs of the service, of its updates and of the helper of this user, in the order of time (UTC). `--follow` goes on as they come.
 

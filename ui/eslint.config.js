@@ -7,10 +7,11 @@ import ts from 'typescript-eslint';
 import svelteConfig from './svelte.config.js';
 
 export default ts.config(
-  { ignores: ['dist/', 'node_modules/', 'src-tauri/target/', 'src-tauri/gen/'] },
+  { ignores: ['dist/', 'dist-invite/', 'node_modules/', 'src-tauri/target/', 'src-tauri/gen/'] },
   js.configs.recommended,
   ...ts.configs.recommended,
   ...svelte.configs.recommended,
+  { files: ['vite.invite.config.js'], languageOptions: { globals: globals.node } },
   prettier,
   ...svelte.configs.prettier,
   {
@@ -18,6 +19,7 @@ export default ts.config(
       globals: { ...globals.browser },
     },
   },
+  { files: ['src/invite/*.svelte'], languageOptions: { globals: { __DOWNLOADS__: 'readonly' } } },
   {
     files: ['**/*.svelte', '**/*.svelte.ts'],
     languageOptions: {

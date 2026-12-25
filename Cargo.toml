@@ -23,6 +23,8 @@ banc-tunnel = { path = "crates/banc-tunnel" }
 
 anyhow = "1.0.104"
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
+# Reads the clipboard for the window. Without images.
+arboard = { version = "3.6.1", default-features = false }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
 bao-tree = { version = "0.17.0", default-features = false, features = ["tokio_fsm"] }
@@ -49,6 +51,8 @@ iroh-io = { version = "0.6.2", default-features = false }
 iroh-relay = { version = "1.4.1", default-features = false, features = ["server"] }
 keyring-core = "1.0.1"
 lexopt = "0.3.2"
+# Already there through tray-icon and tao.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "std"] }
 positioned-io = { version = "0.3.5", default-features = false }
 # Certificates of the fake services in tests. iroh's relay already brings it.
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }

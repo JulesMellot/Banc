@@ -10,7 +10,7 @@ banc-agent: Banc system service
 
 Usage:
   banc-agent [options]                     run the agent
-  banc-agent enroll <link> [--name <name>] join a team with a banc://join link
+  banc-agent enroll <link> [--name <name>] join a team with an invitation link
   banc-agent enroll --server <url> --key <key> [--name <name>]
   banc-agent status                        show the agent's state
   banc-agent publish <file>                share a file and print its hash
