@@ -69,8 +69,9 @@ impl Drop for InUse<'_> {
     }
 }
 
-/// Whether cutting the service for a few seconds disturbs nothing.
-fn is_quiet(shared: &Shared, program: &Path) -> bool {
+/// Why cutting the service for a few seconds would disturb something, or
+/// `None`.
+fn busy_with(shared: &Shared, program: &Path) -> Option<&'static str> {
     let updating = shared.update.as_ref().is_some_and(|update| {
         matches!(
             update.status().phase,
@@ -78,33 +79,55 @@ fn is_quiet(shared: &Shared, program: &Path) -> bool {
         )
     });
     let files = lock(&shared.files).clone();
-    !updating
-        && !update::is_in_progress(program)
-        && !shared.resolve.is_installing()
-        // Held while packages are looked at and installed.
-        && shared.resolve.work.try_lock().is_ok()
-        && !*lock(&shared.enrolling)
-        && shared.usage.is_over(SINCE_USED)
-        && files.is_none_or(|files| files.is_calm())
+    if updating || update::is_in_progress(program) {
+        Some("an update")
+    } else if shared.resolve.is_installing() {
+        Some("the installation of Resolve")
+    } else if shared.resolve.work.try_lock().is_err() {
+        Some("the packages")
+    } else if *lock(&shared.enrolling) {
+        Some("the enrollment")
+    } else if !shared.usage.is_over(SINCE_USED) {
+        Some("a program of Banc")
+    } else if files.is_some_and(|files| !files.is_calm()) {
+        Some("the transfers")
+    } else if (shared.resolve_open)() {
         // Last, it reads the list of the processes.
-        && !(shared.resolve_open)()
+        Some("Resolve")
+    } else {
+        None
+    }
 }
 
-/// Returns once `quiet` said yes enough times in a row.
-async fn wait_for_calm(every: Duration, mut quiet: impl FnMut() -> bool) {
+/// Returns once `busy` gave no reason enough times in a row. Says each new
+/// reason once: this may last for days.
+async fn wait_for_calm(every: Duration, mut busy: impl FnMut() -> Option<&'static str>) {
     let mut calm = 0;
+    let mut said = None;
     while calm < CALM {
         tokio::time::sleep(every).await;
-        calm = if quiet() { calm + 1 } else { 0 };
+        let reason = busy();
+        calm = if reason.is_none() { calm + 1 } else { 0 };
+        if reason.is_some() && reason != said {
+            tracing::info!(
+                "the service keeps running slowly for now, because of {}",
+                reason.unwrap_or_default()
+            );
+            said = reason;
+        }
     }
 }
 
 /// `false` if this version already tried here. Written first: a reload that
 /// does not help must not start again at each start of the service.
-fn first_try(state_dir: &Path, version: &str) -> bool {
+fn first_try(state_dir: &Path, version: &str) -> std::io::Result<bool> {
     let file = state_dir.join(TRIED);
-    let tried = std::fs::read_to_string(&file).is_ok_and(|text| text.trim() == version);
-    !tried && std::fs::write(file, version).is_ok()
+    if std::fs::read_to_string(&file).is_ok_and(|text| text.trim() == version) {
+        return Ok(false);
+    }
+    // Creates the folder: a machine that never joined a team has none.
+    banc_platform::fs::write_private(&file, version.as_bytes())?;
+    Ok(true)
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, program: &Path) {
@@ -114,12 +137,22 @@ pub(crate) async fn run(shared: Arc<Shared>, program: &Path) {
     }
     tracing::info!("the service waits for a quiet moment to run at full speed");
     wait_for_calm(update::test_interval().unwrap_or(EVERY), || {
-        is_quiet(&shared, program)
+        busy_with(&shared, program)
     })
     .await;
-    if !first_try(&shared.state_dir, banc_proto::VERSION) {
-        return;
+    let slow = "the service stays slow until this Mac restarts";
+    match first_try(&shared.state_dir, banc_proto::VERSION) {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!("this version already tried to load the service again: {slow}");
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(name: "service_reload_failed", "writing that the service is loaded again: {error}, {slow}");
+            return;
+        }
     }
+    tracing::info!("loading the service again");
     if let Err(error) = banc_platform::service::launch_reload(program, &[COMMAND.into()]) {
         tracing::warn!(name: "service_reload_failed", "loading the service again: {error}");
     }
@@ -131,7 +164,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn calm_must_last() {
-        let answers = [true, true, false, true, false, true, true, true];
+        let busy = Some("Resolve");
+        let answers = [None, None, busy, None, busy, None, None, None];
         let mut looks = 0;
         let started = Instant::now();
         wait_for_calm(EVERY, || {
@@ -160,9 +194,14 @@ mod tests {
     #[test]
     fn once_per_version() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(first_try(tmp.path(), "1.0.0"));
-        assert!(!first_try(tmp.path(), "1.0.0"));
-        assert!(first_try(tmp.path(), "1.0.1"));
-        assert!(!first_try(&tmp.path().join("missing"), "1.0.1"));
+        // Not there yet on a machine that never joined a team.
+        let dir = tmp.path().join("Banc");
+        assert!(first_try(&dir, "1.0.0").unwrap());
+        assert!(!first_try(&dir, "1.0.0").unwrap());
+        assert!(first_try(&dir, "1.0.1").unwrap());
+        // Without a trace, it would start again and again: not at all then.
+        let file = tmp.path().join("file");
+        std::fs::write(&file, b"").unwrap();
+        assert!(first_try(&file, "1.0.1").is_err());
     }
 }
