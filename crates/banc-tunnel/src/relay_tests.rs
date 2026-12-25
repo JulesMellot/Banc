@@ -23,7 +23,7 @@ fn machine(number: i64) -> Ipv4Addr {
 
 /// macOS only has 127.0.0.1, and the relay only runs beside PostgreSQL.
 fn can_run() -> bool {
-    banc_platform::loopback::is_present(machine(1).into())
+    is_supported() && banc_platform::loopback::is_present(machine(1).into())
 }
 
 #[tokio::test]
@@ -50,6 +50,22 @@ async fn the_database_sees_the_address_of_the_machine() {
         drop(tcp);
         assert_eq!(client.read(&mut bytes).await.unwrap_or(0), 0);
     }
+}
+
+/// Otherwise a workstation that left would keep a connection of PostgreSQL.
+#[tokio::test]
+async fn the_database_is_left_when_the_server_leaves() {
+    if !can_run() {
+        return;
+    }
+    let database = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = relay(database.local_addr().unwrap());
+    let (client, accepted) = tokio::join!(connect(&relay.socket, machine(7)), database.accept());
+    let (mut tcp, _) = accepted.unwrap();
+    drop(client.unwrap());
+    let mut byte = [0];
+    let left = tokio::time::timeout(TIMEOUT, tcp.read(&mut byte)).await;
+    assert_eq!(left.unwrap().unwrap(), 0);
 }
 
 #[tokio::test]

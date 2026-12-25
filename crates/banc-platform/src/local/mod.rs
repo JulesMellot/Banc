@@ -43,6 +43,13 @@ impl LocalListener {
     }
 }
 
+/// Whether one side can end its data and still read, as on a TCP connection.
+/// A named pipe cannot: the other side only learns the end once the whole
+/// connection is dropped.
+pub const fn closes_by_halves() -> bool {
+    os::CLOSES_BY_HALVES
+}
+
 /// An endpoint private to a folder, for development and tests: a socket
 /// file in it, or on Windows a pipe whose name is derived from it.
 pub fn endpoint_in(dir: &Path, name: &str) -> std::path::PathBuf {

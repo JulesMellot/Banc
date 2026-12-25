@@ -8,6 +8,9 @@ use std::path::PathBuf;
 use banc_platform::local::LocalListener;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if !banc_tunnel::relay::is_supported() {
+        return Err("the relay runs beside PostgreSQL, in its Linux container".into());
+    }
     let mut arguments = std::env::args_os().skip(1);
     let usage = "usage: banc-library-relay <socket file> <address of PostgreSQL>";
     let socket = PathBuf::from(arguments.next().ok_or(usage)?);

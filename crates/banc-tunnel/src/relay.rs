@@ -63,7 +63,14 @@ pub async fn connect(socket: &Path, address: Ipv4Addr) -> std::io::Result<Client
     tokio::time::timeout(TIMEOUT * 2, exchange).await?
 }
 
-/// Serves the server until the task is dropped. `database` is where
+/// Whether the relay works on this system: it has to pass on the end of the
+/// data of one side. Not on Windows, where both would wait for ever.
+pub fn is_supported() -> bool {
+    local::closes_by_halves()
+}
+
+/// Serves the server until the task is dropped, on a system where it
+/// [`is_supported`]. `database` is where
 /// PostgreSQL listens in this container.
 pub async fn serve(mut listener: LocalListener, database: SocketAddr) {
     let mut carried = JoinSet::new();
