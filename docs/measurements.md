@@ -378,16 +378,16 @@ Banc 0.20.1, at rest. The Mac runs macOS 27.4 on arm64:
 | Session helper | 14.8 MB, peak 15.8 | 24 to 73 MB | 3.4 MB | 14.3 MB |
 | An AppKit program with an icon and a menu, and nothing else | 10 MB | 40.8 MB | | |
 
-The last line was measured on the same Mac, with fifteen lines of Swift. An icon in the menu bar costs 10 MB by itself: the target of 10 MB cannot be met there. The helper is about 5 MB above it. Its live heap has 2.2 MB more, the rest is fragmentation, stacks and other frameworks. No 73 MB of Banc was found: the footprint of the helper never went above 15.8 MB.
+The last line was measured on the same Mac, with fifteen lines of Swift. An icon in the menu bar costs 10 MB by itself, which is the whole target. The helper is about 5 MB above it. Its live heap has 2.2 MB more, the rest is fragmentation, stacks and other frameworks. No 73 MB of Banc was found: the footprint of the helper never went above 15.8 MB.
 
-**Proposed, not decided**: on macOS, a target of 15 MB of footprint for the helper, a bare icon plus 5 MB. Windows meets the target of 10 MB.
+The target stays at 10 MB. Windows meets it, macOS does not.
 
 One cause was certain, and is corrected. The helper kept all the texts of the interface for the whole session, and read them all again every minute, for the few that it shows:
 
 | | Texts | Blocks | Memory |
 |---|---|---|---|
-| Before | 2,197 | 4,395 | 362 KB | |
-| Now, read once | 54 | 109 | 7 KB | |
+| Before | 2,197 | 4,395 | 362 KB |
+| Now, read once | 54 | 109 | 7 KB |
 
 Counted on Linux, with an allocator that counts. It is a sixth of the 2.2 MB, and the minute's copy no longer comes and goes. The effect on the footprint of the Mac is still to be measured.
 
