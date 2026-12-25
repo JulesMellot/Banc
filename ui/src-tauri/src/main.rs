@@ -10,6 +10,7 @@
 mod admin;
 mod agent;
 mod consolidation;
+mod drop;
 mod erase;
 mod error;
 mod history;
@@ -88,6 +89,11 @@ fn main() {
             erase::erase_cancel,
             links::pending_erase,
             links::pending_publish,
+            drop::drop_choose,
+            drop::drop_plan,
+            drop::drop_copy,
+            drop::drop_look,
+            drop::drop_forget,
             ingest::ingest_choose,
             ingest::ingest_plan,
             ingest::ingest_copy,

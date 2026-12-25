@@ -23,31 +23,38 @@ pub struct Place {
     pub project: String,
 }
 
-/// A copy that is complete and verified.
+/// Copies that are complete and verified: a card, or the folders of the
+/// sounds, images and videos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImportRushes {
     #[serde(flatten)]
     pub place: Place,
+    /// The project's folder, as each system writes it, this workstation
+    /// first: a colleague may have imported the same files.
+    pub roots: Vec<String>,
+    pub folders: Vec<Folder>,
+    /// What Resolve refused in the calls before, not to be tried again.
+    pub skip: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Folder {
     /// On this workstation.
     pub folder: PathBuf,
-    /// The project's folder, as each system writes it: a colleague may have
-    /// imported the same files.
-    pub roots: Vec<String>,
+    /// A card: what is below is of the same bin. Otherwise the folders below
+    /// have their own.
+    pub deep: bool,
     /// From the first level of the Media Pool. Made if they are not there.
     pub bins: Vec<String>,
     /// The verified files, by their path in the project. Nothing else is
     /// imported.
     pub files: Vec<String>,
-    /// What Resolve refused in the calls before, not to be tried again.
-    pub skip: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Importing {
     Done(RushesImported),
-    /// Resolve did not make or open the bin: a colleague may hold it.
-    Later,
     OtherLibrary,
     OtherProject,
 }
@@ -62,6 +69,8 @@ pub struct RushesImported {
     pub refused: Vec<String>,
     /// Files that Resolve does not list as media.
     pub unread: Names,
+    /// Bins that Resolve did not make or open: a colleague may hold them.
+    pub later: Vec<Vec<String>>,
     /// The time was over: ask again.
     pub more: bool,
 }

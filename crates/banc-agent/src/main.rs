@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use banc_agent::package;
-use banc_agent::project::{self, consolidate, free, hand_over, ingest, media, originals};
+use banc_agent::project::{self, bring, consolidate, free, hand_over, ingest, media, originals};
 use banc_agent::update::{self, apply};
 use banc_platform::command::{self, Placed};
 use banc_platform::logging::{capture, LogConfig};
@@ -103,6 +103,15 @@ fn start() -> anyhow::Result<u32> {
         } => {
             let socket = socket.unwrap_or_else(paths::agent_socket);
             client_runtime()?.block_on(run_ingest(&socket, &project, volume, action))
+        }
+        args::Command::Drop {
+            project,
+            volume,
+            action,
+            socket,
+        } => {
+            let socket = socket.unwrap_or_else(paths::agent_socket);
+            client_runtime()?.block_on(run_drop(&socket, &project, volume, action))
         }
         args::Command::OpenBackup { file, folder } => open_backup(&file, &folder),
         args::Command::InstallService => {
@@ -512,9 +521,10 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
         args::ProjectAction::Rushes { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
-            ingest::ready(&volume, &name).map(|(cards, away)| {
-                let rushes = serde_json::json!({ "cards": cards, "away": away });
-                serde_json::json!({ "type": "rushes", "rushes": rushes })
+            ingest::ready(&volume, &name).and_then(|(cards, away)| {
+                let assets = ingest::ready_assets(&volume, &name)?;
+                let rushes = serde_json::json!({ "cards": cards, "away": away, "assets": assets });
+                Ok(serde_json::json!({ "type": "rushes", "rushes": rushes }))
             })
         }
         args::ProjectAction::Restore {
@@ -548,9 +558,9 @@ async fn restore_file(
     Ok(serde_json::json!({ "type": "restored", "restored": restored }))
 }
 
-/// A list of paths, on standard input: a timeline uses more clips than a
+/// JSON on standard input, a list of paths most often: a timeline uses more clips than a
 /// Windows command line can hold.
-fn read_list<T: serde::de::DeserializeOwned>() -> Result<Vec<T>, project::ProjectError> {
+fn read_input<T: serde::de::DeserializeOwned>() -> Result<T, project::ProjectError> {
     let mut json = Vec::new();
     std::io::stdin()
         .take(MAX_LIST)
@@ -579,7 +589,7 @@ async fn free_project(
         let plan = free::plan(socket, volume, &found, &options, say).await?;
         return Ok(serde_json::json!({ "type": "plan", "plan": plan }));
     }
-    let files: Vec<free::Shown> = read_list()?;
+    let files: Vec<free::Shown> = read_input()?;
     let found = project::find(socket, name).await?;
     let freed = free::free(socket, volume, &found, &files, &options, say).await?;
     Ok(serde_json::json!({ "type": "freed", "freed": freed }))
@@ -599,7 +609,7 @@ async fn plan_originals(
     name: &str,
     volume: &Path,
 ) -> Result<originals::Plan, project::ProjectError> {
-    let paths: Vec<String> = read_list()?;
+    let paths: Vec<String> = read_input()?;
     let found = project::find(socket, name).await?;
     originals::plan(socket, volume, &found, &paths).await
 }
@@ -610,7 +620,7 @@ async fn consolidate_project(
     volume: Option<PathBuf>,
     exports: bool,
 ) -> Result<Vec<consolidate::Found>, project::ProjectError> {
-    let items: Vec<consolidate::Item> = read_list()?;
+    let items: Vec<consolidate::Item> = read_input()?;
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
@@ -650,7 +660,7 @@ async fn sync_project(
     listed: bool,
 ) -> Result<project::Report, project::ProjectError> {
     let listed: BTreeSet<_> = if listed {
-        read_list()?.into_iter().collect()
+        read_input::<Vec<_>>()?.into_iter().collect()
     } else {
         BTreeSet::new()
     };
@@ -691,6 +701,99 @@ const LISTED_WAIT: Duration = Duration::from_secs(120);
 /// Longest list on standard input, in bytes.
 const MAX_LIST: u64 = 64 << 20;
 
+/// A line for the window. Nobody reading any more is no reason to stop half
+/// way.
+fn say(step: &str, progress: &impl serde::Serialize) {
+    let line = serde_json::json!({ "type": "progress", "step": step, "progress": progress });
+    let _ = print(&format!("{line}\n"));
+}
+
+/// Gives the team what was just copied.
+async fn publish_copies(
+    socket: &Path,
+    volume: &Path,
+    found: &banc_proto::project::Project,
+) -> Result<project::Report, project::ProjectError> {
+    let options = project::Options {
+        by_hand: true,
+        ..project::Options::default()
+    };
+    loop {
+        let say = |progress| say("publish", &progress);
+        match project::sync(socket, volume, found, &options, say).await {
+            Err(error) if error.code == "project_syncing" => tokio::time::sleep(SYNC_RETRY).await,
+            result => return result,
+        }
+    }
+}
+
+/// Sorts and copies what a person dropped, as the user.
+async fn run_drop(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    action: args::DropAction,
+) -> anyhow::Result<u32> {
+    let result = drop_files(socket, name, volume, action).await;
+    let (line, code) = match result {
+        Ok(line) => (line, 0),
+        Err(error) => (
+            serde_json::json!({ "type": "error", "code": error.code, "message": error.message }),
+            1,
+        ),
+    };
+    print(&format!("{line}\n"))?;
+    Ok(code)
+}
+
+async fn drop_files(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    action: args::DropAction,
+) -> Result<serde_json::Value, project::ProjectError> {
+    use args::DropAction;
+
+    let usual = || PathBuf::from(banc_platform::volume::path());
+    let look = |volume: &Path| {
+        let unfinished = bring::look(volume, name)?;
+        Ok(serde_json::json!({ "type": "unfinished", "unfinished": unfinished }))
+    };
+    match action {
+        // Only look: do not create the volume.
+        DropAction::Look => return look(&volume.unwrap_or_else(usual)),
+        DropAction::Forget => {
+            let volume = volume.unwrap_or_else(usual);
+            bring::give_up(&volume, name)?;
+            return look(&volume);
+        }
+        DropAction::Plan | DropAction::Copy | DropAction::Resume => {}
+    }
+    let wish: Option<bring::Wish> = match action {
+        DropAction::Resume => None,
+        _ => Some(read_input()?),
+    };
+    let found = project::find(socket, name).await?;
+    // The plan needs it too, for the numbers of the cards and the space. The
+    // person is about to put files there.
+    let volume = match volume {
+        Some(volume) => volume,
+        None => project::volume(socket, Creation::Preferred).await?,
+    };
+    let team = ingest::Team::fetch(socket, &volume, &found).await?;
+    let copied = |progress| say("copy", &progress);
+    let publish = async || publish_copies(socket, &volume, &found).await;
+    let brought = match wish {
+        None => bring::resume(&volume, &found, &team, copied, publish).await?,
+        Some(wish) if action == DropAction::Plan => {
+            let plan = bring::plan(&volume, &found, &wish, &team)?;
+            return Ok(serde_json::json!({ "type": "plan", "plan": plan }));
+        }
+        Some(wish) => bring::copy(&volume, &found, wish, &team, copied, publish).await?,
+    };
+    Ok(serde_json::json!({ "type": "done", "brought": brought }))
+}
+
 /// Copies a card or looks at the past ones, as the user. The window reads
 /// the lines, but the copy goes on without it.
 async fn run_ingest(
@@ -713,11 +816,7 @@ async fn run_ingest(
             camera,
             plan,
         } => {
-            let order = ingest::Order {
-                source,
-                day,
-                camera,
-            };
+            let order = ingest::Order::card(source, day, camera);
             if plan {
                 plan_card(socket, name, volume, &order).await
             } else {
@@ -756,11 +855,6 @@ async fn ingest_card(
     volume: Option<PathBuf>,
     order: &ingest::Order,
 ) -> Result<serde_json::Value, project::ProjectError> {
-    // Nobody reading any more is no reason to stop half way.
-    let say = |step: &str, progress: serde_json::Value| {
-        let line = serde_json::json!({ "type": "progress", "step": step, "progress": progress });
-        let _ = print(&format!("{line}\n"));
-    };
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
@@ -768,27 +862,14 @@ async fn ingest_card(
     };
     let team = ingest::Team::fetch(socket, &volume, &found).await?;
     let outcome = ingest::copy(&volume, &found, order, &team, |progress| {
-        say("copy", serde_json::json!(progress));
+        say("copy", &progress);
     })?;
     if let ingest::Outcome::Refused(problems) = outcome {
         let ingest = serde_json::json!({ "refused": problems });
         return Ok(serde_json::json!({ "type": "done", "ingest": ingest }));
     }
     // What was copied before a stop goes to the team too.
-    let options = project::Options {
-        by_hand: true,
-        ..project::Options::default()
-    };
-    let synced = loop {
-        let result = project::sync(socket, &volume, &found, &options, |progress| {
-            say("publish", serde_json::json!(progress));
-        })
-        .await;
-        match result {
-            Err(error) if error.code == "project_syncing" => tokio::time::sleep(SYNC_RETRY).await,
-            result => break result,
-        }
-    };
+    let synced = publish_copies(socket, &volume, &found).await;
     // The copy is done, whatever happened to the publication.
     Ok(serde_json::json!({
         "type": "done",

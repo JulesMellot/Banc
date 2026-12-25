@@ -245,6 +245,11 @@ pub(super) fn disk_space(path: &Path) -> std::io::Result<super::Space> {
     Ok(super::Space { available, total })
 }
 
+/// `E:\` or `\\nas\rushes`, in their short or long form.
+pub(super) fn is_mount_root(path: &Path) -> bool {
+    path.has_root() && path.parent().is_none()
+}
+
 /// Without `MOVEFILE_REPLACE_EXISTING`, a file already there is an error.
 pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     let (from, to) = (wide_long(from)?, wide_long(to)?);

@@ -10,9 +10,9 @@ use serde_json::Value;
 use super::{Bin, PoolClip, Project, World};
 use crate::bridge::BridgeError;
 use crate::rushes::{
-    AttachProxies, Attached, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed,
-    NotStarted, Place, Progress, Proxy, Rush, RushesImported, StartProxy, Starting, SweepProxy,
-    Sweeping,
+    AttachProxies, Attached, Attaching, Folder, FollowProxy, Following, ImportRushes, Importing,
+    Listed, NotStarted, Place, Progress, Proxy, Rush, RushesImported, StartProxy, Starting,
+    SweepProxy, Sweeping,
 };
 use crate::settings::Key;
 
@@ -174,6 +174,61 @@ impl Bin {
         });
         &mut self.bins[found]
     }
+
+    /// Adds the files of a folder that are not `known`. True if its bin
+    /// cannot be made.
+    fn import(
+        &mut self,
+        order: &ImportRushes,
+        part: &Folder,
+        known: &[String],
+        unreadable: &[String],
+        locked: bool,
+        done: &mut RushesImported,
+    ) -> bool {
+        let mut wanted = Vec::new();
+        let mut read = Vec::new();
+        for (entry, files) in group(&part.files) {
+            let is_proxy = part.deep && files.iter().any(|file| file.contains("/Proxy/"));
+            read.extend(files);
+            if is_proxy {
+                continue;
+            }
+            if known.contains(&entry.to_lowercase()) {
+                done.already += 1;
+            } else if !order.skip.contains(&entry.to_lowercase()) {
+                wanted.push(entry);
+            }
+        }
+        let unread: Vec<_> = part
+            .files
+            .iter()
+            .filter(|file| !read.contains(file))
+            .collect();
+        done.unread.count += unread.len();
+        done.unread.names.extend(unread.into_iter().cloned());
+        if wanted.is_empty() || locked {
+            return locked && !wanted.is_empty();
+        }
+        let bin = part.bins.iter().fold(self, |bin, name| bin.at(name));
+        for entry in wanted {
+            let root = Path::new(&order.roots[0]).to_owned();
+            let path = entry.split('/').fold(root, |at, name| at.join(name));
+            let name = entry.rsplit('/').next().unwrap_or(&entry).to_owned();
+            if unreadable.contains(&name) {
+                done.refused.push(entry.to_lowercase());
+                continue;
+            }
+            bin.clips.push(PoolClip {
+                id: entry,
+                name,
+                path: Some(path.to_string_lossy().into_owned()),
+                ..PoolClip::default()
+            });
+            done.imported += 1;
+        }
+        false
+    }
 }
 
 impl Project {
@@ -208,46 +263,12 @@ impl World {
             .filter_map(|clip| inside(clip.path.as_ref()?, &order.roots))
             .collect();
         let mut done = RushesImported::default();
-        let mut wanted = Vec::new();
-        let mut read = Vec::new();
-        for (entry, files) in group(&order.files) {
-            if files.iter().any(|file| file.contains("/Proxy/")) {
-                read.extend(files);
-                continue;
-            }
-            read.extend(files);
-            if known.contains(&entry.to_lowercase()) {
-                done.already += 1;
-            } else if !order.skip.contains(&entry.to_lowercase()) {
-                wanted.push(entry);
-            }
-        }
-        let unread = order.files.iter().filter(|file| !read.contains(file));
-        done.unread.names = unread.cloned().collect();
-        done.unread.count = done.unread.names.len();
-        if !wanted.is_empty() {
-            if locked {
-                return Ok(Importing::Later);
-            }
-            let bin = order
-                .bins
-                .iter()
-                .fold(&mut project.root, |bin, name| bin.at(name));
-            for entry in wanted {
-                let path = entry.split('/').skip(order.bins.len() + 1);
-                let path = path.fold(order.folder.clone(), |at, name| at.join(name));
-                let name = entry.rsplit('/').next().unwrap_or(&entry).to_owned();
-                if unreadable.contains(&name) {
-                    done.refused.push(entry.to_lowercase());
-                    continue;
-                }
-                bin.clips.push(PoolClip {
-                    id: entry,
-                    name,
-                    path: Some(path.to_string_lossy().into_owned()),
-                    ..PoolClip::default()
-                });
-                done.imported += 1;
+        for part in &order.folders {
+            let refused = project
+                .root
+                .import(order, part, &known, &unreadable, locked, &mut done);
+            if refused {
+                done.later.push(part.bins.clone());
             }
         }
         Ok(Importing::Done(done))

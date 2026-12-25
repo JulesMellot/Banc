@@ -155,6 +155,11 @@ pub fn disk_space(path: &Path) -> std::io::Result<Space> {
     os::disk_space(path)
 }
 
+/// Whether a folder is the top of a disk, of a card or of a share.
+pub fn is_mount_root(path: &Path) -> bool {
+    os::is_mount_root(path)
+}
+
 /// Gives a file its final name in a single step, on the same disk. Unlike
 /// [`std::fs::rename`], never replaces what is there: the error is then of
 /// kind `AlreadyExists`.
@@ -207,6 +212,18 @@ pub fn avoid_cache(file: &File) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_not_the_top_of_a_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("DCIM");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(!is_mount_root(&folder));
+        assert!(!is_mount_root(&tmp.path().join("missing")));
+        let top = tmp.path().canonicalize().unwrap();
+        let top = top.ancestors().last().unwrap();
+        assert!(is_mount_root(top), "{}", top.display());
+    }
 
     #[test]
     fn a_new_name_never_replaces_a_file() {

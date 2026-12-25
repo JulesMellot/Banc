@@ -97,6 +97,14 @@ pub(super) fn avoid_cache(file: &File) {
     let _ = rustix::fs::fcntl_nocache(file, true);
 }
 
+pub(super) fn is_mount_root(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return true;
+    };
+    let device = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.dev()).ok();
+    device(path).is_some_and(|ours| device(parent).is_some_and(|above| ours != above))
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

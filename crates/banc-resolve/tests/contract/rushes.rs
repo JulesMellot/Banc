@@ -81,18 +81,38 @@ impl Bench {
     fn import(&self, files: &[&str]) -> ImportRushes {
         ImportRushes {
             place: place("p1"),
-            folder: self.at("Rushes/D03/CamA"),
             roots: vec![
                 self.at("").to_str().unwrap().to_owned(),
                 "/Volumes/Banc/Film".to_owned(),
                 r"B:\Film".to_owned(),
             ],
-            bins: vec!["D03".to_owned(), "CamA".to_owned()],
+            folders: vec![Folder {
+                folder: self.at("Rushes/D03/CamA"),
+                deep: true,
+                bins: vec!["D03".to_owned(), "CamA".to_owned()],
+                files: files
+                    .iter()
+                    .map(|name| format!("Rushes/D03/CamA/{name}"))
+                    .collect(),
+            }],
+            skip: Vec::new(),
+        }
+    }
+
+    /// The assets of folders of the project, each with its bins.
+    fn assets(&self, folders: &[(&str, &[&str])]) -> ImportRushes {
+        let folder = |(folder, files): &(&str, &[&str])| Folder {
+            folder: self.at(folder),
+            deep: false,
+            bins: folder.split('/').map(str::to_owned).collect(),
             files: files
                 .iter()
-                .map(|name| format!("Rushes/D03/CamA/{name}"))
+                .map(|name| format!("{folder}/{name}"))
                 .collect(),
-            skip: Vec::new(),
+        };
+        ImportRushes {
+            folders: folders.iter().map(folder).collect(),
+            ..self.import(&[])
         }
     }
 
@@ -219,6 +239,7 @@ contract!(
     rushes_that_a_colleague_imported_are_known,
     what_does_not_come_in_is_listed,
     a_locked_bin_means_later,
+    assets_come_into_the_bins_of_their_folders,
     the_clips_that_use_rushes,
 );
 
@@ -548,8 +569,8 @@ fn a_card_in_its_own_folder_has_its_own_bin(case: &mut dyn Case) {
 
     bench.write(&format!("Rushes/D03/CamA/{new}"));
     let mut order = bench.import(&[new]);
-    order.folder = bench.at("Rushes/D03/CamA/Carte01");
-    order.bins.push("Carte01".to_owned());
+    order.folders[0].folder = bench.at("Rushes/D03/CamA/Carte01");
+    order.folders[0].bins.push("Carte01".to_owned());
     let done = imported(case, &before);
     assert_eq!((done.imported, done.already), (0, 1), "nothing of the next");
     assert_eq!(imported(case, &order).imported, 1);
@@ -613,9 +634,73 @@ fn a_locked_bin_means_later(case: &mut dyn Case) {
     card(&bench);
     case.change(&|world| world.bins_locked = true);
     let before = case.world();
-    let answer = case.bridge().import_rushes(&bench.import(&CARD)).unwrap();
-    assert_eq!(answer, Importing::Later);
+    let done = imported(case, &bench.import(&CARD));
+    assert_eq!(
+        (done.imported, done.later),
+        (0, vec![vec!["D03".to_owned(), "CamA".to_owned()]])
+    );
     assert_eq!(case.world(), before);
+}
+
+fn assets_come_into_the_bins_of_their_folders(case: &mut dyn Case) {
+    let bench = Bench::new(case);
+    for path in [
+        "Audio/theme.wav",
+        // A folder named like one that cameras make.
+        "Audio/Musiques/Proxy/theme.wav",
+        "Graphics/logo.png",
+        // Of someone else: not verified.
+        "Audio/brouillon.wav",
+    ] {
+        bench.write(path);
+    }
+    fs::write(bench.at("Graphics/logo.xyz"), b"x").unwrap();
+    // A colleague has the logo.
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        root.add_clip(
+            "m1",
+            "logo.png",
+            Some("/Volumes/Banc/Film/Graphics/logo.png"),
+        );
+    });
+    let before = case.world();
+    let order = bench.assets(&[
+        ("Audio", &["theme.wav"]),
+        ("Audio/Musiques/Proxy", &["theme.wav"]),
+        ("Graphics", &["logo.png", "logo.xyz"]),
+    ]);
+    let done = imported(case, &order);
+    assert_eq!((done.imported, done.already, done.more), (2, 1, false));
+    assert_eq!(done.unread.names, ["Graphics/logo.xyz"]);
+    let world = case.world();
+    let bin = |bins: &[Bin], name: &str| {
+        let mut found = bins.iter().filter(|bin| bin.name == name);
+        let bin = found
+            .next()
+            .unwrap_or_else(|| panic!("no bin {name}"))
+            .clone();
+        assert!(found.next().is_none(), "one bin {name}");
+        bin
+    };
+    let root = &world.projects[0].root;
+    let audio = bin(&root.bins, "Audio");
+    assert_eq!((audio.clips.len(), &*audio.clips[0].name), (1, "theme.wav"));
+    let music = bin(&bin(&audio.bins, "Musiques").bins, "Proxy");
+    assert_eq!(music.clips.len(), 1);
+    assert!(
+        root.bins.iter().all(|bin| bin.name != "Graphics"),
+        "nor an empty bin"
+    );
+    assert_eq!(
+        world.projects[0].current_bin,
+        before.projects[0].current_bin
+    );
+    assert_eq!(world.page, before.page);
+
+    let done = imported(case, &order);
+    assert_eq!((done.imported, done.already), (0, 3));
+    assert_eq!(case.world(), world);
 }
 
 fn the_clips_that_use_rushes(case: &mut dyn Case) {
@@ -715,6 +800,34 @@ fn an_import_that_is_cut_is_finished_by_the_next_call() {
         let mut next = again(&case, None);
         imported(&mut next, &bench.import(&CARD));
         assert_eq!(in_bin(&next.world()).len(), 3, "cut {cut}");
+    }
+}
+
+#[test]
+fn assets_that_are_cut_are_finished_by_the_next_call() {
+    let mut first = Simulated::new();
+    let bench = Bench::new(&mut first);
+    bench.write("Audio/a.wav");
+    bench.write("Audio/Voix/b.wav");
+    let order = bench.assets(&[("Audio", &["a.wav"]), ("Audio/Voix", &["b.wav"])]);
+    for cut in 1..=6 {
+        let mut case = again(&first, Some(&format!("cut_after:{cut}")));
+        assert!(case.bridge.import_rushes(&order).is_err(), "cut {cut}");
+        let mut next = again(&case, None);
+        imported(&mut next, &order);
+        let world = next.world();
+        let audio: Vec<_> = world.projects[0]
+            .root
+            .bins
+            .iter()
+            .filter(|b| b.name == "Audio")
+            .collect();
+        assert_eq!((audio.len(), audio[0].clips.len()), (1, 1), "cut {cut}");
+        assert_eq!(
+            (audio[0].bins.len(), audio[0].bins[0].clips.len()),
+            (1, 1),
+            "cut {cut}"
+        );
     }
 }
 

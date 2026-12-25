@@ -100,6 +100,49 @@ fn opened_text(state: &Value) -> String {
     lines.join("\n")
 }
 
+/// Puts what was copied into a project in the bins of Resolve.
+pub fn import(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let call = session(options, &["rushes", "--import"])
+        .volume(options)
+        .args(&["--", name]);
+    let answer = call.run(options, &mut |_| {})?.last;
+    if answer["state"] != "known" {
+        out::complain(&format!("Resolve did not get the files. {}", why(&answer)));
+        return Ok(Exit::Failed);
+    }
+    let import = &answer["import"];
+    if !options.json {
+        out::line(&import_text(import))?;
+    }
+    let is_whole = words(&import["later"]).is_empty() && number(&import["refused"]["count"]) == 0;
+    Ok(Exit::good_if(is_whole))
+}
+
+fn number(value: &Value) -> usize {
+    let number = value.as_u64().unwrap_or(0);
+    usize::try_from(number).unwrap_or(usize::MAX)
+}
+
+fn import_text(import: &Value) -> String {
+    let mut lines = vec![format!(
+        "In Resolve: {} added, {} there already.",
+        count(number(&import["imported"]), "clip"),
+        number(&import["already"])
+    )];
+    let refused = words(&import["refused"]["names"]);
+    if !refused.is_empty() {
+        lines.push(format!("Refused by Resolve: {}", refused.join(", ")));
+    }
+    let later = words(&import["later"]);
+    if !later.is_empty() {
+        let bins = later.join(", ");
+        lines.push(format!(
+            "Someone else holds these bins, try again later: {bins}"
+        ));
+    }
+    lines.join("\n")
+}
+
 pub fn versions(options: &Options, name: &str, step: &Step) -> anyhow::Result<Exit> {
     let mut call = session(options, &["versions"]).volume(options);
     match step {
@@ -253,6 +296,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn what_resolve_got() {
+        let import = json!({
+            "imported": 1, "already": 2, "later": ["Audio / Voix"],
+            "refused": { "count": 1, "names": ["audio/a.xyz"] }
+        });
+        assert_eq!(
+            import_text(&import),
+            "In Resolve: 1 clip added, 2 there already.\nRefused by Resolve: audio/a.xyz\n\
+             Someone else holds these bins, try again later: Audio / Voix"
+        );
+    }
 
     #[test]
     fn an_opening() {
