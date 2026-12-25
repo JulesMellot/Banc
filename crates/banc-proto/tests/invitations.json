@@ -1,0 +1,36 @@
+{
+  "about": "What an invitation is, for both readers: `banc_proto::invite` and the page (ui/src/lib/invite.ts). Made-up keys. A link that is not valid names what Rust says of it.",
+  "server": "https://banc.example.com",
+  "token": "a4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dq",
+  "fingerprint": "aaaqeayeaudaocajbifqydiob4",
+  "valid": [
+    "banc://join?u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}",
+    "https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}",
+    "  https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}\n",
+    "https://example.github.io/Banc/?lang=fr#u=https%3A%2F%2Fbanc.example.com%2F&k={k}&a={a}",
+    "http://localhost:4173/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}",
+    "https://example.github.io/Banc/#a={a}&later=1&k={k}&u=https://banc.example.com"
+  ],
+  "refused": [
+    ["https://banc.example.com", "not_a_link"],
+    ["https://example.github.io/Banc/", "not_a_link"],
+    ["http://example.com/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}", "not_a_link"],
+    ["http://localhost.example.com/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}", "not_a_link"],
+    ["javascript:alert(1)#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}", "not_a_link"],
+    ["see https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}", "not_a_link"],
+    ["https://example.github.io/Banc/#", "missing"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k={k}", "missing"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&a={a}", "missing"],
+    ["https://example.github.io/Banc/#k={k}&a={a}", "missing"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k={k}&a={a}&a={a}", "repeated"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k=abc&a={a}", "token"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com&k={k}&a=abc", "fingerprint"],
+    ["https://example.github.io/Banc/#u=http%3A%2F%2Fbanc.example.com&k={k}&a={a}", "insecure"],
+    ["https://example.github.io/Banc/#u=%ZZ&k={k}&a={a}", "server"],
+    ["https://example.github.io/Banc/#u=javascript%3Aalert(1)&k={k}&a={a}", "server"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fa%40banc.example.com&k={k}&a={a}", "server"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc.example.com%3Fx&k={k}&a={a}", "server"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2Fbanc%20example.com&k={k}&a={a}", "server"],
+    ["https://example.github.io/Banc/#u=https%3A%2F%2F&k={k}&a={a}", "server"]
+  ]
+}
