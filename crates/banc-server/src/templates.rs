@@ -107,7 +107,7 @@ pub fn delete(db: &mut Connection, admin: i64, id: i64, now: i64) -> Result<bool
 
 #[cfg(test)]
 mod tests {
-    use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat};
+    use banc_proto::template::{Color, ColorManagement, FrameRate, ProxyFormat};
 
     use super::*;
 
@@ -117,6 +117,14 @@ mod tests {
         frame_rate: FrameRate::F25,
         color: ColorManagement::DavinciYrgb,
         proxy: ProxyFormat::DnxhrLb,
+        details: Color {
+            input: None,
+            timeline: None,
+            output: None,
+            tone_mapping: None,
+            aces_output: None,
+        },
+        scaling: None,
     };
 
     #[test]

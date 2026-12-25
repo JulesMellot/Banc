@@ -370,10 +370,18 @@ def is_target(job, output):
 
 
 def find_codec(project, wanted):
-    """The name of a DNxHR codec, by its profile: `DNXHRLB`."""
+    """The name of a codec, by its profile: `DNXHRLB`, `PRORES422LT`, `H264`.
+
+    Only this one: `ProRes 422` is also how the names of its variants start.
+    What Resolve adds after a DNxHR profile, as in `DNxHR HQX 10-bit`, is not
+    another profile.
+    """
+    depth = r"(\d+BIT)?" if wanted.startswith("DNXHR") else ""
     for description, name in (bridge.call(project, "GetRenderCodecs", "mov") or {}).items():
-        if wanted in re.sub(r"[^A-Z0-9|]", "", (description + "|" + name).upper()):
-            return name
+        for text in (description, name):
+            plain = re.sub(r"[^A-Z0-9]", "", text.upper())
+            if re.fullmatch("(APPLE)?" + wanted + depth, plain):
+                return name
     return None
 
 

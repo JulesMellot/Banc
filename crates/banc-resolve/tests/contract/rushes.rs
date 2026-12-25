@@ -341,11 +341,14 @@ fn a_refusal_leaves_everything_as_it_was(case: &mut dyn Case) {
     case.change(&|world| world.clone_from(&first));
     let other = bench.start("c1", "/Volumes/Banc/Film/Rushes/D03/CamA/B001.mov");
     assert_eq!(not_started(case, &other), NotStarted::Changed);
-    let codec = StartProxy {
-        codec: "VP9",
-        ..bench.start("c1", &path)
-    };
-    assert_eq!(not_started(case, &codec), NotStarted::NoCodec);
+    // The last two only have their neighbours: DNxHR HQX, ProRes 422 and Proxy.
+    for codec in ["VP9", "DNXHRHQ", "PRORES422LT"] {
+        let order = StartProxy {
+            codec,
+            ..bench.start("c1", &path)
+        };
+        assert_eq!(not_started(case, &order), NotStarted::NoCodec, "{codec}");
+    }
     assert_eq!(case.world(), first);
 }
 

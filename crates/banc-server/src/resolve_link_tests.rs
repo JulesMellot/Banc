@@ -1,5 +1,5 @@
 use banc_proto::project::Request;
-use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat};
+use banc_proto::template::{Color, ColorManagement, FrameRate, ProxyFormat};
 
 use super::*;
 use crate::projects::tests::{Team, NOW};
@@ -133,6 +133,8 @@ fn a_project_keeps_the_settings_it_was_created_with() {
         frame_rate: FrameRate::F25,
         color: ColorManagement::DavinciYrgb,
         proxy: ProxyFormat::DnxhrLb,
+        details: Color::default(),
+        scaling: None,
     };
     let save = |team: &mut Team, template: &Template| {
         crate::templates::save(&mut team.db, 1, "Pub", template, NOW)

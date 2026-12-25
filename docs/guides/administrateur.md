@@ -15,7 +15,7 @@ Dans cet ordre. Il vous faut un serveur, un nom de domaine et un NAS qui fait to
 3. _La clé d'administration._ Installez Banc sur votre poste ([les avertissements à passer](monteur.md#installer-et-rejoindre-léquipe)). Dans **Ce poste** (ou en bas de la fenêtre, avant de rejoindre l'équipe), cliquez sur **Clé d'administration**, puis **Créer la clé**. Recopiez le code de secours. Enregistrez ensuite la clé sur le serveur, avec votre compte web.
 4. _Le NAS._ Cliquez sur **Inviter le NAS**, puis suivez [le guide du NAS](../../packaging/depot/README.md). Prévoyez de la place pour tous les fichiers de l'équipe.
 5. _Votre poste._ Invitez-vous, avec le rôle **Administrateur**, et rejoignez l'équipe.
-6. _Les modèles._ Dans **Projets**, puis **Modèles de projet**, préparez la résolution, la cadence et les couleurs des nouveaux projets.
+6. _Les modèles._ Dans **Projets**, puis **Modèles de projet**, préparez le format d'image, la cadence, les couleurs et le format des proxys des nouveaux projets. Ce qui reste sur **Réglage de Resolve** n'est pas touché.
 
 > [!CAUTION]
 > Gardez le code de secours hors de ce poste, du serveur et du NAS, sur papier ou dans un gestionnaire de mots de passe. Lui seul ouvre les sauvegardes du serveur et remplace une clé perdue. Personne ne peut le retrouver pour vous. Quiconque le possède peut installer des logiciels sur les postes.

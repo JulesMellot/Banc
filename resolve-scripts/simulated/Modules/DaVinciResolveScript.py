@@ -476,7 +476,12 @@ class Project(Remote):
         return True
 
     def GetRenderCodecs(self, _format):
-        return {"Apple ProRes 422 Proxy": "ProRes422P", "DNxHR LB": "DNxHRLB"}
+        return {
+            "Apple ProRes 422 Proxy": "ProRes422P",
+            "Apple ProRes 422": "ProRes422",
+            "DNxHR HQX 10-bit": "DNxHRHQX10",
+            "DNxHR LB": "DNxHRLB",
+        }
 
     def set_render(self, name, **values):
         self.render["settings"].update(values)

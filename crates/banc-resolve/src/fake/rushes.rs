@@ -322,7 +322,7 @@ impl World {
         if !right {
             return refused(NotStarted::Changed);
         }
-        if !["DNXHRLB", "DNXHRSQ"].contains(&order.codec) {
+        if !["DNXHRLB", "DNXHRHQX", "PRORES422", "PRORES422PROXY"].contains(&order.codec) {
             return refused(NotStarted::NoCodec);
         }
         if locked {

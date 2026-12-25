@@ -294,12 +294,18 @@ fn proxy_size((width, height): (u32, u32)) -> (u32, u32) {
     (even(width), even(height))
 }
 
-/// Above what DNxHR documents, with eight tracks of sound.
+/// Bits for each pixel, above what Avid and Apple document. For H.264 and
+/// H.265 Resolve decides: this is far above what it usually writes.
 fn estimate(format: ProxyFormat, (width, height): (u32, u32), frames: u64, seconds: f64) -> u64 {
     let bits = match format {
         ProxyFormat::DnxhrLb => 0.8,
-        ProxyFormat::DnxhrSq => 2.5,
+        ProxyFormat::ProresProxy => 1.0,
+        ProxyFormat::ProresLt => 2.0,
+        ProxyFormat::DnxhrSq | ProxyFormat::H264 | ProxyFormat::H265 => 2.5,
+        ProxyFormat::Prores422 => 2.9,
+        ProxyFormat::DnxhrHq | ProxyFormat::DnxhrHqx | ProxyFormat::ProresHq => 4.3,
     };
+    // With eight tracks of sound.
     let picture = f64::from(width) * f64::from(height) * frames as f64 * bits / 8.0;
     (picture + seconds * 1_200_000.0) as u64
 }
@@ -1048,6 +1054,14 @@ impl Maker<'_, '_> {
             codec: match self.format {
                 ProxyFormat::DnxhrLb => "DNXHRLB",
                 ProxyFormat::DnxhrSq => "DNXHRSQ",
+                ProxyFormat::DnxhrHq => "DNXHRHQ",
+                ProxyFormat::DnxhrHqx => "DNXHRHQX",
+                ProxyFormat::ProresProxy => "PRORES422PROXY",
+                ProxyFormat::ProresLt => "PRORES422LT",
+                ProxyFormat::Prores422 => "PRORES422",
+                ProxyFormat::ProresHq => "PRORES422HQ",
+                ProxyFormat::H264 => "H264",
+                ProxyFormat::H265 => "H265",
             },
             width: one.size.0,
             height: one.size.1,

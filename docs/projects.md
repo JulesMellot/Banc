@@ -194,13 +194,17 @@ An admin makes the templates in the web admin. A project keeps the settings of i
 
 | Setting | When |
 |---|---|
-| Resolution, frame rate, color management | once, in a new and empty project |
+| Resolution, frame rate, color management with its spaces, scaling of other sizes | once, in a new and empty project |
 | Capture and render folders | at each opening, in the project's folder |
 | Cache and stills | at each opening, on the workstation's own disk: `/Users/Shared/Banc`, `C:\Users\Public\Banc` or `/var/lib/banc-resolve` |
 | Proxy location, "Render in Place" | by hand: Resolve has no documented key. The window says so when the project is created |
 | Proxy format | when Banc [makes the proxies](ingest.md#the-proxies) |
 
 A setting that Resolve refuses is listed in the window. The project is open all the same.
+
+What the admin leaves on "Réglage de Resolve" is not sent, and Resolve keeps its default. `Template::is_valid` refuses a setting that the color management does not have. The names of the camera spaces are not confirmed on a real Resolve: the `color_settings` check tries each one.
+
+An agent up to 0.18 does not read the values added since (`aces_cc`, the frame rates above 60 and 47.952 and 48, every proxy format but DNxHR LB and SQ). Update the workstations before using them.
 
 Resolve keeps the cache and stills folders in the project, which is shared. Their path is therefore the same on every machine of an OS, and Banc does not write it again when it is already right. Two Macs, or two PCs, do not disturb each other. For a Mac and a PC, see [below](#a-mac-and-a-pc-in-one-project).
 

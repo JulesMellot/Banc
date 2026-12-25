@@ -117,7 +117,7 @@ pub struct StartProxy {
     pub path: String,
     /// An empty folder.
     pub output: PathBuf,
-    /// `DNXHRLB`, in capitals and without spaces.
+    /// `DNXHRLB` or `PRORES422LT`, in capitals and without spaces.
     pub codec: &'static str,
     pub width: u32,
     pub height: u32,
