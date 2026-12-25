@@ -223,11 +223,12 @@ Phase 8 decisions:
 
 Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 
-- Run `cargo xtask check` before every commit. Do not create a commit if it fails, and never bypass a check (`--no-verify`, an `#[allow]` added to silence clippy, a disabled test).
+- GitHub runs the whole of `cargo xtask check` on every PR, on its own machines: do not repeat it here. Before a commit, run what is quick, `cargo xtask check fmt architecture python`, then clippy and the tests of the crates you touched (`cargo clippy -p <crate> --all-targets -- -D warnings`, `cargo nextest run -p <crate>`), or `cargo xtask check frontend` for `ui/`. Do not create a commit if one fails, and never bypass a check (`--no-verify`, an `#[allow]` added to silence clippy, a disabled test).
 - Messages in the `type(scope): description` format, description in English starting with a verb in the imperative mood, 72 characters at most. Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`. Scopes: `server`, `agent`, `session`, `blobs`, `tunnel`, `resolve`, `platform`, `proto`, `ui`, `scripts`, `packaging`, `ci`, `docs`.
 - A commit does one thing. The message footer cites the phase (`Refs: phase 3`).
 - Never push directly to `main`. One `type/short-topic` branch per task, then a PR whose title follows the same convention.
-- A PR is only ready when all checks are green. If a check fails, fix the cause.
+- A PR is only ready when all checks are green on GitHub. If a check fails, read its log, reproduce that check alone, and fix the cause.
+- Once a PR is merged, delete the `target` folders of its worktree.
 - Every new behavior comes with its tests in the same PR.
 
 ## Code rules

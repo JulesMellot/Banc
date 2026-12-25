@@ -658,7 +658,7 @@ What costs more. Nothing is published if it fails. It is only for releases: the 
 
 ### `cargo xtask check`
 
-A local command that runs the same checks as `ci.yml`. Claude Code runs it before every commit. A commit that does not pass `cargo xtask check` must not be created.
+A local command that runs the same checks as `ci.yml`. The PR runs all of them on GitHub. Before a commit, the quick steps and the tests of the crates that changed are enough: several lots at once on one machine made the full run take more than twenty minutes. Nothing is merged before every check is green on GitHub.
 
 ### Commit naming
 
