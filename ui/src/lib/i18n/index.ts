@@ -26,7 +26,7 @@ export function format(template: string, values: Record<string, string | number>
 }
 
 /** The spaces that French never breaks a line on. */
-function unbroken(text: string): string {
+export function unbroken(text: string): string {
   return text.replaceAll('« ', '«\u00a0').replace(/ ([»:;?!%])/g, '\u00a0$1');
 }
 

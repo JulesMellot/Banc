@@ -48,7 +48,7 @@ crates/
                     the command for a terminal
   banc-session/     binary: system tray icon + Resolve bridge, in the user session
   banc-server/      binary: API, admin, iroh relay, cache, render queue
-ui/                 web admin, window frontend and page of the invitations (Svelte); ui/src-tauri is the Tauri
+ui/                 web admin, window frontend, page of the invitations and home page (Svelte); ui/src-tauri is the Tauri
                     window, a separate Cargo workspace (it needs webkit2gtk on Linux)
 resolve-scripts/    embedded Python scripts
 migrations/         server SQL
@@ -94,7 +94,7 @@ Phase 0 is done. Prototypes P1 and P2 are answered in `docs/prototypes.md` (Mac 
 - **Interface text** in `ui/src/lib/i18n/fr.json`, read through `t('key')`. Server error codes map to `error.<code>`.
 - **Python scripts**: Python 3.7 syntax, since workstations may have any Python 3.
 - **Protection of `main`**: `.github/rulesets/main.json`, to be imported into GitHub. Required checks: `PR ready` and `PR title`. A PR only waits for the fast checks; `full.yml` (macOS, real updates, idle measurement) runs after the merge and gates the release. The full CI is only for releases: do not put the `full-ci` label on a PR unless the user asks. See `docs/ci.md`.
-- **Languages**: everything in English, with two exceptions, in French: the values in `ui/src/lib/i18n/fr.json`, which are the interface text (its keys are in English), and the two user guides in `docs/guides/`. In the guides, bold is kept for the exact texts of the interface: `ui/src/lib/i18n/guides.test.ts` compares them with `fr.json`, and checks links and pictures. A change of a button or a behavior changes the guides in the same PR.
+- **Languages**: everything in English, with two exceptions, in French: the values in `ui/src/lib/i18n/fr.json`, which are the interface text (its keys are in English), and the two user guides in `docs/guides/`. The home page alone also exists in English: its `site.*` texts are in `fr.json` and in `en.json` beside it, with the same keys, compared by a test. Change both. The window, the web admin and the page of an invitation stay in French. In the guides, bold is kept for the exact texts of the interface: `ui/src/lib/i18n/guides.test.ts` compares them with `fr.json`, and checks links and pictures. A change of a button or a behavior changes the guides in the same PR.
 
 Phase 1 decisions (server side):
 
@@ -219,6 +219,7 @@ Phase 8 decisions:
 - **Can something be lost** (`banc_server::safety`): a line of the catalog is what a machine said, and `safety/rules.rs` alone says whether it counts as a copy. In doubt the answer is "we do not know", never "no". A new danger goes in `verdict` (`ui/src/lib/overview.ts`). A long read of the database goes through `AppState::read_apart`, never under the shared connection. See [the server](docs/server.md#can-something-be-lost-today).
 - **Archiving** (`banc_server::archive`): reversible, deletes nothing, refuses anything new. Work that comes late stays on its workstation and is named (`archived`), never dropped. The final version is made by a person, and `VersionMatches` tells whether the last one is enough. See [projects](docs/projects.md#archiving-a-project).
 - **A project begun without Banc** (`banc-session existing`, `banc_session::existing`, `banc_agent::project::existing`): from a `.drp` only, on a copy, and the first files are only read. A doubt about a file is shown, never decided, and `Likeness::Unknown` is a doubt. Until a person agreed, `existing::claim` keeps the consolidation out of the project. See [projects](docs/projects.md#a-project-begun-without-banc).
+- **Home page** (`ui/src/invite/Home.svelte`): the page of the invitations when nothing follows `#`, and never for a damaged link (`pageState`). Same page, same policy: no request, and the language is the only thing kept. No link of the page may use a fragment. It presents Banc and nothing else: no form, no installer. See [the server](docs/server.md#the-home-page).
 - **Erasing an archived project** (`banc_proto::erase`, `banc_server::erasure`, `banc_agent::files::erase`): signed by the admin key over the digest of the exact list. The depot checks both before the first file. Never delete a file of the depot another way, and never in the name of the server. Any new place that uses a content must be added to `erasure::contents`. See [peer files](docs/peer-files.md#erasing-on-the-depot).
 
 ## Commits and CI
@@ -240,7 +241,7 @@ Details are in section 15 of `docs/PLAN.md`. To be followed every time:
 - Every action that modifies the workstation writes a line to the local log and reports to the server.
 - A downloaded file is verified by its BLAKE3 hash before it is moved into place or executed. A file that does not match is deleted.
 - Secrets go into the OS keychain, never into a plain-text file. The one exception is the machine key of the service on macOS and Linux, in a file only root can read (see the decisions).
-- Interface text is in French, in `ui/src/lib/i18n/fr.json`, and so are the guides in `docs/guides/`. Everything else (code, comments, logs, errors, command-line help, tests, docs, commits) is in English.
+- Interface text is in French, in `ui/src/lib/i18n/fr.json`, and so are the guides in `docs/guides/`. The texts of the home page (`site.*`) are also in English, in `en.json`. Everything else (code, comments, logs, errors, command-line help, tests, docs, commits) is in English.
 - Every function that compares a local state with a manifest or a file list has tests. This is the heart of the product.
 - Every write to a private Resolve file (preferences, library list) goes through `banc-resolve`, happens with Resolve closed, keeps a backup copy, and first checks that the format is the expected one. If the format has changed, write nothing and switch to guided mode.
 - A function that depends on an unconfirmed Resolve behavior follows section 12 of the plan: check the result, have a fallback that loses nothing, and add a check to `bridge-check`.

@@ -1,5 +1,5 @@
 // The page that an invitation links to: what the link holds, and what to
-// propose to whoever opens it. The page runs in any browser, sends nothing
+// propose to whoever opens it. Without a link it is the home page. The page runs in any browser, sends nothing
 // anywhere, and never writes the invitation down.
 
 export interface Invitation {
@@ -102,15 +102,16 @@ export type PageState =
   | { state: 'ready'; invitation: Invitation }
   /** Cut on its way, or changed. */
   | { state: 'broken' }
-  /** Someone who came without a link. */
-  | { state: 'none' };
+  /** Someone who came without an invitation: the home page. */
+  | { state: 'home' };
 
+/** Whatever follows `#` was meant as an invitation: never the home page then. */
 export function pageState(href: string): PageState {
   const reading = readLink(href);
   if ('invitation' in reading) {
     return { state: 'ready', invitation: reading.invitation };
   }
-  return { state: /#./.test(href) ? 'broken' : 'none' };
+  return { state: /#./.test(href) ? 'broken' : 'home' };
 }
 
 export type System = 'mac' | 'windows' | 'linux';
