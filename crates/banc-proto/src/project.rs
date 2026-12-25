@@ -31,9 +31,6 @@ pub const OPENED: &str = "opened";
 /// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
 /// being copied.
 pub const INGESTS: &str = "ingest";
-/// In [`INGESTS`], the Unix time of the last copy that brought something for
-/// Resolve.
-pub const ARRIVED: &str = "arrived";
 /// How the last line of a report starts once a person was told that the card
 /// is safe: the session helper reads nothing else of it.
 pub const INGEST_TOLD: &str = r#"{"type":"told""#;
@@ -67,6 +64,9 @@ pub const PRESENCE_EVERY: Duration = Duration::from_secs(60);
 /// After this long without a word, a workstation no longer counts. Two
 /// words may be lost.
 pub const PRESENCE_KEPT: Duration = Duration::from_secs(180);
+/// How long a machine may add files to a Media Pool without asking again.
+/// Longer than one call to Resolve may last.
+pub const IMPORT_TURN: Duration = Duration::from_secs(10 * 60);
 /// Most workstations in a [`Reply::Presence`].
 pub const MAX_PRESENT: usize = 64;
 
@@ -360,6 +360,10 @@ pub enum Request {
         /// the file: no need to tell them again.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_hand: bool,
+        /// A clip of the project of Resolve already has this file: nobody
+        /// imports it again. An older server does not read it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_resolve: bool,
     },
     /// Keeps a `.drp` this machine has announced, under the next number.
     /// `base` is the version it started from, when there is one. The exact
@@ -443,6 +447,37 @@ pub enum Request {
         version: u32,
         ago: u32,
     },
+    /// This machine wants to add files to the Media Pool, which one machine
+    /// at a time may do, or it has finished. Said again before each batch,
+    /// since a turn ends after [`IMPORT_TURN`]. Answered with
+    /// [`Reply::ImportTurn`].
+    ImportTurn {
+        project: i64,
+        hold: bool,
+    },
+    /// The files that were never in the Media Pool, one page, after this
+    /// position. Neither the exports, nor the proxies, nor what is retired.
+    NotInResolve {
+        project: i64,
+        after: i64,
+    },
+    /// These files are in the Media Pool, at most a page of them. It stays
+    /// true when a person deletes their clip. Answered with [`Reply::Noted`].
+    InResolve {
+        project: i64,
+        paths: Vec<String>,
+    },
+}
+
+/// A file that no clip of the project of Resolve ever had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unimported {
+    pub path: String,
+    /// Seconds since its current content was published, by the clock of the
+    /// server.
+    pub age: u32,
+    /// The cursor of the next page.
+    pub position: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -528,6 +563,14 @@ pub enum Reply {
         revisions: Vec<FileRevision>,
     },
     Noted,
+    /// Who else imports at the moment. `None`: it is the turn of the machine
+    /// that asked, or it gave its turn back.
+    ImportTurn {
+        by: Option<String>,
+    },
+    NotInResolve {
+        files: Vec<Unimported>,
+    },
 }
 
 #[cfg(test)]

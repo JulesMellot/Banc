@@ -47,9 +47,8 @@ export function wish(
   sources: string[],
   plan: DropPlan | null = null,
   choices: DropChoice[] = [],
-  withResolve = false,
 ): DropWish {
-  return { sources, choices, mark: plan?.mark ?? null, import: withResolve };
+  return { sources, choices, mark: plan?.mark ?? null };
 }
 
 /** What stays out, by reason. */

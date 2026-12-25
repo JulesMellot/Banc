@@ -96,6 +96,7 @@ fn an_archived_project_can_be_read_and_nothing_else() {
             base: 1,
             timeline: None,
             by_hand: false,
+            in_resolve: false,
         },
         Request::Restore {
             project,

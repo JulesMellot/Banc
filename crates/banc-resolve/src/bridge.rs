@@ -72,8 +72,10 @@ pub trait Bridge: Send {
     fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
 
     /// Adds verified rushes to their bin, as Resolve groups them. What the
-    /// Media Pool holds already, wherever it is, is not added again. The
-    /// person's page, timeline and bin come back. Does not save the project.
+    /// Media Pool holds already, wherever it is, is not added again. Stops
+    /// after some seconds, so that Resolve is never held for long. The
+    /// person's page, timeline, bin and selected clip come back. Does not
+    /// save the project.
     fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError>;
 
     /// The clips that use rushes, with what their proxies must be like.

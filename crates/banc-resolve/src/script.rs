@@ -191,7 +191,9 @@ impl ScriptBridge {
     ) -> Result<T, BridgeError> {
         let mut request = json!(order);
         request["command"] = json!(command);
-        request["seconds"] = json!(RUSHES_LIMIT.as_secs());
+        if request["seconds"].is_null() {
+            request["seconds"] = json!(RUSHES_LIMIT.as_secs());
+        }
         read(self.call(&[BRIDGE, RUSHES], &request, limit)?)
     }
 

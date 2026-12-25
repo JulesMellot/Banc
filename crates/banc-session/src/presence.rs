@@ -20,6 +20,7 @@ use tokio::sync::watch;
 use crate::consolidation::Consolidator;
 use crate::notify::Teller;
 use crate::renders::{Follower, Pause};
+use crate::rushes::import::{self, Importer, Moment};
 use crate::sync::ask;
 use crate::versions::{Keeper, Workstation};
 
@@ -47,6 +48,8 @@ trait Station {
     async fn keep_versions(&mut self, open: Option<Project>);
     /// The same, with the clips that this observation brought.
     async fn consolidate(&mut self, seen: Observation);
+    /// After it, the files of the project that Resolve does not have yet.
+    async fn bring_in(&mut self, seen: Observation);
     /// The same, with the render queue.
     async fn follow_renders(&mut self, seen: Observation);
     /// What the look says of a render under way, or `None` when Resolve
@@ -121,7 +124,8 @@ async fn follow_from(
                 } else if let Some(seen) = ours {
                     here.keep_versions(seen.project.clone()).await;
                     here.follow_renders(seen.clone()).await;
-                    here.consolidate(seen).await;
+                    here.consolidate(seen.clone()).await;
+                    here.bring_in(seen).await;
                 }
             }
             tokio::select! {
@@ -187,6 +191,7 @@ struct Kept {
     station: Workstation,
     keeper: Keeper,
     consolidator: Consolidator,
+    importer: Importer,
     follower: Follower,
 }
 
@@ -207,6 +212,7 @@ impl Here {
                     station,
                     keeper: Keeper::default(),
                     consolidator: Consolidator::new(self.settings.clone()),
+                    importer: Importer::default(),
                     follower: Follower::telling(self.teller.clone()),
                 }
             }
@@ -277,6 +283,22 @@ impl Station for Here {
             .await;
     }
 
+    async fn bring_in(&mut self, seen: Observation) {
+        let socket = self.socket.clone();
+        let _ = self
+            .work(move |kept, volume| {
+                let moment = Moment {
+                    open: seen.project.as_ref(),
+                    version: &seen.resolve.version,
+                    consolidating: kept.consolidator.is_working(),
+                    now: now(),
+                };
+                let mut start = |name: &str| import::start(&socket, volume, name);
+                kept.importer.look(volume, moment, &mut start);
+            })
+            .await;
+    }
+
     async fn follow_renders(&mut self, seen: Observation) {
         let _ = self
             .work(move |kept, volume| {
@@ -302,6 +324,7 @@ impl Station for Here {
             .work(|kept, volume| {
                 kept.follower.resolve_closed(&mut kept.station);
                 kept.consolidator.resolve_closed();
+                kept.importer.resolve_closed();
                 kept.keeper.resolve_closed(&mut kept.station, volume);
             })
             .await;
@@ -333,6 +356,7 @@ mod tests {
         /// The open project at each look, and how often Resolve closed.
         looks: Vec<Option<String>>,
         brought: Vec<Option<String>>,
+        imported: Vec<Option<String>>,
         /// The same for the renders, and what the service was told.
         followed: usize,
         queues: Vec<Option<String>>,
@@ -386,6 +410,10 @@ mod tests {
             self.brought.push(seen.project.map(|project| project.id));
         }
 
+        async fn bring_in(&mut self, seen: Observation) {
+            self.imported.push(seen.project.map(|project| project.id));
+        }
+
         async fn send_versions(&mut self) {
             self.closings += 1;
         }
@@ -403,6 +431,7 @@ mod tests {
             asked: 0,
             looks: Vec::new(),
             brought: Vec::new(),
+            imported: Vec::new(),
             followed: 0,
             queues: Vec::new(),
             pause: Pause::default(),
@@ -437,6 +466,7 @@ mod tests {
         assert_eq!(here.looks.len(), here.bridge.calls);
         assert!(here.looks.iter().all(|open| *open == film));
         assert_eq!(here.brought, here.looks);
+        assert_eq!(here.imported, here.looks);
         assert_eq!(here.followed, here.looks.len());
         assert!(here.said.is_empty(), "nothing renders");
         assert_eq!(here.closings, 1);
@@ -500,6 +530,7 @@ mod tests {
             minute(&mut here, rendering).await;
             assert_eq!(here.told.last(), Some(&film));
             assert_eq!((here.looks.len(), here.brought.len()), (looks, looks));
+            assert_eq!(here.imported.len(), looks);
         }
         assert_eq!(here.queues, vec![film; 4], "the exports are followed");
         // Nothing says which library is open during a render.
@@ -530,7 +561,7 @@ mod tests {
         for_a_while(&mut here, &open).await;
         assert!(here.bridge.calls > 1);
         assert!(here.told.is_empty() && here.looks.is_empty());
-        assert!(here.brought.is_empty());
+        assert!(here.brought.is_empty() && here.imported.is_empty());
         // Only that something renders, not what.
         assert!(here.queues.iter().all(Option::is_none));
         // The uploads still leave the line to the render.

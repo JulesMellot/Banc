@@ -65,7 +65,6 @@ fn add(
         sources: sources
             .collect::<Result<_, _>>()
             .context("reading a path")?,
-        import,
         ..Wish::default()
     };
     // What a script reads is the plan as it will be done.
@@ -399,7 +398,7 @@ mod tests {
             |ended: &str| json!({ "group": 0, "name": "CamB", "ended": ended, "code": null });
         let mut brought = json!({
             "cards": [card("copied")], "assets": assets, "failed_total": 0, "renamed_total": 1,
-            "publish_error": null, "complete": true, "import": false
+            "publish_error": null, "complete": true
         });
         let (text, exit) = end(brought.clone());
         assert_eq!(exit, Exit::Good);

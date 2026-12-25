@@ -314,6 +314,7 @@ fn an_export_keeps_its_timeline() {
             base: 0,
             timeline: timeline.map(str::to_owned),
             by_hand: false,
+            in_resolve: false,
         };
         assert_eq!(team.ask(1, request), committed(path, 1));
     };

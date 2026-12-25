@@ -11,8 +11,9 @@ BANC_SIMULATED_FAULT adds what only a script can meet: `not_loadable`,
 `project_leaves`, `silent_library`, `render_starts` and `render_ends` (while
 the bridge reads), `job_added_in_silence`, `status_lost`, and `cut_after:<n>`,
 which ends the script right after its n-th change, `leaves_after:<n>`, when
-the person opens another project, or `dialog_with:<name>`, when Resolve shows
-an error in a dialog during this change.
+the person opens another project, `moves_after:<n>`, when they open the first
+level of the Media Pool, or `dialog_with:<name>`, when Resolve shows an error in
+a dialog during this change.
 
 A media file may be a JSON object with its properties (`fake::Media`).
 
@@ -89,6 +90,8 @@ def changed(name):
     CHANGES.append(name)
     if FAULT == f"leaves_after:{len(CHANGES)}":
         WORLD["current_project"] = "another"
+    if FAULT == f"moves_after:{len(CHANGES)}":
+        ProjectManager({}).GetCurrentProject().data["current_bin"] = ""
     if FAULT == f"dialog_with:{name}":
         WORLD["dialog"] = True
         WORLD["rendering"] = None
@@ -294,7 +297,9 @@ class Clip(Remote):
 
 
 class Folder(Remote):
-    GetUniqueId = None
+    def GetUniqueId(self):
+        """The bins of the tests have one name each."""
+        return "bin " + self.data["name"]
 
     def GetClipList(self):
         return [Clip(clip, self.project) for clip in self.data["clips"]]
@@ -388,7 +393,18 @@ class MediaPool(Remote):
     def SetCurrentFolder(self, folder):
         root = folder.data is self.project["root"]
         self.project["current_bin"] = "" if root else folder.data["name"]
+        # Nobody measured it: the worst case.
+        WORLD["selected"] = []
         changed("SetCurrentFolder")
+        return True
+
+    def GetSelectedClips(self):
+        clips = (find_clip(self.project, one) for one in WORLD["selected"])
+        return [Clip(clip, self.project) for clip in clips if clip is not None]
+
+    def SetSelectedClip(self, clip):
+        WORLD["selected"] = [clip.data["id"]]
+        changed("SetSelectedClip")
         return True
 
     def AddSubFolder(self, folder, name):
@@ -810,14 +826,14 @@ class ProjectManager(Remote):
         if FAULT == "created_by_another":
             changed("CreatedByAnother")
             return None
-        WORLD["current_project"] = project["id"]
+        WORLD.update(current_project=project["id"], selected=[])
         changed("CreateProject")
         return Project(project)
 
     def CloseProject(self, project):
         if WORLD["current_project"] != project.data["id"]:
             return False
-        WORLD["current_project"] = None
+        WORLD.update(current_project=None, selected=[])
         changed("CloseProject")
         return True
 
@@ -828,7 +844,7 @@ class ProjectManager(Remote):
         if project["in_use"]:
             # It offers to open it for reading only.
             open_dialog("LoadProject")
-        WORLD["current_project"] = project["id"]
+        WORLD.update(current_project=project["id"], selected=[])
         WORLD["opened"].append(project["id"])
         changed("LoadProject")
         return Project(project)

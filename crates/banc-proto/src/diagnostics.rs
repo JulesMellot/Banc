@@ -98,6 +98,7 @@ pub enum Code {
     HandshakeFailed,
     HelloFailed,
     HugePagesKept,
+    ImportNotStarted,
     InstallerInUse,
     InterfaceError,
     InternalError,

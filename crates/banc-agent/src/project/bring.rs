@@ -45,9 +45,6 @@ pub struct Wish {
     /// Of the plan that the person saw.
     #[serde(default)]
     pub mark: Option<Hash>,
-    /// They also agreed to put it in Resolve.
-    #[serde(default)]
-    pub import: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,7 +563,6 @@ pub struct Unfinished {
     pub at: i64,
     pub running: bool,
     pub sources: Vec<PathBuf>,
-    pub import: bool,
 }
 
 pub fn look(volume: &Path, name: &str) -> Result<Option<Unfinished>> {
@@ -578,7 +574,6 @@ pub fn look(volume: &Path, name: &str) -> Result<Option<Unfinished>> {
         at: pending.at,
         running: lock(&reports)?.is_none(),
         sources: pending.wish.sources,
-        import: pending.wish.import,
     }))
 }
 
@@ -623,7 +618,6 @@ pub struct Brought {
     pub publish_error: Option<String>,
     /// All that was agreed and could be copied is.
     pub complete: bool,
-    pub import: bool,
 }
 
 /// Goes on with the copy that did not end.
@@ -718,7 +712,6 @@ async fn run(
 
     let mut brought = Brought {
         complete: true,
-        import: pending.wish.import,
         ..Brought::default()
     };
     let mut whole = Whole {

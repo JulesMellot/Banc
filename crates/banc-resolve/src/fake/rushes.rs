@@ -40,6 +40,14 @@ pub enum RenderFault {
     SettingsLost,
 }
 
+/// What Resolve accepts during an import.
+struct Limits {
+    unreadable: Vec<String>,
+    locked: bool,
+    /// Entries.
+    count: usize,
+}
+
 /// The Deliver page of a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Render {
@@ -219,48 +227,53 @@ impl Bin {
         &mut self.bins[found]
     }
 
-    /// Adds the files of a folder that are not `known`. True if its bin
-    /// cannot be made.
+    /// Adds the fresh files of a folder. True if its bin cannot be made.
     fn import(
         &mut self,
         order: &ImportRushes,
         part: &Folder,
         known: &[String],
-        unreadable: &[String],
-        locked: bool,
+        limits: &Limits,
         done: &mut RushesImported,
     ) -> bool {
         let mut wanted = Vec::new();
         let mut read = Vec::new();
         for (entry, files) in group(&part.files, known) {
-            let is_proxy = part.deep && files.iter().any(|file| file.contains("/Proxy/"));
-            read.extend(files);
-            if is_proxy {
+            // The proxies of rushes are linked to their clips, never imported.
+            if part.deep && entry.contains("/Proxy/") {
+                continue;
+            }
+            read.extend(&files);
+            let count = files.len();
+            let fresh = files.into_iter().filter(|file| part.fresh.contains(file));
+            let fresh: Vec<_> = fresh.cloned().collect();
+            if fresh.is_empty() {
                 continue;
             }
             if is_known(&entry.to_lowercase(), known) {
                 done.already += 1;
-            } else if !order.skip.contains(&entry.to_lowercase()) {
-                wanted.push(entry);
+                done.there.extend(fresh);
+            } else if fresh.len() == count {
+                wanted.push((entry, fresh));
+            } else {
+                done.apart.extend(fresh);
             }
         }
-        let unread: Vec<_> = part
-            .files
-            .iter()
-            .filter(|file| !read.contains(file))
-            .collect();
-        done.unread.count += unread.len();
-        done.unread.names.extend(unread.into_iter().cloned());
-        if wanted.is_empty() || locked {
-            return locked && !wanted.is_empty();
+        let unread = part.fresh.iter().filter(|file| !read.contains(file));
+        done.unread.extend(unread.cloned());
+        if wanted.is_empty() || limits.locked {
+            return limits.locked && !wanted.is_empty();
         }
+        let left = limits.count.saturating_sub(done.imported);
+        done.more |= wanted.len() > left;
+        wanted.truncate(left);
         let bin = part.bins.iter().fold(self, |bin, name| bin.at(name));
-        for entry in wanted {
+        for (entry, files) in wanted {
             let root = Path::new(&order.roots[0]).to_owned();
             let path = entry.split('/').fold(root, |at, name| at.join(name));
             let name = entry.rsplit('/').next().unwrap_or(&entry).to_owned();
-            if unreadable.contains(&name) {
-                done.refused.push(entry.to_lowercase());
+            if limits.unreadable.contains(&name) {
+                done.refused.extend(files);
                 continue;
             }
             bin.clips.push(PoolClip {
@@ -270,6 +283,7 @@ impl Bin {
                 ..PoolClip::default()
             });
             done.imported += 1;
+            done.there.extend(files);
         }
         false
     }
@@ -315,8 +329,16 @@ impl World {
     }
 
     pub(super) fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError> {
-        let (locked, unreadable) = (self.bins_locked, self.unreadable.clone());
+        let limits = Limits {
+            unreadable: self.unreadable.clone(),
+            locked: self.bins_locked,
+            count: self.files_per_call.unwrap_or(usize::MAX),
+        };
+        let selected = self.selected.len();
         let project = elsewhere!(self.enter(&order.place)?, Importing);
+        if order.quiet && selected > 1 {
+            return Ok(Importing::Selecting);
+        }
         let clips = project.root.all_clips();
         let known: Vec<_> = clips
             .iter()
@@ -324,12 +346,13 @@ impl World {
             .collect();
         let mut done = RushesImported::default();
         for part in &order.folders {
-            let refused = project
-                .root
-                .import(order, part, &known, &unreadable, locked, &mut done);
+            let refused = project.root.import(order, part, &known, &limits, &mut done);
             if refused {
                 done.later.push(part.bins.clone());
             }
+        }
+        if done.imported > 0 && selected > 1 {
+            self.selected.clear();
         }
         Ok(Importing::Done(done))
     }

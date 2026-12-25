@@ -46,6 +46,7 @@ impl Team {
             base: 0,
             timeline: None,
             by_hand: false,
+            in_resolve: false,
         };
         let reply = self.ask(PAUL, request);
         assert!(matches!(reply, project::Reply::Committed { .. }));
@@ -159,6 +160,7 @@ fn an_old_revision_or_a_version_of_another_project_keeps_a_content() {
         base: 1,
         timeline: None,
         by_hand: false,
+        in_resolve: false,
     };
     team.ask(PAUL, request);
     let request = project::Request::PublishVersion {

@@ -84,6 +84,10 @@ async fn a_file_of_downloads_reaches_the_team() {
     assert_eq!(std::fs::read(&music).unwrap(), b"music");
     assert_eq!(counts(&studio.sync(1, false).await), (0, 2, 0));
     assert_eq!(studio.read(1, "Audio/theme.wav"), b"music");
+    // They have their clips: nobody imports them.
+    for who in [0, 1] {
+        assert_eq!(studio.fresh(who).await, [""; 0]);
+    }
     assert!(!studio.file(0, ".banc/consolidation/copy.tmp").exists());
 
     // The replacement waits, and is asked again: nothing more is written.

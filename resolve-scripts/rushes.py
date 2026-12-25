@@ -167,10 +167,14 @@ class Known:
     """What the Media Pool holds, wherever a person put it since."""
 
     def __init__(self, project, roots):
+        self.roots = roots
         self.files = set()
         self.sequences = {}
-        for clip in bridge.pool_clips(project):
-            path = inside(bridge.clip_path(clip) or "", roots)
+        self.read(bridge.pool_clips(project))
+
+    def read(self, clips):
+        for clip in clips:
+            path = inside(bridge.clip_path(clip) or "", self.roots)
             found = None if path is None else SEQUENCE.match(path)
             if found is not None:
                 before, first, last, after = found.groups()
@@ -284,13 +288,27 @@ def bin_of(session, names):
     return folder
 
 
-def sort_entries(session, request, part, known):
-    """What to give to Resolve, how much is there already, and the files it does not list."""
-    roots = request["roots"]
+class Sorted:
+    """What becomes of the fresh files of a folder, those that no clip ever had."""
+
+    def __init__(self):
+        # Entries to give to Resolve, with what it takes for them.
+        self.wanted = []
+        # How many entries are there already, and their files.
+        self.already = 0
+        self.there = []
+        # In a sequence with images that had a clip once: a person deleted it.
+        self.apart = []
+        # Not listed by Resolve as media.
+        self.unread = []
+
+
+def sort_entries(session, part, known):
+    roots = known.roots
     verified = {plain(path): path for path in part["files"]}
-    skip = {plain(entry) for entry in request["skip"]}
+    fresh = {plain(path): path for path in part["fresh"]}
     storage = bridge.need(session.resolve, "GetMediaStorage")
-    wanted, already, read = [], 0, set()
+    found, read = Sorted(), set()
 
     def is_verified(path):
         """False for what someone added beside the others. Before the grouping:
@@ -304,18 +322,20 @@ def sort_entries(session, request, part, known):
     listed = media_entries(storage, part["folder"], part["deep"])
     for name, source in grouped(filter(is_verified, listed), is_alone):
         entry = inside(name, roots)
-        read.update(files_of(entry))
+        files = files_of(entry)
+        read.update(files)
+        new = [fresh[file] for file in files if file in fresh]
+        if not new:
+            continue
         if known.has(entry):
-            already += 1
-        elif entry not in skip:
-            wanted.append((entry, source))
-    unread = [
-        path
-        for name, path in verified.items()
-        # The proxies of rushes are linked to their clips, never imported.
-        if name not in read and not (part["deep"] and "/proxy/" in name)
-    ]
-    return wanted, already, unread
+            found.already += 1
+            found.there += new
+        elif len(new) == len(files):
+            found.wanted.append((entry, source))
+        else:
+            found.apart += new
+    found.unread = [path for name, path in fresh.items() if name not in read]
+    return found
 
 
 def images_of(pattern):
@@ -323,18 +343,29 @@ def images_of(pattern):
     return [pattern["FilePath"] % number for number in numbers]
 
 
+def has_moved(session, folder):
+    """Whether the person opened another bin. No in doubt."""
+    now = attempt(bridge.call, session.pool, "GetCurrentFolder")
+    known = [one for one in (now, folder) if one is not None and bridge.has(one, "GetUniqueId")]
+    return len(known) == len((now, folder)) and not is_same_thing(now, folder)
+
+
 def import_folder(session, part, wanted, deadline):
     """Gives entries to Resolve in the bin of their folder, for as long as there is time.
 
-    Returns those it was given, None if Resolve does not make or open the bin.
-    A sequence that Resolve refuses becomes its images, in `wanted` too.
+    Returns the bin and those it was given. No bin if Resolve does not make or
+    open it. A sequence that Resolve refuses becomes its images, in `wanted`
+    too. The clips go into the bin that is shown: Banc stops if the person
+    opens another one.
     """
     folder = bin_of(session, part["bins"])
     if folder is None or not session.change(session.pool, "SetCurrentFolder", folder):
-        return None
+        return None, []
     storage = bridge.need(session.resolve, "GetMediaStorage")
     tried = []
-    while len(tried) < len(wanted) and not (tried and time.monotonic() > deadline):
+    while len(tried) < len(wanted) and not (tried and time.monotonic() >= deadline):
+        if has_moved(session, folder):
+            break
         entry, source = wanted[len(tried)]
         if isinstance(source, dict):
             if session.change(session.pool, "ImportMedia", [source]):
@@ -350,58 +381,99 @@ def import_folder(session, part, wanted, deadline):
             batch.append((entry, source))
         session.change(storage, "AddItemListToMediaPool", [path for _, path in batch])
         tried += batch
-    return tried
+    return folder, tried
+
+
+class Glance:
+    """The bin and the clip that the person looks at, for an import beside them."""
+
+    def __init__(self, session):
+        self.session = session
+        self.bin = Place.read(session.pool, "GetCurrentFolder")
+        self.selected = selected_clips(session)
+
+    def restore(self, ours):
+        """`ours` is the bin that the import opened last."""
+        session = self.session
+        if self.bin is None or has_moved(session, ours):
+            return
+        if not is_same_thing(ours, self.bin):
+            attempt(session.change, session.pool, "SetCurrentFolder", self.bin)
+        # Resolve takes one clip only.
+        if len(self.selected) != 1 or not bridge.has(session.pool, "SetSelectedClip"):
+            return
+        identifiers = [
+            [attempt(bridge.call, clip, "GetMediaId") for clip in clips]
+            for clips in (selected_clips(session), self.selected)
+        ]
+        if identifiers[0] != identifiers[1]:
+            attempt(session.change, session.pool, "SetSelectedClip", self.selected[0])
+
+
+def selected_clips(session):
+    """Empty for a version of Resolve that does not tell."""
+    if not bridge.has(session.pool, "GetSelectedClips"):
+        return []
+    return attempt(bridge.call, session.pool, "GetSelectedClips") or []
 
 
 def import_rushes(resolve, request):
-    """Adds the files of verified copies to their bins. Moves and deletes nothing."""
+    """Adds verified files to their bins. Moves and deletes nothing.
+
+    Folder after folder, until the time is over: Resolve answers nobody while
+    it reads files, so each call is short, and the caller waits between two.
+    """
     session = Session(resolve, request)
     elsewhere = session.enter()
     if elsewhere is not None:
         return {"state": elsewhere}
+    if request["quiet"] and len(selected_clips(session)) > 1:
+        # It could not be put back: the person may be about to use them.
+        return {"state": "selecting"}
     deadline = time.monotonic() + request["seconds"]
     if bridge.has(session.pool, "RefreshFolders"):
         # The bins that colleagues made.
         session.change(session.pool, "RefreshFolders")
     known = Known(session.project, request["roots"])
-    already, unread, work = 0, [], []
-    for part in request["folders"]:
-        wanted, there, others = sort_entries(session, request, part, known)
-        already += there
-        unread += others
-        if wanted:
-            work.append((part, wanted))
-    tried, later, more = [], [], False
-    if work:
-        place = Place(session)
-        try:
-            for part, wanted in work:
-                if tried and time.monotonic() > deadline:
-                    more = True
-                    break
-                given = import_folder(session, part, wanted, deadline)
-                if given is None:
-                    later.append(part["bins"])
-                    continue
-                tried += given
-                more = more or len(given) < len(wanted)
-        finally:
-            place.restore()
-    # What Resolve answers is not enough: the Media Pool is read again.
-    known = Known(session.project, request["roots"])
+    done = {name: [] for name in ("there", "refused", "apart", "unread", "later")}
+    imported, already, more = 0, 0, False
+    glance, ours = None, None
+    try:
+        for number, part in enumerate(request["folders"]):
+            if number and (time.monotonic() >= deadline or (ours and has_moved(session, ours))):
+                more = True
+                break
+            found = sort_entries(session, part, known)
+            already += found.already
+            done["there"] += found.there
+            done["apart"] += found.apart
+            done["unread"] += found.unread
+            if not found.wanted:
+                continue
+            glance = glance or Glance(session)
+            folder, tried = import_folder(session, part, found.wanted, deadline)
+            if folder is None:
+                done["later"].append(part["bins"])
+                continue
+            ours = folder
+            more = more or len(tried) < len(found.wanted)
+            # What Resolve answers is not enough: the bin is read again, and
+            # all of them before saying that a file was refused.
+            known.read(bridge.call(folder, "GetClipList") or [])
+            if not all(known.has(entry) for entry, _ in tried):
+                known = Known(session.project, request["roots"])
+            paths = {plain(path): path for path in part["fresh"]}
+            for entry, _ in tried:
+                is_there = known.has(entry)
+                imported += is_there
+                done["there" if is_there else "refused"] += [paths[one] for one in files_of(entry)]
+    finally:
+        if ours is not None:
+            glance.restore(ours)
     elsewhere = session.elsewhere()
     if elsewhere is not None:
         return {"state": elsewhere}
-    refused = [entry for entry, _ in tried if not known.has(entry)]
-    return {
-        "state": "done",
-        "imported": len(tried) - len(refused),
-        "already": already,
-        "refused": refused,
-        "unread": {"count": len(unread), "names": unread[:NAMES_KEPT]},
-        "later": later,
-        "more": more,
-    }
+    return {"state": "done", "imported": imported, "already": already, "more": more, **done}
 
 
 # ------------------------------------------------------------- looking at them

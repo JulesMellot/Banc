@@ -549,11 +549,14 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
         args::ProjectAction::Rushes { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
-            ingest::ready(&volume, &name).and_then(|(cards, away)| {
-                let assets = ingest::ready_assets(&volume, &name)?;
-                let rushes = serde_json::json!({ "cards": cards, "away": away, "assets": assets });
-                Ok(serde_json::json!({ "type": "rushes", "rushes": rushes }))
-            })
+            project::importable::away(&volume, &name)
+                .map(|away| serde_json::json!({ "type": "rushes", "rushes": { "away": away } }))
+        }
+        args::ProjectAction::Importable { name, volume } => {
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            importable(socket, &name, &volume)
+                .await
+                .map(|found| serde_json::json!({ "type": "importable", "importable": found }))
         }
         args::ProjectAction::Restore {
             name,
@@ -571,6 +574,15 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
     };
     print(&format!("{line}\n"))?;
     Ok(code)
+}
+
+async fn importable(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+) -> Result<project::importable::Importable, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    project::importable::look(socket, volume, &found).await
 }
 
 async fn restore_file(

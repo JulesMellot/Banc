@@ -79,7 +79,6 @@
 <Arrivals
   {banc}
   project={project.name}
-  {resolveOpen}
   {dropped}
   {shown}
   withDisk={(then) => projects.withDisk(project, then)}

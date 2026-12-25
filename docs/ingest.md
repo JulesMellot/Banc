@@ -154,11 +154,12 @@ The synchronization takes the hashes of these reports for the files whose size a
 
 ## Into Resolve
 
-Under the cards, **Dans Resolve** has two buttons, **Importer dans Resolve** and **Faire les proxys**. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
+The files of a project [come into Resolve by themselves](#the-import) while it is open there. Under the cards, **Dans Resolve** shows where that stands, and has the button **Faire les proxys**. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
 
 ```sh
 banc-session rushes "Film"            # what became of the last import and proxies
-banc-session rushes --import "Film"
+banc-session rushes --automatic "Film"   # what the session helper runs
+banc-session rushes --import "Film"      # the same for a person, who tries again
 banc-session rushes --plan "Film"     # what there is to render
 banc-session rushes --render "Film"
 banc-session rushes --stop "Film"
@@ -168,13 +169,41 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 
 ### The import
 
-- **Which files**: those of the cards whose copy is complete, read back, and unchanged since, and [the assets dropped](#dropping-anything). They must have been copied on this workstation.
-- **Bins**: `D03`, `CamA`, then `Carte01`: the folders of the card. A card right under `CamA/`, copied by an older version, goes to the bin of the camera, and what was imported there stays. `banc_agent::project::ingest::plan::bins` is the only place that names them.
-- **Bins of the assets**: their folders, `Audio`, `Graphics` or `Media` first. Banc gives only the files that it copied, not the others of the folder.
-- **One click**: with Resolve open, the plan has a box, and the import follows the copy. If it could not be done, the window says why, and that files are not in Resolve yet.
-- **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip is one entry, and Banc groups [the images of a sequence](#image-sequences). An entry comes in only if every file of it is verified.
-- **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone. So a second click, another workstation or a cut in the middle adds nothing twice, and a bin that exists is used.
-- What Resolve refuses, and the files that it does not read, are listed. If Resolve does not make a bin or does not add to it, a colleague may hold it: the window says to try later.
+Nobody has to ask. The session helper looks at the open project after each [observation of Resolve](resolve-bridge.md#the-background-observation), and starts `banc-session rushes --automatic` when files came or left since the last time (`banc_session::rushes::import`). An opening from Banc starts it at once. It adds no look at Resolve of its own.
+
+- **Which files**: every file of the project that is on this workstation, the same as the one of the team, whoever added it. `banc_agent::project::importable` decides, and only reads. Exports, `Proxy/`, `.banc/`, versions and the side files of cameras stay out.
+- **Held back**, and looked at again later: a card copied right now, not whole, or whose copy has a problem; a card or a sequence of which a media file is missing here, or that changed less than 5 minutes ago. A clip that comes later is better than a wrong one.
+- **An original that is only elsewhere** gives nothing here, even if its proxy is here: Resolve would make a clip of the proxy itself. The window names the folder. A workstation that has the originals adds the clips when it opens the project, and this one then sees them with their proxies.
+- **Bins**: `D03`, `CamA`, then `Carte01` for a card, the folders of the project for the rest. A card right under `CamA/`, copied by an older version, goes to the bin of the camera. `banc_agent::project::ingest::plan::bins` is the only place that names those of a card.
+- **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip is one entry, and Banc groups [the images of a sequence](#image-sequences). An entry comes in only if every file of it is here and new to the team.
+- **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone, and a bin that exists is used.
+
+#### Once for the whole team
+
+The server remembers each file that had a clip (`project_files.in_resolve_at`, `banc_server::in_resolve`), and Banc never offers it again. **So a clip that someone deletes, moves or renames stays as they left it**, on every workstation. The server keeps it because it must hold for a machine that joins later, survive the loss of this one, and be in the nightly backup. It is not in Resolve, where a mark on a clip goes away with the clip.
+
+- A new revision of the file and its retirement keep the mark. A file at another path is another file.
+- Files that a person imported from elsewhere, and those of a [project begun without Banc](#a-project-begun-without-banc), have their clip already: they are marked in the commit that publishes them.
+- When the admin says that the project was [deleted in Resolve](projects.md#which-project-of-resolve), the marks go, except those of the files that its last version already knew: the project is made again from it.
+
+#### One machine at a time
+
+The Media Pool is shared, and two machines have the same files to add. The server gives the turn to one (`Request::ImportTurn`), for 10 minutes that the import renews before each call. The others wait and try again.
+
+1. Take the turn, then ask for the files without a mark: nobody else can be adding them.
+2. Give them to Resolve, a few seconds at a time.
+3. Tell the server which ones are in the Media Pool, after each call.
+4. Give the turn back.
+
+A cut between 2 and 3 adds nothing twice: the next import finds the clips there, and only marks them. Without the server, nothing is imported.
+
+#### Leaving the person alone
+
+- **Short calls**: Resolve answers nobody while it reads files. Each call stops after about 10 seconds, between two entries, and Resolve is free between two calls. The window counts the files, and **Arrêter** stops after the current call. It then stays stopped, for this project on this workstation, until **Reprendre le rangement**.
+- **The bin and the selected clip** come back after each call. With several clips selected, nothing is done: they could not all be selected again. If the person opens another bin meanwhile, Banc stops there and leaves them in it.
+- **Not now**: while Resolve renders or shows a dialog, during a consolidation, the proxies or another import, and before a person agreed to the plan of a project begun without Banc. A bin held by a colleague is tried again later, with a quiet line in the window.
+- **Tries** are spaced out, from a minute to about an hour, and start again at once when files came.
+- **What Resolve refuses** or does not read is kept in `.banc/proxies/tried.json`, and not given again on this workstation before **Réessayer** or another version of Resolve. It is not marked: another workstation may read it. Refused files are listed. Files that Resolve does not read are listed only if a person would look for them.
 
 #### Image sequences
 
@@ -184,7 +213,7 @@ Resolve [lists them one image at a time](resolve-behavior.md#image-sequences). B
 - **Formats**: CIN, DPX, EXR, PNG, TGA, TIFF. Never JPEG nor raw formats, and never names like `IMG_`, `DSC_`, `DJI_` or `Scan`: those are photos.
 - **A hole** makes two sequences. So does an image that Banc did not verify: nothing goes over it.
 - **A `%`** in the path: one by one, since Resolve would read it as a part of the pattern.
-- **A sequence that grew** is the same one, and is not imported again. A person gives the new length to its clip in Resolve.
+- **A sequence that grew** is the same one, and is not imported again: its new images stay out. A person gives the new length to its clip in Resolve.
 - **Images already there one by one**, from an older version of Banc: the others come in the same way.
 - **If Resolve refuses the pattern**, the images come in one by one.
 
@@ -235,12 +264,15 @@ If the render settings do not come back as they were, Banc says so and renders n
 - Making a proxy has not run on a real Resolve. The checks `media_storage` and `proxy_command` of the [self-test](resolve-bridge.md#the-self-test) try it.
 - The sound channels are not compared. A clip with a pixel aspect ratio other than 1 is not detected.
 - Two workstations that render the same clip at the same time both do the work. The server keeps the first proxy, and the other is reported.
-- Two workstations that import at the same moment may both make the bin. Banc asks Resolve for the last state just before, no more.
+- A clip that someone deleted before this version of Banc has no mark, and comes back once.
+- If Resolve closes without saving after an import, the clips are lost and their files stay marked: a person imports them by hand. Resolve's live save, on by default, avoids it.
+- A bin that a colleague made a moment ago may not be seen yet, and be made twice.
+- Only a real Resolve can tell how long it takes per file, whether playback suffers, whether a new project asks for its frame rate at the first clip, and how soon colleagues see the clips. The check `import_beside` of the self-test measures the first one.
 - A version made during a render may hold the temporary timeline.
 
 ## A project begun without Banc
 
-[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `Rushes/D01/CamREPRISE/`. Their reports are marked `loose`, even for a whole card, and `existing`: they are not in the list of the cards, no notification tells about them, and "Importer dans Resolve" leaves them alone, because their clips are in the project already.
+[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `Rushes/D01/CamREPRISE/`. Their reports are marked `loose`, even for a whole card, and `existing`: they are not in the list of the cards, no notification tells about them, and [the import](#the-import) leaves them alone, because their clips are in the project already.
 
 ## Limits
 

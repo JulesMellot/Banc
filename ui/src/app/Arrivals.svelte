@@ -4,7 +4,6 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount, untrack } from 'svelte';
 
-  import { rushesBlock } from '../lib/agent';
   import type {
     Brought,
     Commands,
@@ -39,7 +38,6 @@
   let {
     banc,
     project,
-    resolveOpen,
     dropped,
     shown,
     withDisk,
@@ -48,7 +46,6 @@
   }: {
     banc: Commands;
     project: string;
-    resolveOpen: boolean;
     /** What was last dropped on the window: a new object each time. */
     dropped: { paths: string[] } | null;
     shown: boolean;
@@ -61,22 +58,18 @@
   let sources = $state<string[]>([]);
   let plan = $state<DropPlan | null>(null);
   let choices = $state<DropChoice[]>([]);
-  let withResolve = $state(true);
   let reading = $state(false);
   let copying = $state(false);
-  let importing = $state(false);
   let progress = $state<IngestProgress | null>(null);
   let brought = $state<Brought | null>(null);
   let unfinished = $state<Unfinished | null>(null);
-  let inResolve = $state<number | null>(null);
-  let notInResolve = $state('');
   let error = $state('');
   let form = $state<HTMLFormElement | null>(null);
   /** Of the last question: an older answer says nothing any more. */
   let asked = 0;
   let typing: ReturnType<typeof setTimeout> | undefined;
 
-  const busy = $derived(copying || importing || unfinished?.running === true);
+  const busy = $derived(copying || unfinished?.running === true);
 
   function clear() {
     asked += 1;
@@ -84,8 +77,6 @@
     plan = null;
     reading = false;
     brought = null;
-    inResolve = null;
-    notInResolve = '';
     error = '';
   }
 
@@ -151,22 +142,6 @@
     }
   }
 
-  async function toResolve() {
-    importing = true;
-    try {
-      const answer = await banc.rushes(project, 'import');
-      if (answer.state === 'blocked') {
-        const why = rushesBlock(answer.reason, answer.detail);
-        notInResolve = t(why.key, why.values);
-      } else if (answer.state === 'known') {
-        inResolve = answer.import?.imported ?? 0;
-      }
-    } catch (e) {
-      notInResolve = errorMessage(e);
-    }
-    importing = false;
-  }
-
   async function copy(agreed: DropWish | null) {
     clear();
     copying = true;
@@ -177,9 +152,6 @@
       brought = await banc.copyDrop(project, agreed);
     } catch (e) {
       error = errorMessage(e);
-    }
-    if (brought?.import) {
-      await toResolve();
     }
     await look();
     copying = false;
@@ -294,7 +266,7 @@
 </div>
 
 <div class="stack" aria-live="polite">
-  {#if copying && !importing}
+  {#if copying}
     {@const percent = progress?.step === 'copy' ? progress.progress.percent : undefined}
     <p>
       {progress
@@ -305,8 +277,6 @@
       <progress max="100" value={percent} aria-label={t('drop.title')}></progress>
     {/if}
     <p class="muted">{t('drop.background')}</p>
-  {:else if importing}
-    <p>{t('drop.importing')}</p>
   {:else if unfinished?.running}
     <p>{t('drop.running')}</p>
   {:else if reading && plan === null}
@@ -330,7 +300,7 @@
     </div>
   {/if}
 
-  {#if brought && !importing}
+  {#if brought}
     {#each dropEnd(brought) as line, index (index)}
       <p class={line.level} role={line.level === 'bad' ? 'alert' : undefined}>
         {t(line.text.key, line.text.values)}
@@ -359,10 +329,6 @@
         <button class="link" onclick={onSend}>{t('ingest.send')}</button>
       </p>
     {/if}
-    {#if inResolve !== null}<p>{t('drop.in_resolve', { n: inResolve })}</p>{/if}
-    {#if notInResolve}
-      <p role="alert">{t('drop.not_in_resolve', { reason: notInResolve })}</p>
-    {/if}
   {/if}
 </div>
 
@@ -372,7 +338,7 @@
     class="note"
     onsubmit={(event) => {
       event.preventDefault();
-      const agreed = wish(sources, plan, choices, resolveOpen && withResolve);
+      const agreed = wish(sources, plan, choices);
       withDisk(() => void copy(agreed));
     }}
   >
@@ -449,12 +415,6 @@
       {/if}
     </p>
     {#if !plan.fits}<p role="alert">{t('drop.no_space')}</p>{/if}
-    {#if resolveOpen}
-      <label class="check">
-        <input type="checkbox" bind:checked={withResolve} />
-        {t('drop.import')}
-      </label>
-    {/if}
     <div class="actions">
       <button type="submit" disabled={reading || !canStart(plan, choices)}>
         {t('drop.start')}

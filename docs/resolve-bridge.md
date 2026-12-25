@@ -208,7 +208,7 @@ Six commands, in `rushes.py` and `banc_resolve::rushes`. [Adding rushes](ingest.
 
 | Command | What it does |
 |---|---|
-| `import_rushes` | Adds verified entries to the bins of their folders, several folders in a call: a card with its subfolders in one bin, or each folder of assets in its own. Answers `Later` when Resolve does not make the bin or does not add to it. After 60 seconds it says that there is `more` |
+| `import_rushes` | Adds verified entries to the bins of their folders, several folders in a call: a card with its subfolders in one bin, or each folder in its own. Stops after `seconds` and says that there is `more`. Puts the bin and the selected clip of the person back. With `quiet`, answers `Selecting` and does nothing while several clips are selected. Says what became of each file: in the Media Pool, refused, not read, or left `apart` because the rest of its entry was imported before. `later` names the bins that Resolve does not make or fill |
 | `rushes` | Reads the clips of `Rushes/`: path, frames, frame rate, size, proxy, LUT |
 | `start_proxy` | Makes the temporary bin and timeline, adds the job, puts the settings back, starts the job |
 | `follow_proxy` | Percentage and error of one job, by its identifier |
@@ -273,7 +273,7 @@ Resolve gives the same silence when scripting is off, while it starts, while [on
 
 It ignores a temporary project (`Banc render ...`), except to pause the uploads.
 
-`banc_session::presence` holds the only one, and [the versions](projects.md#versions), [consolidation](projects.md#files-imported-from-elsewhere) and [the renders](projects.md#renders-made-in-resolve) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
+`banc_session::presence` holds the only one, and [the versions](projects.md#versions), [consolidation](projects.md#files-imported-from-elsewhere), [the import of the files](ingest.md#the-import) and [the renders](projects.md#renders-made-in-resolve) follow from it. It runs once a minute while Resolve and the tunnel are open, and only if the server knows what to do with it. Lots that need more from Resolve in the background add it to that call.
 
 ## One call
 

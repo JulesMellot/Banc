@@ -1,25 +1,34 @@
 use banc_resolve::fake::{Bin, FakeBridge, Fault, Job, Media, RenderFault};
 
+use super::import::Unit;
 use super::*;
 
-const NOW: i64 = 1_800_000_000;
+pub(super) const NOW: i64 = 1_800_000_000;
 const CARD: [&str; 3] = ["Rushes", "D03", "A2"];
 
 type During = Box<dyn FnOnce(&mut Fake)>;
 
 /// Resolve with a project of Banc, and a card copied into it.
-struct Fake {
-    bridge: FakeBridge,
-    copied: Copied,
-    available: u64,
-    present: bool,
-    now: i64,
+pub(super) struct Fake {
+    pub(super) bridge: FakeBridge,
+    pub(super) found: Importable,
+    pub(super) away: Vec<String>,
+    /// Whose turn it is to import, if it is not ours.
+    pub(super) turn: Option<String>,
+    /// Ours is taken.
+    pub(super) held: bool,
+    /// What the server was told.
+    pub(super) noted: Vec<String>,
+    pub(super) offline: bool,
+    pub(super) available: u64,
+    pub(super) present: bool,
+    pub(super) now: i64,
     /// Between two looks.
-    lasts: i64,
+    pub(super) lasts: i64,
     /// What happens at a look, from the first one.
-    during: BTreeMap<usize, During>,
-    looks: usize,
-    dir: tempfile::TempDir,
+    pub(super) during: BTreeMap<usize, During>,
+    pub(super) looks: usize,
+    pub(super) dir: tempfile::TempDir,
 }
 
 impl Desk for Fake {
@@ -27,9 +36,37 @@ impl Desk for Fake {
         &mut self.bridge
     }
 
-    fn copied(&mut self, _: &Path, name: &str) -> Result<Copied, String> {
+    fn number(&mut self, name: &str) -> Result<i64, String> {
         assert_eq!(name, "Film");
-        Ok(self.copied.clone())
+        Ok(7)
+    }
+
+    fn turn(&mut self, project: i64, hold: bool) -> Result<Option<String>, String> {
+        assert_eq!(project, 7);
+        self.held = hold && self.turn.is_none();
+        Ok(self.turn.clone())
+    }
+
+    /// What was noted is not fresh any more, like on the server.
+    fn importable(&mut self, _: &Path, _: &str) -> Result<Importable, String> {
+        assert!(self.held, "nobody else may list the same files");
+        let mut found = self.found.clone();
+        for unit in &mut found.units {
+            unit.fresh.retain(|path| !self.noted.contains(path));
+        }
+        Ok(found)
+    }
+
+    fn note(&mut self, _: i64, paths: &[String]) -> Result<(), String> {
+        if self.offline {
+            return Err("offline".to_owned());
+        }
+        self.noted.extend_from_slice(paths);
+        Ok(())
+    }
+
+    fn away(&mut self, _: &Path, _: &str) -> Result<Vec<String>, String> {
+        Ok(self.away.clone())
     }
 
     fn format(&mut self, _: &str) -> Result<ProxyFormat, String> {
@@ -59,7 +96,7 @@ impl Desk for Fake {
 
 impl Fake {
     /// With these rushes, written an hour ago.
-    fn new(rushes: &[&str]) -> Self {
+    pub(super) fn new(rushes: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let private = dir.path().join("volume").join("Film").join(LOCAL_DIR);
         fs::create_dir_all(&private).unwrap();
@@ -77,21 +114,20 @@ impl Fake {
         );
         // A person's job, which waits.
         project.render.jobs.push(theirs());
-        let card = Card {
-            folder: CARD.join("/"),
-            bins: vec!["D03".to_owned(), "A2".to_owned()],
-            files: rushes
-                .iter()
-                .map(|name| format!("{}/{name}", CARD.join("/")))
-                .collect(),
-        };
+        let files = rushes.iter();
+        let files = files.map(|name| format!("{}/{name}", CARD.join("/")));
+        let card = unit(&CARD.join("/"), &["D03", "A2"], files.collect());
         let fake = Self {
             bridge,
-            copied: Copied {
-                cards: vec![card],
-                assets: Vec::new(),
-                away: Vec::new(),
+            found: Importable {
+                units: vec![card],
+                ..Importable::default()
             },
+            away: Vec::new(),
+            turn: None,
+            held: false,
+            noted: Vec::new(),
+            offline: false,
             available: 1 << 40,
             present: true,
             now: NOW,
@@ -106,34 +142,34 @@ impl Fake {
         fake
     }
 
-    fn at(mut self, look: usize, during: impl FnOnce(&mut Fake) + 'static) -> Self {
+    pub(super) fn at(mut self, look: usize, during: impl FnOnce(&mut Fake) + 'static) -> Self {
         self.during.insert(look, Box::new(during));
         self
     }
 
-    fn volume(&self) -> PathBuf {
+    pub(super) fn volume(&self) -> PathBuf {
         self.dir.path().join("volume")
     }
 
-    fn project(&self) -> PathBuf {
+    pub(super) fn project(&self) -> PathBuf {
         self.volume().join("Film")
     }
 
     /// A file of the card.
-    fn file(&self, names: &[&str]) -> PathBuf {
+    pub(super) fn file(&self, names: &[&str]) -> PathBuf {
         let card = CARD.iter().fold(self.project(), |at, name| at.join(name));
         names.iter().fold(card, |at, name| at.join(name))
     }
 
-    fn settings(&self) -> PathBuf {
+    pub(super) fn settings(&self) -> PathBuf {
         self.dir.path().join("proxies.json")
     }
 
-    fn shelf(&self) -> Shelf {
+    pub(super) fn shelf(&self) -> Shelf {
         Shelf::of(&self.project())
     }
 
-    fn answer(&mut self, step: Step) -> Answer {
+    pub(super) fn answer(&mut self, step: Step) -> Answer {
         let (settings, volume) = (self.settings(), self.volume());
         let mut said = Vec::new();
         answer(self, &settings, &volume, "Film", step, &mut |one| {
@@ -143,14 +179,14 @@ impl Fake {
         said.remove(0)
     }
 
-    fn known(&mut self, step: Step) -> Known {
+    pub(super) fn known(&mut self, step: Step) -> Known {
         match self.answer(step) {
             Answer::Known(known) => *known,
             other => panic!("{other:?}"),
         }
     }
 
-    fn plan(&mut self) -> Plan {
+    pub(super) fn plan(&mut self) -> Plan {
         match self.answer(Step::Plan) {
             Answer::Plan(plan) => plan,
             other => panic!("{other:?}"),
@@ -158,21 +194,21 @@ impl Fake {
     }
 
     /// Renders until the end, and says what is remembered.
-    fn render(&mut self) -> Run {
+    pub(super) fn render(&mut self) -> Run {
         assert!(self.known(Step::Render).running);
         let known = self.known(Step::Look);
         assert!(!known.running);
         known.run.unwrap()
     }
 
-    fn proxy_of(&self, name: &str) -> Option<String> {
+    pub(super) fn proxy_of(&self, name: &str) -> Option<String> {
         let clips = &self.bridge.world.projects[0].root.bins[0].bins[0].clips;
         let clip = clips.iter().find(|clip| clip.name == name).unwrap();
         clip.proxy.clone()
     }
 
     /// What a person had in Resolve is as it was, with nothing of Banc.
-    fn assert_untouched(&self) {
+    pub(super) fn assert_untouched(&self) {
         let world = &self.bridge.world;
         let project = &world.projects[0];
         assert_eq!(project.render.jobs, [theirs()]);
@@ -193,6 +229,17 @@ impl Fake {
     }
 }
 
+/// Files that nobody imported.
+pub(super) fn unit(folder: &str, bins: &[&str], files: Vec<String>) -> Unit {
+    Unit {
+        folder: folder.to_owned(),
+        bins: bins.iter().map(|&bin| bin.to_owned()).collect(),
+        deep: folder.starts_with("Rushes/"),
+        fresh: files.clone(),
+        files,
+    }
+}
+
 fn theirs() -> Job {
     Job {
         id: "theirs".to_owned(),
@@ -202,18 +249,18 @@ fn theirs() -> Job {
     }
 }
 
-fn write_old(path: &Path, media: &Media) {
+pub(super) fn write_old(path: &Path, media: &Media) {
     media.write(path).unwrap();
     age(path);
 }
 
-fn age(path: &Path) {
+pub(super) fn age(path: &Path) {
     let file = File::options().write(true).open(path).unwrap();
     file.set_modified(SystemTime::now() - Duration::from_secs(3600))
         .unwrap();
 }
 
-fn reason_of(answer: &Answer) -> (&str, Vec<&str>) {
+pub(super) fn reason_of(answer: &Answer) -> (&str, Vec<&str>) {
     match answer {
         Answer::Blocked { reason, detail } => (reason, detail.iter().map(String::as_str).collect()),
         other => panic!("{other:?}"),
@@ -232,83 +279,6 @@ fn stopped_by(run: &Run) -> &str {
         Some(End::Blocked { reason }) => reason,
         other => panic!("{other:?}"),
     }
-}
-
-// ------------------------------------------------------------------- import
-
-#[test]
-fn a_card_comes_once_into_its_bins() {
-    let mut fake = Fake::new(&["A001.mov", "A002.mov"]);
-    let import = fake.known(Step::Import).import.unwrap();
-    assert_eq!((import.imported, import.already), (2, 0));
-    let import = fake.known(Step::Import).import.unwrap();
-    assert_eq!((import.imported, import.already), (0, 2));
-    let bins = &fake.bridge.world.projects[0].root.bins;
-    assert_eq!(bins.len(), 1);
-    assert_eq!(bins[0].name, "D03");
-    assert_eq!(bins[0].bins[0].name, "A2");
-    fake.assert_untouched();
-}
-
-#[test]
-fn assets_come_into_bins_like_their_folders() {
-    let mut fake = Fake::new(&["A001.mov"]);
-    let private = fake.project().join(LOCAL_DIR);
-    fs::create_dir(private.join(INGESTS)).unwrap();
-    let arrived = |at: i64| {
-        fs::write(private.join(INGESTS).join(ARRIVED), at.to_string()).unwrap();
-    };
-    assert!(!fake.known(Step::Look).to_import);
-    arrived(NOW - 5);
-    assert!(fake.known(Step::Look).to_import);
-    let folder = |folder: &str, file: &str| Card {
-        folder: folder.to_owned(),
-        bins: folder.split('/').map(str::to_owned).collect(),
-        files: vec![format!("{folder}/{file}")],
-    };
-    fake.copied.assets = vec![
-        folder("Audio/Musiques", "theme.wav"),
-        folder("Graphics", "logo.png"),
-    ];
-    let known = fake.known(Step::Import);
-    assert!(!known.to_import);
-    assert_eq!(known.import.unwrap().imported, 3);
-    let bins = &fake.bridge.world.projects[0].root.bins;
-    let names: Vec<&str> = bins.iter().map(|bin| &*bin.name).collect();
-    assert_eq!(names, ["D03", "Audio", "Graphics"]);
-    assert_eq!(bins[1].bins[0].name, "Musiques");
-    let import = fake.known(Step::Import).import.unwrap();
-    assert_eq!((import.imported, import.already), (0, 3));
-    fake.assert_untouched();
-    arrived(NOW + 5);
-    assert!(fake.known(Step::Look).to_import);
-
-    // Without any card, and with a bin that a colleague holds.
-    let mut fake = Fake::new(&[]);
-    fake.copied.cards.clear();
-    fake.copied.assets = vec![folder("Audio/Musiques", "theme.wav")];
-    fake.bridge.world.bins_locked = true;
-    let import = fake.known(Step::Import).import.unwrap();
-    assert_eq!(import.later, ["Audio / Musiques"]);
-}
-
-#[test]
-fn what_resolve_does_not_take_is_listed() {
-    let mut fake = Fake::new(&["A001.mov", "A002.mov", "A001.xml"]);
-    fake.bridge.world.unreadable = vec!["A002.mov".to_owned()];
-    let import = fake.known(Step::Import).import.unwrap();
-    assert_eq!(import.imported, 1);
-    assert_eq!(import.refused.count, 1);
-    assert_eq!(import.unread.names, ["Rushes/D03/A2/A001.xml"]);
-}
-
-#[test]
-fn a_bin_held_by_a_colleague_waits() {
-    let mut fake = Fake::new(&["A001.mov"]);
-    fake.bridge.world.bins_locked = true;
-    let import = fake.known(Step::Import).import.unwrap();
-    assert_eq!(import.imported, 0);
-    assert_eq!(import.later, ["D03 / A2"]);
 }
 
 #[test]
@@ -330,14 +300,6 @@ fn nothing_is_done_in_another_project_or_without_resolve() {
         let closed = reason(&BridgeError::ResolveClosed);
         assert_eq!(reason_of(&fake.answer(step)), (closed, vec![]));
     }
-}
-
-#[test]
-fn without_a_complete_card_nothing_is_imported() {
-    let mut fake = Fake::new(&["A001.mov"]);
-    fake.copied.cards.clear();
-    let answer = fake.answer(Step::Import);
-    assert_eq!(reason_of(&answer), ("no_rushes", vec![]));
 }
 
 #[test]
@@ -381,7 +343,7 @@ fn clips_that_get_no_proxy_say_why() {
     write_old(&fake.file(&["B001.mov"]), &lut);
     // Still being written.
     Media::default().write(&fake.file(&["C001.mov"])).unwrap();
-    fake.copied.away = vec!["Rushes/D03/A2/Proxy/D001.mov".to_owned()];
+    fake.away = vec!["Rushes/D03/A2/Proxy/D001.mov".to_owned()];
     let plan = fake.plan();
     assert_eq!(plan.render, 0);
     let skipped: Vec<_> = plan
@@ -511,6 +473,7 @@ fn one_that_fails_does_not_stop_the_others() {
 fn a_render_of_a_person_is_never_disturbed() {
     let mut fake = Fake::new(&["A001.mov"]);
     fake.known(Step::Import);
+    fake.noted.clear();
     fake.bridge.world.rendering = Some("theirs".to_owned());
     for step in [Step::Import, Step::Plan, Step::Render] {
         let answer = fake.answer(step);
@@ -524,6 +487,7 @@ fn a_render_of_a_person_is_never_disturbed() {
 fn a_dialog_that_waits_is_not_the_failure_of_a_clip() {
     let mut fake = Fake::new(&["A001.mov"]);
     fake.known(Step::Import);
+    fake.noted.clear();
     fake.bridge.world.dialog = true;
     for step in [Step::Import, Step::Plan, Step::Render] {
         let answer = fake.answer(step);
@@ -733,6 +697,7 @@ fn settings_not_given_back_stop_the_renders_on_this_version() {
     let answer = fake.answer(Step::Render);
     assert_eq!(reason_of(&answer), ("settings_lost", vec![]));
     // The import does not touch them.
+    fake.noted.clear();
     assert_eq!(fake.known(Step::Import).import.unwrap().already, 1);
     assert!(!fake.known(Step::Resume).lost);
     assert_eq!(fake.render().done, 1);

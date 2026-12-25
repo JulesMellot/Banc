@@ -273,6 +273,12 @@ pub(super) fn copied(root: &Path) -> BTreeMap<String, (Stamp, Hash)> {
         .collect()
 }
 
+/// The files that a clip brought in, with their content.
+pub(super) fn from_resolve(root: &Path) -> impl Iterator<Item = (String, Hash)> {
+    let copies = Copies::load(root, COPIES).all.into_values();
+    copies.map(|copy| (copy.target, copy.hash))
+}
+
 /// The timeline of an export about to be published, if Banc saw its render.
 pub(super) fn timeline_of(root: &Path, path: &str, hash: Hash) -> Option<String> {
     if Class::of(path) != Class::Export {

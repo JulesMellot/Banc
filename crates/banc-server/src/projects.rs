@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::presence::Present;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{archive, history, news, resolve_link, templates, versions};
+use crate::{archive, history, in_resolve, news, resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
@@ -83,6 +83,9 @@ pub fn answer(
             version,
             ago,
         } => archive::matches(db, machine, project, version, ago, now),
+        Request::ImportTurn { project, hold } => in_resolve::turn(db, machine, project, hold, now),
+        Request::NotInResolve { project, after } => in_resolve::missing(db, project, after, now),
+        Request::InResolve { project, paths } => in_resolve::note(db, project, &paths, now),
         Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
         Request::LinkResolve { project, resolve } => {
             resolve_link::record(db, machine, project, resolve, now)
@@ -94,6 +97,7 @@ pub fn answer(
             base,
             timeline,
             by_hand,
+            in_resolve,
         } => {
             if !valid_path(&path) {
                 return Ok(refused(Refusal::BadName));
@@ -113,6 +117,7 @@ pub fn answer(
                     .as_deref()
                     .filter(|name| Class::of(&path) == Class::Export && valid_timeline(name)),
                 by_hand,
+                in_resolve,
             };
             commit(db, machine, &asked, now)
         }
@@ -316,6 +321,8 @@ pub(crate) struct Commit<'a> {
     pub timeline: Option<&'a str>,
     /// Its author sees at this moment what becomes of the file.
     pub by_hand: bool,
+    /// The project of Resolve has a clip with this file.
+    pub in_resolve: bool,
 }
 
 /// The first publication keeps the path. The second one, made without having
@@ -337,6 +344,7 @@ pub(crate) fn commit(
         restored_from,
         timeline,
         by_hand,
+        in_resolve,
     } = *asked;
     let tx = db.transaction()?;
     let Some(next) = next_change(&tx, project)? else {
@@ -361,8 +369,12 @@ pub(crate) fn commit(
                 break (tx.last_insert_rowid(), 1);
             }
             // Already there: a retry, or the same file from two people. The
-            // transaction is dropped, nothing changed.
+            // transaction is dropped, nothing changed in the project.
             Some(file) if file.blob == blob => {
+                drop(tx);
+                if in_resolve {
+                    in_resolve::mark(db, file.id, now)?;
+                }
                 return Ok(Reply::Committed {
                     path: file.path,
                     revision: file.revision,
@@ -419,6 +431,9 @@ pub(crate) fn commit(
             timeline
         ],
     )?;
+    if in_resolve {
+        in_resolve::mark(&tx, file, now)?;
+    }
     let log = |kind: &str, detail: serde_json::Value| {
         let actor = Actor::Machine(machine.id);
         log_event(&tx, now, actor, kind, Some(machine.id), &detail)
@@ -604,6 +619,7 @@ pub(crate) mod tests {
                     base,
                     timeline: None,
                     by_hand: false,
+                    in_resolve: false,
                 },
             )
         }
@@ -702,6 +718,7 @@ pub(crate) mod tests {
             base: 0,
             timeline: None,
             by_hand: false,
+            in_resolve: false,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::NotAnnounced));
         let hash = team.announce(1, b"mine");
@@ -712,6 +729,7 @@ pub(crate) mod tests {
             base: 0,
             timeline: None,
             by_hand: false,
+            in_resolve: false,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::UnknownProject));
         for (name, reason) in [

@@ -66,6 +66,12 @@ pub struct World {
     pub bins_locked: bool,
     /// Names of the media that Resolve does not read.
     pub unreadable: Vec<String>,
+    /// Identifiers of the clips selected in the Media Pool.
+    #[serde(default)]
+    pub selected: Vec<String>,
+    /// An import stops after so many files, as if its time was over.
+    #[serde(default)]
+    pub files_per_call: Option<usize>,
     /// `edit`, `deliver`.
     pub page: String,
     /// Identifier of the job being rendered. Meanwhile Resolve does not say
@@ -220,6 +226,8 @@ impl Default for World {
             fault_clip: None,
             bins_locked: false,
             unreadable: Vec::new(),
+            selected: Vec::new(),
+            files_per_call: None,
             page: "edit".to_owned(),
             rendering: None,
             dialog: false,

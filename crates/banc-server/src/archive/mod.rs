@@ -39,8 +39,11 @@ pub(crate) fn refusal(db: &Connection, request: &Request) -> Result<Option<Refus
         | Request::PublishVersion { project, .. }
         | Request::VersionMatches { project, .. }
         | Request::OpenInResolve { project }
+        | Request::ImportTurn { project, .. }
+        | Request::InResolve { project, .. }
         | Request::LinkResolve { project, .. } => (*project, true),
         Request::Files { project, .. }
+        | Request::NotInResolve { project, .. }
         | Request::Browse { project, .. }
         | Request::History { project, .. }
         | Request::Versions { project, .. } => (*project, false),

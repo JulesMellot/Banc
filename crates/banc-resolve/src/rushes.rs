@@ -23,7 +23,7 @@ pub struct Place {
     pub project: String,
 }
 
-/// Copies that are complete and verified: a card, or the folders of the
+/// Files of the project that no clip ever had: cards, or folders of rushes,
 /// sounds, images and videos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImportRushes {
@@ -33,8 +33,10 @@ pub struct ImportRushes {
     /// first: a colleague may have imported the same files.
     pub roots: Vec<String>,
     pub folders: Vec<Folder>,
-    /// What Resolve refused in the calls before, not to be tried again.
-    pub skip: Vec<String>,
+    /// Nobody asked for it: nothing is done if it disturbs the person.
+    pub quiet: bool,
+    /// For how long to give files to Resolve, which answers nobody meanwhile.
+    pub seconds: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,29 +51,41 @@ pub struct Folder {
     /// The verified files, by their path in the project. Nothing else is
     /// imported.
     pub files: Vec<String>,
+    /// Among them, those to import. The others are only there for the image
+    /// sequences: one of which an image had a clip once does not come back.
+    pub fresh: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Importing {
     Done(RushesImported),
+    /// Several clips are selected, which nothing could put back. Only for a
+    /// quiet import.
+    Selecting,
     OtherLibrary,
     OtherProject,
 }
 
-/// Read back from the Media Pool. Counts clips, as Resolve groups files.
+/// Read back from the Media Pool. Each fresh file of the folders that were
+/// looked at is in one of the lists, unless its bin comes later.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RushesImported {
+    /// Clips, as Resolve groups files.
     pub imported: usize,
     /// There before the call, in any bin.
     pub already: usize,
+    /// The files of all these clips.
+    pub there: Vec<String>,
     /// Given to Resolve, and not in the Media Pool.
     pub refused: Vec<String>,
     /// Files that Resolve does not list as media.
-    pub unread: Names,
+    pub unread: Vec<String>,
+    /// Images that go with others whose clip a person deleted.
+    pub apart: Vec<String>,
     /// Bins that Resolve did not make or open: a colleague may hold them.
     pub later: Vec<Vec<String>>,
-    /// The time was over: ask again.
+    /// The time was over, or the person went to another bin: ask again.
     pub more: bool,
 }
 

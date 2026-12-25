@@ -4,7 +4,7 @@ Pour les monteurs et les étalonneurs. Un texte en gras est un bouton ou un mess
 
 Banc garde les projets de l'équipe au même endroit sur chaque poste, et envoie aux autres ce que vous y ajoutez. Il n'a pas encore servi avec DaVinci Resolve en conditions réelles : gardez vos habitudes de sauvegarde, et signalez ce qui vous étonne.
 
-[Installer et rejoindre](#installer-et-rejoindre-léquipe) · [Bibliothèque](#relier-resolve-à-la-bibliothèque) · [Ouvrir un projet](#ouvrir-un-projet) · [Fichiers](#ajouter-des-fichiers) · [Rushes](#ajouter-les-rushes-dune-carte) · [Ce qui part](#ce-qui-est-envoyé-à-léquipe-et-quand) · [Originaux](#récupérer-les-originaux) · [Faire de la place](#faire-de-la-place) · [Deux versions](#un-fichier-en-deux-versions) · [Revenir en arrière](#revenir-en-arrière) · [Rendus](#demander-un-rendu) · [Avant de partir](#avant-de-partir) · [Mises à jour](#mettre-banc-à-jour) · [Messages](#ce-que-disent-les-messages)
+[Installer et rejoindre](#installer-et-rejoindre-léquipe) · [Bibliothèque](#relier-resolve-à-la-bibliothèque) · [Ouvrir un projet](#ouvrir-un-projet) · [Fichiers](#ajouter-des-fichiers) · [Rushes](#ajouter-les-rushes-dune-carte) · [Dans Resolve](#retrouver-les-fichiers-dans-resolve) · [Ce qui part](#ce-qui-est-envoyé-à-léquipe-et-quand) · [Originaux](#récupérer-les-originaux) · [Faire de la place](#faire-de-la-place) · [Deux versions](#un-fichier-en-deux-versions) · [Revenir en arrière](#revenir-en-arrière) · [Rendus](#demander-un-rendu) · [Avant de partir](#avant-de-partir) · [Mises à jour](#mettre-banc-à-jour) · [Messages](#ce-que-disent-les-messages)
 
 ## Installer et rejoindre l'équipe
 
@@ -72,7 +72,7 @@ Déposez tout sur le projet, dans la fenêtre de Banc : cartes, rushes, sons, im
 
 1. Banc montre **Où iront ces fichiers**. Rien n'est encore copié.
 2. Lisez les lignes en couleur : ce sont celles où Banc devine. Corrigez le jour, la caméra ou la destination.
-3. Laissez cochée la case **Les ranger aussi dans les chutiers de Resolve** si le projet est ouvert dans Resolve, puis cliquez sur **Copier ces fichiers**.
+3. Cliquez sur **Copier ces fichiers**.
 
 Vos sous-dossiers sont gardés, dans le projet comme dans les chutiers. Banc ne touche pas aux fichiers d'origine et n'en remplace aucun : si un nom est déjà pris, il ajoute un numéro. Après une coupure, rebranchez le disque et cliquez sur **Reprendre la copie**.
 
@@ -95,7 +95,15 @@ Il faut pour cela que le NAS de l'équipe soit allumé. Tant qu'il n'a pas tout 
 
 Chaque carte a son dossier : `Carte01`, puis `Carte02` pour la suivante de la même caméra. Banc choisit le numéro et vous le montre avant la copie. Il ne remplace jamais un fichier. Si vous remettez une carte déjà copiée, il la reconnaît et ne copie que ce qui manque.
 
-Ensuite, avec le projet ouvert dans Resolve, **Importer dans Resolve** range les rushes par jour, par caméra et par carte, et le reste comme vos dossiers. **Faire les proxys** fait ceux qui manquent : Resolve est inutilisable pendant ce temps.
+## Retrouver les fichiers dans Resolve
+
+Vous n'avez rien à importer. Quand le projet est ouvert dans Resolve, Banc range ses fichiers dans des chutiers : les rushes par jour, par caméra et par carte, le reste comme vos dossiers. Ceux qui arrivent ensuite, copiés ici ou envoyés par un collègue, y viennent aussi, en quelques minutes.
+
+- _Un plan que vous supprimez, déplacez ou renommez_ reste comme vous l'avez laissé, chez toute l'équipe.
+- _Pour un gros projet_, cela peut durer. Continuez à travailler : Resolve se fige parfois quelques secondes. Sous **Dans Resolve**, vous voyez où il en est et vous pouvez l'**Arrêter**, puis **Reprendre le rangement**.
+- _Des rushes manquent ?_ S'ils ne sont pas sur votre poste, Banc nomme leurs dossiers. Un poste qui les a les range quand il ouvre le projet.
+
+**Faire les proxys** fait ceux qui manquent. Cette fois, Resolve est inutilisable pendant ce temps.
 
 ## Ce qui est envoyé à l'équipe, et quand
 

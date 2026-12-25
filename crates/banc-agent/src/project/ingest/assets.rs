@@ -284,9 +284,6 @@ pub(in super::super) fn copy(
     }
     let _ = fs::remove_dir_all(&folder);
     log.0.sync_all().context("writing the report")?;
-    if done.copied + done.already > 0 {
-        super::arrived(&reports).context("writing the report")?;
-    }
     Ok(done)
 }
 

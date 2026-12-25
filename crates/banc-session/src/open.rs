@@ -38,6 +38,7 @@ use banc_session::jobs::{Ask, Blocked};
 use banc_session::versions;
 use serde::{Deserialize, Serialize};
 
+use crate::rushes::import;
 use crate::{agent_program, ask_agent, library, preferences};
 
 /// Time given to the agent to take the events before this program ends.
@@ -222,7 +223,7 @@ pub fn run(
         let mut here = Here {
             ask: &request,
             socket: &socket,
-            volume,
+            volume: volume.clone(),
             bridge: ScriptBridge::new()?,
             started: Instant::now(),
         };
@@ -230,7 +231,12 @@ pub fn run(
     } else {
         blocked("already_opening")
     };
+    let is_open = matches!(state, State::Opened { .. });
     say(state);
+    if is_open {
+        let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+        import::start_for_opening(&socket, &volume, name);
+    }
 
     // `forward` only returns when the program ends.
     if !events.is_empty() {

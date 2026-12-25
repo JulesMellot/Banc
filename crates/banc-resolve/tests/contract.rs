@@ -2015,6 +2015,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "replace_clip",
             "media_storage",
             "asset_bins",
+            "import_beside",
             "proxy_command",
             "render_command",
             "existing_media",
