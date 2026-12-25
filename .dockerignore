@@ -11,6 +11,7 @@
 !packaging/server/entrypoint.sh
 !packaging/server/reset-password.sh
 !packaging/server/restore.sh
+!packaging/server/check-udp.sh
 !packaging/server/postgres/**
 !packaging/depot/entrypoint.sh
 !packaging/depot/latest-backup.sh
