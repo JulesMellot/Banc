@@ -7,12 +7,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use anyhow::Context;
+use banc_proto::direct::{self, Host};
 use banc_proto::enroll::ServerInfo;
 use banc_proto::keys::{PublicKey, SecretKey};
 use banc_proto::{control, packages as delivery};
 use iroh::endpoint::presets;
 use iroh::protocol::Router as IrohRouter;
-use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
+use iroh::{Endpoint, RelayUrl};
+use tokio::sync::watch;
 
 use crate::auth;
 use crate::backup::{self, Backups};
@@ -48,6 +50,7 @@ pub struct Running {
     switchover: tokio::task::JoinHandle<()>,
     cache: tokio::task::JoinHandle<()>,
     webhook: tokio::task::JoinHandle<()>,
+    reached: tokio::task::JoinHandle<()>,
 }
 
 /// Starts everything. Listening addresses with port 0 get a free port,
@@ -103,6 +106,9 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         .clean()
         .context("cleaning the package store")?;
     state.backups = Backups::new(config);
+    let hosts =
+        direct::setting(&config.iroh.address_discovery).context("iroh.address_discovery")?;
+    state.discovery_hosts = hosts.iter().map(Host::to_string).collect();
     state.review = Review::new(&secret.to_bytes());
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;
@@ -126,20 +132,28 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let own_relay = relay_addr
         .map(|addr| RelayUrl::from_str(&local_relay_url(addr)).context("local relay address"))
         .transpose()?;
-    let relay_mode = match &own_relay {
-        Some(url) => RelayMode::Custom(RelayMap::from(url.clone())),
-        None => RelayMode::Disabled,
-    };
-    let endpoint = Endpoint::builder(presets::Minimal)
+    let discovery = state.connections.discovery.clone();
+    if let Some(relay) = &own_relay {
+        discovery.set_relay(relay.clone());
+    }
+    let endpoint = discovery
+        .configure(Endpoint::builder(presets::Minimal))
         .secret_key(secret)
         .alpns(vec![control::ALPN.to_vec(), delivery::ALPN.to_vec()])
-        .relay_mode(relay_mode)
         .clear_ip_transports()
         .bind_addr(config.iroh.listen)
         .context("iroh address")?
         .bind()
         .await
         .context("starting the iroh endpoint")?;
+    discovery.set_hosts(hosts);
+    let links = state.connections.links.clone();
+    let reached = tokio::spawn({
+        let endpoint = endpoint.clone();
+        // A machine that needs a direct path is behind each link.
+        let (_busy, always) = watch::channel(true);
+        async move { discovery.keep(&endpoint, &links, always).await }
+    });
     state.depots.connect(&endpoint, own_relay);
     let mut protocols = IrohRouter::builder(endpoint)
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
@@ -202,6 +216,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         switchover,
         cache,
         webhook,
+        reached,
     })
 }
 
@@ -219,6 +234,7 @@ impl Running {
         self.switchover.abort();
         self.cache.abort();
         self.webhook.abort();
+        self.reached.abort();
         self.state.connections.close_all();
         self.iroh
             .shutdown()

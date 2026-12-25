@@ -12,6 +12,9 @@
 #                   nothing: Banc's own. `off`: invitations are banc:// links
 # BANC_CACHE_QUOTA_GB  optional, disk space of the media cache, in GB; 0 or
 #                   nothing: no cache
+# BANC_ADDRESS_DISCOVERY  optional, the services that tell the server and the
+#                   workstations their public address, separated by commas;
+#                   nothing: two public ones. `off`: no direct links
 # BANC_LOG_LEVEL    optional, error, warn, info, debug or trace
 set -eu
 
@@ -25,6 +28,7 @@ iroh_port=${BANC_IROH_PORT:-443}
 trusted_proxies=${BANC_TRUSTED_PROXIES:-}
 invite_page=${BANC_INVITE_PAGE:-https://julesmellot.github.io/Banc/}
 cache_quota=${BANC_CACHE_QUOTA_GB:-0}
+address_discovery=${BANC_ADDRESS_DISCOVERY:-}
 log_level=${BANC_LOG_LEVEL:-info}
 
 refuse() {
@@ -49,6 +53,9 @@ case "$invite_page" in
 esac
 case "$cache_quota" in
   *[!0-9]*) refuse "BANC_CACHE_QUOTA_GB is not a number of GB: $cache_quota" ;;
+esac
+case "$address_discovery" in
+  *[!A-Za-z0-9.:,-]*) refuse "BANC_ADDRESS_DISCOVERY is not a list of names: $address_discovery" ;;
 esac
 case "$log_level" in
   error | warn | info | debug | trace) ;;
@@ -89,6 +96,7 @@ trusted_proxies = [$proxies]
 [iroh]
 listen = "0.0.0.0:443"
 public_addrs = [$public_addrs]
+address_discovery = "$address_discovery"
 
 # Off until banc-postgres has written its password (COMPOSE_PROFILES).
 [collaboration]

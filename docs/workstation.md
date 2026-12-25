@@ -87,7 +87,27 @@ A missing key next to an `agent.json` makes the agent forget the enrollment: the
 
 ## Connection to the server
 
-The agent dials the server's iroh identifier with the relay and direct addresses it received at enrollment. After the hello it sends a heartbeat at the interval the server asks (5 minutes), or a report when the inventory changed (Resolve installed or updated). A cut connection is retried after 1 s, then 2, 4… up to 5 minutes. When the server answers that the machine is unknown or revoked, the agent stops trying and its state says `revoked`.
+The agent dials the server's iroh identifier with the relay and direct addresses it received at enrollment. After the hello it sends a heartbeat at the interval the server asks (5 minutes), or a report when the inventory changed (Resolve installed or updated). A cut connection is retried after 1 s, then 2, 4… up to 5 minutes. The connection starts through the relay and becomes [direct](#direct-or-relayed) when it can. When the server answers that the machine is unknown or revoked, the agent stops trying and its state says `revoked`.
+
+## Direct or relayed
+
+The relay of the server is only there for when a direct path fails. [How a direct link comes without an open port](server.md#direct-links-with-no-open-port) is the same for the server, the colleagues of a project and the machines that hold a file. The agent keeps the list of its links (`banc_link::Links`) and says for each one, as it is now:
+
+- whether it is direct or relayed, and since when;
+- its round trip;
+- why it is relayed, when that is known: outgoing UDP is blocked here or on the other side, a router gives another port to each destination, the discovery is off, or a direct path is still being looked for.
+
+`banc status` shows it for the server and every other machine, the window in the details of the workstation, and `banc doctor` has a line `Link`, which is never a failure. The log and the diagnostics get `link_moved` at each change.
+
+**A change of path cuts nothing.** The connections of Resolve go on over the new path: `dev/direct-links.sh` keeps one busy during all its tests. When a direct path goes silent, iroh gives it up after 8 seconds, and the relay takes over. Its own delay is 15 seconds. Less than 8 would give up good paths: iroh sends something every 5 seconds, and a machine that renders may take a while to answer.
+
+**Back to direct.** iroh looks again by itself once a minute. That is long with Resolve open, so the agent asks sooner: after 1 second, then 2, 3, 5… and 12 times at most, over about three and a half minutes. When nobody uses the link, three times in a minute. Each try asks for the public address again, which may have changed, and has both sides send. The count starts again with a new fall, a new link, another network, or when Resolve opens the library or a transfer starts. On a network where a direct link never works, it therefore stops.
+
+**Another network** (sleep, phone, other Wi-Fi) is noticed by iroh, and the address is asked again at once.
+
+The direct path to the server is held all the time: iroh already sent something every 5 seconds on each path, and [the agent stays at 0.05% of CPU or less](measurements.md#lot-819-direct-links-2026-12-25).
+
+**No port asked from the router** (UPnP, NAT-PMP). iroh can do it, and Banc leaves it out: it would keep a port open for incoming calls in the router of each editor's home, for the only case where one router is unpredictable and the other strict. It also brings eight more crates, among them an XML reader for what any device of the network answers.
 
 ## Shared library
 

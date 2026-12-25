@@ -53,6 +53,7 @@ impl Harness {
             [http]
             listen = "127.0.0.1:0"
             [iroh]
+            address_discovery = "off"
             listen = "127.0.0.1:0"
             [relay]
             enabled = {relay}
@@ -349,6 +350,7 @@ async fn enrollment_then_control_channel_then_revocation() {
             services: true,
             tunnel: false,
             collaborators: true,
+            discovery: Vec::new(),
         }
     );
     let online = wait_online(&harness, &cookie, true).await;
@@ -810,7 +812,7 @@ async fn server_key_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let text = format!(
         "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
-         [http]\nlisten = \"127.0.0.1:0\"\n[iroh]\nlisten = \"127.0.0.1:0\"\n\
+         [http]\nlisten = \"127.0.0.1:0\"\n[iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
          [relay]\nenabled = false\n",
         dir.path().join("data").display()
     );
@@ -855,6 +857,9 @@ async fn diagnostics_are_authenticated_bounded_and_safe_to_share() {
         events: vec![event, event],
     };
     assert!(matches!(rpc(&connection, &batch).await, Reply::Ok));
+    // With the discovery off as with it on: the machine does not know.
+    let calling = banc_proto::services::Request::Calling;
+    assert!(matches!(rpc(&connection, &calling).await, Reply::Ok));
     for events in [
         vec![Event {
             component: Component::Server,

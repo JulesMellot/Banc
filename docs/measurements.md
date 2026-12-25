@@ -328,6 +328,36 @@ The space of the disk is read at the heartbeat that already existed.
 
 The indexes that existed are enough: no migration. A first page costs what its folder holds, because it adds up everything below. Not measured: the slow disk of a real VPS.
 
+## Lot 8.19, direct links, 2026-12-25
+
+Between simulated routers, with [`dev/direct-links.sh`](../dev/direct-links.sh): a server behind the NAT of its host with no open port, reached by a proxy that only lets TCP in, and two homes. One way, 2 ms for the server, 5 ms for a home, 10 ms for the proxy. One TCP connection through the tunnel of the library stays busy during the whole test. The rates are those of one machine that plays every part and compiles meanwhile: they compare the two ways and nothing else.
+
+| Link | First answer | Direct after | Round trip, direct | Round trip, relayed | Rate, direct | Rate, relayed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Workstation to server | 0.1 s, by the relay | 0.3 to 0.4 s | 15.2 ms | 54.7 to 55.9 ms | 500 to 646 Mbit/s | 155 to 158 Mbit/s |
+| Between two homes | by the relay | 0.6 s | 20.4 ms | 110.5 ms | 283 Mbit/s | 70 Mbit/s |
+
+| UDP cut while the TCP connection is busy | Result |
+| --- | --- |
+| Cut of 12 s from about 5 s, new port on the router after it | silence of 8.2 s, relayed at 12.9 s, direct again at 17.4 s, about 0.3 s after the network came back |
+| Two cuts of 10 s | relayed at 12.9 s, direct at 15.4 s, relayed at 35.1 s, direct at 37.8 s |
+
+The TCP connection was never cut. Where a direct link is impossible (UDP blocked, a router that changes the port for each destination, discovery off), it stayed relayed, as before this lot.
+
+**On a real network**, one Linux workstation behind an ordinary router asked the two services: an answer each time, the same port for both. The real server was not reached: `banc-check-udp` is for that.
+
+At rest, release build, 60 seconds each, `cargo xtask idle-bench`, then again with `BENCH_DISCOVERY=` for the discovery:
+
+| Program | Before | After, discovery off | After, discovery on |
+| --- | --- | --- | --- |
+| Agent, not enrolled | 6.8 MB, 0.00% | 6.6 MB, 1 tick | 6.6 MB, 0.00% |
+| Agent, enrolled and connected | 13.2 MB, 0.02% (1 tick) | 13.0 MB, 0.02% (1 tick) | 12.8 MB, 0.05% (3 ticks) |
+| Session helper | 5.7 MB, 0.02% (1 tick) | 5.4 MB, 0.02% (1 tick) | 5.6 MB, 0.02% (1 tick) |
+
+A tick is 10 ms, over 60 seconds, and there is one run of each: two ticks more with the discovery on may be its cost or chance. The path to the server is direct in all three columns, on the same machine and not through a router.
+
+iroh already sent something every 5 seconds on each path. So the direct path to the server is held all the time, and nothing more is sent for it.
+
 ## Lot 8.2, archiving a project, 2026-12-24
 
 At rest, `cargo xtask idle-bench`. A depot with nothing to erase waits for a notice and does nothing.

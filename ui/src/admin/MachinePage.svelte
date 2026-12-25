@@ -5,6 +5,7 @@
   import { systemText } from '../lib/format';
   import { presenceOf } from '../lib/home';
   import { t } from '../lib/i18n';
+  import { wayText, whyKey } from '../lib/link';
   import { foundKey, stateKey } from '../lib/manifest';
   import { revokeQuestion } from '../lib/revoke';
   import { hrefOf } from '../lib/routes';
@@ -124,6 +125,13 @@
       {#if live && report?.resolve_installer}
         <small>{t(`grid.resolve.${report.resolve_installer.phase}`)}</small>
       {/if}
+    </Row>
+  {/if}
+  {#if live && machine.way}
+    {@const why = whyKey(machine.way, 'server')}
+    <Row title={t('machines.link')}>
+      {wayText(machine.way)}
+      {#if why}<small>{t(why)}</small>{/if}
     </Row>
   {/if}
   <Row title={t('machines.system')}>

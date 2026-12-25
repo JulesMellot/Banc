@@ -6,12 +6,14 @@
 mod args;
 
 use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Context;
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
 use banc_proto::diagnostics::Component;
+use banc_proto::direct;
 use banc_server::config::Config;
 use banc_server::{server, state};
 
@@ -68,6 +70,7 @@ fn run() -> anyhow::Result<()> {
             ));
         }
         args::Command::Restore(path) => return restore(&Config::load(&path)?),
+        args::Command::CheckUdp(path) => return check_udp(path.as_deref()),
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -127,6 +130,25 @@ fn choose_password(config: &Config, admin: Option<&str>) -> anyhow::Result<()> {
          {RESET_EFFECTS}\n\
          After many failed attempts, signing in may have to wait up to 15 minutes.\n"
     ))
+}
+
+/// Opens nothing and changes nothing: the server may run meanwhile.
+fn check_udp(config: Option<&Path>) -> anyhow::Result<()> {
+    let setting = match config {
+        Some(path) => Config::load(path)?.iroh.address_discovery,
+        None => String::new(),
+    };
+    let mut hosts = direct::setting(&setting).context("iroh.address_discovery")?;
+    let off = hosts.is_empty();
+    if off {
+        hosts = direct::setting("")?;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let checked = runtime.block_on(banc_link::check(&hosts))?;
+    print(&banc_server::reach::text(&hosts, off, &checked))
 }
 
 /// See [`banc_server::backup::restore`]. The server that runs meanwhile is

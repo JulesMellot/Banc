@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::Event;
+use crate::direct::Outside;
 use crate::hash::Hash;
 use crate::keys::PublicKey;
 use crate::machine::MachineRole;
@@ -21,9 +22,17 @@ pub enum Request {
     Diagnostics {
         events: Vec<Event>,
     },
+    /// Where the other machines may call this one, first at the connection,
+    /// then each time it changes.
     Ready {
         addresses: Vec<SocketAddr>,
+        #[serde(default)]
+        outside: Outside,
     },
+    /// This machine just said where it is, for a direct link: the server may
+    /// show its own address for a moment. An older one refuses, and the link
+    /// stays as it is.
+    Calling,
     Announce {
         hash: Hash,
         size: u64,

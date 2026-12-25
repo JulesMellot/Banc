@@ -359,6 +359,7 @@ mod tests {
                 update: None,
                 tunnel: TunnelState::Open,
                 latency_ms: None,
+                ways: None,
                 volume: banc_proto::local::VolumeStatus::default(),
             },
             after_probe: None,

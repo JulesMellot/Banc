@@ -14,6 +14,7 @@ mod traffic;
 mod uplink;
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,7 +24,9 @@ use banc_blobs::transfer::{self, Served, TransferError};
 use banc_blobs::{Entry, Hash, Store};
 use banc_proto::control::read_frame;
 use banc_proto::diagnostics::item_tag;
+use banc_proto::direct::callable;
 use banc_proto::keys::PublicKey;
+use banc_proto::local::{Purpose, Ways};
 use banc_proto::machine::MachineRole;
 use banc_proto::project;
 use banc_proto::services::{Reply, Request, Source, MAX_ADDRS, MAX_SIZE, PAGE};
@@ -246,6 +249,7 @@ impl Files {
             connection.close(1u32.into(), b"refused");
             return Ok(());
         }
+        self.link.follow(Purpose::Files, connection);
         let size = request.size;
         let started = Instant::now();
         // Thousands of them for a card: no line in the log for each.
@@ -319,9 +323,9 @@ impl Files {
         self.uplink.set_busy(time);
     }
 
-    /// See [`crate::control::latency_ms`].
-    pub fn latency_ms(&self) -> Option<u32> {
-        crate::control::latency_ms(self.link.server.borrow().as_ref()?)
+    /// See [`crate::control::Link::ways`].
+    pub fn ways(&self) -> Ways {
+        self.link.ways()
     }
 
     /// A request to the server that is not about files.
@@ -398,8 +402,8 @@ impl Files {
 
     async fn connect(&self, source: &Source, relay: bool) -> anyhow::Result<Connection> {
         let mut addr = EndpointAddr::new(source.key);
-        for address in &source.addresses {
-            addr = addr.with_ip_addr(*address);
+        for address in self.addresses(source) {
+            addr = addr.with_ip_addr(address);
         }
         if let Some(url) = self.relay.as_ref().filter(|_| relay) {
             addr = addr.with_relay_url(url.clone());
@@ -409,7 +413,19 @@ impl Files {
         } else {
             HANDSHAKE
         };
-        Ok(timeout(wait, self.endpoint.connect(addr, transfer::ALPN)).await??)
+        let connection = timeout(wait, self.endpoint.connect(addr, transfer::ALPN)).await??;
+        self.link.follow(Purpose::Files, &connection);
+        Ok(connection)
+    }
+
+    /// Where a source may be called, whatever it or the server says.
+    fn addresses(&self, source: &Source) -> Vec<SocketAddr> {
+        if source.key == self.team.server_info.endpoint_id {
+            // Known from the enrollment.
+            return source.addresses.clone();
+        }
+        let mine: Vec<_> = self.endpoint.addr().ip_addrs().map(|a| a.ip()).collect();
+        callable(&source.addresses, &mine)
     }
 
     /// Whether this source can be tried this way.
@@ -419,7 +435,7 @@ impl Files {
             && if relay {
                 self.relay.is_some()
             } else {
-                !source.addresses.is_empty()
+                !self.addresses(source).is_empty()
             }
     }
 

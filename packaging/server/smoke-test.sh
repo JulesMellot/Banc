@@ -9,6 +9,8 @@ export BANC_IMAGE="${1:-banc-server:latest}"
 export BANC_POSTGRES_IMAGE="${2:-banc-server:postgres}"
 export BANC_DOMAIN=localhost
 export BANC_PUBLIC_IP=127.0.0.1
+# Nobody outside is asked anything during a test.
+export BANC_ADDRESS_DISCOVERY=off
 
 # Caddy on 127.0.0.1 only: some of GitHub's machines have a program that
 # listens on 127.0.0.2:443, and Docker then refuses 0.0.0.0:443.

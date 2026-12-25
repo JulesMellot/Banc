@@ -16,6 +16,7 @@ repository = "https://github.com/JulesMellot/Banc"
 [workspace.dependencies]
 banc-backup = { path = "crates/banc-backup" }
 banc-blobs = { path = "crates/banc-blobs" }
+banc-link = { path = "crates/banc-link" }
 banc-platform = { path = "crates/banc-platform" }
 banc-proto = { path = "crates/banc-proto" }
 banc-resolve = { path = "crates/banc-resolve" }
@@ -44,11 +45,11 @@ include_dir = "0.7.4"
 # Compares names with accents, which macOS may write in two ways. The URLs of
 # iroh already bring it.
 icu_normalizer = { version = "2.2", default-features = false, features = ["compiled_data"] }
-iroh = { version = "1.4.1", default-features = false, features = ["tls-ring"] }
-iroh-base = { version = "1.4.1", default-features = false, features = ["key"] }
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring"] }
+iroh-base = { version = "1.7.0", default-features = false, features = ["key"] }
 # The io traits of bao-tree, without their tokio adapters.
 iroh-io = { version = "0.6.2", default-features = false }
-iroh-relay = { version = "1.4.1", default-features = false, features = ["server"] }
+iroh-relay = { version = "1.7.0", default-features = false, features = ["server"] }
 keyring-core = "1.0.1"
 lexopt = "0.3.2"
 # Already there through tray-icon and tao.

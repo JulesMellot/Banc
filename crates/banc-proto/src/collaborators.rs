@@ -96,6 +96,9 @@ pub struct Collaborator {
     pub open: bool,
     /// Where it may be reached directly.
     pub addresses: Vec<SocketAddr>,
+    /// Its name in the team, to show. Empty from an older server.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// What a workstation needs to know of the others.
@@ -220,6 +223,7 @@ mod tests {
             first_port,
             open: true,
             addresses: Vec::new(),
+            name: String::new(),
         };
         let team = |machines| Team {
             address: Ipv4Addr::new(127, 77, 0, 1),

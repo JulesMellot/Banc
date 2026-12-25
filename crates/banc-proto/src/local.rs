@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::keys::Fingerprint;
+use crate::direct::Way;
+use crate::keys::{Fingerprint, PublicKey};
 use crate::machine::{Inventory, MachineRole, PersonRole};
 use crate::packages::WorkstationReport;
 
@@ -437,8 +438,40 @@ pub struct AgentStatus {
     /// measures it. `None`: not connected, or an older agent.
     #[serde(default)]
     pub latency_ms: Option<u32>,
+    /// How the open links travel now. `None`: an older agent.
+    #[serde(default)]
+    pub ways: Option<Box<Ways>>,
     #[serde(default)]
     pub volume: VolumeStatus,
+}
+
+/// The open links of a machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ways {
+    /// `None`: not connected.
+    pub server: Option<Way>,
+    pub peers: Vec<PeerWay>,
+}
+
+/// An open link to another machine of the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerWay {
+    pub key: PublicKey,
+    /// Its name in the team. `None`: this machine was not told.
+    pub name: Option<String>,
+    pub purpose: Purpose,
+    #[serde(flatten)]
+    pub way: Way,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Between the Resolves of two workstations.
+    Collaboration,
+    Files,
+    #[serde(other)]
+    Unknown,
 }
 
 /// The tunnel to the team's PostgreSQL.

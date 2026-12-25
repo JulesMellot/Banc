@@ -41,6 +41,8 @@ fn main() -> anyhow::Result<()> {
     let cache = std::env::var("BENCH_CACHE_GB").map_or(String::new(), |quota| {
         format!("[cache]\nquota_gb = {quota}\n")
     });
+    // Nobody outside is asked, unless a measurement is about that.
+    let discovery = std::env::var("BENCH_DISCOVERY").unwrap_or_else(|_| "off".to_owned());
     let (relay, iroh) = (free_port(&address)?, free_port(&address)?);
     let public_addrs = if relay_only {
         String::new()
@@ -50,7 +52,7 @@ fn main() -> anyhow::Result<()> {
     let text = format!(
         "data_dir = '{dir}'\npublic_url = \"http://localhost:8080\"\n\
          [http]\nlisten = \"{address}:0\"\n\
-         [iroh]\nlisten = \"{address}:{iroh}\"\npublic_addrs = [{public_addrs}]\n\
+         [iroh]\naddress_discovery = \"{discovery}\"\nlisten = \"{address}:{iroh}\"\npublic_addrs = [{public_addrs}]\n\
          [relay]\nlisten = \"{address}:{relay}\"\nurl = \"http://localhost:{relay}\"\n\
          {collaboration}{cache}"
     );

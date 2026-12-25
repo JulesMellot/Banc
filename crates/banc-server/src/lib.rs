@@ -28,6 +28,7 @@ pub mod notices;
 pub mod packages;
 pub mod presence;
 pub mod projects;
+pub mod reach;
 pub mod recovery;
 pub mod relay;
 pub mod relay_proxy;

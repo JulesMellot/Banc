@@ -25,7 +25,9 @@ use std::time::Duration;
 
 use banc_platform::loopback::{self, Hold};
 use banc_proto::collaborators::{window, Collaborator, Team, FIRST_PORT, LAST_PORT};
+use banc_proto::direct::callable;
 use banc_proto::keys::PublicKey;
+use banc_proto::local::Purpose;
 use banc_proto::services::{Reply, Request};
 use banc_tunnel::peer::{self, Lost, Way};
 use iroh::endpoint::Connection;
@@ -34,7 +36,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 
-use crate::control::{relayed, Link};
+use crate::control::{self, relayed, Link};
 use crate::lock;
 
 use aliases::Aliases;
@@ -229,6 +231,7 @@ impl Station<'_> {
     }
 
     fn adopt(&mut self, team: Team) {
+        self.link.learn_names(&team);
         self.colleagues.retain(|key, known| {
             team.machines.iter().any(|one| {
                 one.key == *key
@@ -267,23 +270,26 @@ impl Station<'_> {
             preparing: AtomicBool::new(false),
         });
         let (endpoint, relay, key) = (self.endpoint.clone(), self.relay.clone(), info.key);
-        let known = reach.clone();
+        let (known, links) = (reach.clone(), self.link.links.clone());
         let dial: Dial = Box::new(move || {
             let mut addr = EndpointAddr::new(key);
-            for address in lock(&known.addresses).iter() {
-                addr = addr.with_ip_addr(*address);
+            let mine: Vec<_> = endpoint.addr().ip_addrs().map(|a| a.ip()).collect();
+            for address in callable(&lock(&known.addresses), &mine) {
+                addr = addr.with_ip_addr(address);
             }
             // Both at once: iroh keeps the direct path when there is one.
             if let Some(url) = &relay {
                 addr = addr.with_relay_url(url.clone());
             }
-            let endpoint = endpoint.clone();
+            let (endpoint, links) = (endpoint.clone(), links.clone());
             Box::pin(async move {
                 let connecting = endpoint.connect(addr, peer::ALPN);
                 let connection = tokio::time::timeout(DIAL, connecting)
                     .await
                     .map_err(|_| "timed out".to_owned())?
                     .map_err(|error| error.to_string())?;
+                let purpose = control::Purpose::Peer(Purpose::Collaboration);
+                links.follow(purpose, true, &connection);
                 tracing::info!(name: "collaborator_linked", relayed = relayed(&connection), "connected to the workstation of a colleague");
                 Ok(connection)
             })

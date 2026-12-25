@@ -76,6 +76,10 @@ pub enum ServerMessage {
         /// library, and knows the requests of [`crate::collaborators`].
         #[serde(default)]
         collaborators: bool,
+        /// The services that tell a machine its public address, see
+        /// [`crate::direct`]. Empty when the admin turned them off.
+        #[serde(default)]
+        discovery: Vec<String>,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
@@ -108,6 +112,9 @@ pub enum ServerMessage {
     /// notice: the session helper asks with [`crate::services::Request::News`],
     /// and looks again at the cards that waited for the depot.
     NewsWaiting,
+    /// What the server knows of its own way out, for a workstation to say why
+    /// its link is relayed.
+    Outside { outside: crate::direct::Outside },
     /// Another machine opened or closed the shared library, or changed its
     /// network. Only a notice: a workstation whose Resolve runs asks with
     /// [`crate::services::Request::Collaborators`].
@@ -223,6 +230,28 @@ mod tests {
                 ..
             }
         ));
+        // Nobody to ask for an address: the links stay as they were.
+        let ServerMessage::Welcome { discovery, .. } = message else {
+            unreachable!()
+        };
+        assert!(discovery.is_empty());
+    }
+
+    /// A message that an older agent does not know must read as such: it
+    /// goes on after an unknown word, and ends the connection for the rest.
+    #[tokio::test]
+    async fn an_older_agent_skips_what_it_does_not_know() {
+        let json = br#"{"type":"of_a_later_version","outside":"open"}"#;
+        let mut buffer = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
+        buffer.extend_from_slice(json);
+        write_frame(&mut buffer, &ServerMessage::CatalogChanged)
+            .await
+            .unwrap();
+        let mut reader = buffer.as_slice();
+        let first = read_frame::<_, ServerMessage>(&mut reader).await;
+        assert!(matches!(first, Err(FrameError::Json(_))));
+        let next = read_frame::<_, ServerMessage>(&mut reader).await.unwrap();
+        assert_eq!(next, Some(ServerMessage::CatalogChanged));
     }
 
     #[tokio::test]

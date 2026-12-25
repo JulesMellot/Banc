@@ -51,6 +51,8 @@ pub struct AppState {
     pub setup: Mutex<Option<SetupToken>>,
     /// Open control connections.
     pub connections: Registry,
+    /// Named in the welcome, see [`banc_proto::direct`].
+    pub discovery_hosts: Vec<String>,
     /// Who has which project open in Resolve.
     pub present: Present,
     /// Who can reach whose Resolve.
@@ -124,6 +126,7 @@ impl AppState {
             relay_follows_public_url,
             setup: Mutex::new(None),
             connections: Registry::default(),
+            discovery_hosts: Vec::new(),
             present: Present::default(),
             collaborators: Collaborators::default(),
             renders: Board::default(),

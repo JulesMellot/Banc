@@ -17,7 +17,7 @@ fn config(data_dir: &Path, port: u16) -> ServerConfig {
     let text = format!(
         "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
          [http]\nlisten = \"127.0.0.1:0\"\n\
-         [iroh]\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
+         [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
          [relay]\nenabled = false\n",
         data_dir.display()
     );

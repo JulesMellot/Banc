@@ -71,6 +71,7 @@ pub(crate) async fn run(
             _ = offered.wait_for(|offered| !*offered) => {}
         }
         link.library_open.send_replace(false);
+        link.library_used.send_replace(false);
     }
 }
 
@@ -117,11 +118,13 @@ async fn follow_resolve(
         tracing::info!(name: "tunnel_opened", address = %settings.address, "Resolve is open: tunnel to the shared library opened");
         let linked = settings.collaborators && *link.own_address.borrow();
         link.library_open.send_replace(linked);
+        link.library_used.send_replace(true);
         tokio::select! {
             () = carry(endpoint, enrolled, shared, link, settings, &listener, first) => {}
             () = until_closed(settings) => {}
         }
         link.library_open.send_replace(false);
+        link.library_used.send_replace(false);
         port = Some(listener);
         shared.set_tunnel(TunnelState::WaitingForResolve);
         tracing::info!(name: "tunnel_closed", "Resolve is closed: tunnel closed");

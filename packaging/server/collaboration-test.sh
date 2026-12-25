@@ -76,7 +76,7 @@ docker run -d --name "$postgres" --network "$net-library" --network-alias banc-p
 docker run -d --name "$server" --network "$net-office" -p 127.0.0.1::8080 $closed \
   --tmpfs /run/banc:uid=10001,gid=10001,mode=0700 -v "$net-secret:/var/lib/banc-postgres:ro" \
   -e BANC_DOMAIN=banc.test --entrypoint sh "$server_image" \
-  -c 'BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
+  -c 'BANC_ADDRESS_DISCOVERY=off BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
 docker network connect "$net-library" "$server"
 docker create --name "$caddy" --network "$net-office" --network-alias banc.test caddy:2-alpine \
   caddy reverse-proxy --from https://banc.test --to "$server:8080" --internal-certs >/dev/null

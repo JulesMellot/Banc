@@ -348,6 +348,7 @@ dependencies = [
  "anyhow",
  "banc-backup",
  "banc-blobs",
+ "banc-link",
  "banc-platform",
  "banc-proto",
  "banc-resolve",
@@ -397,6 +398,22 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "banc-link"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "banc-proto",
+ "banc-tunnel",
+ "futures-util",
+ "iroh",
+ "iroh-relay",
+ "rcgen",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -459,6 +476,7 @@ dependencies = [
  "axum",
  "banc-backup",
  "banc-blobs",
+ "banc-link",
  "banc-platform",
  "banc-proto",
  "banc-tunnel",

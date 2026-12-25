@@ -3,6 +3,7 @@
 
 import type { OlderResolve } from './agent';
 import type { Agreement, ArchiveStanding } from './archive';
+import type { Way } from './link';
 
 export type Os = 'macos' | 'windows' | 'linux';
 export type MachineRole = 'workstation' | 'depot' | 'render';
@@ -238,6 +239,8 @@ export interface Machine {
   resolve: { edition: 'studio' | 'free' | null; version: string } | null;
   revoked_at: number | null;
   online: boolean;
+  /** How its connection travels, seen from the server. Absent: offline. */
+  way?: Way;
   /** Someone else in the library has a newer Resolve. Absent: no one. */
   older_resolve?: OlderResolve;
 }
