@@ -59,6 +59,8 @@ If the server's admin key does not match the fingerprint, the agent refuses and 
 
 If the service is not registered, the window offers to install it. A registered service that does not answer is only restarting, most often for an update: the window says so and waits, and offers a restart (administrator password) after 45 seconds, or 5 minutes during an update. The OS asks for the administrator password once (`banc_platform::elevate`), then runs `banc-agent service install`, which registers and starts the service: systemd unit `banc-agent.service`, launchd daemon `com.banc.agent`, Windows service `BancAgent`.
 
+The launchd daemon has the type `Standard`, never `Background`, which made the transfers of a Mac five times slower ([measurements](measurements.md)). An agent registered before that corrects its file at its start, and launchd reads it at the next start of the Mac.
+
 ## What the agent keeps
 
 | What | macOS | Windows | Linux |

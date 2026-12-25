@@ -103,6 +103,9 @@ fn is_loaded() -> bool {
 /// `KeepAlive` already restarts the service. Installs the tray icon for the
 /// next logins, and starts it now for the user at the screen.
 pub(super) fn keep_running(session: &Path) -> std::io::Result<()> {
+    if let Err(error) = leave_background() {
+        tracing::warn!(name: "service_type_failed", "changing the type of the service: {error}");
+    }
     let path = session_plist_path();
     let text = super::session_plist(session);
     if std::fs::read_to_string(&path).is_ok_and(|current| current == text) {
@@ -115,6 +118,22 @@ pub(super) fn keep_running(session: &Path) -> std::io::Result<()> {
         let _ = launchctl(&["bootout", &format!("{domain}/{SESSION_LABEL}")]);
         launchctl(&["bootstrap", &domain, &path.to_string_lossy()])?;
     }
+    Ok(())
+}
+
+/// launchd reads the file again at the next start of the machine, or when the
+/// service is installed again: this process keeps its type until then. Written
+/// aside first, a cut must not leave the machine without its service.
+fn leave_background() -> std::io::Result<()> {
+    let path = plist_path();
+    let current = std::fs::read_to_string(&path)?;
+    let Some(text) = super::without_background(&current) else {
+        return Ok(());
+    };
+    let aside = path.with_extension("new");
+    std::fs::write(&aside, text)?;
+    std::fs::rename(&aside, &path)?;
+    tracing::info!(name: "service_type_changed", "the service runs at full speed from the next start of this Mac");
     Ok(())
 }
 

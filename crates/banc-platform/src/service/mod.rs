@@ -135,6 +135,10 @@ pub fn is_own_unit(text: &str) -> bool {
 }
 
 /// launchd property list of the agent.
+///
+/// Never `Background`: macOS then holds back the processor, the disk and the
+/// timers of the service, and files left a Mac five times slower than its
+/// network allows (`docs/measurements.md`).
 pub fn launchd_plist(program: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -153,12 +157,20 @@ pub fn launchd_plist(program: &Path) -> String {
 	<key>KeepAlive</key>
 	<true/>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Standard</string>
 </dict>
 </plist>
 "#,
         xml_escape(&program.display().to_string())
     )
+}
+
+/// The property list to write instead of `current`, one of the versions that
+/// asked for `Background`. `None` when there is nothing to change.
+pub fn without_background(current: &str) -> Option<String> {
+    let old = "<key>ProcessType</key>\n\t<string>Background</string>";
+    let new = "<key>ProcessType</key>\n\t<string>Standard</string>";
+    current.contains(old).then(|| current.replace(old, new))
 }
 
 /// launchd property list of the tray icon. A crash brings it back; choosing
@@ -267,6 +279,16 @@ mod tests {
         assert!(is_own_unit(&unit));
         assert!(!is_own_unit(&unit.replace("RestartSec=5", "RestartSec=9")));
         assert!(!is_own_unit(""));
+    }
+
+    #[test]
+    fn an_old_service_loses_its_background_type() {
+        let plist = launchd_plist(Path::new("/Applications/Banc.app/banc-agent"));
+        let old = plist.replace("<string>Standard</string>", "<string>Background</string>");
+        assert_ne!(old, plist);
+        assert_eq!(without_background(&old), Some(plist.clone()));
+        assert_eq!(without_background(&plist), None, "written once");
+        assert_eq!(without_background(""), None);
     }
 
     #[test]
