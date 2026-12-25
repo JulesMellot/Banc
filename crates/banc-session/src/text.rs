@@ -1,20 +1,65 @@
 //! Interface text of the tray icon, read from the same `fr.json` as the
 //! window: one place for all French text.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::LazyLock;
 
 use banc_platform::tray::TrayStatus;
 use banc_proto::local::{AgentStatus, Connection, TunnelState, UpdatePhase};
 use banc_proto::news::Notice;
 use banc_proto::switchover::Step;
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 
 static FR: &str = include_str!("../../../ui/src/lib/i18n/fr.json");
 
+/// The keys that this program reads, by their beginning. The file holds more
+/// than two thousand texts for the window: none of them is kept here, where
+/// they would stay in memory for the whole session.
+const KEPT: [&str; 5] = [
+    "tray.",
+    "notice.",
+    "queue.failed",
+    "connection.",
+    "error.agent_unreachable",
+];
+
+#[derive(Default)]
 pub struct Text(HashMap<String, String>);
 
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Kept;
+        impl<'de> Visitor<'de> for Kept {
+            type Value = Text;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("the interface text")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Text, A::Error> {
+                let mut kept = HashMap::new();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if KEPT.iter().any(|start| key.starts_with(start)) {
+                        kept.insert(key.into_owned(), map.next_value()?);
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(Text(kept))
+            }
+        }
+        deserializer.deserialize_map(Kept)
+    }
+}
+
 impl Text {
-    pub fn load() -> Self {
-        Self(serde_json::from_str(FR).unwrap_or_default())
+    /// Read once: the icon asks for it every minute.
+    pub fn load() -> &'static Self {
+        static TEXT: LazyLock<Text> =
+            LazyLock::new(|| serde_json::from_str(FR).unwrap_or_default());
+        &TEXT
     }
 
     /// The text of `key`, or the key itself if missing (tests catch that).
@@ -166,6 +211,15 @@ mod tests {
         ] {
             assert_ne!(text.get(key), key, "{key} missing from fr.json");
         }
+    }
+
+    #[test]
+    fn only_the_texts_of_this_program_are_kept() {
+        let text = Text::load();
+        for key in banc_proto::news::KEYS {
+            assert_ne!(text.get(key), *key, "{key}");
+        }
+        assert!(text.0.len() < 100, "{} texts", text.0.len());
     }
 
     #[test]
