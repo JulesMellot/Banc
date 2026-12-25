@@ -263,6 +263,8 @@ pub enum Command {
     InstallService,
     UninstallService,
     ApplyUpdate(PathBuf),
+    /// Run by launchd, for the agent.
+    ReloadService,
     /// Run by the scripts of the Linux package.
     SetUpPackage,
     RemovePackage,
@@ -554,6 +556,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }),
         (Some("service"), [action]) if action == "install" => Ok(Command::InstallService),
         (Some("service"), [action]) if action == "uninstall" => Ok(Command::UninstallService),
+        (Some(banc_agent::reload::COMMAND), []) => Ok(Command::ReloadService),
         (Some(banc_agent::update::APPLY_COMMAND), [file]) => {
             Ok(Command::ApplyUpdate(PathBuf::from(file)))
         }
@@ -772,6 +775,10 @@ mod tests {
         assert_eq!(
             parse_args(&["update-apply", "/a/pending.json"]).unwrap(),
             Command::ApplyUpdate(PathBuf::from("/a/pending.json"))
+        );
+        assert_eq!(
+            parse_args(&["service-reload"]).unwrap(),
+            Command::ReloadService
         );
         assert_eq!(
             parse_args(&["package-setup"]).unwrap(),

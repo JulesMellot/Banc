@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.11 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.12, 8.14 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -25,13 +25,13 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Diagnostics | Team journal and JSON export | |
 | Guides | One page for [editors](guides/monteur.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Only the self-test has run on a real Resolve (8.10, 8.11). A save of Resolve that fails on a Mac far from its library is not explained |
-| Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
+| Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Read on a real Mac and PC (8.12), not written there yet; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); renders asked from the window, for later or for another machine, with the permission of each machine (6.2), done on a workstation that nobody uses and published in `Exports/` (6.3); notifications of the system for a render, a conflict and a safe card, and an optional webhook for Discord, Slack and ntfy (6.4) | Never run on a real Resolve; renders in several files are only listed; a plugin outside the manifest is not noticed; no notification seen on a real desktop, nor a message sent to a real service |
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**45 lots of 46 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**46 lots of 47 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -88,6 +88,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.9 | An invitation that helps to install everything | 7.3, 8.4 | L | `ui`, server, platform, CI |
 | 8.10 | What the bridge does while Resolve renders | 4.8, 6.1, 6.3 | M | bridge, scripts, session |
 | 8.11 | Dialogs, sequences and slow jobs of a real Resolve | 8.10 | M | bridge, scripts, session |
+| 8.12 | What the first real workstations showed | 3.3, 4.5, 8.10 | M | resolve, platform, agent, session |
 | 8.14 | A home page in French and English | 8.9 | M | `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
@@ -463,6 +464,17 @@ Plan: section 5, "NAS depot".
 - **Not solved**: [a save that fails](resolve-behavior.md#a-save-that-fails) on the Mac, as a render starts. Banc now saves before each of its renders, on a guess.
 - **By hand**: the self-test again on both machines, then steps 3 and 5 of session 3, and 1 and 3 of session 4, with a folder of numbered images. Open on one machine a project that the other has open without collaboration: the window names who has it.
 
+### 8.12 What the first real workstations showed
+
+Four faults found with 0.20.1 on a Mac and a PC.
+
+- **Preferences of Resolve**: both files end with a path that has no key, and Banc refused them. [Such lines](resolve-preferences.md#what-is-written) now stay as they are, and Banc is as strict as before on what it changes.
+- **Speed of a Mac**: launchd kept the slow type of the service until the Mac restarted. The service now [loads itself again](workstation.md#a-list-that-launchd-keeps), once, at a quiet moment.
+- **Versions of an unchanged project**: Resolve never writes the same `.drp` twice, so every closing made a version. Banc now compares [the saved state](projects.md#nothing-changed), and only for a closed project.
+- **Memory of the session helper**: [which figure counts](measurements.md), per system. The helper no longer keeps the texts that it never shows.
+- **Not solved**: the helper takes 14.8 MB on a Mac, above its target of 10 MB. A bare icon in the menu bar already takes 10.
+- **By hand**: write the preferences on both machines and open Resolve; update a Mac from 0.20.0 or older, wait 10 minutes without restarting it, and look at `launchctl print system/com.banc.agent | grep "spawn type"`; open and close a project without a change, then with one, and look at its versions; read the footprint of the helper on the Mac.
+
 ### 8.14 A home page in French and English
 
 - **Built**: the address of the invitations, opened without one, shows [a home page](server.md#the-home-page) that presents Banc: one day of an invented team as a timeline that can be played, when a card can be wiped, the same tools everywhere, and whose machines these are. French or English, like the browser or as chosen.
@@ -518,6 +530,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.9 An invitation that helps to install everything
 - [x] 8.10 What the bridge does while Resolve renders
 - [x] 8.11 Dialogs, sequences and slow jobs of a real Resolve
+- [x] 8.12 What the first real workstations showed
 - [x] 8.14 A home page in French and English
 
 ## 7. What only a person can do

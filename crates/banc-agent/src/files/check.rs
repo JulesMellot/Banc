@@ -156,13 +156,17 @@ impl Files {
         }
     }
 
+    /// Whether nothing is received or sent, nor read to be published.
+    pub(crate) fn is_calm(&self) -> bool {
+        self.transfers.available_permits() == PARALLEL
+            && self.hashing.available_permits() > 0
+            && self.sending.0.load(Ordering::Relaxed) == 0
+    }
+
     /// Returns once nothing is received or sent, or after a while.
     pub(super) async fn wait_for_calm(&self) {
         let started = Instant::now();
-        while (self.transfers.available_permits() < PARALLEL
-            || self.sending.0.load(Ordering::Relaxed) > 0)
-            && started.elapsed() < PATIENCE
-        {
+        while !self.is_calm() && started.elapsed() < PATIENCE {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }

@@ -462,9 +462,36 @@ Only a project opened once with **Ouvrir dans Resolve** on this workstation gets
 
 ### Nothing changed
 
-Two exports are the same if the files inside the `.drp` have the same names, sizes and checksums. Their dates do not count. If the `.drp` is not a zip, the whole file is compared. Banc compares with the newest version of the team, fetched if this workstation did not make it. If it cannot be had, the project counts as changed.
+Resolve never writes the same `.drp` twice, even for a closed project that nobody opened: new identifiers for the thumbnails and the presets, dates in the caches, another order of some lines. This was measured with 21.1 on Windows. But `project.xml` also holds the date of the last save (`LastModTimeInSecs`), and a number that goes up at each save (`DbSavedTime`). Opening and closing without saving moves neither. Saving moves both, even without a change.
 
-**Not confirmed**: that Resolve writes the same content twice for a project that did not change. On Windows with 21.1, an export of the open project and one of the same project just closed were not the same. Banc compares versions made once the project is closed, which has not been tried yet. If those differ too, every closing makes a version, even without a change, and the last version is never recognized as [the final one](#the-final-version). One made on request with the project open is followed by one more when it closes. A change is never missed. To keep the list short all the same, an automatic version waits until the newest one, whoever made it, is 15 minutes old. It is held, not dropped, then exported again before it goes, so that an old state does not become the newest version. When Resolve closes, what is held goes at once. Two people who close the project together therefore make one version, or two at worst. `bridge-check` tells (`versions`, `same_content_closed` and `same_content_reopened`).
+A closed project gets no version if its export and the newest version hold the same saved state (`banc_session::exports`), which means that all of this is the same:
+
+- the list of the files in the `.drp`;
+- the timelines, byte for byte, except the identifier of the thumbnail;
+- the readable text of the project, whatever its order, with the date and the number of the last save;
+- the readable text of the bins, except the identifiers of the presets;
+- every other file, byte for byte.
+
+Of the project and its bins, only the blobs that Resolve dates by itself are left out: `FieldsBlob`, `Body`, `RenderCacheBA` and `AuxRenderCacheBA`. Something changed there moves the date and the number. In doubt the answer is "different", which costs a version and loses nothing: an export without a date or a number is like no other, unless every byte of its files is the same. Never add to what is left out without a measurement.
+
+An export of an open project can hold a change that is not saved yet, with the date and the number of the save before. So this comparison never counts alone:
+
+- it only skips a version that Banc makes by itself, once Resolve has closed the project: nothing is left to save;
+- a project opened again meanwhile is exported and compared again when it closes;
+- a version that someone asks for is only skipped if every byte is the same;
+- Banc always compares with a published version, never with an export that it skipped, so small differences do not add up;
+- the server does not hear that this version is [the final one](#the-final-version). At worst the admin is asked for one more before archiving.
+
+| | Measured |
+|---|---|
+| Windows, 21.1, project closed: 256 exports of one state, and exports before and after an opening without a change | the same |
+| Windows, 21.1: exports after a change, or a save without a change | different |
+| Mac, 21.0.4, open in collaboration: exports after a saved change, or a save without a change | different |
+| Mac, 21.0.4, open: a marker exported at once, before Resolve saved it | **the same**; different 30 seconds later |
+
+**Not measured**: that a change saved by a colleague shows in the export of a workstation where the project is closed. If it did not, nothing would be missed: the colleague's own workstation makes its version when they close the project.
+
+Banc compares with the newest version of the team, fetched if this workstation did not make it. If it cannot be had, the project counts as changed. Someone who saves without changing anything still makes a version. To keep the list short, an automatic version waits until the newest one, whoever made it, is 15 minutes old. It is held, not dropped, then exported again before it goes, so that an old state does not become the newest version. When Resolve closes, what is held goes at once. Two people who close the project together therefore make one version, or two at worst.
 
 A version that someone asks for does not wait. Without a comment, it is not made if nothing changed.
 

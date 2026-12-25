@@ -69,7 +69,7 @@ The page is described in [the server](server.md#the-page-of-an-invitation).
 
 If the service is not registered, the window offers to install it, also without an invitation for a machine that was already in its team. A registered service that does not answer is only restarting, most often for an update: the window says so and waits, and offers a restart (administrator password) after 45 seconds, or 5 minutes during an update. The OS asks for the administrator password once (`banc_platform::elevate`), then runs `banc-agent service install`, which registers and starts the service: systemd unit `banc-agent.service`, launchd daemon `com.banc.agent`, Windows service `BancAgent`.
 
-The launchd daemon has the type `Standard`, never `Background`, which made the transfers of a Mac five times slower ([measurements](measurements.md)). An agent registered before that corrects its file at its start, and launchd reads it at the next start of the Mac.
+The launchd daemon has the type `Standard`, never `Background`, which made the transfers of a Mac five times slower ([measurements](measurements.md)). An agent registered before that corrects its file at its start, but launchd keeps the list that it read when the job was loaded. The next installation of an update loads it again, and so does a start of the Mac. For the others, [the service loads itself again](#a-list-that-launchd-keeps).
 
 ## What the agent keeps
 
@@ -284,6 +284,20 @@ It also sets the Banc volume and local scripting in Resolve's preferences, with 
 ## Staying on
 
 The service starts with the machine, before anyone logs in, and restarts after a failure: `KeepAlive` on macOS, `Restart=always` on Linux, failure actions on Windows. On Linux, a service that an administrator disabled stays disabled when the package is upgraded. The window is not meant to stay open: it ends when it closes, and opens from the tray icon.
+
+### A list that launchd keeps
+
+`banc_platform::service::reload`, macOS only. At its start the agent asks launchd which type it runs with. If it is the old one, and the file is right, the agent waits for a quiet moment: three looks in a row, one minute apart, with Resolve closed, no transfer, no update, no installation, and no other program of Banc at work in the last five minutes. Then a job of its own, `com.banc.reload`, takes the service out and brings it back. The service is away for a few seconds. No restart, no password, no question.
+
+A service that does not come back is worse than a slow one:
+
+- the service is not touched if launchd does not answer, if an administrator turned it off, or if anything is not as expected;
+- launchd may refuse a start right after a stop: it is tried again every second;
+- if the corrected list stays refused, the old one is put back and loaded;
+- if nothing works, the job fails, and launchd starts it again until the service is there. A start of the Mac loads the service in any case;
+- each version of Banc tries once per Mac. If that did not help, the journal says that the service stays slow until the Mac restarts.
+
+The tests run on a simulated launchd that refuses, delays and forgets. `cargo xtask update-e2e` does it with the real one, on macOS.
 
 ## Updates
 

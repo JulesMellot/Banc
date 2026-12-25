@@ -1909,6 +1909,8 @@
   "diagnostics.code.second_factor_disabled": "Double authentification désactivée",
   "diagnostics.code.second_factor_enabled": "Double authentification activée",
   "diagnostics.code.server_key_created": "Clé du serveur créée",
+  "diagnostics.code.service_reload_failed": "Service toujours lent jusqu’au redémarrage du Mac",
+  "diagnostics.code.service_reloaded": "Service relancé à pleine vitesse",
   "diagnostics.code.service_start_failed": "Échec du démarrage du service",
   "diagnostics.code.service_stop_failed": "Échec de l’arrêt du service",
   "diagnostics.code.session_lookup_failed": "Impossible de trouver le programme de session",

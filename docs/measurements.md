@@ -358,4 +358,37 @@ Measured with a small program that sends 60 MB over iroh 1.4.1, from the same Ma
 | started normally | 21.6 to 26.8 MB/s |
 | under `taskpolicy -b`, the background policy | 2.6 to 8.3 MB/s |
 
-The other settings tried, BBR instead of Cubic and a window of 8 MB, bring no clear gain on this network and do nothing against the background policy: iroh's defaults are kept. The service is now `Standard`. Its speed and its use at rest with this type are still to be measured on the Mac.
+The other settings tried, BBR instead of Cubic and a window of 8 MB, bring no clear gain on this network and do nothing against the background policy: iroh's defaults are kept. The service is now `Standard`. Its speed with this type is [below](#which-figure-counts-and-the-first-mac-and-pc-2026-12-25).
+
+## Which figure counts, and the first Mac and PC, 2026-12-25
+
+The same word, memory, is not the same figure on the three systems. Only what a process costs the machine counts, which leaves out the pages that it shares with every other program.
+
+| System | Figure | How to read it | Why not the usual one |
+|---|---|---|---|
+| Linux | resident memory, `VmRSS` | `cargo xtask idle-bench` | It counts shared pages too, but the helper loads no framework: the difference is small, and the figure is never too low. |
+| macOS | physical footprint | `footprint <pid>`, or `vmmap -summary <pid>`; as root for the agent | `ps` gives the RSS, which counts the pages of AppKit that all programs share. It moves with what the system keeps in memory: 24, 40, 61 and 73 MB were seen for the same helper. |
+| Windows | private working set | the "Memory" column of the Task Manager | The whole working set counts the shared system libraries. |
+
+Banc 0.20.1, at rest. The Mac runs macOS 27.4 on arm64:
+
+| Process | macOS, footprint | macOS, RSS | Windows, private | Windows, working set |
+|---|---|---|---|---|
+| Agent | not measured, needs root | 12 to 20 MB | 6 MB | 24 MB |
+| Session helper | 14.8 MB, peak 15.8 | 24 to 73 MB | 3.4 MB | 14.3 MB |
+| An AppKit program with an icon and a menu, and nothing else | 10 MB | 40.8 MB | | |
+
+The last line was measured on the same Mac, with fifteen lines of Swift. An icon in the menu bar costs 10 MB by itself, which is the whole target. The helper is about 5 MB above it. Its live heap has 2.2 MB more, the rest is fragmentation, stacks and other frameworks. No 73 MB of Banc was found: the footprint of the helper never went above 15.8 MB.
+
+The target stays at 10 MB. Windows meets it, macOS does not.
+
+One cause was certain, and is corrected. The helper kept all the texts of the interface for the whole session, and read them all again every minute, for the few that it shows:
+
+| | Texts | Blocks | Memory |
+|---|---|---|---|
+| Before | 2,197 | 4,395 | 362 KB |
+| Now, read once | 54 | 109 | 7 KB |
+
+Counted on Linux, with an allocator that counts. It is a sixth of the 2.2 MB, and the minute's copy no longer comes and goes. The effect on the footprint of the Mac is still to be measured.
+
+The service of the Mac with the type `Standard`, after a restart: 19 MB/s to one machine while another one received 12 MB/s. With the old type, 5.6 MB/s.
