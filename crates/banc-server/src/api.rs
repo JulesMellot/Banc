@@ -109,6 +109,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::archive::api::routes())
         .merge(crate::erasure::api::routes())
         .merge(crate::webhook::api::routes())
+        .merge(crate::review::api::routes())
         .fallback(fallback)
         .with_state(state)
 }
@@ -1380,7 +1381,7 @@ async fn fallback(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
 
 /// The request path as a relative file path, `index.html` for `/`. `None`
 /// for anything that could leave the folder.
-fn safe_relative_path(path: &str) -> Option<String> {
+pub(crate) fn safe_relative_path(path: &str) -> Option<String> {
     let trimmed = path.strip_prefix('/').unwrap_or(path);
     if trimmed.is_empty() {
         return Some("index.html".to_owned());
@@ -1395,7 +1396,7 @@ fn safe_relative_path(path: &str) -> Option<String> {
     safe.then(|| trimmed.to_owned())
 }
 
-fn content_type(path: &std::path::Path) -> &'static str {
+pub(crate) fn content_type(path: &std::path::Path) -> &'static str {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",

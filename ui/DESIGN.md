@@ -167,6 +167,21 @@ under it a timeline has one track per machine (`Day.svelte`, `Screen.svelte`).
 - Invented people and projects, no figure, no praise.
 - Check it at 1440, 1000 and 390 px, light and dark, in both languages.
 
+## The page of a link
+
+`src/review`, for someone who only wants to watch a video, often on a phone, and
+has never heard of Banc. Nothing on it presents Banc.
+
+- Always dark, whatever the system says: a picture is judged on a dark ground.
+  The video takes all the room, and no color but its own is on the screen.
+- A place is a frame. The time code, the bar and the picture always agree
+  (`lib/frames.ts`).
+- No black picture without a sentence: format not played, NAS that is off, link
+  that ended. The sentence says what to do (`lib/player.ts`).
+- One answer for a link that does not work, whatever the reason.
+- It only holds the texts that `lib/review-texts.ts` lists.
+- Check it at 1280 and 390 px, with a vertical video too.
+
 ## Words
 
 In French, in `src/lib/i18n/fr.json`, with these rules (the home page is also in

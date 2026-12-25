@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.15 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. 7.2, 8.16 and 8.17 are left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.15 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**48 lots of 49 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**48 lots of 51 are done.** 8.16 and 8.17 (links to watch an export, then its comments in Resolve) are in progress. 7.2 (signed installers) is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -92,8 +92,10 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.13 | The Resolves of a project reach each other | 5.2, 5.4 | L | tunnel, agent, server, packaging |
 | 8.14 | A home page in French and English | 8.9 | M | `ui` |
 | 8.15 | What the NAS holds, folder by folder | 8.1 | M | server, `ui` |
+| 8.16 | Links to watch an export and comment on it | 3.8, 6.1, 8.4 | L | server, blobs, `ui` |
+| 8.17 | Comments and drawings in the timeline | 8.16, 4.6, 6.3 | L | bridge, scripts, session, `ui` |
 
-Every lot is merged except 7.2, which waits for the certificates.
+Every lot is merged except 7.2, which waits for the certificates, 8.16 and 8.17.
 
 ## 3. Rules for parallel work
 
@@ -493,8 +495,27 @@ Four faults found with 0.20.1 on a Mac and a PC.
 ### 8.15 What the NAS holds, folder by folder
 
 - **Built**: a page of the web admin for [the depot](server.md#what-a-depot-holds): its disk, what takes the space, what it should have and has not, and a browser of its folders with search, sorting and the details of a file. It only reads what the server already knew: no new message, no migration, and it works with an older depot.
-- **Left out**: watching an export, which is lot 8.16 and has its place in the page of a file. One line for a whole image sequence. Retired files in the folders: they count in the space, and are in the history of the project.
+- **Left out**: watching an export, which is lot 8.16. One line for a whole image sequence. Retired files in the folders: they count in the space, and are in the history of the project.
 - **By hand**: the page with a real NAS, online then off, and on a real phone.
+
+### 8.16 Links to watch an export and comment on it
+
+- **Built, first part**: from the web admin, a [link](server.md#links-to-watch-an-export) that plays an export in a browser, with or without a password, for a number of days, cut at once. An export is shared from its project, or from its page of the NAS. The page has a player by frames and time codes, keys, and says in words what it cannot play. The video goes from the depot to the browser by verified parts, and nothing of it stays on the server.
+- **Second part**: comments tied to a frame, answers, "done" for the team, and drawings on the picture, kept as strokes.
+- **Left out**: a count of what the links sent, an English page, and removing an ended link from the list.
+- **By hand**: the page on a real iPhone and a real Android phone, in Safari and Firefox, with an export of Resolve in H.264 and one in HEVC. A real NAS at home, with its real line.
+
+### 8.17 Comments and drawings in the timeline
+
+- **Goal**: the comments of a link arrive in Resolve. Each comment becomes a marker. Each drawing becomes a transparent PNG of the size of the timeline, made on the workstation from the strokes, at its frame, on one video track named for the review, above the others.
+- **When**: only on a person's click, on the timeline that is open. Only on the version of the timeline the export came from, or with a warning when it changed since.
+- **Place**: a comment has the frame in the export, its rate and its start time code. The frame in the timeline is that frame, plus the start time code of the export, less the start time code of the timeline. The rates must be equal. `TimelineItem` and `Timeline.AddMarker` count from the start of the timeline; confirm it.
+- **Again**: doing it twice adds what is new and never duplicates. Each marker carries `banc-review:<comment>` as its `customData`. One action removes everything Banc added, and nothing else.
+- **Never in a render**: the renders of Banc turn the track off, and a person who starts a render is warned.
+- **Consolidation**: it compares the timelines before and after, so it must know this track.
+- **Collaboration**: someone else may hold the timeline locked. Say so, and do not force.
+- **To confirm on a real Resolve**, with checks in `bridge-check`: adding a track, naming it, placing a still at a frame with a chosen length, turning a track off. **Fallback**: markers only, with the address of the drawing in their note.
+- **Also here** if 8.16 left it: a notification when a comment arrives.
 
 ## 6. Progress
 
@@ -549,6 +570,8 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.13 The Resolves of a project reach each other
 - [x] 8.14 A home page in French and English
 - [x] 8.15 What the NAS holds, folder by folder
+- [ ] 8.16 Links to watch an export and comment on it
+- [ ] 8.17 Comments and drawings in the timeline
 
 ## 7. What only a person can do
 

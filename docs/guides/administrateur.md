@@ -90,6 +90,19 @@ Suivez [Restaurer un serveur perdu](../../packaging/server/README.md#restoring-a
 - Invitez de nouveau celles qui sont arrivées depuis.
 - Déposez de nouveau les fichiers des logiciels.
 
+## Montrer un export
+
+Un lien montre un export à quelqu'un qui n'a pas Banc, dans son navigateur. L'export doit être au NAS, et le NAS allumé pendant qu'on le regarde.
+
+1. Dans **Projets**, ouvrez le projet, puis **Exports**, et cliquez sur **Partager** à côté du fichier.
+2. Choisissez un titre, une durée et, si besoin, **Demander un mot de passe**. Cliquez sur **Créer le lien**.
+3. Cliquez sur **Copier le lien** et envoyez-le. _L'adresse n'est montrée qu'une fois._
+
+- Il faut un fichier H.264. Le HEVC ne se lit pas partout. Le ProRes et le DNxHR sont refusés : faites un export H.264.
+- Une nouvelle version peut aller dans le même lien : l'adresse ne change pas.
+- Dans **Liens**, on voit quand chacun a été regardé. **Couper** ferme la page tout de suite, et **Nouvelle adresse** remplace une adresse perdue.
+- Toute personne qui a l'adresse peut regarder. La vidéo passe par le serveur : pensez au volume de votre hébergement.
+
 ## Archiver ou supprimer un projet
 
 Archiver met un projet terminé de côté. Rien n'est supprimé : sous **Projets archivés**, **Rouvrir** le ramène.

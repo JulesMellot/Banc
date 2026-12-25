@@ -52,6 +52,8 @@ mod news;
 mod render_queue;
 #[path = "agent/resolve.rs"]
 mod resolve;
+#[path = "agent/review.rs"]
+mod review;
 #[path = "agent/sources.rs"]
 mod sources;
 #[path = "agent/switchover.rs"]

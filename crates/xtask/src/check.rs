@@ -178,7 +178,7 @@ fn cross_clippy(root: &Path) -> anyhow::Result<()> {
 /// build embeds `ui/dist`, so the frontend is built first.
 fn app(root: &Path) -> anyhow::Result<()> {
     let ui = root.join("ui");
-    for args in [&["install", "--frozen-lockfile"][..], &["build"]] {
+    for args in [&["install", "--frozen-lockfile"][..], &["build:window"]] {
         run(tool("pnpm").args(args).current_dir(&ui))?;
     }
     let app = ui.join("src-tauri");

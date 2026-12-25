@@ -9,7 +9,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.review.config.js",
+    "build:window": "vite build",
     "build:invite": "vite build --config vite.invite.config.js",
     "preview": "vite preview",
     "lint": "eslint . && prettier --check .",

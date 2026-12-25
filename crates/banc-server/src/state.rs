@@ -14,10 +14,12 @@ use crate::cache::Cache;
 use crate::client_address::Network;
 use crate::collaborators::Board as Collaborators;
 use crate::control::Registry;
+use crate::depots::Depots;
 use crate::invite_page::InvitePage;
 use crate::library::Library;
 use crate::presence::Present;
 use crate::renders::Board;
+use crate::review::Review;
 use crate::switchover::Switchover;
 use crate::throttle::Throttle;
 use crate::webhook::Webhook;
@@ -68,6 +70,9 @@ pub struct AppState {
     pub packages_dir: PathBuf,
     /// Package files on their way.
     pub uploads: crate::uploads::Uploads,
+    pub depots: Depots,
+    /// Who watches an export through a link.
+    pub review: Review,
     /// The files that wait for the depot. Without a quota there is none.
     pub cache: Option<Cache>,
     /// The shared library. Without it there is no tunnel.
@@ -129,6 +134,8 @@ impl AppState {
             relay_addr: OnceLock::new(),
             uploads: crate::uploads::Uploads::new(packages_dir.clone()),
             packages_dir,
+            depots: Depots::default(),
+            review: Review::new(&crate::auth::random_bytes()?),
             cache: None,
             library: None,
             manifest_version: watch::Sender::new(latest),

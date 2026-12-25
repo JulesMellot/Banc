@@ -749,6 +749,46 @@ function passes(error: unknown): boolean {
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+/** What the server reads in an export before a link shows it. */
+export interface ReviewMovie {
+  video: string;
+  sound: string | null;
+  width: number;
+  height: number;
+  rate: [number, number];
+  frames: number;
+  start_frame: number | null;
+  drop_frame: boolean;
+}
+
+/** A link to watch an export. */
+export interface ReviewLink {
+  id: number;
+  title: string;
+  private: boolean;
+  created_at: number;
+  expires_at: number;
+  cut_at: number | null;
+  watched_at: number | null;
+  versions: { number: number; path: string; added_at: number }[];
+}
+
+export interface NewReviewLink {
+  project: number;
+  path: string;
+  title: string;
+  days: number;
+  password?: string;
+}
+
+/** Shown once: the server only keeps its hash. */
+export interface ReviewAddress {
+  id: number;
+  address: string;
+}
+
+const REVIEWS = '/api/v1/admin/reviews';
+
 /** Builds the client. `fetcher` is replaced in tests. */
 export function client(
   fetcher: Fetch = (input, init) => fetch(input, init),
@@ -902,6 +942,17 @@ export function client(
     manifest: () => request<ManifestView>('GET', '/api/v1/admin/manifest'),
     saveManifestDraft: (draft: ManifestDraft) =>
       request<void>('PUT', '/api/v1/admin/manifest/draft', draft),
+    reviews: (project: number) => request<ReviewLink[]>('GET', `${REVIEWS}?project=${project}`),
+    lookAtExport: (project: number, path: string) =>
+      request<ReviewMovie>('POST', `${REVIEWS}/look`, { project, path }),
+    createReview: (link: NewReviewLink) => request<ReviewAddress>('POST', REVIEWS, link),
+    addReviewVersion: (id: number, path: string) =>
+      request<number>('POST', `${REVIEWS}/${id}/versions`, { path }),
+    prolongReview: (id: number, days: number) =>
+      request<void>('POST', `${REVIEWS}/${id}/prolong`, { days }),
+    renewReview: (id: number, days: number) =>
+      request<ReviewAddress>('POST', `${REVIEWS}/${id}/renew`, { days }),
+    cutReview: (id: number) => request<void>('POST', `${REVIEWS}/${id}/cut`, {}),
   };
 }
 

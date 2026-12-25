@@ -10,6 +10,7 @@
 //! The functions work on any tokio stream; the agent and the server give
 //! them the two halves of an iroh stream.
 
+use std::ops::Range;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -17,11 +18,12 @@ use banc_proto::control::{read_frame, write_frame, FrameError};
 use bao_tree::io::fsm::{encode_ranges_validated, ResponseDecoder, ResponseDecoderNext};
 use bao_tree::io::{BaoContentItem, DecodeError, EncodeError, Leaf, Parent};
 use bao_tree::{BaoTree, ChunkNum, ChunkRanges};
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::io::{StreamReader, StreamWriter};
+use crate::io::{OwnedReader, StreamReader, StreamWriter};
 use crate::shares::{Shares, SourceId};
 use crate::store::{boundaries, from_boundaries, Partial};
 use crate::{Entry, Hash, Store, StoreError, BLOCK_SIZE};
@@ -380,6 +382,67 @@ impl Download {
     }
 }
 
+/// Part of a file read from another machine, without a store: nothing is
+/// written, and each group is checked before it is given.
+pub struct Reading<R> {
+    /// `None` once everything arrived, or something failed.
+    decoder: Option<ResponseDecoder<OwnedReader<R>>>,
+}
+
+impl<R: AsyncRead + Unpin> Reading<R> {
+    /// Asks for the groups of 16 KiB that hold these bytes, over a new
+    /// stream. An empty range, or one outside of the file, is refused.
+    pub async fn begin<W: AsyncWrite + Unpin>(
+        hash: Hash,
+        size: u64,
+        bytes: Range<u64>,
+        send: &mut W,
+        mut recv: R,
+    ) -> Result<Self, TransferError> {
+        if bytes.start >= bytes.end || bytes.end > size {
+            return Err(TransferError::BadRequest);
+        }
+        let group = BLOCK_SIZE.bytes() as u64 / 1024;
+        let first = bytes.start / 1024 / group * group;
+        let last = bytes.end.div_ceil(1024).next_multiple_of(group);
+        let request = Request {
+            hash,
+            size,
+            ranges: vec![first, last.min(size.div_ceil(1024))],
+        };
+        write_frame(send, &request).await?;
+        send.shutdown().await?;
+        match read_frame::<_, Answer>(&mut recv).await? {
+            Some(Answer::Found) => {}
+            Some(Answer::NotFound) => return Err(TransferError::NotFound),
+            Some(Answer::Busy) => return Err(TransferError::Busy),
+            None => return Err(TransferError::Incomplete),
+        }
+        let wanted = from_boundaries(&request.ranges);
+        let tree = BaoTree::new(size, BLOCK_SIZE);
+        let reader = OwnedReader(recv);
+        Ok(Self {
+            decoder: Some(ResponseDecoder::new(hash.into(), wanted, tree, reader)),
+        })
+    }
+
+    /// The next verified group and its place in the file, in order. `None`
+    /// after the last one.
+    pub async fn next(&mut self) -> Result<Option<(u64, Bytes)>, TransferError> {
+        while let Some(decoder) = self.decoder.take() {
+            let ResponseDecoderNext::More((next, item)) = decoder.next().await else {
+                break;
+            };
+            let item = item.map_err(decode_error)?;
+            self.decoder = Some(next);
+            if let BaoContentItem::Leaf(leaf) = item {
+                return Ok(Some((leaf.offset, leaf.data)));
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// Has the other machine prove that it holds a file, without fetching it.
 ///
 /// Asks for the last group of 16 KiB. It arrives with the hashes that tie it
@@ -398,33 +461,11 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let (last, chunks) = last_group(size).ok_or(TransferError::BadRequest)?;
-    let request = Request {
-        hash,
-        size,
-        ranges: vec![last, chunks],
-    };
-    write_frame(send, &request).await?;
-    send.shutdown().await?;
-    match read_frame::<_, Answer>(recv).await? {
-        Some(Answer::Found) => {}
-        Some(Answer::NotFound) => return Err(TransferError::NotFound),
-        Some(Answer::Busy) => return Err(TransferError::Busy),
-        None => return Err(TransferError::Incomplete),
-    }
-    let wanted = from_boundaries(&request.ranges);
-    let tree = BaoTree::new(size, BLOCK_SIZE);
-    let mut decoder = ResponseDecoder::new(hash.into(), wanted, tree, StreamReader(recv));
+    let (last, _) = last_group(size).ok_or(TransferError::BadRequest)?;
+    let mut reading = Reading::begin(hash, size, last * 1024..size, send, recv).await?;
     let mut proven = false;
-    loop {
-        let (next, item) = match decoder.next().await {
-            ResponseDecoderNext::Done(_) => break,
-            ResponseDecoderNext::More(more) => more,
-        };
-        decoder = next;
-        if let BaoContentItem::Leaf(leaf) = item.map_err(decode_error)? {
-            proven |= !leaf.data.is_empty() && leaf.offset + leaf.data.len() as u64 == size;
-        }
+    while let Some((offset, data)) = reading.next().await? {
+        proven |= !data.is_empty() && offset + data.len() as u64 == size;
     }
     if proven {
         Ok(())
@@ -956,5 +997,83 @@ mod tests {
         assert_eq!(request_ranges(&few), vec![2, 4, 8, 9]);
         let many: Vec<u64> = (0..2 * MAX_BOUNDARIES as u64).map(|i| 10 + 2 * i).collect();
         assert_eq!(request_ranges(&from_boundaries(&many)), vec![10]);
+    }
+
+    /// What `sender` gives of these bytes, group by group.
+    async fn read(
+        sender: &Store,
+        entry: &Entry,
+        bytes: Range<u64>,
+    ) -> Result<Vec<(u64, Bytes)>, TransferError> {
+        let (mut here, mut there) = tokio::io::duplex(1 << 16);
+        let (mut asked, mut answer) = tokio::io::split(&mut there);
+        let (recv, mut send) = tokio::io::split(&mut here);
+        let read = async {
+            let mut reading =
+                Reading::begin(entry.hash, entry.size, bytes, &mut send, recv).await?;
+            let mut groups = Vec::new();
+            while let Some(group) = reading.next().await? {
+                groups.push(group);
+            }
+            Ok(groups)
+        };
+        let (read, _) = tokio::join!(read, serve(sender, &mut asked, &mut answer));
+        read
+    }
+
+    #[tokio::test]
+    async fn a_part_is_read_without_the_rest() {
+        let data = content(200_000);
+        let (fixture, entry) = fixture(&data).await;
+        for (bytes, groups) in [
+            (0..1, 1),
+            (16_383..16_385, 2),
+            (16_384..32_768, 1),
+            (199_999..200_000, 1),
+            (0..200_000, 13),
+        ] {
+            let read = read(&fixture.sender, &entry, bytes.clone()).await.unwrap();
+            assert_eq!(read.len(), groups, "{bytes:?}");
+            assert_eq!(read[0].0, bytes.start / 16_384 * 16_384);
+            let mut next = read[0].0 as usize;
+            for (offset, group) in read {
+                assert_eq!(offset as usize, next);
+                next += group.len();
+                assert_eq!(group, data[offset as usize..next]);
+            }
+            assert!(next as u64 >= bytes.end);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_part_that_does_not_match_is_never_given() {
+        let data = content(200_000);
+        let (fixture, entry) = fixture(&data).await;
+        let empty = std::ops::Range { start: 5, end: 5 };
+        for refused in [empty, 0..200_001] {
+            // Refused here, before anything is sent.
+            let (mut here, _there) = tokio::io::duplex(64);
+            let (recv, mut send) = tokio::io::split(&mut here);
+            let begun = Reading::begin(entry.hash, entry.size, refused, &mut send, recv).await;
+            assert!(matches!(begun, Err(TransferError::BadRequest)));
+        }
+        let missing = Entry {
+            hash: Hash::of(b"another"),
+            ..entry.clone()
+        };
+        let read = read(&fixture.sender, &missing, 0..10).await;
+        assert!(matches!(read, Err(TransferError::NotFound)));
+
+        // A machine that sends another file under this hash.
+        let (mut here, mut there) = tokio::io::duplex(1 << 20);
+        write_frame(&mut there, &Answer::Found).await.unwrap();
+        there.write_all(&content(100_000)).await.unwrap();
+        there.shutdown().await.unwrap();
+        let (recv, mut send) = tokio::io::split(&mut here);
+        let mut reading = Reading::begin(entry.hash, entry.size, 0..200_000, &mut send, recv)
+            .await
+            .unwrap();
+        assert!(matches!(reading.next().await, Err(TransferError::Corrupt)));
+        assert!(matches!(reading.next().await, Ok(None)));
     }
 }

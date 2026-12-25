@@ -96,6 +96,19 @@ fn arrived(state: &AppState, db: &rusqlite::Connection, hash: &Hash) -> Result<(
     Ok(())
 }
 
+/// Whether the server may ask a depot for this file: the depot checks
+/// everyone who asks it for something. For a proof, when there is a cache, and
+/// for the exports that a link shows. For nothing else.
+fn server_may_ask(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    peer: &PublicKey,
+    hash: &Hash,
+) -> Result<bool> {
+    Ok(*peer == state.server_info().endpoint_id
+        && (state.cache.is_some() || crate::review::needs(state, db, hash)?))
+}
+
 fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) -> Result<Reply> {
     let now = state.now();
     let mut db = state.db();
@@ -183,20 +196,15 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             state.connections.catalog.send_replace(());
         }
         Request::Authorize { peer, hash } => {
+            let ours = server_may_ask(state, &db, &peer, &hash)?;
             let allowed: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM blobs b JOIN blob_locations l ON l.blob_id = b.id
                  WHERE b.hash = ?1 AND l.machine_id = ?2) AND
                  (?4 OR EXISTS(SELECT 1 FROM machines WHERE public_key = ?3 AND revoked_at IS NULL))",
-                params![
-                    hash.to_string(),
-                    id,
-                    peer.as_bytes(),
-                    crate::cache::asks_itself(state, &peer)
-                ],
+                params![hash.to_string(), id, peer.as_bytes(), ours],
                 |r| r.get(0),
             )?;
-            let known =
-                state.connections.is_connected(&peer) || crate::cache::asks_itself(state, &peer);
+            let known = state.connections.is_connected(&peer) || ours;
             if !allowed || peer == key || !known {
                 return Ok(Reply::Refused);
             }

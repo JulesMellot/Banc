@@ -408,3 +408,29 @@ One cause was certain, and is corrected. The helper kept all the texts of the in
 Counted on Linux, with an allocator that counts. It is a sixth of the 2.2 MB, and the minute's copy no longer comes and goes. The effect on the footprint of the Mac is still to be measured.
 
 The service of the Mac with the type `Standard`, after a restart: 19 MB/s to one machine while another one received 12 MB/s. With the old type, 5.6 MB/s.
+
+## Lot 8.16, links to watch an export, 2026-12-25
+
+Release build without LTO, Linux x86_64, Debian 13: the server, a depot and the browser (Chromium) on one machine, with a slow hard disk and no delay on the links. The film is invented: H.264, 1080p, 25 images per second, 8 minutes, 3.1 GB, about 50 Mb/s, with its index at the end of the file.
+
+| From the click to | Time |
+|---|---|
+| The first picture, file not in the memory of the system | 1.9 s |
+| The first picture, after that | 0.2 to 1.1 s |
+| The picture of a jump anywhere in the film | 0.3 to 1.0 s |
+| The first picture of a film of 1.2 MB | 0.1 to 0.5 s |
+
+No picture was dropped in 6 seconds of playing. A video paused for 52 seconds, whose place the server had taken back, went on at the next jump.
+
+Memory with viewers who each take 2 MB/s at a different place of the film, over two links:
+
+| Viewers | Server | Depot |
+|---|---|---|
+| None | 24 MB | 18 MB |
+| 1 | 28 MB | 19 MB |
+| 12 | 56 MB | 34 MB |
+| 24, the most accepted | 84 MB | 36 MB |
+
+The 25th is refused with `review_busy`. The first byte came in 5 to 42 ms. The memory does not go back down at once, but it does not grow either: rounds of 24 viewers, one after the other, stayed at 87 MB at most from a new start, and at 104 MB on a server that had worked for longer.
+
+Not measured: a real line between the depot and the VPS, and the processor of a small VPS. While the depot receives a large file, it writes its progress to the disk every 64 MB and answers nobody during that time: up to several seconds were seen on this disk. The page tries again by itself.
