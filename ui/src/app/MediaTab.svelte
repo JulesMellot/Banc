@@ -4,6 +4,7 @@
   import type { Project } from '../lib/api';
   import { t } from '../lib/i18n';
   import { tracks, type Media, type Track } from '../lib/project';
+  import Arrivals from './Arrivals.svelte';
   import Cards from './Cards.svelte';
   import Originals from './Originals.svelte';
   import type { Projects } from './projects.svelte';
@@ -17,6 +18,7 @@
     media,
     atNas,
     resolveOpen,
+    dropped,
     shown,
   }: {
     banc: Commands;
@@ -25,6 +27,8 @@
     media: Media | null;
     atNas: boolean;
     resolveOpen: boolean;
+    /** What was last dropped on the window. */
+    dropped: { paths: string[] } | null;
     shown: boolean;
   } = $props();
 
@@ -38,6 +42,10 @@
       : null,
   );
   let originals = $state(0);
+  /** Files were copied: the cards and Resolve have something new. */
+  let copies = $state(0);
+
+  const refresh = () => void projects.load().then(() => projects.lookAtMedia(project));
 </script>
 
 {#snippet fetchOriginals()}
@@ -68,15 +76,32 @@
   {/key}
 {/if}
 
+<Arrivals
+  {banc}
+  project={project.name}
+  {resolveOpen}
+  {dropped}
+  {shown}
+  withDisk={(then) => projects.withDisk(project, then)}
+  onCopied={() => {
+    copies += 1;
+    refresh();
+  }}
+  onSend={() => void projects.sync(project, false)}
+/>
 <Cards
   {banc}
   project={project.name}
   now={projects.now}
   {shown}
+  {copies}
   withDisk={(then) => projects.withDisk(project, then)}
   onSend={() => void projects.sync(project, false)}
-  onPublished={() => void projects.load().then(() => projects.lookAtMedia(project))}
+  onPublished={() => {
+    copies += 1;
+    refresh();
+  }}
 />
 {#if here}
-  <Rushes {banc} project={project.name} {resolveOpen} now={projects.now} {shown} />
+  <Rushes {banc} project={project.name} {resolveOpen} now={projects.now} {shown} {copies} />
 {/if}

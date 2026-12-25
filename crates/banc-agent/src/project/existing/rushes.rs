@@ -13,15 +13,11 @@ use std::rc::Rc;
 use super::super::consolidate::{folder_for, Skip, CAMERA};
 use super::super::is_clutter;
 use super::super::originals::Sequence;
+use super::super::sort::{is_card_folder, PRIVATE};
 
-/// Folders that only a camera makes. In capitals: `/private` is a folder of
-/// macOS, and `Contents` one of its applications.
-const STRUCTURE: &[&str] = &[
-    "AVCHD", "BDMV", "BPAV", "CONTENTS", "DCIM", "M4ROOT", "PRIVATE", "XDROOT",
-];
-/// Beside those, at the root of a card.
+/// Beside the folders of [`is_structure`], at the root of a card.
 const BESIDE: &[&str] = &[
-    "AVF_INFO", "CANONMSC", "CLIP", "DATABASE", "GENERAL", "LOG", "MISC", "SUB", "THMBNL",
+    "CANONMSC", "CLIP", "DATABASE", "GENERAL", "LOG", "MISC", "SUB", "THMBNL",
 ];
 const DESCRIPTIONS: &[&str] = &[
     "bin", "cdl", "cpf", "csv", "cube", "dat", "ind", "inf", "lut", "rmd", "sidecar", "thm", "txt",
@@ -41,18 +37,20 @@ fn extension(path: &Path) -> String {
     extension.to_string_lossy().to_lowercase()
 }
 
-/// The visible entries of a folder, and whether each is a folder.
+/// The visible entries of a folder, and whether each is a folder. Without the
+/// links: a copy follows none.
 type Entries = Rc<Vec<(String, bool)>>;
 
 fn list(folder: &Path) -> Option<Entries> {
     let read = |entry: io::Result<fs::DirEntry>| {
         let entry = entry.ok()?;
-        let is_folder = entry.file_type().ok()?.is_dir();
-        Some((entry.file_name().to_str()?.to_owned(), is_folder))
+        let kind = entry.file_type().ok()?;
+        let name = entry.file_name().to_str()?.to_owned();
+        Some((name, kind.is_dir(), kind.is_symlink()))
     };
     let all: Option<Vec<_>> = fs::read_dir(folder).ok()?.map(read).collect();
-    let visible = all?.into_iter().filter(|one| !is_clutter(&one.0));
-    Some(Rc::new(visible.collect()))
+    let visible = all?.into_iter().filter(|one| !one.2 && !is_clutter(&one.0));
+    Some(Rc::new(visible.map(|one| (one.0, one.1)).collect()))
 }
 
 /// The folders already read. Hundreds of clips lie in one, maybe on a
@@ -60,12 +58,18 @@ fn list(folder: &Path) -> Option<Entries> {
 #[derive(Debug, Default)]
 pub struct Disk(RefCell<BTreeMap<PathBuf, Option<Entries>>>);
 
-/// A folder that only a camera makes.
+/// A folder that only a camera makes, by the names that sort what is dropped.
+/// Those must be in capitals here, as cameras write them, because nobody
+/// showed this folder: `/private` is one of macOS, and `Contents` one of its
+/// applications.
 fn is_structure(name: &str, extension: &str) -> bool {
     let end = name.to_ascii_lowercase();
     end.ends_with(".rdc")
         || end.ends_with(".rdm")
-        || (STRUCTURE.contains(&name) && (name != "CONTENTS" || extension == "mxf"))
+        || (name == name.to_ascii_uppercase()
+            && (is_card_folder(name)
+                || name.eq_ignore_ascii_case(PRIVATE)
+                || (name == "CONTENTS" && extension == "mxf")))
 }
 
 impl Disk {
@@ -304,6 +308,19 @@ mod tests {
         let disk = Drive::with(&["A.app/Contents/a.mov", "private/b.mov"]);
         assert_eq!(disk.group("A.app/Contents/a.mov"), None);
         assert_eq!(disk.group("private/b.mov"), None);
+    }
+
+    /// The same names as those that sort what is dropped, as cameras write
+    /// them.
+    #[test]
+    fn folders_of_cameras_are_in_capitals() {
+        for name in ["M4ROOT", "DCIM", "MP_ROOT", "PRIVATE", "A001.RDC"] {
+            assert!(is_structure(name, "mp4"), "{name}");
+        }
+        for name in ["dcim", "Private", "CONTENTS", "Contents", "CLIP"] {
+            assert!(!is_structure(name, "mp4"), "{name}");
+        }
+        assert!(is_structure("CONTENTS", "mxf"));
     }
 
     #[test]

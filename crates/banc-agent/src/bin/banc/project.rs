@@ -15,12 +15,12 @@ use crate::child::{part, Call, Ended, Program};
 use crate::out::{self, count, size, Exit};
 use crate::{service, text};
 
-fn agent(options: &Options, args: &[&str]) -> Call {
+pub fn agent(options: &Options, args: &[&str]) -> Call {
     Call::new(Program::Agent, options).args(args)
 }
 
 /// Runs to the end, with its progress. `None` after an error, already told.
-fn finish(options: &Options, call: Call) -> anyhow::Result<Option<Value>> {
+pub fn finish(options: &Options, call: Call) -> anyhow::Result<Option<Value>> {
     let mut progress = out::Progress::new();
     let ended = call.run(options, &mut |line| {
         if let Some(text) = progress_text(line) {
@@ -151,7 +151,7 @@ pub fn create(options: &Options, name: &str) -> anyhow::Result<Exit> {
 
 /// The first synchronization creates the volume. With several disks, the
 /// window lets a person choose; here Banc names the one it would take.
-fn disk_is_agreed(options: &Options) -> anyhow::Result<bool> {
+pub fn disk_is_agreed(options: &Options) -> anyhow::Result<bool> {
     if options.volume.is_some() {
         return Ok(true);
     }
@@ -410,13 +410,36 @@ pub fn cards(options: &Options, name: &str) -> anyhow::Result<Exit> {
     Ok(Exit::Good)
 }
 
-/// Only [`State::Safe`] says that a card can be formatted.
+/// Loose rushes: what they were copied from is no card to format.
+fn loose_text(card: &Summary) -> String {
+    match card.state {
+        State::Safe => "copied, and on the depot".to_owned(),
+        State::Copying => "being copied".to_owned(),
+        State::Interrupted | State::Stopped => {
+            "not copied whole: add these files again, or `banc add <project> --resume`".to_owned()
+        }
+        State::Changed => format!(
+            "{} changed here since the copy: {}",
+            count(card.changed_total, "file"),
+            card.changed.join(", ")
+        ),
+        State::Waiting => format!(
+            "copied, {} of {} on the depot",
+            card.at_depot,
+            count(card.files, "file")
+        ),
+    }
+}
+
+/// Only [`State::Safe`] says that a card can be formatted, and only of a
+/// whole card.
 fn cards_text(cards: &[Summary]) -> String {
     if cards.is_empty() {
         return "No card was copied on this machine for this project.".to_owned();
     }
     let lines = cards.iter().map(|card| {
         let verdict = match card.state {
+            _ if card.loose => loose_text(card),
             State::Safe => "SAFE, it can be formatted".to_owned(),
             State::Copying => "DO NOT FORMAT, it is being copied".to_owned(),
             State::Interrupted => "DO NOT FORMAT, the copy was cut: ask for it again".to_owned(),
@@ -595,6 +618,21 @@ mod tests {
             let text = cards_text(&[card(state)]);
             assert!(text.contains("DO NOT FORMAT"), "{text}");
             assert!(!text.contains("SAFE"), "{text}");
+        }
+        for state in [
+            "safe",
+            "copying",
+            "interrupted",
+            "stopped",
+            "changed",
+            "waiting",
+        ] {
+            let loose = Summary {
+                loose: true,
+                ..card(state)
+            };
+            let text = cards_text(&[loose]).to_lowercase();
+            assert!(!text.contains("format"), "{text}");
         }
         assert!(cards_text(&[card("waiting")]).contains("1 of 4 files on the depot"));
         assert!(cards_text(&[card("stopped")]).contains("the card is gone"));

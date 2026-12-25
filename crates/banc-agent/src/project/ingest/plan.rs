@@ -32,6 +32,14 @@ pub fn folder(day: u16, camera: &str) -> Option<String> {
     valid.then(|| format!("Rushes/D{day:02}/Cam{}", camera.to_ascii_uppercase()))
 }
 
+/// The shooting day of a path of the project.
+pub fn day_of(path: &str) -> Option<u16> {
+    let name = below(path, "Rushes")?.split('/').next()?;
+    let digits = name.strip_prefix(['D', 'd'])?;
+    let day = digits.parse().ok()?;
+    (digits.bytes().all(|c| c.is_ascii_digit()) && (1..=999).contains(&day)).then_some(day)
+}
+
 /// A path in `folder`, without it. The case does not count.
 fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
     let start = path.get(..folder.len())?;
@@ -119,7 +127,7 @@ pub struct Card {
 
 /// What macOS, Windows and Linux write by themselves on a card. Nobody
 /// misses them.
-fn is_from_the_system(name: &str) -> bool {
+pub(in super::super) fn is_from_the_system(name: &str) -> bool {
     const NAMES: [&str; 11] = [
         ".apdisk",
         ".DocumentRevisions-V100",
@@ -172,14 +180,20 @@ impl Card {
         Ok(card)
     }
 
-    /// Only these files, as if the others were not there. `None`: all.
-    pub fn keep(mut self, only: Option<&BTreeSet<String>>) -> Self {
-        if let Some(only) = only {
-            self.files.retain(|path, _| only.contains(path));
-            self.problems.retain(|problem| only.contains(&problem.path));
-            self.left_out.clear();
+    /// The same for these files of the source and no other. One that is gone,
+    /// or a link, is an error.
+    pub fn of(source: &Path, folder: &str, only: &BTreeSet<String>) -> io::Result<Self> {
+        let mut card = Self::default();
+        for path in only {
+            if valid_path(&format!("{folder}/{path}")) {
+                let file = super::on_disk(source, path);
+                card.files.insert(path.clone(), Stamp::of(&file)?);
+            } else {
+                card.problems.push(Problem::new(path, ProblemKind::BadName));
+            }
         }
-        self
+        card.find_twins();
+        Ok(card)
     }
 
     /// The files whose path is too long in this folder.
@@ -457,6 +471,19 @@ mod tests {
             assert_eq!(next(used), Some(expected), "{used:?}");
         }
         assert_eq!(next(&["Rushes/D03/CamA/Carte999/a"]), None);
+    }
+
+    #[test]
+    fn the_day_of_a_rush() {
+        for (path, day) in [
+            ("Rushes/D03/CamA/Carte01/a.mov", Some(3)),
+            ("rushes/d120", Some(120)),
+            ("Rushes/Divers/a.mov", None),
+            ("Rushes/D+3/a.mov", None),
+            ("Audio/D03/a.wav", None),
+        ] {
+            assert_eq!(day_of(path), day, "{path}");
+        }
     }
 
     #[test]

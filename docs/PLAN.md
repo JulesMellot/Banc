@@ -292,7 +292,9 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 
 ### Adding rushes
 
-"Add rushes" button in Banc:
+Anything can be dropped at once on the project (lot 8.7): Banc sorts it into cards, rushes, sound, images and videos, shows where each group goes, and copies once the person agrees ([adding rushes](ingest.md#dropping-anything)).
+
+Or one card, with the "Add rushes" button in Banc:
 
 1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `Rushes/D03/CamA/Carte01/`, one folder per card, whose number it chooses (decided 2026-12-24), keeping the card's original structure.
 2. Copy verified by hash. The card is never modified. A report is kept in `.banc/`.

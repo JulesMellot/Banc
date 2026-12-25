@@ -69,11 +69,7 @@ impl Bench {
     }
 
     fn order(&self) -> Order {
-        Order {
-            source: self.card(),
-            day: 3,
-            camera: "a".to_owned(),
-        }
+        Order::card(self.card(), 3, "a".to_owned())
     }
 
     fn copy_with(&self, progress: impl FnMut(Progress)) -> Result<Outcome> {
@@ -495,7 +491,7 @@ fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
     let bench = Bench::new();
     let mut team = Team::known(&bench.volume(), &bench.project).unwrap();
     let order = bench.order();
-    let asked = Asked::new(&bench.volume(), &bench.project, &order, None).unwrap();
+    let asked = Asked::new(&bench.volume(), &bench.project, &order).unwrap();
     let survey = Survey::new(&asked, &team).unwrap();
     let path = format!("{}/CLIP/A002.mov", survey.next);
     bench.publish(&[(&path, b"others")]);
@@ -504,7 +500,6 @@ fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
     fs::create_dir(&work).unwrap();
     let mut run = Run {
         source: &asked.source,
-        only: None,
         root: &asked.root,
         folder: survey.next,
         work: &work,
@@ -752,4 +747,33 @@ fn a_card_that_was_not_copied_whole_stays_out_of_resolve() {
     let cut: Vec<_> = text.lines().filter(|l| !l.contains("complete")).collect();
     fs::write(&report, cut.join("\n")).unwrap();
     assert_eq!(ready(&bench.volume(), "Film").unwrap().0, []);
+}
+
+/// Even a whole card, once it came with a project begun without Banc.
+#[test]
+fn the_rushes_of_an_existing_project_are_no_card() {
+    let bench = Bench::new();
+    let order = Order {
+        loose: true,
+        existing: true,
+        ..bench.order()
+    };
+    assert_eq!(bench.copy_as(&order, |_| {}).unwrap(), Outcome::Copied);
+    let report = bench.reports().pop().unwrap();
+    assert!(report.started.loose && report.started.existing);
+    // They have their clips: Resolve waits for nothing.
+    let reports = folder_of_reports(&bench.volume().join("Film"));
+    assert!(!reports.join(ARRIVED).exists());
+    assert_eq!(ready(&bench.volume(), "Film").unwrap().0.len(), 0);
+    // Their day says nothing of the day of other cards.
+    let team = Team::known(&bench.volume(), &bench.project).unwrap();
+    let known = |bench: &Bench| days(&bench.volume(), &bench.project, &team).unwrap().known;
+    assert!(known(&bench).is_empty());
+
+    // The same card, brought as a card since.
+    let order = Order::card(bench.card(), 4, "b".to_owned());
+    assert_eq!(bench.copy_as(&order, |_| {}).unwrap(), Outcome::Copied);
+    assert!(reports.join(ARRIVED).exists());
+    assert_eq!(ready(&bench.volume(), "Film").unwrap().0.len(), 1);
+    assert!(!known(&bench).is_empty());
 }

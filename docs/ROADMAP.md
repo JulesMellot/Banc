@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lot 8.8.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 and 8.8.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -14,7 +14,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1); an optional cache on the VPS until the depot has a file, and **Publier et éteindre** (3.9) | Admin setting for the limit |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
-| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day, camera and card, and proxies rendered by Resolve, checked and linked (4.8) | Never run with a real card, nor on a Mac or a PC |
+| Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day, camera and card, and proxies rendered by Resolve, checked and linked (4.8); anything dropped on a project sorted, copied and imported (8.7) | Never run with a real card, nor on a Mac or a PC |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39); a `.deb` and an `.rpm` with the service, the window, the links and the tray icon, tried in containers on five systems (7.3) | Signed installers; Linux packages never run with Resolve nor on a real desktop |
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.17.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above except the `banc` command (8.5), which comes with the next version. It is the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**40 lots of 41 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**41 lots of 42 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -83,6 +83,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.3 | User and admin guides | 5.4 | S | docs |
 | 8.4 | Redesign of the window and of the web admin | 8.1 | L | `ui` |
 | 8.5 | The `banc` command in a terminal | 7.3 | M | agent, platform, packaging |
+| 8.7 | Dropping rushes and assets | 4.8, 8.4 | L | agent, resolve, session, `ui` |
 | 8.8 | Bringing in a project begun without Banc | 4.3, 4.5, 4.6 | L | bridge, agent, session, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
@@ -429,6 +430,11 @@ Plan: section 5, "NAS depot".
 
 - **Built**: a chosen password, [in the web admin](server.md#changing-the-password) with the current one, or in the container with `banc-reset-password --choose` once it is forgotten.
 
+### 8.7 Dropping rushes and assets
+
+- **Built**: [drop anything on a project](ingest.md#dropping-anything), in the window or with `banc add`. Banc sorts it, shows the plan, copies and checks once agreed, then imports it into the bins of Resolve in the same click.
+- **By hand**: on a real Mac and a real PC, drop a disk with two cards, a folder of sounds and one of images, with the project open in Resolve. The bins must follow the folders, and a second drop must add nothing.
+
 ### 8.8 Bringing in a project begun without Banc
 
 - **Built**: "Ajouter un projet existant" in the window and `banc import` in a terminal, [from an exported `.drp`](projects.md#a-project-begun-without-banc). The whole Media Pool is listed and shown before anything is copied, missing files are looked for in a folder, whole cards go to the rushes, and the clips point at the copies in groups.
@@ -478,6 +484,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.4 Redesign of the window and of the web admin
 - [x] 8.5 The `banc` command in a terminal
 - [x] 8.6 Changing the admin password
+- [x] 8.7 Dropping rushes and assets
 - [x] 8.8 Bringing in a project begun without Banc
 
 ## 7. What only a person can do
@@ -541,7 +548,7 @@ On a copy of a real project, with its files on an external disk or a network sha
 | 1 | Export the project from Resolve, with another project open. Press **Ajouter un projet existant**, give the `.drp` and a name. | Banc asks before it closes the open project. Then the plan, with every file of the project: compare its count with Resolve. Nothing is in the folder of the project yet. |
 | 2 | Before the export, rename the folder of a few clips: a video, a sound, a still. Use **Chercher dans un dossier**. | The video is found. The sound and the still are a doubt, and wait for you. |
 | 3 | Agree. Unplug the disk in the middle, plug it back, then press **Reprendre**. | The same card folder goes on, and no file is there twice. |
-| 4 | At the end, compare each timeline with the first project: cuts, colors, markers, proxies, synchronized sound. Note how long the clips took. | The same. The clips to finish by hand are named. The first project and its files did not change. |
+| 4 | At the end, compare each timeline with the first project: cuts, colors, markers, proxies, synchronized sound. Note how long the clips took. | The same. The clips to finish by hand are named. The first project and its files did not change. "Importer dans Resolve" adds no clip a second time. |
 | 5 | Open the project on the other machine. | Sounds, images and proxies are online. **Récupérer ceux de la timeline** brings its originals. |
 | 6 | Give the same `.drp` and the same name on both machines at the same time. | One project in Banc. The second machine is told that the name is taken. |
 | 7 | Export from a later version of Resolve, if you have one. Then give a `.drp` cut in half. | Both refused with a clear message, and no project created. |

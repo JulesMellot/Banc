@@ -1,4 +1,4 @@
-"""Brings the rushes of a project into Resolve, and makes their proxies.
+"""Brings the rushes and the assets of a project into Resolve, and makes proxies.
 
 The part of the bridge that touches a person's Media Pool and render queue
 (docs/resolve-bridge.md). What Banc makes there for itself, a bin, a timeline,
@@ -149,13 +149,13 @@ class Known:
         return any(start <= int(last) and int(first) <= end for start, end in spans)
 
 
-def media_entries(storage, folder):
-    """What Resolve reads in a folder and below, as it groups it."""
+def media_entries(storage, folder, deep=True):
+    """What Resolve reads in a folder, and below if `deep`, as it groups it."""
     folders = [folder]
     while folders:
         folder = folders.pop()
         yield from sorted(bridge.call(storage, "GetFileList", folder) or [])
-        for child in bridge.call(storage, "GetSubFolderList", folder) or []:
+        for child in (bridge.call(storage, "GetSubFolderList", folder) or []) if deep else []:
             if plain(child).rstrip("/").rsplit("/", 1)[-1] not in SKIPPED_FOLDERS:
                 folders.append(child)
 
@@ -172,18 +172,17 @@ def bin_of(session, names):
     return folder
 
 
-def sort_entries(session, request):
+def sort_entries(session, request, part, known):
     """What to give to Resolve, how much is there already, and the files it does not list."""
     roots = request["roots"]
-    verified = {plain(path): path for path in request["files"]}
+    verified = {plain(path): path for path in part["files"]}
     skip = {plain(entry) for entry in request["skip"]}
-    known = Known(session.project, roots)
     storage = bridge.need(session.resolve, "GetMediaStorage")
     wanted, already, read = [], 0, set()
-    for path in media_entries(storage, request["folder"]):
+    for path in media_entries(storage, part["folder"], part["deep"]):
         entry = inside(path, roots)
         files = [] if entry is None else files_of(entry)
-        # Added beside the rushes by someone: Banc did not verify it.
+        # Added beside the others by someone: Banc did not verify it.
         if not files or any(name not in verified for name in files):
             continue
         read.update(files)
@@ -194,13 +193,31 @@ def sort_entries(session, request):
     unread = [
         path
         for name, path in verified.items()
-        if name not in read and "/proxy/" not in name.rsplit("/", 1)[0] + "/"
+        # The proxies of rushes are linked to their clips, never imported.
+        if name not in read and not (part["deep"] and "/proxy/" in name)
     ]
     return wanted, already, unread
 
 
+def import_folder(session, part, wanted, deadline):
+    """Gives entries to Resolve in the bin of their folder, for as long as there is time.
+
+    Returns those it was given, None if Resolve does not make or open the bin.
+    """
+    folder = bin_of(session, part["bins"])
+    if folder is None or not session.change(session.pool, "SetCurrentFolder", folder):
+        return None
+    storage = bridge.need(session.resolve, "GetMediaStorage")
+    tried = []
+    while len(tried) < len(wanted) and not (tried and time.monotonic() > deadline):
+        batch = wanted[len(tried) : len(tried) + BATCH]
+        session.change(storage, "AddItemListToMediaPool", [path for _, path in batch])
+        tried += batch
+    return tried
+
+
 def import_rushes(resolve, request):
-    """Adds the files of a verified copy to their bin. Moves and deletes nothing."""
+    """Adds the files of verified copies to their bins. Moves and deletes nothing."""
     session = Session(resolve, request)
     elsewhere = session.enter()
     if elsewhere is not None:
@@ -209,23 +226,35 @@ def import_rushes(resolve, request):
     if bridge.has(session.pool, "RefreshFolders"):
         # The bins that colleagues made.
         session.change(session.pool, "RefreshFolders")
-    wanted, already, unread = sort_entries(session, request)
-    tried = []
-    if wanted:
+    known = Known(session.project, request["roots"])
+    already, unread, work = 0, [], []
+    for part in request["folders"]:
+        wanted, there, others = sort_entries(session, request, part, known)
+        already += there
+        unread += others
+        if wanted:
+            work.append((part, wanted))
+    tried, later, more = [], [], False
+    if work:
         place = Place(session)
         try:
-            folder = bin_of(session, request["bins"])
-            if folder is None or not session.change(session.pool, "SetCurrentFolder", folder):
-                return {"state": "later"}
-            storage = bridge.need(resolve, "GetMediaStorage")
-            while len(tried) < len(wanted) and not (tried and time.monotonic() > deadline):
-                batch = wanted[len(tried) : len(tried) + BATCH]
-                session.change(storage, "AddItemListToMediaPool", [path for _, path in batch])
-                tried += batch
+            for part, wanted in work:
+                if tried and time.monotonic() > deadline:
+                    more = True
+                    break
+                given = import_folder(session, part, wanted, deadline)
+                if given is None:
+                    later.append(part["bins"])
+                    continue
+                tried += given
+                more = more or len(given) < len(wanted)
         finally:
             place.restore()
     # What Resolve answers is not enough: the Media Pool is read again.
     known = Known(session.project, request["roots"])
+    elsewhere = session.elsewhere()
+    if elsewhere is not None:
+        return {"state": elsewhere}
     refused = [entry for entry, _ in tried if not known.has(entry)]
     return {
         "state": "done",
@@ -233,7 +262,8 @@ def import_rushes(resolve, request):
         "already": already,
         "refused": refused,
         "unread": {"count": len(unread), "names": unread[:NAMES_KEPT]},
-        "more": len(tried) < len(wanted),
+        "later": later,
+        "more": more,
     }
 
 

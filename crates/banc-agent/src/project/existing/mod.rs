@@ -237,10 +237,23 @@ fn has_good_names(group: &Group) -> bool {
     }
 }
 
+/// Never a whole card for Banc, even if it is one: nobody is told to format
+/// the disk of a project.
+fn order(source: PathBuf, only: Option<BTreeSet<String>>) -> Order {
+    Order {
+        source,
+        day: DAY,
+        camera: CAMERA.to_owned(),
+        only,
+        loose: true,
+        existing: true,
+    }
+}
+
 /// A group and what is left to copy of it.
 struct Part {
-    root: PathBuf,
-    only: Option<BTreeSet<String>>,
+    order: Order,
+    card: Card,
     files: usize,
     bytes: u64,
     /// Its folder, if it is all there.
@@ -250,11 +263,11 @@ struct Part {
 fn parts(root: &Path, groups: &Groups) -> Result<Vec<Part>> {
     let folder = ingest::plan::folder(DAY, CAMERA).unwrap_or_default();
     let part = |(source, only): (&PathBuf, Option<&BTreeSet<String>>)| {
-        let card = Card::read(source, &folder).map_err(|error| {
+        let order = order(source.clone(), only.cloned());
+        let card = order.read(source, &folder).map_err(|error| {
             let message = format!("reading {}: {error}", source.display());
             ProjectError::new("ingest_source", message)
         })?;
-        let card = card.keep(only);
         let there = ingest::already(root, &card);
         let (bytes, folder) = match there {
             Some((folder, _, true)) => (0, Some(folder)),
@@ -262,9 +275,9 @@ fn parts(root: &Path, groups: &Groups) -> Result<Vec<Part>> {
             None => (card.bytes(), None),
         };
         Ok(Part {
-            root: source.clone(),
-            only: only.cloned(),
+            order,
             files: card.files.len(),
+            card,
             bytes,
             folder,
         })
@@ -284,7 +297,7 @@ pub fn plan(volume: &Path, project: &Project, request: &Request) -> Result<Plan>
             plan.bytes += part.bytes;
         }
         plan.cards.push(Source {
-            folder: part.root.to_string_lossy().into_owned(),
+            folder: part.order.source.to_string_lossy().into_owned(),
             files: part.files,
             bytes: part.bytes,
             rushes: true,
@@ -581,44 +594,37 @@ impl<F: FnMut(Progress)> Work<'_, F> {
         let mut copied = false;
         for part in parts(root, groups)? {
             if let Some(folder) = part.folder {
-                folders.insert(part.root, Folder::Whole(folder));
+                folders.insert(part.order.source, Folder::Whole(folder));
                 // Copied, but maybe not published before the cut.
                 copied = true;
                 continue;
             }
             let team = Team::fetch(self.socket, self.volume, self.project).await?;
-            let order = Order {
-                source: part.root.clone(),
-                day: DAY,
-                camera: CAMERA.to_owned(),
-            };
             let (done, total) = (self.done, self.total);
             let say = &mut self.say;
-            let (outcome, folder) = ingest::copy_existing(
-                self.volume,
-                self.project,
-                &order,
-                part.only.as_ref(),
-                &team,
-                |progress| {
+            let outcome =
+                ingest::copy(self.volume, self.project, &part.order, &team, |progress| {
                     let part = u128::from(part.bytes) * u128::from(progress.percent) / 100;
                     say(Progress {
                         done: done.saturating_add(part as u64),
                         total,
                         path: progress.path,
                     });
-                },
-            )?;
+                })?;
             self.done += part.bytes;
             let folder = match outcome {
                 ingest::Outcome::Copied => {
                     copied = true;
-                    Folder::Whole(folder)
+                    match ingest::already(root, &part.card) {
+                        Some((folder, _, true)) => Folder::Whole(folder),
+                        // Changed or removed since.
+                        _ => Folder::Cut(Why::Busy),
+                    }
                 }
                 ingest::Outcome::Stopped => Folder::Cut(Why::Unreadable),
                 ingest::Outcome::Refused(_) => Folder::Cut(Why::BadName),
             };
-            folders.insert(part.root, folder);
+            folders.insert(part.order.source, folder);
         }
         if copied {
             self.publish().await?;

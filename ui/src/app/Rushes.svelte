@@ -1,6 +1,6 @@
 <!-- The rushes in Resolve: import them, then make their proxies. On a click. -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   import { proxyEnd, proxyFailures, proxySkips, rushesBlock } from '../lib/agent';
   import type {
@@ -26,12 +26,15 @@
     resolveOpen,
     now,
     shown,
+    copies,
   }: {
     banc: Commands;
     project: string;
     resolveOpen: boolean;
     now: number;
     shown: boolean;
+    /** Changes when files were copied. */
+    copies: number;
   } = $props();
 
   let known = $state<RushesState | null>(null);
@@ -73,8 +76,16 @@
     working = false;
   }
 
+  $effect(() => {
+    void copies;
+    untrack(() => {
+      if (!working) {
+        void does();
+      }
+    });
+  });
+
   onMount(() => {
-    void does();
     const timer = setInterval(() => {
       if (running && !working && shown) {
         void does();
@@ -124,6 +135,7 @@
     <p class="muted">{t(resolveOpen ? 'rushes.intro' : 'rushes.need_resolve')}</p>
   {/if}
 
+  {#if known?.to_import && !running}<p class="warn">{t('rushes.to_import')}</p>{/if}
   {#if working && !running}<p>{t('rushes.working')}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if blocked}<p role="alert">{t(blocked.key, blocked.values)}</p>{/if}

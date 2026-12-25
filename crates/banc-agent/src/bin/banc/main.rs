@@ -6,6 +6,7 @@
 //! lines of JSON into sentences. It is a program of its own so that the
 //! service carries none of it in memory.
 
+mod add;
 mod args;
 mod child;
 mod doctor;
@@ -64,6 +65,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
         } => project::sync(options, &name, originals, freed),
         Command::Media { name } => project::media(options, &name),
         Command::Ingest { name, card, plan } => project::ingest(options, &name, &card, plan),
+        Command::Add { name, what } => add::run(options, &name, &what),
         Command::Cards { name } => project::cards(options, &name),
         Command::Free { name } => project::free(options, &name),
         Command::Open { name, close, freed } => resolve::open(options, &name, close, freed),

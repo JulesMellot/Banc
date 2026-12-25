@@ -514,6 +514,8 @@ export interface Ingest {
   changed_total: number;
   left_out: string[];
   left_out_total: number;
+  /** No whole card: even `safe` does not allow to format. */
+  loose?: boolean;
 }
 
 /** What to copy. */
@@ -521,6 +523,90 @@ export interface Card {
   source: string;
   day: number;
   camera: string;
+}
+
+export type DropKind = 'card' | 'rushes' | 'video' | 'sound' | 'image' | 'other';
+export type DropGoes = 'rushes' | 'audio' | 'graphics' | 'media' | 'nowhere';
+
+export interface DropChoice {
+  goes: DropGoes;
+  day: number;
+  camera: string;
+}
+
+/** What a person dropped on a project, and what they decided of it. */
+export interface DropWish {
+  sources: string[];
+  /** One per group of the plan. Empty: what Banc proposes. */
+  choices: DropChoice[];
+  /** Of the plan that was shown. */
+  mark: string | null;
+  /** Put it in Resolve too. */
+  import: boolean;
+}
+
+export interface DropGroup {
+  kind: DropKind;
+  name: string | null;
+  source: string | null;
+  files: number;
+  bytes: number;
+  names: string[];
+  /** Why Banc thinks that these are rushes. */
+  guess: 'format' | 'piece' | 'files' | 'folder' | null;
+  day_from: 'name' | 'project' | 'dates' | 'nothing';
+  camera_known: boolean;
+  may_go: DropGoes[];
+  choice: DropChoice;
+  destination: Destination | null;
+  folders: string[];
+  folders_total: number;
+  already: number;
+  renamed: number;
+  problems: { path: string; kind: 'bad_name' | 'twins' | 'taken' }[];
+  problems_total: number;
+  error: string | null;
+}
+
+export interface DropPlan {
+  mark: string;
+  groups: DropGroup[];
+  left_out: { path: string; reason: string }[];
+  left_out_total: number;
+  files: number;
+  bytes: number;
+  needed: number;
+  available: number;
+  fits: boolean;
+}
+
+/** How a copy of dropped files ended. */
+export interface Brought {
+  cards: {
+    group: number;
+    name: string | null;
+    ended: 'copied' | 'refused' | 'stopped';
+    code: string | null;
+  }[];
+  assets: {
+    copied: number;
+    already: number;
+    renamed: { wanted: string; path: string }[];
+    failed: { path: string; code: string }[];
+  };
+  failed_total: number;
+  renamed_total: number;
+  publish_error: string | null;
+  complete: boolean;
+  import: boolean;
+}
+
+/** A copy that was cut, or that runs without this window. */
+export interface Unfinished {
+  at: number;
+  running: boolean;
+  sources: string[];
+  import: boolean;
 }
 
 /** Where a card would go. `again`: it seems to be there already. */
@@ -718,6 +804,8 @@ export interface RushesState {
   stopping: boolean;
   /** The last import. */
   import: RushesImport | null;
+  /** Files were copied since. An older helper does not say. */
+  to_import?: boolean;
   /** The last proxies. */
   run: ProxyRun | null;
   /** Something of Banc is still in Resolve. */
@@ -1142,6 +1230,13 @@ export function commands(call: Invoke = invoke) {
         revision,
         base,
       }),
+    chooseDropped: (folders: boolean) => run<string[]>('drop_choose', { folders }),
+    planDrop: (project: string, wish: DropWish) => run<DropPlan>('drop_plan', { project, wish }),
+    /** Without a wish, goes on with the copy that was cut. */
+    copyDrop: (project: string, wish: DropWish | null) =>
+      run<Brought>('drop_copy', { project, wish }),
+    lookAtDrop: (project: string) => run<Unfinished | null>('drop_look', { project }),
+    forgetDrop: (project: string) => run<Unfinished | null>('drop_forget', { project }),
     chooseSource: () => run<string | null>('ingest_choose'),
     chooseDrp: () => run<string | null>('existing_choose'),
     existingProject: (name: string, step: ExistingStep, closeProject = false) =>

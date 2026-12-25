@@ -1830,6 +1830,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
         for name in [
             "replace_clip",
             "media_storage",
+            "asset_bins",
             "proxy_command",
             "render_command",
             "existing_media",

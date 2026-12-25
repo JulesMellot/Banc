@@ -37,11 +37,7 @@ impl Studio {
     }
 
     async fn try_copy(&self, machine: usize) -> Outcome {
-        let order = Order {
-            source: self.card(),
-            day: 3,
-            camera: "A".to_owned(),
-        };
+        let order = Order::card(self.card(), 3, "A".to_owned());
         let team = self.team(machine).await;
         ingest::copy(&self.volume(machine), &self.project, &order, &team, |_| {}).unwrap()
     }
@@ -218,11 +214,7 @@ async fn a_synchronization_during_the_copy_sees_whole_files_only() {
     std::fs::write(studio.card().join("CLIP/A000.mov"), &large).unwrap();
     let handle = tokio::runtime::Handle::current();
     let mut published = Vec::new();
-    let order = Order {
-        source: studio.card(),
-        day: 3,
-        camera: "A".to_owned(),
-    };
+    let order = Order::card(studio.card(), 3, "A".to_owned());
     let team = studio.team(0).await;
     // The copy waits in the middle of the large file for a synchronization.
     tokio::task::block_in_place(|| {

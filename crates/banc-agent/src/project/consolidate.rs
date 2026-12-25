@@ -45,22 +45,22 @@ const LONGEST_NAME: usize = 150;
 const SYNC_WAIT: Duration = Duration::from_secs(60);
 const SYNC_RETRY: Duration = Duration::from_secs(1);
 
-const AUDIO: &[&str] = &[
+pub(super) const AUDIO: &[&str] = &[
     "aac", "ac3", "aif", "aifc", "aiff", "au", "bwf", "caf", "eac3", "flac", "m4a", "mp3", "oga",
     "ogg", "opus", "wav", "wave", "wma",
 ];
-const GRAPHICS: &[&str] = &[
+pub(super) const GRAPHICS: &[&str] = &[
     "bmp", "cin", "dpx", "exr", "gif", "hdr", "heic", "heif", "jp2", "jpeg", "jpg", "pdf", "png",
     "psb", "psd", "sgi", "svg", "tga", "tif", "tiff", "webp",
 ];
-const VIDEO: &[&str] = &[
+pub(super) const VIDEO: &[&str] = &[
     "3gp", "avi", "flv", "m2t", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "mxf",
     "ogv", "ts", "vob", "webm", "wmv",
 ];
 /// Camera formats: rushes, often in several files.
 pub(super) const CAMERA: &[&str] = &["ari", "arx", "braw", "cine", "crm", "dng", "r3d", "rmf"];
 /// Folders in which a clip has other files beside it.
-const CAMERA_FOLDERS: &[&str] = &["avchd", "bdmv", "m4root", "xdroot"];
+pub(super) const CAMERA_FOLDERS: &[&str] = &["avchd", "bdmv", "m4root", "xdroot"];
 
 /// A file that a clip uses, as Resolve gives its path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,7 +467,7 @@ fn look_at_render(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
 
 /// A name that the three systems take, and that the synchronization does not
 /// ignore. Accents are written in one piece, as Windows and Linux do.
-fn clean(name: &str) -> String {
+pub(super) fn clean(name: &str) -> String {
     let name = ComposingNormalizerBorrowed::new_nfc().normalize(name);
     let replaced: String = name
         .chars()

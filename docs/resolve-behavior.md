@@ -20,6 +20,7 @@ Results of `banc-session bridge-check` on real machines, per system and Resolve 
 | `render` | A job in individual clips reaches 100%, and the file stops growing | to do | to do | to do |
 | `render_queue` | The queue answers during a render, and says afterwards: 100%, the timeline and the file of a render in one file. Recorded: how long the answers take (`seconds_during`), the fields of a job, whether the duration is given | to do | to do | to do |
 | `proxy_link` | A proxy in `Proxy/` is linked by the import, `LinkProxyMedia` links any other. `kept_by_replace_clip`, only recorded: whether the clip keeps its proxy when its file is replaced | to do | to do | to do |
+| `asset_bins` | Sounds and images come into bins that follow their folders, once, and the person stays in their bin | to do | to do | to do |
 | `media_storage` | Resolve lists a folder of the disk, groups an image sequence in one entry, and adds entries to a bin | to do | to do | to do |
 | `proxy_command` | A proxy made by Banc's own commands: only our job runs, the jobs, settings and target folder of before are back, the file has the duration, frame rate and timecode of the original, and the link is read back | to do | to do | to do |
 | `existing_media` | The Media Pool lists every clip with its file and proxy. Resolve gives the length, frame rate, start and size of a file imported to be compared, and still gives those of a clip whose file is gone. Nothing of the comparison stays | to do | to do | to do |

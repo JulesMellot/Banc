@@ -1,6 +1,6 @@
 # Adding rushes
 
-Copies a camera card, a disk or a folder into a project, checks the copy, and says when the card can be formatted. Then, on a click, imports it into Resolve and makes the proxies. Section 6 of the plan, "Adding rushes" and "Proxies".
+Copies a camera card, a disk or a folder into a project, checks the copy, and says when the card can be formatted. Several folders and files at once are [sorted first](#dropping-anything). Then, on a click, imports it into Resolve and makes the proxies. Section 6 of the plan, "Adding rushes" and "Proxies".
 
 ## Using it
 
@@ -15,6 +15,44 @@ banc-agent ingest --check "Film"
 ```
 
 The camera is 1 to 8 letters or digits, written in capitals.
+
+## Dropping anything
+
+Drop files and folders on a project in the window, or press **Choisir des dossiers** or **Choisir des fichiers** under **Ajouter des fichiers**. Banc sorts them, shows where each group goes, and copies nothing before **Copier ces fichiers**.
+
+```sh
+banc add "Film" /Volumes/SSD/J02 ~/Musiques     # the plan, then a question
+banc add "Film" /Volumes/SSD/J02 --plan         # the plan only
+banc add "Film" /Volumes/SSD/J02 --set 2=D03/CamB --set 4=media
+banc add "Film" --resume                        # after a cut
+```
+
+**Copier une carte** stays, for one folder that the person knows to be a whole card. Some cameras write their files with no folder that tells a card (BRAW, Atomos), and Banc cannot know that such a folder is whole. The person can.
+
+### The sorting
+
+`banc_agent::project::sort` is pure: it takes names, sizes and dates, and puts every file in exactly one group. `banc_agent::project::bring` lists the drops, asks the server, shows and copies. The kinds follow the lists of `consolidate`; there is no second list.
+
+| Group | Goes to | |
+|---|---|---|
+| Card | `Rushes/D03/CamA/Carte01` | The folders of a camera at its top, at any depth of the drop, and nothing foreign in it |
+| Loose rushes | the same | A guess, with its reason: camera format, piece of a card, names of a camera, name of the folder |
+| Sound, images | `Audio/`, `Graphics/` | |
+| Other videos | `Media/` | The window says to change it if they are rushes |
+| Unknown | nowhere | Until the person says where |
+
+- **The day** comes from the name of a folder, else from cards of the same date already copied here, else from the order of the dates. A night until the early morning counts with the day before. **The camera** comes from a name, else it is the next letter. What no reliable name gives is marked to be checked, and each can be corrected. Each correction asks for the plan again.
+- **Subfolders are kept, with the name of the dropped folder**: `Musiques/Jazz/a.wav` goes to `Audio/Musiques/Jazz/a.wav`. People find their files by their folders, and flattening would bring two `01.wav` together. The name is not repeated when it is the one of the target (`Audio/`), nor taken from the top of a disk. A name that one system refuses is cleaned.
+- **Left out, and named**: hidden files, links, what cannot be read, what is in the Banc volume or around it, paths too long. What macOS and Windows leave (`.DS_Store`, `._*`) is ignored.
+- A group that has a problem is not copied, and says why. The others are.
+
+### The copy
+
+Cards and loose rushes go through [the same copy](#the-copy) as any card. The other files too: read, written apart, read back, then named in one step that fails if the name is taken. The same content already there is left alone. **Another content takes a number** (`theme 2.wav`), and nothing is replaced.
+
+The plan carries a mark of the files listed. If one changed since, nothing is copied, and the person drops them again. What was agreed is kept in `.banc/ingest/order.json` until everything is copied, so a cut goes on with **Reprendre la copie**, without sorting again. A new drop takes its place. `.banc/ingest/assets.log` lists the assets that were copied.
+
+**Only a whole card may be formatted.** Loose rushes have a line in the list of cards with "Copié, et sur le NAS" at the end: Banc saw only what was dropped, not the card. No notification tells about them.
 
 ## The folder of a card
 
@@ -116,7 +154,7 @@ The synchronization takes the hashes of these reports for the files whose size a
 
 ## Into Resolve
 
-Under the cards, **Dans Resolve** has two buttons, **Importer les rushes** and **Faire les proxys**. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
+Under the cards, **Dans Resolve** has two buttons, **Importer dans Resolve** and **Faire les proxys**. Both need the project open in Resolve, on the team's library. The code is in `banc_session::rushes`, and Resolve is only touched through [the bridge](resolve-bridge.md#rushes-and-proxies).
 
 ```sh
 banc-session rushes "Film"            # what became of the last import and proxies
@@ -130,8 +168,10 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 
 ### The import
 
-- **Which files**: those of the cards whose copy is complete, read back, and unchanged since. They must have been copied on this workstation.
+- **Which files**: those of the cards whose copy is complete, read back, and unchanged since, and [the assets dropped](#dropping-anything). They must have been copied on this workstation.
 - **Bins**: `D03`, `CamA`, then `Carte01`: the folders of the card. A card right under `CamA/`, copied by an older version, goes to the bin of the camera, and what was imported there stays. `banc_agent::project::ingest::plan::bins` is the only place that names them.
+- **Bins of the assets**: their folders, `Audio`, `Graphics` or `Media` first. Banc gives only the files that it copied, not the others of the folder. Resolve reads numbered images as one sequence.
+- **One click**: with Resolve open, the plan has a box, and the import follows the copy. If it could not be done, the window says why, and that files are not in Resolve yet.
 - **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip or an image sequence is one entry. An entry comes in only if every file of it is verified.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone. So a second click, another workstation or a cut in the middle adds nothing twice, and a bin that exists is used.
 - What Resolve refuses, and the files that it does not read, are listed. If Resolve does not make a bin or does not add to it, a colleague may hold it: the window says to try later.
@@ -188,7 +228,7 @@ If the render settings do not come back as they were, Banc says so and renders n
 
 ## A project begun without Banc
 
-[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `Rushes/D01/CamREPRISE/`. Their reports are marked `existing`: they are not in the list of the cards, and never give the answer that a card can be formatted.
+[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `Rushes/D01/CamREPRISE/`. Their reports are marked `loose`, even for a whole card, and `existing`: they are not in the list of the cards, no notification tells about them, and "Importer dans Resolve" leaves them alone, because their clips are in the project already.
 
 ## Limits
 

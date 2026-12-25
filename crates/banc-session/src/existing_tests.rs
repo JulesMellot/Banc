@@ -146,7 +146,9 @@ impl Fake {
     }
 
     fn at(&self, name: &str) -> String {
-        let path = self.dir.path().join("disk").join(name);
+        let mut path = self.dir.path().join("disk");
+        // With the separators of this system, as a search gives them.
+        path.extend(name.split('/'));
         path.to_str().unwrap().to_owned()
     }
 

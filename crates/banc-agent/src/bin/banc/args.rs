@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use banc_agent::project::bring::Choice;
+use banc_agent::project::sort::Goes;
 use banc_proto::local::InviteInput;
 
 pub const HELP: &str = "\
@@ -33,6 +35,14 @@ Projects
   ingest <project> <folder> --day <n> --camera <name>
                                copy a card into its rushes; --plan only shows
                                where it would go
+  add <project> <path>...      sort files and folders, show where each would
+                               go, then copy them: cards and rushes, sounds,
+                               images, other videos; --plan only shows it
+      --set <n>=<where>        send the group <n> of the plan elsewhere:
+                               D03/CamB, media, audio, graphics or none
+      --resolve                then put them in the bins of Resolve
+  add <project> --resume       go on with a copy that was cut; --forget gives
+                               it up
   cards <project>              which cards can be formatted
   free <project>               delete here the files that are safe elsewhere,
                                after showing them
@@ -95,6 +105,21 @@ pub struct Card {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Add {
+    Files {
+        paths: Vec<PathBuf>,
+        /// Number of a group in the plan, and where it goes.
+        sets: Vec<(usize, Choice)>,
+        plan: bool,
+        resolve: bool,
+    },
+    Resume {
+        resolve: bool,
+    },
+    Forget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     List,
     Publish { comment: Option<String> },
@@ -130,6 +155,10 @@ pub enum Command {
         name: String,
         card: Card,
         plan: bool,
+    },
+    Add {
+        name: String,
+        what: Add,
     },
     Cards {
         name: String,
@@ -174,7 +203,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 18] = [
+const COMMANDS: [(&str, &[&str]); 19] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -187,6 +216,12 @@ const COMMANDS: [(&str, &[&str]); 18] = [
     ("sync", &["originals", "freed", "volume", "yes"]),
     ("media", &["volume"]),
     ("ingest", &["day", "camera", "plan", "volume", "yes"]),
+    (
+        "add",
+        &[
+            "set", "plan", "resolve", "resume", "forget", "volume", "yes",
+        ],
+    ),
     ("cards", &["volume"]),
     ("free", &["volume", "yes"]),
     (
@@ -201,6 +236,35 @@ const COMMANDS: [(&str, &[&str]); 18] = [
     ("bridge-check", &["yes"]),
 ];
 
+/// `2=D03/CamB`, `4=none`.
+fn set(text: &str) -> Option<(usize, Choice)> {
+    let (number, to) = text.split_once('=')?;
+    let number = number.trim().parse().ok().filter(|number| *number > 0)?;
+    let to = to.trim().to_lowercase();
+    let goes = match to.as_str() {
+        "media" => Goes::Media,
+        "audio" => Goes::Audio,
+        "graphics" => Goes::Graphics,
+        "none" => Goes::Nowhere,
+        _ => {
+            let (day, camera) = to.split_once('/')?;
+            let choice = Choice {
+                goes: Goes::Rushes,
+                day: day.strip_prefix('d').unwrap_or(day).parse().ok()?,
+                camera: camera.strip_prefix("cam").unwrap_or(camera).to_uppercase(),
+            };
+            let is_whole = !choice.camera.is_empty();
+            return is_whole.then_some((number, choice));
+        }
+    };
+    let choice = Choice {
+        goes,
+        day: 1,
+        camera: "A".to_owned(),
+    };
+    Some((number, choice))
+}
+
 pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::Error> {
     use lexopt::prelude::*;
 
@@ -213,6 +277,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
     let (mut server, mut key, mut machine) = (None, None, None);
     let (mut day, mut camera) = (None, None);
     let (mut comment, mut restore) = (None, None);
+    let mut sets = Vec::new();
     while let Some(arg) = parser.next()? {
         match arg {
             Long("help") | Short('h') => return Ok((options, Command::Help)),
@@ -223,7 +288,12 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                     "json" => options.json = true,
                     "yes" => options.yes = true,
                     "follow" | "originals" | "freed" | "plan" | "close-project" | "fetch-freed"
-                    | "leave-freed" | "publish" | "done" => {}
+                    | "leave-freed" | "publish" | "resolve" | "resume" | "forget" | "done" => {}
+                    "set" => {
+                        let text = parser.value()?.string()?;
+                        let wrong = || format!("--set {text}: write 2=D03/CamB or 2=audio");
+                        sets.push(set(&text).ok_or_else(wrong)?);
+                    }
                     "search" => search = Some(parser.value()?.into()),
                     "volume" => options.volume = Some(parser.value()?.into()),
                     "socket" => options.socket = Some(parser.value()?.into()),
@@ -323,6 +393,35 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
             },
             plan: is_given("plan"),
         },
+        "add" => {
+            let name = needs(project)?;
+            let (resume, forget) = (is_given("resume"), is_given("forget"));
+            let resolve = is_given("resolve");
+            let what = if resume || forget {
+                if (resume && forget) || (forget && resolve) || is_given("plan") || !sets.is_empty()
+                {
+                    return Err("--resume goes only with --resolve, and --forget alone".into());
+                }
+                if resume {
+                    Add::Resume { resolve }
+                } else {
+                    Add::Forget
+                }
+            } else {
+                let first = needs("the files or folders to add")?;
+                Add::Files {
+                    paths: [first]
+                        .into_iter()
+                        .chain(words.by_ref())
+                        .map(Into::into)
+                        .collect(),
+                    sets,
+                    plan: is_given("plan"),
+                    resolve,
+                }
+            };
+            Command::Add { name, what }
+        }
         "cards" => Command::Cards {
             name: needs(project)?,
         },
@@ -504,6 +603,55 @@ mod tests {
             &["import", "Film", "a.drp", "b"],
         ] {
             assert!(command(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn files_are_added_with_the_choices_of_the_person() {
+        let add = |args: &[&str]| match command(&[&["add", "Film"], args].concat()) {
+            Ok(Command::Add { what, .. }) => Ok(what),
+            other => Err(other),
+        };
+        let rushes = |day, camera: &str| Choice {
+            goes: Goes::Rushes,
+            day,
+            camera: camera.to_owned(),
+        };
+        let args = [
+            "/card",
+            "a.wav",
+            "--set",
+            "1=D03/CamB",
+            "--set=2=none",
+            "--resolve",
+        ];
+        let Ok(Add::Files {
+            paths,
+            sets,
+            plan,
+            resolve,
+        }) = add(&args)
+        else {
+            panic!("files");
+        };
+        assert_eq!(paths, [PathBuf::from("/card"), "a.wav".into()]);
+        assert_eq!(sets[0], (1, rushes(3, "B")));
+        assert_eq!((sets[1].0, sets[1].1.goes), (2, Goes::Nowhere));
+        assert!(!plan && resolve);
+        assert_eq!(set("4=12/drone"), Some((4, rushes(12, "DRONE"))));
+        for wrong in ["", "1", "0=audio", "x=audio", "1=films", "1=D/A", "1=3/cam"] {
+            assert_eq!(set(wrong), None, "{wrong}");
+        }
+        assert_eq!(add(&["--resume"]), Ok(Add::Resume { resolve: false }));
+        assert_eq!(add(&["--forget"]), Ok(Add::Forget));
+        for wrong in [
+            &[][..],
+            &["--resume", "/card"],
+            &["--resume", "--forget"],
+            &["--resume", "--plan"],
+            &["/card", "--set", "1"],
+        ] {
+            assert!(add(wrong).is_err(), "{wrong:?}");
         }
     }
 

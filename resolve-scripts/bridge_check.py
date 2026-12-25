@@ -525,6 +525,42 @@ def check_media_storage(bench):
     return verdict(facts, "one_entry", "read_as_sequence", "added", "found_again")
 
 
+def check_asset_bins(bench):
+    """Sounds and images come into bins like their folders, and only once."""
+    write_tone(bench.path("film", "Audio", "Voix", "tone.wav"), 1, 440)
+    write_image(bench.path("film", "Graphics", "logo.png"), 64, 64)
+    root = os.path.dirname(bench.path("film", "file"))
+    names = {"Audio/Voix": "tone.wav", "Graphics": "logo.png"}
+    session = BenchSession(bench)
+    before = bridge.call(bench.pool, "GetCurrentFolder")
+    request = {"roots": [root], "skip": []}
+    place = rushes.Place(session)
+    facts = {"listed": True, "in_its_bin": True, "found_again": True}
+    try:
+        for folder, name in names.items():
+            part = {
+                "folder": os.path.join(root, *folder.split("/")),
+                "deep": False,
+                "bins": folder.split("/"),
+                "files": [f"{folder}/{name}"],
+            }
+            known = rushes.Known(bench.project, [root])
+            wanted, _, _ = rushes.sort_entries(session, request, part, known)
+            facts["listed"] = facts["listed"] and len(wanted) == 1
+            rushes.import_folder(session, part, wanted, time.monotonic() + 10)
+            clips = bridge.call(rushes.bin_of(session, part["bins"]), "GetClipList") or []
+            there = [bridge.need(clip, "GetName") for clip in clips]
+            facts["in_its_bin"] = facts["in_its_bin"] and there == [name]
+            known = rushes.Known(bench.project, [root])
+            wanted, already, _ = rushes.sort_entries(session, request, part, known)
+            facts["found_again"] = facts["found_again"] and (wanted, already) == ([], 1)
+    finally:
+        place.restore()
+    now = bridge.call(bench.pool, "GetCurrentFolder")
+    facts["person_left_in_place"] = bridge.need(now, "GetName") == bridge.need(before, "GetName")
+    return verdict(facts, *facts)
+
+
 def render_as_banc_does(session, request, facts):
     """Prepares, starts and follows the job of a proxy."""
     project = session.project
@@ -871,6 +907,7 @@ CHECKS = (
     ("render_queue", check_render_queue),
     ("proxy_link", check_proxy_link),
     ("media_storage", check_media_storage),
+    ("asset_bins", check_asset_bins),
     ("proxy_command", check_proxy_command),
     ("render_command", check_render_command),
     ("existing_media", check_existing_media),

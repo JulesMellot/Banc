@@ -49,10 +49,12 @@ impl Old {
     }
 
     fn at(&self, path: &str) -> String {
-        let mut at = self.studio.dir.path().canonicalize().unwrap();
+        // Before the rest is added: it may not exist yet, and Windows keeps
+        // the long form of what it does not find.
+        let root = self.studio.dir.path().canonicalize().unwrap();
+        let mut at = banc_platform::fs::plain_path(root);
         at.push("old");
         at.extend(path.split('/'));
-        let at = banc_platform::fs::plain_path(at);
         at.to_str().unwrap().to_owned()
     }
 
@@ -173,9 +175,27 @@ async fn each_file_goes_to_its_place_and_reaches_the_team() {
         .await
         .unwrap();
     assert!(cards.is_empty(), "{cards:?}");
-    let (cards, _) = banc_agent::project::ingest::ready(&volume, "Film").unwrap();
+    nothing_for_resolve(&volume);
+    // Nor by a notification, and nothing is written down as told.
+    let news = banc_agent::project::ingest::Telling::News;
+    let cards = banc_agent::project::ingest::check(socket, &volume, "Film", news)
+        .await
+        .unwrap();
     assert!(cards.is_empty(), "{cards:?}");
     old.studio.close().await;
+}
+
+/// The clips are in Resolve already: "Importer dans Resolve" has none to add,
+/// and does not say that something waits.
+fn nothing_for_resolve(volume: &std::path::Path) {
+    let (cards, _) = banc_agent::project::ingest::ready(volume, "Film").unwrap();
+    assert!(cards.is_empty(), "{cards:?}");
+    let assets = banc_agent::project::ingest::ready_assets(volume, "Film").unwrap();
+    assert!(assets.is_empty(), "{assets:?}");
+    let private = volume.join("Film").join(banc_proto::project::LOCAL_DIR);
+    let reports = private.join(banc_proto::project::INGESTS);
+    assert!(reports.is_dir());
+    assert!(!reports.join(banc_proto::project::ARRIVED).exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

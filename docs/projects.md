@@ -4,7 +4,7 @@ A project is a folder that has the same content on every workstation, at the sam
 
 ## Using it
 
-In the window of a connected workstation: **Nouveau projet**, then **Ouvrir dans Resolve**, or **Récupérer sans ouvrir Resolve**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them: they leave at the next synchronization. To copy a camera card, use [**Copier une carte**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
+In the window of a connected workstation: **Nouveau projet**, then **Ouvrir dans Resolve**, or **Récupérer sans ouvrir Resolve**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them: they leave at the next synchronization. Or [drop them on the window](ingest.md#dropping-anything), and Banc sorts them. To copy a camera card, use [**Copier une carte**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
 
 The same from a terminal, as the editor:
 
