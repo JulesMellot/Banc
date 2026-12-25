@@ -28,6 +28,9 @@ use none as os;
 pub struct Tray {
     /// 32×32 pixels, RGBA.
     pub icon_rgba: Vec<u8>,
+    /// The bare shape, same size. The menu bar of macOS takes only its
+    /// transparency, and gives it the color of the other icons.
+    pub mask_rgba: Vec<u8>,
     pub icon_size: u32,
     pub open_label: String,
     pub quit_label: String,
