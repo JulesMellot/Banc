@@ -54,7 +54,7 @@ The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | `tests` | `cargo nextest run --workspace --locked`, then the doc tests |
 | `migrations` | Applies the migrations to an empty database and compares the schema with `migrations/schema.sql` |
-| `frontend` | In `ui/`: `pnpm install --frozen-lockfile`, `lint`, `check`, `test`, `build` |
+| `frontend` | In `ui/`: `pnpm install --frozen-lockfile`, `lint`, `check`, `test`, `build`, `build:invite` (the page of the invitations, in `ui/dist-invite`) |
 | `app` | Builds `ui/`, then in `ui/src-tauri`: `cargo fmt --check`, `clippy`, `test`, `cargo deny` |
 | `python` | `ruff check`, `ruff format --check`, compilation of each script in `resolve-scripts/` |
 | `deny` | `cargo deny --locked check` |

@@ -48,7 +48,7 @@ crates/
                     the command for a terminal
   banc-session/     binary: system tray icon + Resolve bridge, in the user session
   banc-server/      binary: API, admin, iroh relay, cache, render queue
-ui/                 web admin and window frontend (Svelte); ui/src-tauri is the Tauri
+ui/                 web admin, window frontend and page of the invitations (Svelte); ui/src-tauri is the Tauri
                     window, a separate Cargo workspace (it needs webkit2gtk on Linux)
 resolve-scripts/    embedded Python scripts
 migrations/         server SQL
@@ -110,6 +110,7 @@ Phase 1 decisions (server side):
 - **Server key in a file** (`data_dir/server.key`, 0600, written by `banc_platform::fs::write_private`): no keychain on the VPS. Workstation secrets follow the machine key decision below.
 - **First admin** through a one-time token written to `data_dir/setup-token`, never logged.
 - **Admin passwords** argon2id (crate defaults), sessions of 12 hours, token hash only in the database. Optional TOTP, delays after failures and known browsers: see [admin sign-in](docs/server.md#admin-sign-in). Any new check of an admin password goes through `banc_server::throttle`. A password that a person chose never sets `reset_hash`, which skips the delays. Hidden input in a terminal: `banc_platform::terminal`.
+- **Invitation link** (`banc_proto::invite`, `ui/src/invite`): a static page on GitHub Pages, with the invitation in the fragment, never served by a Banc server, which could swap the installer. The server only gives its address after it found the page there. Whatever reads a link accepts `https://` and `banc://`, and `crates/banc-proto/tests/invitations.json` keeps Rust and TypeScript in agreement. Never log an invitation, and read the clipboard only for a click (`banc_platform::clipboard`). See [the server](docs/server.md#the-page-of-an-invitation).
 - **Invitation key to copy**: `<token>-<fingerprint>`, both base32. Fingerprint: 16 bytes of a BLAKE3 key derivation of the admin public key.
 - **No `users` table yet**: the invitation carries the user's name and person role, copied to the machine. A table will come when a user needs several machines or permissions.
 - **`cargo deny`**: BSD-2-Clause, BSD-3-Clause and ISC allowed, CDLA-Permissive-2.0 for `webpki-roots` only. Duplicate versions and two "unmaintained" notices from the iroh tree are listed with their reason in `deny.toml`.

@@ -22,7 +22,7 @@ Dans cet ordre. Il vous faut un serveur, un nom de domaine et un NAS qui fait to
 
 ## Inviter quelqu'un
 
-Dans **Équipe**, cliquez sur **Inviter quelqu'un**. Donnez le nom, le rôle et la machine, puis cliquez sur **Créer l'invitation**. Copiez le lien tout de suite : il ne s'affiche qu'une fois. Il sert à une seule machine, pendant 7 jours.
+Dans **Équipe**, cliquez sur **Inviter quelqu'un**. Donnez le nom, le rôle et la machine, puis cliquez sur **Créer l'invitation**. Copiez le lien tout de suite : il ne s'affiche qu'une fois. Il sert à une seule machine, pendant 7 jours. Il ouvre une page qui aide la personne à installer Banc puis à rejoindre l'équipe. Il doit commencer par `https://julesmellot.github.io/Banc/`. S'il commence par `banc://`, la page ne répondait pas : la personne doit installer Banc avant de cliquer.
 
 - **Monteur** et **Étalonneur** ont presque les mêmes droits. L'étalonneur ne peut pas retirer un fichier d'un projet.
 - **Administrateur** permet en plus d'annuler les rendus des autres. Ce rôle ne donne ni accès à l'administration web, ni la clé.

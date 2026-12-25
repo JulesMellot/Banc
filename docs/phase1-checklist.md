@@ -21,14 +21,14 @@ Follow `packaging/server/README.md`: Coolify, or a plain VPS with Docker. Then c
 For each OS, after installing the bundle (`.app` or `.dmg` on macOS, the NSIS installer on Windows, the `.deb` or the `.rpm` on Linux):
 
 1. In the web admin, create an invitation (role of your choice). Copy the link.
-2. On the machine, click the link (send it to yourself by mail or chat). Expected: the Banc window opens on "Rejoindre l'équipe" with the server and the fingerprint of step 2.
-3. The first time, the window says the service is not installed: "Installer". Expected: the OS's own administrator prompt, once. On Linux the package has already installed it: no such question.
-4. "Rejoindre". Expected: the window shows the projects of the team, and no message about the server after a few seconds.
+2. On the machine, before installing Banc, click the link (send it to yourself by mail or chat). Expected: a page that recognizes the computer. Download from it: it says that the invitation is copied. Follow its steps, and note where its words differ from what the system shows.
+3. Open Banc (on Windows the installer does it), "Utiliser l'invitation copiée". Expected: the server and the fingerprint of step 2 in section 2. Note whether the system asks to allow the paste.
+4. "Installer et rejoindre l'équipe". Expected: the OS's own administrator prompt, once, then "Ce poste" with "Il reste à faire". On Linux the package has already installed the service: no password. Paste somewhere: the clipboard is empty.
 5. In the web admin: the machine is "En ligne", with its OS and Resolve version.
 
 No terminal at any step. Note any step that asks for one.
 
-Also try: a second click on the same link (expected: invitation already used), and the key pasted by hand with the server address instead of the link.
+Also try: "J'ai installé Banc" on the page instead of the copied invitation, in each browser of the team; refusing the password, then "Réessayer"; closing Banc before joining, then opening it again (expected: the invitation is still there); the link on a phone; a used link on a machine without a team (expected: invitation already used); and the key pasted by hand with the server address instead of the link.
 
 ## 4. The admin sees the machines and their Resolve version
 

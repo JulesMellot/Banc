@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 and 8.8 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7, 8.8 and 8.9 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -10,7 +10,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 | Area | On `main` | Missing |
 |---|---|---|
-| Joining a team, inventory, admin key | Done, with a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
+| Joining a team, inventory, admin key | Done, with a link that helps to install Banc and one button that does the rest (8.9), a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
 | Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1); an optional cache on the VPS until the depot has a file, and **Publier et éteindre** (3.9) | Admin setting for the limit |
 | Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**41 lots of 42 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**42 lots of 43 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -85,6 +85,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.5 | The `banc` command in a terminal | 7.3 | M | agent, platform, packaging |
 | 8.7 | Dropping rushes and assets | 4.8, 8.4 | L | agent, resolve, session, `ui` |
 | 8.8 | Bringing in a project begun without Banc | 4.3, 4.5, 4.6 | L | bridge, agent, session, `ui` |
+| 8.9 | An invitation that helps to install everything | 7.3, 8.4 | L | `ui`, server, platform, CI |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -440,6 +441,12 @@ Plan: section 5, "NAS depot".
 - **Built**: "Ajouter un projet existant" in the window and `banc import` in a terminal, [from an exported `.drp`](projects.md#a-project-begun-without-banc). The whole Media Pool is listed and shown before anything is copied, missing files are looked for in a folder, whole cards go to the rushes, and the clips point at the copies in groups.
 - **Left out**: picking a project already in the shared library. Resolve only tells the identifier of the project it has open, so the list could offer one that Banc already has. Exporting it to a `.drp` does the same.
 
+### 8.9 An invitation that helps to install everything
+
+- **Built**: the link of an invitation opens [a page](server.md#the-page-of-an-invitation) that gives the right installer and copies the invitation. In the window, [one button](workstation.md#joining-a-team) installs the service and joins, and "Il reste à faire" says what is left. `banc://` links still work.
+- **Removed on the way**: a workstation with a single disk gets its volume right after joining, so nobody has to open a project before setting up Resolve.
+- **By hand**: the page in the browsers of the team, the copied invitation on a Mac that asks before a paste, and the end of the Windows installer. In session 1.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -486,6 +493,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.6 Changing the admin password
 - [x] 8.7 Dropping rushes and assets
 - [x] 8.8 Bringing in a project begun without Banc
+- [x] 8.9 An invitation that helps to install everything
 
 ## 7. What only a person can do
 
@@ -505,7 +513,7 @@ Before you start:
 | | Do | Expected |
 |---|---|---|
 | 1 | Server, first admin and admin key: steps 1 and 2 of [`phase1-checklist.md`](phase1-checklist.md). Turn the shared library on. | The key has the same fingerprint in the window and in the web admin. |
-| 2 | Install Banc on the Mac and on the PC as an editor would, and join with a link: steps 3 to 7 of the same list. Once with a standard account on the Mac. Then type `banc doctor` in a new terminal of each. | No terminal is needed to install. `banc` is found, and the only problems are Resolve and the software still to install. Note the exact words of the warnings of macOS and Windows: the guide relies on them. |
+| 2 | Install Banc on the Mac and on the PC as an editor would, from the link of an invitation: steps 3 to 7 of the same list. Once with a standard account on the Mac. Then type `banc doctor` in a new terminal of each. | No terminal is needed to install. `banc` is found, and the only problems are Resolve and the software still to install. Note the exact words of the warnings of macOS and Windows: the guide relies on them. |
 | 3 | Install the depot with [its guide](../packaging/depot/README.md). Publish a file, then replace the container. `banc status` in the terminal of the container shows where it stands. | The web admin still shows one depot, online. |
 | 4 | Create a project from the window and synchronize it on both machines. | The Banc volume appears, on the disk you chose. A file put in `Audio` on one arrives on the other, by itself with Resolve open, or with `banc sync <project>` on each. |
 | 5 | On a Linux workstation, if you have one (Rocky with Resolve, or KDE or Ubuntu): install the package by a double click, open Banc from the menu, click an invitation link. Agree to an update with Resolve open, then close it. | After the next login the icon is there with its menu, on GNOME with the extension. The update waits for Resolve to close. |

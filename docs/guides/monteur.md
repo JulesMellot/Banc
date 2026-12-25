@@ -10,16 +10,19 @@ Banc garde les projets de l'équipe au même endroit sur chaque poste, et envoie
 
 L'administrateur vous envoie une invitation. Elle sert une seule fois, pendant 7 jours. Il faut DaVinci Resolve Studio, et le mot de passe d'administrateur de l'ordinateur.
 
-1. Téléchargez Banc sur la [page des versions](https://github.com/JulesMellot/Banc/releases/latest) : `.dmg` pour un Mac (`aarch64` pour une puce Apple, `x64` pour Intel), `.exe` pour Windows, `.deb` ou `.rpm` pour Linux. Sur Mac, glissez Banc dans le dossier Applications.
-2. Ouvrez-le. L'installateur n'est pas encore signé : votre ordinateur vous avertit. Ne continuez que si le fichier vient bien de cette page.
+1. Cliquez sur le lien, sur l'ordinateur où vous montez. La page qui s'ouvre reconnaît votre système : cliquez sur le bouton orange. Il télécharge Banc et copie votre invitation.
+2. Ouvrez le fichier téléchargé. Sur Mac, glissez Banc dans le dossier Applications, puis ouvrez Banc. L'installateur n'est pas encore signé : votre ordinateur vous avertit. Ne continuez que si le fichier vient bien de cette page.
    - Mac : fermez l'avertissement. Dans Réglages Système > « Confidentialité et sécurité », tout en bas, cliquez sur « Ouvrir quand même ». Le bouton reste là une heure environ.
    - Windows : cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
-3. Si Banc affiche **Installer Banc sur ce poste**, cliquez sur **Installer** et donnez le mot de passe de l'ordinateur.
-4. Cliquez sur le lien d'invitation, puis sur **Rejoindre**. Si le lien n'ouvre rien, collez l'adresse et la clé reçues avec lui.
+   - Windows ouvre Banc à la fin de l'installation, si vous laissez la dernière case cochée.
+3. Dans Banc, cliquez sur **Utiliser l'invitation copiée**. Si l'ordinateur demande si Banc a le droit de coller, acceptez. Vous pouvez aussi revenir à la page et cliquer sur **J'ai installé Banc**.
+4. Vérifiez l'équipe affichée, puis cliquez sur **Installer et rejoindre l'équipe** et donnez le mot de passe de l'ordinateur.
 
-La fenêtre affiche alors les projets de l'équipe, à gauche.
+![La fenêtre de Banc, avec l'équipe à rejoindre et le bouton qui fait tout](images/rejoindre.png)
 
-![La fenêtre de Banc, avec les cases où coller l'adresse et la clé](images/rejoindre.png)
+Si une étape échoue, cliquez sur **Réessayer** : l'invitation reste valable tant qu'elle n'a pas servi. Si rien ne s'ouvre, cliquez sur **Coller l'invitation à la main**.
+
+Ensuite, **Ce poste** montre **Il reste à faire** : le disque des projets, Resolve, la bibliothèque. Chaque ligne disparaît une fois faite. À la fin, Banc affiche **Ce poste est prêt.**
 
 L'icône de Banc doit rester présente, près de l'horloge ou dans la barre des menus. C'est elle qui travaille quand la fenêtre est fermée. Avec **Quitter**, plus rien ne part ni n'arrive tout seul jusqu'à votre prochaine ouverture de session. Sous GNOME (hors Ubuntu), l'icône demande l'extension « AppIndicator and KStatusNotifierItem Support ».
 
@@ -30,7 +33,7 @@ L'icône de Banc doit rester présente, près de l'horloge ou dans la barre des 
 > [!WARNING]
 > Banc ne voit que les projets de la bibliothèque partagée de l'équipe. Un projet de votre bibliothèque locale n'est ni envoyé, ni sauvegardé, ni suivi.
 
-1. Dans Banc, choisissez un projet, puis cliquez sur **Récupérer sans ouvrir Resolve**. Si Banc demande **Sur quel disque garder les fichiers des projets ?**, choisissez bien : il ne le demande qu'une fois, et ne sait pas encore déménager.
+1. Dans **Ce poste**, si Banc demande **Sur quel disque garder les fichiers des projets ?**, choisissez bien : il ne le demande qu'une fois, et ne sait pas encore déménager.
 2. Si vous n'avez jamais ouvert Resolve sur ce poste, ouvrez-le, puis fermez-le. Banc complète ses préférences quand il est fermé. Sous Linux, suivez les consignes de la fenêtre.
 3. Rouvrez Resolve. Dans **Ce poste**, sous **Bibliothèque de l'équipe**, Banc affiche quatre valeurs et l'endroit où les coller.
 

@@ -8,8 +8,8 @@ Context: Banc is an internal tool for a company's salaried editors and colorists
 
 ### What the user experiences
 
-1. The admin creates an invitation. They get a link `banc://join?u=https://banc.mycompany.com&k=XXXX&a=FINGERPRINT` and a key to copy.
-2. The editor installs Banc and clicks the link (or pastes the URL and the key). Banc asks once for the workstation's administrator password and, on a Mac, for file access permissions.
+1. The admin creates an invitation. They get a link and a key to copy.
+2. The editor clicks the link. A page gives the installer for their computer and copies the invitation. Banc, once installed, shows the team and does the rest with one button (the link, or the URL and the key, can also be pasted). Banc asks once for the workstation's administrator password and, on a Mac, for file access permissions.
 3. Banc checks the workstation: Resolve version, plugins, fonts, LUTs, DCTLs, Fusion templates, presets, Banc volume, shared project library. It fixes on its own whatever it can.
 4. The editor sees the list of projects and opens one. Banc fetches what is needed, then opens Resolve on it.
 5. From then on they work in Resolve as usual. Everything they add to the project (rushes, music dragged into the timeline, graphics, renders) becomes available to the others without them thinking about it.
@@ -78,6 +78,7 @@ Agents on the same LAN find each other through iroh's local discovery and exchan
 
 - Each machine has an Ed25519 key, which is its iroh identifier. The private key stays on the machine: in the OS keychain on Windows, in a file only root can read on macOS and Linux.
 - Invitation: 32-byte token, single use, valid 7 days, carries the role.
+- The link leads to a static page, `https://…/Banc/#u=SERVER&k=TOKEN&a=FINGERPRINT`. The invitation is in the fragment, which a browser never sends. The page is hosted with the installers and never by a Banc server, which could otherwise hand out another installer. `banc://join?…` holds the same values and opens Banc.
 - A machine only accepts iroh connections from public keys declared for the team. Revoking a machine removes it from the list and cuts its tunnels.
 - Admin accounts: argon2id, optional TOTP.
 - The PostgreSQL password is generated at install time. Resolve's default pair (`postgres` / `DaVinci`) is never used.
@@ -588,6 +589,7 @@ Acceptance:
 - Admin dashboard: copies per project, workstation space, transfers, cache, renders.
 - One-click diagnostics.
 - One-page user documentation, admin documentation.
+- Invitation page: the right installer, the steps of each system, then the window installs the service and joins with one button, and says what is left to do.
 
 ## 14. Working with AI sessions
 
@@ -647,6 +649,7 @@ What costs more. Nothing is published if it fails. It is only for releases: the 
 
 - Build of every target, installers, signing and notarization.
 - Binaries signed with the release key, kept in the CI secrets.
+- Once the version is published, the page of the invitations, with its installers, on GitHub Pages. It cannot stop a release.
 - Changelog generated from the commits.
 
 ### Other settings

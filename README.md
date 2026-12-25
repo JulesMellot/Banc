@@ -56,7 +56,7 @@ Teams usually glue together 3 to 5 tools to edit remotely in DaVinci Resolve. Ba
 
 1. **Deploy the server** — Coolify, Dokploy, or Docker Compose ([Wiki: Getting Started (Admin)](https://github.com/JulesMellot/Banc/wiki/Getting-Started-Admin)).
 2. **Set up the NAS depot** — Synology, QNAP, or Docker ([Wiki: NAS Depot](https://github.com/JulesMellot/Banc/wiki/NAS-Depot)).
-3. **Install & invite your team** — download from the [latest release](https://github.com/JulesMellot/Banc/releases/latest) and send each editor an invitation link ([Wiki: Getting Started (Editor)](https://github.com/JulesMellot/Banc/wiki/Getting-Started-Editor)).
+3. **Invite your team** — send each editor an invitation link: its page gives them the right installer, and Banc does the rest ([Wiki: Getting Started (Editor)](https://github.com/JulesMellot/Banc/wiki/Getting-Started-Editor)).
 
 Full documentation is on the **[Wiki](https://github.com/JulesMellot/Banc/wiki)**:
 [How It Works](https://github.com/JulesMellot/Banc/wiki/How-It-Works) ·
