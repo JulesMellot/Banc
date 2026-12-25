@@ -480,7 +480,8 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Version of a `.drp` | `DbAppVer` in its `project.xml` | Resolve refuses the file itself |
 | Recognizing a missing file, or a proxy | Resolve reads the file in a bin of its own, and its length, frame rate, start and size of image are compared | A doubt: a person picks the file, or the proxy is left out |
 | Replacing hundreds of clips | One comparison of every timeline for a group of clips, the first one alone | The whole group goes back, and replacing stops |
-| Reaching a colleague's Resolve | At the address that PostgreSQL sees and the port that Resolve took, kept within four ports that Banc knows ahead | The port is read once the project is open. If it is another one, the window says so and what to do. That a Resolve learns the port of the others is assumed |
+| Reaching a colleague's Resolve | At the address that PostgreSQL sees and the port that Resolve took, kept within four ports that Banc knows ahead | The port is read once the project is open. If it is another one, the window says so and what to do. That a Resolve learns the port of the others was seen from a PC to a Mac |
+| Two versions of Resolve in one project | The project opens on both, but they refuse to talk to each other: seen with 21.0.4 and 21.1 | The window, `banc who` and the web admin name the older one. Nothing is refused, and a different third number says nothing |
 | A colleague who is gone | Its address answers, then cuts the connection at once | Not measured: Resolve may close the project ([what to try](ROADMAP.md#session-3-resolve-and-the-shared-library-half-a-day)) |
 | Collaboration mode | No documented function: one instruction in the window, when the project is created or when Resolve refuses it | The person turns it on in Resolve |
 | Latency of collaboration | Warning above 40 ms | Work on a copy of the timeline; if it stays too slow, move the VPS closer |

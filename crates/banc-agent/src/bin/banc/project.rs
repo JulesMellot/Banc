@@ -6,7 +6,7 @@ use banc_agent::project::free::{Freed, Kept, Plan, Reason};
 use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
 use banc_agent::project::media::Media;
 use banc_agent::project::{IssueKind, Report};
-use banc_proto::collaborators::Apart;
+use banc_proto::collaborators::{Apart, OlderResolve};
 use banc_proto::local::{Request, Response, VolumeState};
 use banc_proto::project::{self, Class, Presence, Project, Reply};
 use serde_json::{json, Value};
@@ -102,10 +102,10 @@ pub fn who(options: &Options) -> anyhow::Result<Exit> {
         anyhow::bail!("{}", service::silence(options));
     }
     let request = project::Request::Presence;
-    let present = match service::ask(options, &Request::Project { request })? {
+    let (present, older) = match service::ask(options, &Request::Project { request })? {
         Response::Project {
-            reply: Reply::Presence { present },
-        } => present,
+            reply: Reply::Presence { present, older },
+        } => (present, older),
         Response::Error { code, message } => {
             out::complain(&text::error(&code, &message));
             return Ok(Exit::Failed);
@@ -118,9 +118,12 @@ pub fn who(options: &Options) -> anyhow::Result<Exit> {
     // Without the list, only the names are missing.
     let projects: Vec<Project> = part(&answer, "projects").unwrap_or_default();
     if options.json {
-        out::json(&json!({ "present": present, "projects": projects }))?;
+        out::json(&json!({ "present": present, "older": older, "projects": projects }))?;
     } else {
         out::line(&presence_table(&present, &projects))?;
+        for one in &older {
+            out::line(&older_resolve(one))?;
+        }
     }
     Ok(Exit::Good)
 }
@@ -142,6 +145,14 @@ fn presence_table(present: &[Presence], projects: &[Project]) -> String {
         }
     }
     text
+}
+
+fn older_resolve(one: &OlderResolve) -> String {
+    format!(
+        "{} has Resolve {}, {} has Resolve {}: in one project, they do not see all the work of \
+         each other. Install the same version on both.",
+        one.machine, one.version, one.newer_machine, one.newer_version
+    )
 }
 
 fn kept_apart(apart: Apart, machine: &str) -> String {
@@ -765,6 +776,16 @@ mod tests {
         old.apart = Some(Apart::Agent);
         let text = presence_table(&[old], &projects);
         assert!(text.contains("update Banc there first"), "{text}");
+
+        let older = older_resolve(&OlderResolve {
+            machine_id: 1,
+            user: "Lea".to_owned(),
+            machine: "MAC".to_owned(),
+            version: "21.0.4".to_owned(),
+            newer_machine: "PC".to_owned(),
+            newer_version: "21.1".to_owned(),
+        });
+        assert!(older.starts_with("MAC has Resolve 21.0.4, PC has Resolve 21.1"));
     }
 
     #[test]

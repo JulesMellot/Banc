@@ -16,6 +16,7 @@ use iroh::endpoint::Connection;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
+use crate::collaborators::older_resolves;
 use crate::state::AppState;
 use crate::store::{self, Result, StoreError};
 
@@ -292,8 +293,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             let before = position(&db)?;
             let mut reply =
                 crate::projects::answer(&mut db, &state.present, &machine, request, &uid, now)?;
-            if let project::Reply::Presence { present } = &mut reply {
+            if let project::Reply::Presence { present, older } = &mut reply {
                 state.collaborators.mark(present);
+                *older = older_resolves(&store::list_machines(&db)?, &state.in_library(now));
             }
             // A commit sent twice changes nothing the second time.
             if let Some(project) = committed.filter(|_| position(&db).is_ok_and(|p| p != before)) {

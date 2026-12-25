@@ -8,6 +8,8 @@ import {
   type FreedChoice,
   type OpenProgress,
   type OpenResult,
+  type OlderResolve,
+  type People,
   type Presence,
   type SyncProgress,
   type SyncState,
@@ -29,6 +31,7 @@ export class Projects {
   error = $state('');
   states = $state<Record<string, SyncState>>({});
   present = $state<Presence[]>([]);
+  older = $state<OlderResolve[]>([]);
   space = $state<VolumeSpace | null>(null);
   media = $state<Record<number, Media>>({});
   mediaError = $state<Record<number, string>>({});
@@ -95,7 +98,10 @@ export class Projects {
 
   lookForPeople = async (): Promise<void> => {
     // An older server does not know.
-    this.present = await this.banc.projectPresence().catch(() => []);
+    const nobody: People = { present: [], older: [] };
+    const people = await this.banc.projectPresence().catch(() => nobody);
+    this.present = people.present;
+    this.older = people.older;
   };
 
   look = async (): Promise<void> => {

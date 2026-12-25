@@ -132,19 +132,45 @@ Unable to establish network connections to all collaboration clients, close proj
 - A colleague that cannot be reached closes the project.
 - On Windows, a program can listen on `127.0.0.2:50059` next to a Resolve on `0.0.0.0:50059`, and gets what is sent to that address.
 
+Seen again on 2026-12-25 with Banc 0.21.0, which [connects the Resolves](workstation.md#between-the-resolves-of-a-project), on one network. The project stays open on both. The PC's log:
+
+```
+Sent handshake message to collaborator [name] on IP 127.77.0.3 port 50067
+Collaboration network layer established
+```
+
+and the Mac's:
+
+```
+Collaboration handshake: Sent handshake error message to [name] on IP 127.77.0.2 and version 21.1.16, required version is 21.0.16.
+Active collaborators updated 127.0.0.1,<identifier of the Mac>
+```
+
+**Measured, the second time**
+
+- A Resolve learns the port of a colleague. The PC went straight to 50067, where the Mac's Resolve was, and not to 50059.
+- A Resolve that finds its port taken by Banc takes the next free one, on macOS: the agent held 50059 to 50066 of the Mac's own address, and Resolve took 50067. These are the ports of the second Mac or Linux workstation of a team, which follows from the order of enrollment.
+- One TCP connection, from the last one in the project to the first. The first never connected to the other. No UDP.
+- **Two versions open the same project, but do not collaborate.** The Mac (21.0.4) refused the handshake of the PC (21.1): it compares 21.0.16 with 21.1.16. The closing dialog does not come, and the PC logs no error. What follows is half a collaboration: the Mac shows a colleague without a name ("127.0.0.1 joined the project"), the chat goes from the PC to the Mac only, and a change of a timeline shows once it is closed and opened again.
+- The Mac names its colleague 127.0.0.1, the address the connection came from, and not the one in the database.
+
+Banc therefore says it when two versions are in the library, and connects to a Resolve from the address of the colleague.
+
 **Said by Blackmagic's staff on their forum**: the ports go from 50059 to 50314, and Resolve takes the next one when one is busy.
 
 **Assumed, not measured**
 
-- A Resolve learns the port of a colleague, rather than trying the whole range. The log names one port, which suggests it, but both used the first one that day. **Banc depends on it** as soon as a Mac or a Linux workstation is in the project, since their ports are not the first ones. If Resolve tried the range from 50059, a PC looking for a Mac would find itself: only the four ports of a colleague are taken at their address, and the Resolve of the machine answers on the others.
-- A Resolve that finds its port taken by Banc takes the next one, on macOS and on Linux. That the system refuses it the port is measured (below), what Resolve then does is not.
+- Two Resolves with the same first two numbers accept each other. The log compares 21.0.16 for 21.0.4, and 21.1.16 for 21.1: the third number of the version is not in it, but no two of them were tried. Banc says nothing for 21.1.0 and 21.1.1.
+- The missing name, the chat in one direction and the late timeline come from the refused handshake, and not from the address 127.0.0.1. To see again with one version on both.
+- A Resolve that finds its port taken by Banc takes the next one on Linux too.
 - A colleague whose address accepts, then cuts the connection at once, is taken for someone who left. If Resolve closes the project instead, the entry that a crashed Resolve leaves in the database is enough to keep the others out, until it is gone.
-- Nothing else goes from one Resolve to another, on UDP for example.
+- Nothing else goes from one Resolve to another once both have accepted the handshake, on UDP for example.
 
 **The systems, without Resolve**
 
 - Linux: a port listened on at one local address cannot be taken on all of them, whatever the options and the order.
 - macOS 26.7, on a GitHub machine with two users, 2026-12-25: a program of the administrator listens on 50059 to 50066 of one `127.77` address. A program of another user that then wants all the addresses gets 50067, on IPv4 or IPv6, with or without `SO_REUSEADDR` and `SO_REUSEPORT`. When the first one stops, it gets 50059 again.
+- macOS, Linux and Windows let a program connect to 127.0.0.1 from a `127.77` address, once macOS has that address. The other side sees it. Tested on Linux and on a GitHub Mac by the tests of `banc_tunnel::peer`, which also run on Windows in CI.
 
 What Banc does with it: [the workstation](workstation.md#between-the-resolves-of-a-project). `packaging/server/collaboration-test.sh` plays it with a simulated Resolve that keeps to the measured part, and closes its project like the real one when the database gives everyone the same address.
 

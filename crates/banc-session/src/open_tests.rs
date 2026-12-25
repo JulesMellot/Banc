@@ -263,6 +263,7 @@ impl Station for Fake {
                 });
                 return Ok(Reply::Presence {
                     present: present.collect(),
+                    older: Vec::new(),
                 });
             }
             project::Request::OpenInResolve { project: 7 } => match &self.link {

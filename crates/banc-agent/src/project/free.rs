@@ -183,7 +183,7 @@ async fn in_use(socket: &Path, project: i64, resolve: fn() -> Option<bool>) -> R
     };
     let me = status.enrollment.ok_or_else(unknown)?.machine_id;
     let told = ask_server(socket, project::Request::Presence).await;
-    let Ok(Reply::Presence { present }) = told else {
+    let Ok(Reply::Presence { present, .. }) = told else {
         return Err(unknown());
     };
     match present.iter().find(|one| one.machine_id == me) {

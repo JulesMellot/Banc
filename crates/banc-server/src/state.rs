@@ -138,6 +138,14 @@ impl AppState {
         })
     }
 
+    /// The machines in the shared library, or in one of its projects a
+    /// moment ago.
+    pub(crate) fn in_library(&self, now: i64) -> Vec<i64> {
+        let mut machines = self.collaborators.inside();
+        machines.extend(self.present.machines(now));
+        machines
+    }
+
     /// The server's public address, `None` until it is known.
     pub fn public_url(&self) -> Option<String> {
         self.public

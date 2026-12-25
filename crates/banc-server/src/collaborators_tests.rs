@@ -3,7 +3,7 @@ use rusqlite::params;
 
 use super::*;
 use crate::projects::tests::{Team as Fixture, NOW};
-use crate::store::active_machine;
+use crate::store::{active_machine, list_machines};
 
 /// The machines of [`Fixture`] are left out by role: these ones are added.
 struct Machines(Connection);
@@ -141,4 +141,48 @@ fn what_keeps_someone_apart_is_told() {
             .unwrap();
         assert_eq!(board.apart(10), apart);
     }
+}
+
+#[test]
+fn an_older_resolve_in_the_library_is_told() {
+    let machines = Machines::new(&["macos", "windows", "linux", "macos", "windows"]);
+    let set = |id: i64, version: Option<&str>| {
+        machines
+            .0
+            .execute(
+                "UPDATE machines SET name = 'station ' || id, resolve_version = ?2 WHERE id = ?1",
+                params![id, version],
+            )
+            .unwrap();
+    };
+    for (id, version) in [(10, "21.0.4"), (11, "21.1"), (12, "21.1.2"), (13, "20.3")] {
+        set(id, Some(version));
+    }
+    set(14, None);
+    let older = |inside: &[i64]| {
+        let mut found = older_resolves(&list_machines(&machines.0).unwrap(), inside);
+        found.sort_by_key(|one| one.machine_id);
+        found
+    };
+    let [one] = &older(&[10, 11])[..] else {
+        panic!("one is older");
+    };
+    assert_eq!((one.machine_id, one.version.as_str()), (10, "21.0.4"));
+    assert_eq!(one.newer_machine, "station 11");
+    assert_eq!(one.newer_version, "21.1");
+    // Not known to matter, or not known at all.
+    assert_eq!(older(&[11, 12, 14]), []);
+    // Each one alone, or not there.
+    assert_eq!(older(&[10]), []);
+    assert_eq!(older(&[]), []);
+    let both: Vec<_> = older(&[10, 11, 13])
+        .iter()
+        .map(|one| one.machine_id)
+        .collect();
+    assert_eq!(both, [10, 13]);
+    machines
+        .0
+        .execute("UPDATE machines SET revoked_at = 1 WHERE id = 11", [])
+        .unwrap();
+    assert_eq!(older(&[10, 11]), []);
 }

@@ -128,6 +128,7 @@ Resolve A ── TCP 127.77.0.2:50063 ── agent A ══ iroh, direct or rela
 - **The address** is `127.77.x.y`, from the number of the machine on the server (`banc_proto::collaborators::address`). It never changes and is never given to another machine.
 - **Only while Resolve has the shared library.** The agent then asks the server for the team, listens on the four ports of each colleague, and connects ahead to those who have the library open. When Resolve closes, nothing is left: no port, no address, no connection. With Resolve closed, this costs nothing at all.
 - **Who gets in.** The agent takes connections from the keys of the team only, for the four ports of its own machine only, and leads them to `127.0.0.1` only. Everything else is refused, by the agent itself.
+- **From the address of the colleague.** The agent connects to the Resolve of its machine from the `127.77` address of whoever calls, so that Resolve sees the address it finds in the database, and tells two colleagues apart. If the system refuses that address, it connects from `127.0.0.1` as before. Linux and Windows have all of `127.0.0.0/8`; on macOS it is the address already added to listen for that colleague.
 - **An absent colleague** has their ports open here all the same, and a connection is cut at once: their address would otherwise lead to the Resolve of this machine, which listens on all of them.
 
 **Which port.** Resolve takes the first free one from 50059, on all the addresses. Windows lets another program have the same port on another address. Linux does not, and macOS does not either between two users, here the service and the person. So on these two systems a workstation gets four ports of its own (`first_port`), and the agent takes those below on the address of its own machine, so that Resolve lands on the first. On Windows everybody is on 50059 to 50062.
@@ -138,11 +139,15 @@ Resolve A ── TCP 127.77.0.2:50063 ── agent A ══ iroh, direct or rela
 | First Mac or Linux workstation of the team | 50063 to 50066 |
 | The next one | 50067 to 50070, and so on |
 
+The order is that of enrollment, and a revoked machine keeps its place: a Mac enrolled a second time has other ports. A depot has none.
+
 Once a project is open, the agent looks once at the port Resolve took. If it is not one of the four, `collaborator_port_unexpected` goes to the diagnostics and the window tells the team to close and open that Resolve. That happens when Resolve was already in a project while the service started: an update waits for Resolve to close, but a service restarted by hand does not.
 
 **macOS** only answers on an address that was added. The service adds one per colleague, writes it down first in `addresses.json`, and takes them all back when Resolve closes. After a crash, it takes them back at its next start. It only removes what is in that file.
 
 **When it cannot work**, the library still opens, for one person at a time in a project. The window and `banc who` name what to do: `agent`, a Banc too old on one machine; `server`, a PostgreSQL image without the relay; `port`, as above.
+
+**Two versions of Resolve.** They open the same project, but [refuse to talk to each other](resolve-behavior.md#several-people-in-one-project). As long as two machines in the library have versions whose first two numbers differ, the window, `banc who` and the web admin name the older one and the newer one, and ask to install the same version on both. It is a notice: nothing is refused. A different third number says nothing, since its effect is not known. The server compares (`banc_server::collaborators::older_resolves`), from the inventories: a version just installed counts at the next heartbeat.
 
 **What a compromised server could do.** It gives the list of the team, so it could add a key of its own. That key would reach the four ports of this machine where Resolve waits for its colleagues, while Resolve has the library open: the protocol of Resolve, which Banc does not know. It cannot reach another port or another machine, nor have the agent listen outside `127.77.0.0/16`: the agent checks the list (`Team::is_valid`). Without this, the same server already holds the database of these projects.
 

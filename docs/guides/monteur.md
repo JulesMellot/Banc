@@ -50,6 +50,7 @@ Sous **Médias**, une barre pleine est sur votre poste, une barre vide est seule
 - Si un autre projet est ouvert, Banc ne le ferme pas sans vous.
 - Pour travailler à plusieurs, activez une fois « Multiple User Collaboration », dans le menu Fichier de Resolve. Banc ne peut pas le faire.
 - Si Banc vous demande de ne pas ouvrir un projet en même temps que quelqu'un, faites d'abord ce qu'il indique. Sinon, Resolve ferme le projet.
+- Si Banc signale deux versions de Resolve, installez la même sur les deux postes. Le projet s'ouvre quand même, mais chacun ne voit pas tout le travail de l'autre.
 - Le nom à côté d'un projet dit qui l'a ouvert dans Resolve. C'est une information, pas un verrou.
 - Sans Internet, la bibliothèque est inaccessible.
 

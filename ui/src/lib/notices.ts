@@ -10,6 +10,7 @@ import {
   type ConsolidationAnswer,
   type LibraryState,
   type Message,
+  type OlderResolve,
   type ResolveSettings,
   type SyncState,
   type VolumeSpace,
@@ -50,6 +51,8 @@ export interface Situation {
   /** The files imported from elsewhere, by project. */
   imports: Record<number, ConsolidationAnswer>;
   space: VolumeSpace | null;
+  /** Those in the library with an older Resolve than someone else there. */
+  older: OlderResolve[];
 }
 
 const GO = { label: 'window.see', deed: 'go' } as const;
@@ -131,6 +134,19 @@ export function notices(now: Situation): Notice[] {
     }
     const library = libraryNotice(now.library, now.silent);
     if (library) say('library', 'warn', library);
+    for (const one of now.older) {
+      const here = one.machine_id === status.enrollment?.machine_id;
+      const { machine, version, newer_machine: other, newer_version: newer } = one;
+      say(
+        `older ${one.machine_id}`,
+        'warn',
+        {
+          key: here ? 'window.older_resolve_here' : 'window.older_resolve',
+          values: { machine, version, other, newer },
+        },
+        null,
+      );
+    }
   }
 
   const packages = status.packages;

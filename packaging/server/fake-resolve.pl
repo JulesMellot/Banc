@@ -92,6 +92,7 @@ while (1) {
         for my $socket ($select->can_read(0.2)) {
             if ($socket == $listener) {
                 my $guest = $listener->accept or next;
+                print "called from ", $guest->peerhost, "\n";
                 syswrite $guest, "I am $name\n";
                 $select->add($guest);
                 next;

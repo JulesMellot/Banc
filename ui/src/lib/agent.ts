@@ -325,6 +325,21 @@ export interface Presence {
   apart?: Apart;
 }
 
+/** A workstation in the library whose Resolve is older than another there. */
+export interface OlderResolve {
+  machine_id: number;
+  user: string;
+  machine: string;
+  version: string;
+  newer_machine: string;
+  newer_version: string;
+}
+
+export interface People {
+  present: Presence[];
+  older: OlderResolve[];
+}
+
 /** About the files deleted here to free some space, when the project opens. */
 export type FreedChoice = 'fetch' | 'leave';
 
@@ -1182,7 +1197,7 @@ export function commands(call: Invoke = invoke) {
     eraseConfirm: (typed: string) => run<void>('erase_confirm', { typed }),
     eraseCancel: () => run<void>('erase_cancel'),
     projects: () => run<Project[]>('project_list'),
-    projectPresence: () => run<Presence[]>('project_presence'),
+    projectPresence: () => run<People>('project_presence'),
     projectTemplates: () => run<ProjectTemplate[]>('project_templates'),
     createProject: (name: string, template: number | null) =>
       run<Project>('project_create', { name, template }),

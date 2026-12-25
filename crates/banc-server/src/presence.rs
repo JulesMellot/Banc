@@ -82,6 +82,13 @@ impl Present {
         inside.map(|(machine, _)| *machine).collect()
     }
 
+    /// The machines that have any project open.
+    pub(crate) fn machines(&self, now: i64) -> Vec<i64> {
+        let entries = self.lock();
+        let open = entries.iter().filter(|(_, entry)| entry.holds(now));
+        open.map(|(machine, _)| *machine).collect()
+    }
+
     /// The people in `first`, then the others.
     pub(crate) fn list(
         &self,
@@ -124,7 +131,10 @@ impl Present {
                 break;
             }
         }
-        Ok(Reply::Presence { present })
+        Ok(Reply::Presence {
+            present,
+            older: Vec::new(),
+        })
     }
 }
 

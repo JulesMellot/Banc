@@ -112,6 +112,15 @@
           {t('machine.resolve_mismatch', { version: report.resolve_required ?? '' })}
         </span>
       {/if}
+      {#if live && machine.older_resolve}
+        <span class="warn">
+          {t('machine.older_resolve', {
+            version: machine.older_resolve.version,
+            other: machine.older_resolve.newer_machine,
+            newer: machine.older_resolve.newer_version,
+          })}
+        </span>
+      {/if}
       {#if live && report?.resolve_installer}
         <small>{t(`grid.resolve.${report.resolve_installer.phase}`)}</small>
       {/if}

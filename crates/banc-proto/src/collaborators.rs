@@ -30,6 +30,9 @@ pub const WINDOW: u16 = 4;
 /// while Resolve runs, and macOS lets a service open 256 files.
 pub const MAX_MACHINES: usize = 32;
 
+/// Most [`OlderResolve`]s in one answer, for it to fit in a frame.
+pub const MAX_OLDER: usize = 16;
+
 /// The address of a machine in the shared library, from its number, which
 /// never changes. `None` beyond what fits.
 pub fn address(machine: i64) -> Option<Ipv4Addr> {
@@ -134,9 +137,45 @@ pub enum Apart {
     Unknown,
 }
 
+/// A workstation in the shared library whose Resolve is older than another
+/// one there. Both can open the same project, but they refuse to talk to
+/// each other. It is information: nothing is refused for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlderResolve {
+    pub machine_id: i64,
+    pub user: String,
+    pub machine: String,
+    pub version: String,
+    /// A machine with the newest version, and this version.
+    pub newer_machine: String,
+    pub newer_version: String,
+}
+
+/// What two Resolves compare before they talk to each other: 21.0.4 refused
+/// 21.1. Whether 21.0.3 would refuse 21.0.4 is not known, so the third number
+/// is left out. `None` for what is not a version.
+pub fn compared_version(version: &str) -> Option<(u32, u32)> {
+    let mut parts = version.trim().split('.').map(str::parse);
+    let major = parts.next()?.ok()?;
+    let minor = parts.next().unwrap_or(Ok(0)).ok()?;
+    Some((major, minor))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_known_to_matter_is_compared() {
+        assert_eq!(compared_version("21.0.4"), Some((21, 0)));
+        assert_eq!(compared_version("21.1"), Some((21, 1)));
+        assert_eq!(compared_version("21"), compared_version("21.0.4"));
+        assert_eq!(compared_version("21.1.0"), compared_version("21.1.2"));
+        assert!(compared_version("21.2") < compared_version("21.10"));
+        for unknown in ["", "x", "21.x", "21."] {
+            assert_eq!(compared_version(unknown), None, "{unknown}");
+        }
+    }
 
     #[test]
     fn each_machine_has_its_address() {

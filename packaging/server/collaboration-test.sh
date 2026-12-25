@@ -180,6 +180,12 @@ done
 addresses=$(docker exec -e PGPASSWORD="$password" "$postgres" psql -X -A -t -h 127.0.0.1 -U banc \
   -d banc -c 'SELECT count(DISTINCT address), count(DISTINCT port) FROM collaborators')
 [ "$addresses" = "3|3" ] || fail "the workstations share an address or a port: $addresses"
+# A Resolve sees each colleague at an address of their own.
+for name in $stations; do
+  said "$name" 'called from 127\.0\.0\.1' && fail "$name sees a colleague as itself"
+  [ "$(docker logs "$net-$name-resolve" 2>&1 | grep 'called from 127\.77\.' | sort -u | wc -l)" = 2 ] ||
+    fail "$name does not tell its colleagues apart"
+done
 
 # ---------------------------------------------- direct, or through the relay
 

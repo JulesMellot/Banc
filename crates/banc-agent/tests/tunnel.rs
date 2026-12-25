@@ -3,7 +3,7 @@
 
 #![cfg(test)]
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -533,7 +533,8 @@ async fn the_resolves_of_two_workstations_reach_each_other() {
         };
         let accepted = tokio::time::timeout(Duration::from_millis(200), resolve.accept()).await;
         if let Ok(accepted) = accepted {
-            let (mut there, _) = accepted.unwrap();
+            let (mut there, from) = accepted.unwrap();
+            assert_eq!(from.ip(), IpAddr::from(addresses[0]), "seen as lea");
             // Tom's Resolve speaks first.
             there.write_all(b"hello").await.unwrap();
             let mut hello = [0; 5];

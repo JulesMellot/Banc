@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use banc_proto::collaborators::{
-    address, first_port, is_pushed, Apart, Collaborator, Team, MAX_MACHINES,
+    address, compared_version, first_port, is_pushed, Apart, Collaborator, OlderResolve, Team,
+    MAX_MACHINES, MAX_OLDER,
 };
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::{MachineRole, Os};
@@ -127,6 +128,11 @@ impl Board {
         }
     }
 
+    /// The machines that have the library open.
+    pub(crate) fn inside(&self) -> Vec<i64> {
+        self.lock().keys().copied().collect()
+    }
+
     /// The answer to a machine of the team.
     pub(crate) fn answer(
         &self,
@@ -180,6 +186,36 @@ impl Board {
             },
         })
     }
+}
+
+/// Of the machines `inside` the library, those whose Resolve is older than
+/// another one there.
+pub(crate) fn older_resolves(machines: &[MachineRow], inside: &[i64]) -> Vec<OlderResolve> {
+    let known: Vec<_> = machines
+        .iter()
+        .filter(|one| one.revoked_at.is_none() && inside.contains(&one.id))
+        .filter_map(|one| {
+            let version = one.resolve.as_ref()?.version.as_str();
+            Some((compared_version(version)?, version, one))
+        })
+        .collect();
+    let Some(&(newest, newer_version, newer)) = known.iter().max_by_key(|(version, ..)| *version)
+    else {
+        return Vec::new();
+    };
+    known
+        .iter()
+        .filter(|(compared, ..)| *compared < newest)
+        .take(MAX_OLDER)
+        .map(|(_, version, one)| OlderResolve {
+            machine_id: one.id,
+            user: one.user_name.clone(),
+            machine: one.name.clone(),
+            version: (*version).to_owned(),
+            newer_machine: newer.name.clone(),
+            newer_version: newer_version.to_owned(),
+        })
+        .collect()
 }
 
 struct Row {

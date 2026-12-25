@@ -270,6 +270,13 @@ export function troubles(
   if (report?.resolve_mismatch) {
     say('bad', 'machine.resolve_mismatch', { version: report.resolve_required ?? '' });
   }
+  if (machine.older_resolve) {
+    say('warn', 'machine.older_resolve', {
+      version: machine.older_resolve.version,
+      other: machine.older_resolve.newer_machine,
+      newer: machine.older_resolve.newer_version,
+    });
+  }
   if (count('failed') > 0) {
     say('bad', 'machine.failed', { n: count('failed') });
   }
