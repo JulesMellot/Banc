@@ -353,7 +353,7 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 - Resolve's "Add Project Library" window has no port field. Resolve connects on 5432.
 - `banc-agent` listens on `127.0.0.2:5432` so as not to get in the way of a local PostgreSQL. Linux and Windows already accept this address. On macOS, the service adds the alias at startup (`ifconfig lo0 alias 127.0.0.2 up`).
 - Each connection goes through an iroh stream to the VPS, which connects it to its local PostgreSQL.
-- The tunnel is only open while Resolve is running.
+- The tunnel is only open while Resolve is running. Its local port listens before, because Resolve tries its last library once, at its very start.
 
 **Declaring the library in Resolve**, options in order:
 

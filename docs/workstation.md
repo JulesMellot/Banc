@@ -87,7 +87,7 @@ Resolve reaches the team's PostgreSQL at `127.0.0.2`, port 5432: its window has 
 Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per connection ══ server ── TCP ── PostgreSQL
 ```
 
-- **Only while Resolve runs.** When the server has a database, the agent looks for Resolve every 10 seconds: no system announces the start of a program. The port opens within 10 seconds of Resolve starting, and closes within 10 seconds of its end, with every connection. Without a database on the server, and on a depot, the agent does not look at all.
+- **Only while Resolve runs.** When the server has a database, the agent looks for Resolve every 10 seconds: no system announces the start of a program. Resolve goes to its last library as soon as it starts and does not try again, so the port listens before it: a connection makes the agent look for Resolve at once, and carries on if it runs. Anything else that connects while Resolve is closed is hung up on, and the server is not called. Every connection ends within 10 seconds of the end of Resolve. Without a database on the server, and on a depot, the agent does not look at all.
 - **The iroh connection** is opened by the first TCP connection, directly or through the relay, and opened again after a cut. PostgreSQL connections do not survive a cut: Resolve makes new ones.
 - **macOS** only answers on `127.0.0.1`. The service adds the address before listening (`ifconfig lo0 alias 127.0.0.2 up`). It disappears when the Mac restarts, and the service adds it again.
 - **Revoked**, the machine closes the port, whatever Resolve is doing. The server has already cut the connections on its side.
@@ -97,8 +97,8 @@ Resolve ── TCP 127.0.0.2:5432 ── agent ══ iroh, one stream per conne
 | State | Meaning |
 |---|---|
 | `off` | No database on the server, or a depot, or no team |
-| `waiting_for_resolve` | Resolve is closed, so is the port |
-| `open` | The port is open and nothing has failed since |
+| `waiting_for_resolve` | Resolve is closed. The port listens for it, and answers nothing |
+| `open` | Resolve runs, the port answers and nothing has failed since |
 | `port_taken` | Another program listens on this port. The agent tries again every 10 seconds |
 | `port_failed` | The port could not be opened for another reason, written in the log |
 | `held` | The library is closed to this workstation by a [change of version](#the-day-the-version-changes) |
