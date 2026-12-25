@@ -92,6 +92,7 @@ The agent runs with admin rights and installs software. A compromised VPS must n
 - **Fingerprint in the invitation.** The invitation link contains the fingerprint of the admin public key (`a=`). The workstation records it at enrollment. From then on it refuses any manifest whose signature does not match, and any package whose hash is not in a signed manifest.
 - **Banc updates.** Signed with a release key kept off the VPS (the developer's machine or a CI secret). The agent refuses an unsigned binary.
 - What the VPS controls without a signature: project file lists and access rights. These are data, never executed code.
+- It also gives the list of the team, so it could name a machine of its own as a colleague. That machine would reach four ports of `127.0.0.1`, those where Resolve waits for its colleagues, while Resolve has the shared library open, and nothing else ([details](workstation.md#between-the-resolves-of-a-project)).
 - Changing the admin key requires an action on every workstation (a new invitation). This is intended.
 
 ## 3. Data model
@@ -356,6 +357,15 @@ Every project lives in the shared PostgreSQL database, opened with Resolve's nat
 - Each connection goes through an iroh stream to the VPS, which connects it to its local PostgreSQL.
 - The tunnel is only open while Resolve is running. Its local port listens before, because Resolve tries its last library once, at its very start.
 
+**The Resolves of a project talk to each other**
+
+The database is not enough: with a project open in collaboration on two machines, each Resolve also connects to the other. It listens on every address of its machine, on port 50059 or the next free one up to 50314, and looks for the others at the address from which PostgreSQL sees them. One that cannot be reached closes the project (measured on 2026-12-25, [`resolve-behavior.md`](resolve-behavior.md#several-people-in-one-project)). Through the tunnel, PostgreSQL saw the server's own address for everyone.
+
+- Each workstation has a local address of its own, `127.77.x.y`, which follows from its number in the team. A small relay beside PostgreSQL connects from that address. The workstation cannot choose it.
+- On every other workstation, `banc-agent` listens on that address and carries the connection to the Resolve of its owner, directly or through the relay of the VPS.
+- Only the four ports where that Resolve is expected, only between machines of the team, and only while Resolve runs with the shared library.
+- Without the relay, or with an older agent, the library works as before, for one person at a time in a project, and the window says why.
+
 **Declaring the library in Resolve**, options in order:
 
 1. The API, when the library is already declared: `ProjectManager.GetDatabaseList()` and `SetCurrentDatabase({...})`.
@@ -412,6 +422,7 @@ A render machine is a bonus. Everything works without one.
 | End of a synchronization, and the server has a cache | If no depot answers directly, the proxies and media it lacks go to the cache, then back to rest. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. While Resolve renders, it only follows the render. |
+| The same, with a shared library | One idle connection to each workstation that has the library open too. It carries what the Resolves send each other. On macOS, one local address per workstation of the team. All of it goes when Resolve closes. |
 | Resolve just closed | One last synchronization of the projects of the workstation, tried again a few times, for some minutes, if it cannot run. |
 | Proxy generation, on a person's click | Resolve is asked every 5 seconds how the render goes, until the last proxy. One bridge call at a time, and the observation a minute goes on between them. |
 | A render waits in the queue | The server says so every 5 minutes at most. The session helper looks once whether Resolve is closed and nobody is there. |
@@ -469,6 +480,8 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Version of a `.drp` | `DbAppVer` in its `project.xml` | Resolve refuses the file itself |
 | Recognizing a missing file, or a proxy | Resolve reads the file in a bin of its own, and its length, frame rate, start and size of image are compared | A doubt: a person picks the file, or the proxy is left out |
 | Replacing hundreds of clips | One comparison of every timeline for a group of clips, the first one alone | The whole group goes back, and replacing stops |
+| Reaching a colleague's Resolve | At the address that PostgreSQL sees and the port that Resolve took, kept within four ports that Banc knows ahead | The port is read once the project is open. If it is another one, the window says so and what to do. That a Resolve learns the port of the others is assumed |
+| A colleague who is gone | Its address answers, then cuts the connection at once | Not measured: Resolve may close the project ([what to try](ROADMAP.md#session-3-resolve-and-the-shared-library-half-a-day)) |
 | Collaboration mode | No documented function: one instruction in the window, when the project is created or when Resolve refuses it | The person turns it on in Resolve |
 | Latency of collaboration | Warning above 40 ms | Work on a copy of the timeline; if it stays too slow, move the VPS closer |
 | Upgrading the shared library | The first updated workstation opens it, alone, with a person there. Upgraded when the bridge sees the library open in the new version | The admin confirms it. Going back restores the dump made just before |

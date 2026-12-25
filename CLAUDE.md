@@ -66,6 +66,7 @@ Details, with the tools to install, are in `docs/development.md`.
 - `cargo xtask dev-server`, `cargo xtask dev-agent`, `cargo xtask dev-ui`, `cargo xtask dev-app` (the server serves `ui/dist`: run `pnpm build` in `ui/` first, or use `dev-ui`, which proxies `/api` to the server; `dev-app` needs `dev-ui` running)
 - `packaging/server/smoke-test.sh`: checks the server's Docker image and Compose setup locally (ports 80 and 443 free)
 - `packaging/depot/smoke-test.sh`: a server and a depot in containers, a published file found in the depot
+- `packaging/server/collaboration-test.sh`: three workstations in one project, with a simulated Resolve, directly and through the relay
 - `packaging/server/restore-test.sh`: a server lost, then rebuilt from the depot's backup alone
 - `cargo xtask bundle-app`: the window with the agent and the session helper beside it, as an installer (ad-hoc signed on macOS; `.deb` and `.rpm` on Linux, built in containers). `--version` numbers it, `--payload <dir>` also writes the files of an update
 - `packaging/linux/smoke-test.sh --build`, then `packaging/linux/smoke-test.sh el8 debian`: the Linux packages installed, updated and removed in containers
@@ -196,6 +197,7 @@ Phase 5 decisions:
 - **Joining the shared library** (`banc-session library`, `Bridge::join`): Banc never closes a project unasked, and never reports the other libraries. The password goes from the server to the window through the agent, on request, in `banc_proto::library::Password`. Never log it or store it. See [joining](docs/workstation.md#joining-the-library).
 
 - **Presence is information, never a lock** (`banc_session::presence`, `banc_server::presence`): in memory on the server, expires after 3 minutes. It holds the one background observation of Resolve a minute: add to that call, do not start another. The folders of another system are kept (`Setup::keep`). See [projects](docs/projects.md#several-people-in-one-project).
+- **The Resolves of a project reach each other** (`banc_proto::collaborators`, `banc_agent::collaborators`, `banc_tunnel::{peer, relay}`): a machine's address in PostgreSQL and its ports follow from its number and its system, by pure functions that both sides compute: never change them. The server gives the address, never the machine. The agent only leads to the ports of its own window on `127.0.0.1`, for a key of the team, while Resolve has the library. Never let a failure here stop the library. See [the workstation](docs/workstation.md#between-the-resolves-of-a-project).
 - **Changing the version of Resolve** (`banc_server::switchover`, `banc_proto::switchover`): a shared library only changes at the date of `Manifest::resolve_next`, which older agents ignore; `resolve` stays the version of today. The step the server gives is not signed: it may only hold a workstation back, never bring a version forward. Whoever opens a connection to the library passes `switchover::enter`. Nothing starts Resolve by itself during a change. See [the server](docs/server.md#changing-the-version-of-resolve).
 
 Phase 6 decisions:

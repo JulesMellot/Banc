@@ -41,6 +41,7 @@ The window (`ui/src-tauri`, step `app`) needs the Tauri prerequisites. On Debian
 | `cargo xtask dist --target <target>` | Same for another target, option can be repeated |
 | `packaging/server/smoke-test.sh` | Starts the Compose setup locally and checks it, database included (ports 80 and 443 free, images built as in `pr.yml`) |
 | `packaging/depot/smoke-test.sh` | Starts a server and a depot in containers and finds a published file in the depot (images `banc-server:latest` and `banc-server:depot`, built as in `pr.yml`, no fixed port) |
+| `packaging/server/collaboration-test.sh` | Three workstations in one project of the shared library, with a simulated Resolve (images `banc-server:latest`, `banc-server:depot` and `banc-server:postgres`, built as in `pr.yml`, no fixed port) |
 | `cargo xtask idle-bench` | Memory and CPU at rest, on Linux: agent alone, agent enrolled, session helper with its icon (needs `dbus-daemon`) |
 | `cargo run --release -p banc-server --example safety_bench <new file>` | Fills a new database with 200 projects, 300,000 files and 1,000,000 locations, and times the first page of the web admin |
 | `cargo xtask pr-title "<title>"` | Checks a PR title |
