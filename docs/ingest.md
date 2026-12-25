@@ -186,6 +186,10 @@ If the render settings do not come back as they were, Banc says so and renders n
 - Two workstations that import at the same moment may both make the bin. Banc asks Resolve for the last state just before, no more.
 - A version made during a render may hold the temporary timeline.
 
+## A project begun without Banc
+
+[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `Rushes/D01/CamREPRISE/`. Their reports are marked `existing`: they are not in the list of the cards, and never give the answer that a card can be formatted.
+
 ## Limits
 
 - The server must answer when the copy starts, to know the project.

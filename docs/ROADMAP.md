@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-24, with lot 8.6.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lot 8.8.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.17.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above except the `banc` command (8.5), which comes with the next version. It is the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**39 lots of 40 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**40 lots of 41 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -83,6 +83,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.3 | User and admin guides | 5.4 | S | docs |
 | 8.4 | Redesign of the window and of the web admin | 8.1 | L | `ui` |
 | 8.5 | The `banc` command in a terminal | 7.3 | M | agent, platform, packaging |
+| 8.8 | Bringing in a project begun without Banc | 4.3, 4.5, 4.6 | L | bridge, agent, session, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -428,6 +429,11 @@ Plan: section 5, "NAS depot".
 
 - **Built**: a chosen password, [in the web admin](server.md#changing-the-password) with the current one, or in the container with `banc-reset-password --choose` once it is forgotten.
 
+### 8.8 Bringing in a project begun without Banc
+
+- **Built**: "Ajouter un projet existant" in the window and `banc import` in a terminal, [from an exported `.drp`](projects.md#a-project-begun-without-banc). The whole Media Pool is listed and shown before anything is copied, missing files are looked for in a folder, whole cards go to the rushes, and the clips point at the copies in groups.
+- **Left out**: picking a project already in the shared library. Resolve only tells the identifier of the project it has open, so the list could offer one that Banc already has. Exporting it to a `.drp` does the same.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -472,6 +478,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.4 Redesign of the window and of the web admin
 - [x] 8.5 The `banc` command in a terminal
 - [x] 8.6 Changing the admin password
+- [x] 8.8 Bringing in a project begun without Banc
 
 ## 7. What only a person can do
 
@@ -524,6 +531,20 @@ Before you start:
 | 6 | Change the same file on both machines while one is offline, then connect it. | Two files, and both people are told. |
 | 7 | Free some space on one machine, on files that do not matter: in the window, then with `banc free <project>`. Fetch them again (`banc sync <project> --freed`). | Only files that the depot proved to have are deleted, and they all come back. |
 | 8 | Unplug the disk of the volume, run `banc doctor`, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
+
+#### Session 4b: a project begun without Banc (half a day)
+
+On a copy of a real project, with its files on an external disk or a network share. Run the self-test before: `existing_media`, `drp_version` and `replace_command` matter here.
+
+| | Do | Expected |
+|---|---|---|
+| 1 | Export the project from Resolve, with another project open. Press **Ajouter un projet existant**, give the `.drp` and a name. | Banc asks before it closes the open project. Then the plan, with every file of the project: compare its count with Resolve. Nothing is in the folder of the project yet. |
+| 2 | Before the export, rename the folder of a few clips: a video, a sound, a still. Use **Chercher dans un dossier**. | The video is found. The sound and the still are a doubt, and wait for you. |
+| 3 | Agree. Unplug the disk in the middle, plug it back, then press **Reprendre**. | The same card folder goes on, and no file is there twice. |
+| 4 | At the end, compare each timeline with the first project: cuts, colors, markers, proxies, synchronized sound. Note how long the clips took. | The same. The clips to finish by hand are named. The first project and its files did not change. |
+| 5 | Open the project on the other machine. | Sounds, images and proxies are online. **Récupérer ceux de la timeline** brings its originals. |
+| 6 | Give the same `.drp` and the same name on both machines at the same time. | One project in Banc. The second machine is told that the name is taken. |
+| 7 | Export from a later version of Resolve, if you have one. Then give a `.drp` cut in half. | Both refused with a clear message, and no project created. |
 
 #### Session 5: renders and notifications (half a day)
 

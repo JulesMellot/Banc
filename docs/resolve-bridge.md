@@ -16,6 +16,8 @@ pub trait Bridge: Send {
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
     fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
+    fn media(&mut self, place: &Place) -> Result<Pool, BridgeError>;
+    fn compare(&mut self, order: &Compare) -> Result<Comparing, BridgeError>;
     fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError>;
     fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError>;
     fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError>;
@@ -134,9 +136,13 @@ Video and audio tracks count, disabled ones included. Subtitle tracks have no fi
 
 ### Replacing the file of a clip
 
-`replace` points clips at other files with the same content (`MediaPoolItem.ReplaceClip`). [Consolidation](projects.md#files-imported-from-elsewhere) is the only caller. It checks the library and the project before and after each clip, since the person may switch meanwhile, and never saves the project.
+`replace` points clips at other files with the same content (`MediaPoolItem.ReplaceClip`). [Consolidation](projects.md#files-imported-from-elsewhere) and [a project begun without Banc](projects.md#a-project-begun-without-banc) are the only callers. It checks the library and the project before and after each clip, since the person may switch meanwhile, and never saves the project.
 
 For each clip it reads every timeline of the project, and keeps the items that use the clip: track, start, end, source range. It also keeps what a person gave to the clip and Resolve can tell: name, color, flags, markers, metadata, in and out points, frame rate, color space, LUT. After the change, all of it must be the same. Otherwise the clip goes back to its first file, the comparison is made again, and the clips after it are not tried.
+
+**Groups.** One comparison of every timeline can cover several clips, as strictly: a group is only accepted if nothing moved in any of its clips and any timeline. Otherwise all of the group goes back, and is compared again. Groups grow (1, 2, 4... 50), so the first clip is always alone, and a Resolve that behaves otherwise is caught on it. On the simulated Resolve, 500 clips take 4.6 s instead of 10.4 s one by one, with about 16 readings of the timelines instead of 500. A real Resolve answers much more slowly, which makes the readings count more.
+
+`Replacement::proxy` names the proxy that the clip has and the one it must have afterwards, or none: `ReplaceClip` may drop it. `Replacement::offline` says that the first file is known to be gone, so the clip could not be put back on a file that plays: a person agreed to its new file. Without it, such a clip is refused (`FileMissing`).
 
 | `Swap` | Meaning |
 |---|---|
@@ -150,6 +156,22 @@ For each clip it reads every timeline of the project, and keeps the items that u
 | `Unchecked` | the project closed before the comparison |
 
 The outcomes can be fewer than the clips: after 60 seconds, or a difference, the others were not tried. `replace_command` in the self-test tells how a real Resolve behaves.
+
+### All the media of a project
+
+`media` lists the clips of the whole Media Pool that have a file, used in a timeline or not: identifier, name, path as Resolve gives it, proxy, synchronized sounds. `made` has the names of the clips without a file (compound, multicam, Fusion, generators). It only reads.
+
+`compare` has Resolve say whether a file may be the media of a clip. For each candidate it imports the file in a bin of its own (`Banc comparaison`), reads what Resolve says of it, and deletes it. A clip that a person had imported is never deleted, and a bin left by a cut goes at the next call. After 60 seconds the outcomes can be fewer than the files.
+
+| `Likeness` | Meaning |
+|---|---|
+| `Same` | same length, frame rate and start timecode, and same size of image with `exact` |
+| `Different` | one of them differs |
+| `Unknown` | none differs, but Resolve does not give them all, as for a sound or a still. Never to be taken for `Same` |
+| `Unreadable` | Resolve does not read the file |
+| `Changed`, `Refused` | about the moment, not the file: ask again |
+
+The values of an offline clip are those that Resolve read before its file went away. `existing_media` in the self-test tells whether it keeps them. If it does not, every file found is a doubt, and a person decides.
 
 ### Rushes and proxies
 
