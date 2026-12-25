@@ -15,7 +15,10 @@ COMPLETE = 100
 # Entries given to Resolve at once: what a cut call may leave half done.
 BATCH = 20
 NAMES_KEPT = 20
-STOP_SECONDS = 10
+# Resolve now and then gives no job, for no reason that shows, and one a
+# second later.
+JOB_SECONDS = 3
+JOB_PAUSE = 0.5
 UNMANAGED = "davinciYRGB"
 # Left by cameras beside the clips, and made by programs: not rushes.
 SKIPPED_FOLDERS = ("proxy", "sub", "thmbnl")
@@ -42,8 +45,21 @@ class Session:
             return "other_library"
         return None if self.library.open_id() == self.wanted else "other_project"
 
-    def enter(self):
-        found = self.elsewhere()
+    def is_hidden(self):
+        """True while a render hides which library is open."""
+        return bridge.library_now(self.manager) is None
+
+    def enter(self, during_render=False):
+        """What else is open, None once the right project is at hand.
+
+        `during_render` is for what follows or stops a render of Banc's: the
+        identifier of the project, which the caller got from the team's
+        library, then stands for the library.
+        """
+        if during_render and self.is_hidden():
+            found = None if self.library.open_id() == self.wanted else "other_project"
+        else:
+            found = self.elsewhere()
         if found is None:
             self.project = bridge.need(self.manager, "GetCurrentProject")
             self.pool = bridge.need(self.project, "GetMediaPool")
@@ -53,6 +69,16 @@ class Session:
         if self.elsewhere() is not None:
             raise bridge.BridgeError(bridge.REFUSED, "another project was opened during the call")
         return bridge.call(target, name, *args)
+
+    def stop(self):
+        """Stops the render, the one change made without a library to check.
+
+        For a render that is proven to be Banc's, and no other. True once it
+        is really over: the library can be checked again.
+        """
+        if self.library.open_id() != self.wanted:
+            raise bridge.BridgeError(bridge.REFUSED, "another project was opened during the call")
+        return bridge.stop_rendering(self.project)
 
 
 def attempt(function, *args):
@@ -322,14 +348,40 @@ def jobs_of(project, tag):
 
 def add_job(session, tag):
     """Adds a job with the current settings. Gives its description if it is plainly ours."""
-    identifier = session.change(session.project, "AddRenderJob")
-    if not identifier:
-        return None
-    found = next((job for job in jobs_of(session.project, tag) if job["JobId"] == identifier), None)
-    if found is None:
-        # Nothing would tell it from a person's job later.
-        session.change(session.project, "DeleteRenderJob", identifier)
-    return found
+    return add_job_counted(session, tag)[0]
+
+
+def add_job_counted(session, tag):
+    """The same, and how many times Resolve was asked.
+
+    The list of the jobs is compared before each new try, so as never to add
+    two.
+    """
+    project = session.project
+    before = bridge.render_jobs(project)
+    known = [job["JobId"] for job in before or []]
+    deadline = time.monotonic() + JOB_SECONDS
+    tries = 0
+    while True:
+        tries += 1
+        identifier = session.change(project, "AddRenderJob")
+        if identifier:
+            found = next((job for job in jobs_of(project, tag) if job["JobId"] == identifier), None)
+            if found is None:
+                # Nothing would tell it from a person's job later.
+                session.change(project, "DeleteRenderJob", identifier)
+            return found, tries
+        now = bridge.render_jobs(project)
+        if before is None or now is None:
+            return None, tries
+        new = [job for job in now if job["JobId"] not in known]
+        if new:
+            # Added after all, or by the person: only the tag tells.
+            is_ours = len(new) == 1 and new[0].get("TimelineName") == tag
+            return new[0] if is_ours else None, tries
+        if time.monotonic() > deadline:
+            return None, tries
+        time.sleep(JOB_PAUSE)
 
 
 def comparable(job):
@@ -482,10 +534,12 @@ def prepare(session, request):
 def start_proxy(resolve, request):
     """Starts the render of one clip, and only it. Does not wait for its end."""
     session = Session(resolve, request)
+    if session.is_hidden():
+        return {"state": "not_started", "reason": "rendering"}
     elsewhere = session.enter()
     if elsewhere is not None:
         return {"state": elsewhere}
-    if bridge.call(session.project, "IsRenderingInProgress"):
+    if bridge.is_rendering(session.project):
         return {"state": "not_started", "reason": "rendering"}
     place = Place(session)
     try:
@@ -505,14 +559,14 @@ def start_proxy(resolve, request):
 def follow_proxy(resolve, request):
     """Where a job stands. Its text is translated: never read."""
     session = Session(resolve, request)
-    elsewhere = session.enter()
+    elsewhere = session.enter(during_render=True)
     if elsewhere is not None:
         return {"state": elsewhere}
     jobs = bridge.call(session.project, "GetRenderJobList") or []
     if not any(job.get("JobId") == request["job"] for job in jobs):
         return {"state": "gone"}
     # In this order: a render that ends in between is seen as running.
-    running = bool(bridge.call(session.project, "IsRenderingInProgress"))
+    running = bridge.is_rendering(session.project)
     status = bridge.call(session.project, "GetRenderJobStatus", request["job"]) or {}
     return {
         "state": "job",
@@ -603,21 +657,24 @@ def is_ours_running(project, tag, output):
 
 
 def sweep_proxy(resolve, request):
-    """Removes what the proxy of this tag left in Resolve. Can be asked again."""
+    """Removes what the proxy of this tag left in Resolve. Can be asked again.
+
+    Its render is stopped first if it still runs. The rest waits until that is
+    really over, and until Resolve says again which library is open.
+    """
     session = Session(resolve, request)
-    elsewhere = session.enter()
+    elsewhere = session.enter(during_render=True)
     if elsewhere is not None:
         return {"state": elsewhere}
     project, tag, output = session.project, request["tag"], request["output"]
-    if bridge.call(project, "IsRenderingInProgress"):
+    if bridge.is_rendering(project):
         if not (request["stop"] and is_ours_running(project, tag, output)):
             return {"state": "rendering"}
-        session.change(project, "StopRendering")
-        deadline = time.monotonic() + STOP_SECONDS
-        while bridge.call(project, "IsRenderingInProgress"):
-            if time.monotonic() > deadline:
-                return {"state": "rendering"}
-            time.sleep(0.5)
+        if not session.stop():
+            return {"state": "rendering"}
+        elsewhere = session.elsewhere()
+        if elsewhere is not None:
+            return {"state": elsewhere}
     state = clean(session, tag, output)
     page = request["page"]
     # Resolve goes there to render.

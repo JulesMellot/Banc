@@ -20,7 +20,8 @@ use banc_platform::volume::{UNIX_PATH, WINDOWS_PATH};
 use banc_proto::local::VolumeState;
 use banc_proto::project::{is_restored, valid_name, CONSOLIDATION, LOCAL_DIR};
 use banc_resolve::bridge::{
-    Bridge, Clip, ClipIndex, Observation, Project, Replace, Replacement, Replacing, Swap,
+    Bridge, BridgeError, Clip, ClipIndex, Observation, Project, Replace, Replacement, Replacing,
+    Swap,
 };
 use banc_resolve::rushes::TAG;
 use serde::{Deserialize, Serialize};
@@ -674,7 +675,8 @@ impl Consolidator {
         let now = desk.now();
         let outcomes = match desk.bridge().replace(&order) {
             Ok(Replacing::Tried { outcomes }) => outcomes,
-            Ok(Replacing::OtherLibrary | Replacing::OtherProject) => {
+            // Nothing was tried. A render ends, and the next look tries.
+            Ok(Replacing::OtherLibrary | Replacing::OtherProject) | Err(BridgeError::Rendering) => {
                 state.trying = before;
                 return;
             }

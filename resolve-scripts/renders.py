@@ -7,8 +7,6 @@ ever rendered, closed without being saved, or deleted. The names of timelines
 and presets are compared with those that Resolve lists, and nothing else.
 """
 
-import time
-
 import bridge
 import rushes
 
@@ -111,12 +109,14 @@ def reload(session):
 def start(resolve, request):
     """Starts the render of one timeline, in a temporary project and no other."""
     session = rushes.Session(resolve, request)
+    if session.is_hidden():
+        return {"state": "not_started", "reason": "rendering"}
     elsewhere = session.enter()
     if elsewhere is not None:
         return {"state": elsewhere}
     if not bridge.need(session.project, "GetName").startswith(TAG):
         raise bridge.BridgeError(bridge.REFUSED, "this project is not Banc's")
-    if bridge.call(session.project, "IsRenderingInProgress"):
+    if bridge.is_rendering(session.project):
         return {"state": "not_started", "reason": "rendering"}
     if request["reload"] and not reload(session):
         return {"state": "not_started", "reason": "not_reloaded"}
@@ -128,40 +128,46 @@ def start(resolve, request):
     return {"state": "not_started", "reason": found}
 
 
-def close(library, project):
-    """Closes a temporary project, and loses what it holds. False if it stays open."""
+def close(library, project, request, hidden):
+    """Closes a temporary project, and loses what it holds. Its render is
+    stopped first. Gives why it stays open, None once it is closed.
+    """
     identifier = bridge.need(project, "GetUniqueId")
-    if bridge.call(project, "IsRenderingInProgress"):
-        bridge.call(project, "StopRendering")
-        deadline = time.monotonic() + rushes.STOP_SECONDS
-        while bridge.call(project, "IsRenderingInProgress"):
-            if time.monotonic() > deadline:
-                return False
-            time.sleep(0.5)
+    # Without a library to check, the name alone is not enough.
+    by_name = request["id"] is None and not hidden
+    if not by_name and request["id"] != identifier:
+        return "kept"
+    if not request["close"]:
+        return "open"
+    if bridge.is_rendering(project) and not bridge.stop_rendering(project):
+        return "kept"
+    if not library.is_open():
+        return "other_library"
     if library.open_id() == identifier:
         library.change("CloseProject", project)
-    return library.open_id() != identifier
+    return "kept" if library.open_id() == identifier else None
 
 
 def remove(resolve, request):
-    """Deletes a temporary project of the team's library, and no other project."""
+    """Deletes a temporary project of the team's library, and no other project.
+
+    Nothing but its render is touched before Resolve says that this library
+    is open.
+    """
     name = request["name"]
     if not name.startswith(TAG) or name == TAG:
         raise bridge.BridgeError(bridge.REFUSED, "this project is not Banc's")
     manager = bridge.need(resolve, "GetProjectManager")
     library = bridge.Library(manager, request["library"])
-    if not library.is_open():
+    hidden = bridge.library_now(manager) is None
+    if not hidden and not library.is_open():
         return {"state": "other_library"}
     project = bridge.call(manager, "GetCurrentProject")
     was_open = project is not None and bridge.need(project, "GetName") == name
-    if was_open:
-        if request["id"] not in (None, bridge.need(project, "GetUniqueId")):
-            return {"state": "kept"}
-        if not request["close"]:
-            return {"state": "open"}
-        if not close(library, project):
-            return {"state": "kept"}
-    return delete(library, name, was_open)
+    if hidden and not was_open:
+        raise bridge.BridgeError(bridge.RENDERING, "Resolve renders another project")
+    why_open = close(library, project, request, hidden) if was_open else None
+    return {"state": why_open} if why_open else delete(library, name, was_open)
 
 
 def delete(library, name, was_open):

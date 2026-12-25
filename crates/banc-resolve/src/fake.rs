@@ -68,8 +68,15 @@ pub struct World {
     pub unreadable: Vec<String>,
     /// `edit`, `deliver`.
     pub page: String,
-    /// Identifier of the job being rendered.
+    /// Identifier of the job being rendered. Meanwhile Resolve does not say
+    /// which library is open, and changes nothing.
     pub rendering: Option<String>,
+    /// Looks at the render until a stop is over. The fake stops at once.
+    #[serde(default)]
+    pub stopping: u32,
+    /// How many times Resolve still gives no job when one is added.
+    #[serde(default)]
+    pub jobs_refused: u32,
     pub render_fault: Option<RenderFault>,
     /// The render presets of the person.
     pub presets: BTreeMap<String, serde_json::Value>,
@@ -204,6 +211,8 @@ impl Default for World {
             unreadable: Vec::new(),
             page: "edit".to_owned(),
             rendering: None,
+            stopping: 0,
+            jobs_refused: 0,
             render_fault: None,
             presets: BTreeMap::new(),
             no_render_list: false,
@@ -243,6 +252,18 @@ impl World {
             Some(Fault::Refuses) => BridgeError::Refused("fake".to_owned()),
             Some(Fault::Hangs) => BridgeError::TimedOut(FAKE_LIMIT),
         })
+    }
+
+    /// Like `answers`, for what needs to know which library is open.
+    fn library_is_told(&self) -> Result<(), BridgeError> {
+        self.answers()?;
+        match self.rendering {
+            None => Ok(()),
+            Some(_) if self.open_project().is_some() => Err(BridgeError::Rendering),
+            Some(_) => Err(BridgeError::Refused(
+                "a render without a project".to_owned(),
+            )),
+        }
     }
 
     fn saved_as(&self, name: &str) -> Option<&Project> {
@@ -561,13 +582,16 @@ impl Bridge for FakeBridge {
     fn observe(&mut self, watch: &Watch<'_>) -> Result<Observation, BridgeError> {
         self.calls += 1;
         let world = &self.world;
-        world.answers()?;
+        let hidden = match world.library_is_told() {
+            Err(BridgeError::Rendering) => true,
+            other => other.map(|()| false)?,
+        };
         let mut observation = Observation {
             resolve: ResolveInfo {
                 product: world.product.clone(),
                 version: world.version.clone(),
             },
-            database: world.database.clone(),
+            database: (!hidden).then(|| world.database.clone()),
             project: None,
             project_withheld: false,
             clips: Vec::new(),
@@ -578,7 +602,12 @@ impl Bridge for FakeBridge {
         let Some(project) = world.open_project() else {
             return Ok(observation);
         };
-        if !world.database.is_shared() && !watch.local_projects {
+        let known = if hidden {
+            watch.team_project == Some(project.id.as_str())
+        } else {
+            world.database.is_shared()
+        };
+        if !known && !watch.local_projects {
             observation.project_withheld = true;
             return Ok(observation);
         }
@@ -601,7 +630,7 @@ impl Bridge for FakeBridge {
     fn join(&mut self, wanted: &Database, how: Join) -> Result<Joining, BridgeError> {
         self.calls += 1;
         let world = &mut self.world;
-        world.answers()?;
+        world.library_is_told()?;
         if world.database.is(wanted) {
             return Ok(Joining::Joined);
         }
@@ -633,7 +662,7 @@ impl Bridge for FakeBridge {
     fn open(&mut self, order: &Order) -> Result<Opening, BridgeError> {
         self.calls += 1;
         let world = &mut self.world;
-        world.answers()?;
+        world.library_is_told()?;
         if !world.database.is(&order.library) {
             return Ok(Opening::OtherLibrary);
         }
@@ -677,7 +706,7 @@ impl Bridge for FakeBridge {
     fn set_up(&mut self, setup: &Setup) -> Result<Settled, BridgeError> {
         self.calls += 1;
         let world = &mut self.world;
-        world.answers()?;
+        world.library_is_told()?;
         let open = world.current_project.as_ref() == Some(&setup.project);
         if !open || !world.database.is(&setup.library) {
             return Ok(Settled::OtherProject);
@@ -707,7 +736,7 @@ impl Bridge for FakeBridge {
     fn export(&mut self, export: &Export) -> Result<Exported, BridgeError> {
         self.calls += 1;
         let world = &self.world;
-        world.answers()?;
+        world.library_is_told()?;
         if !world.database.is(&export.library) {
             return Ok(Exported::OtherLibrary);
         }
@@ -741,7 +770,7 @@ impl Bridge for FakeBridge {
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError> {
         self.calls += 1;
         let world = &mut self.world;
-        world.answers()?;
+        world.library_is_told()?;
         if !world.database.is(&import.library) {
             return Ok(Imported::OtherLibrary);
         }
@@ -765,7 +794,7 @@ impl Bridge for FakeBridge {
     fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError> {
         self.calls += 1;
         let world = &self.world;
-        world.answers()?;
+        world.library_is_told()?;
         if !world.database.is(&wanted.library) {
             return Ok(Sourced::OtherLibrary);
         }
@@ -780,7 +809,7 @@ impl Bridge for FakeBridge {
     fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError> {
         self.calls += 1;
         let world = &mut self.world;
-        world.answers()?;
+        world.library_is_told()?;
         if !world.database.is(&order.library) {
             return Ok(Replacing::OtherLibrary);
         }

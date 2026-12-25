@@ -170,7 +170,7 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 
 - **Which files**: those of the cards whose copy is complete, read back, and unchanged since, and [the assets dropped](#dropping-anything). They must have been copied on this workstation.
 - **Bins**: `D03`, `CamA`, then `Carte01`: the folders of the card. A card right under `CamA/`, copied by an older version, goes to the bin of the camera, and what was imported there stays. `banc_agent::project::ingest::plan::bins` is the only place that names them.
-- **Bins of the assets**: their folders, `Audio`, `Graphics` or `Media` first. Banc gives only the files that it copied, not the others of the folder. Resolve reads numbered images as one sequence.
+- **Bins of the assets**: their folders, `Audio`, `Graphics` or `Media` first. Banc gives only the files that it copied, not the others of the folder. Resolve should read numbered images as one sequence. On Windows with 21.1 it listed three numbered PNG files one by one: they would then come in as separate stills, and a person imports the sequence in Resolve.
 - **One click**: with Resolve open, the plan has a box, and the import follows the copy. If it could not be done, the window says why, and that files are not in Resolve yet.
 - **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip or an image sequence is one entry. An entry comes in only if every file of it is verified.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone. So a second click, another workstation or a cut in the middle adds nothing twice, and a bin that exists is used.
@@ -182,10 +182,10 @@ The project is recognized by Resolve's identifier, checked again in each call, b
 
 For each clip:
 
-1. Resolve must not be rendering, and the disk must have room.
+1. Resolve must not be rendering, and the disk must have room. During a render, Resolve hides its library and refuses every change.
 2. Banc writes in `.banc/proxies/state.json` what it is about to make in Resolve.
 3. It makes a temporary bin and timeline, adds its job, puts the render settings of the person back, and starts this job only.
-4. It asks how the render goes every 5 seconds. At 100% without error, there must be one file, whose size is stable.
+4. It asks how the render goes every 5 seconds. At 100% without error, there must be one file, whose size is stable. A stop waits until Resolve says that the render is over, then cleans.
 5. Resolve reads this file: number of frames, frame rate and start timecode must be those of the original. The original must not have changed.
 6. The file goes from `.banc/proxies/` to `Proxy/` beside the original, under the name of the original, in one step that fails if the name is taken. **The synchronization sees it only now.**
 7. The clip is linked to it, and the link is read back.
@@ -220,7 +220,7 @@ If the render settings do not come back as they were, Banc says so and renders n
 ### Not covered
 
 - "À la fermeture du projet" is not offered: Banc would have to open again a project that the person just closed.
-- Nothing has run on a real Resolve. The checks `media_storage` and `proxy_command` of the [self-test](resolve-bridge.md#the-self-test) try it.
+- Making a proxy has not run on a real Resolve. The checks `media_storage` and `proxy_command` of the [self-test](resolve-bridge.md#the-self-test) try it.
 - The sound channels are not compared. A clip with a pixel aspect ratio other than 1 is not detected.
 - Two workstations that render the same clip at the same time both do the work. The server keeps the first proxy, and the other is reported.
 - Two workstations that import at the same moment may both make the bin. Banc asks Resolve for the last state just before, no more.

@@ -20,6 +20,8 @@ contract!(
     only_a_temporary_project_is_rendered,
     a_temporary_project_is_removed_open_or_closed,
     only_our_own_project_is_removed,
+    a_removal_during_a_render_needs_the_identifier,
+    a_job_that_resolve_refuses_once_is_added,
     resolve_closes_only_when_nobody_works_there,
 );
 
@@ -89,6 +91,14 @@ fn remove(name: &str) -> RemoveProject {
         name: name.to_owned(),
         id: None,
         close: true,
+    }
+}
+
+/// Its identifier is known: Banc saw it open.
+fn remove_open(name: &str, id: &str) -> RemoveProject {
+    RemoveProject {
+        id: Some(id.to_owned()),
+        ..remove(name)
     }
 }
 
@@ -267,13 +277,14 @@ fn a_temporary_project_is_removed_open_or_closed(case: &mut dyn Case) {
     case.bridge().start_render(&start(dir.path())).unwrap();
     let left_open = RemoveProject {
         close: false,
-        ..remove(NAME)
+        ..remove_open(NAME, "temp")
     };
     let kept = case.bridge().remove_project(&left_open).unwrap();
     assert_eq!(kept, Removing::Open);
     assert!(case.world().rendering.is_some());
 
-    let removed = case.bridge().remove_project(&remove(NAME)).unwrap();
+    let open = remove_open(NAME, "temp");
+    let removed = case.bridge().remove_project(&open).unwrap();
     assert_eq!(removed, Removing::Removed { was_open: true });
     let world = case.world();
     assert_eq!(names(&world), ["Film"]);
@@ -318,6 +329,71 @@ fn only_our_own_project_is_removed(case: &mut dyn Case) {
     case.change(&|world| world.no_delete = true);
     let kept = case.bridge().remove_project(&remove(NAME)).unwrap();
     assert_eq!(kept, Removing::Kept);
+}
+
+/// Resolve does not say which library is open: a name proves nothing.
+fn a_removal_during_a_render_needs_the_identifier(case: &mut dyn Case) {
+    let dir = tempfile::tempdir().unwrap();
+    open_render(case, dir.path());
+    case.change(&|world| world.rendering = Some("theirs".to_owned()));
+    let before = case.world();
+    for order in [remove(NAME), remove_open(NAME, "other")] {
+        let kept = case.bridge().remove_project(&order).unwrap();
+        assert_eq!(kept, Removing::Kept);
+    }
+    assert_eq!(case.world(), before);
+
+    // A person renders something else: later.
+    case.change(&|world| world.current_project = Some("p1".to_owned()));
+    let before = case.world();
+    let order = remove_open(NAME, "temp");
+    let error = case.bridge().remove_project(&order).unwrap_err();
+    assert_eq!(error, BridgeError::Rendering);
+    assert_eq!(case.bridge().quit().unwrap(), Quitting::ProjectOpen);
+    assert_eq!(case.world(), before);
+
+    // Its own render, in another library with the same project: stopped, and
+    // nothing else.
+    case.change(&|world| {
+        world.current_project = Some("temp".to_owned());
+        world.database = local();
+    });
+    let kept = case.bridge().remove_project(&order).unwrap();
+    assert_eq!(kept, Removing::OtherLibrary);
+    assert_eq!(names(&case.world()), ["Film", NAME]);
+}
+
+fn a_job_that_resolve_refuses_once_is_added(case: &mut dyn Case) {
+    let dir = tempfile::tempdir().unwrap();
+    open_render(case, dir.path());
+    case.change(&|world| world.jobs_refused = 1);
+    let started = case.bridge().start_render(&start(dir.path())).unwrap();
+    assert!(
+        matches!(started, RenderStart::Started { .. }),
+        "{started:?}"
+    );
+    let world = case.world();
+    assert_eq!(world.jobs_refused, 0);
+    assert_eq!(world.projects[1].render.jobs.len(), 2, "never two of ours");
+}
+
+/// The job is there although Resolve gave nothing: no second one.
+#[test]
+fn a_job_added_in_silence_is_not_added_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut case = simulated("job_added_in_silence");
+    open_render(&mut case, dir.path());
+    let started = case.bridge.start_render(&start(dir.path())).unwrap();
+    assert!(
+        matches!(started, RenderStart::Started { .. }),
+        "{started:?}"
+    );
+    let added = case
+        .calls()
+        .iter()
+        .filter(|call| *call == "AddRenderJob")
+        .count();
+    assert_eq!(added, 1);
 }
 
 fn resolve_closes_only_when_nobody_works_there(case: &mut dyn Case) {
@@ -370,11 +446,12 @@ fn a_removal_that_is_cut_is_finished_by_the_next_call() {
         let mut case = Simulated::with(Some(&fault), vec![python()], Duration::from_secs(60));
         open_render(&mut case, dir.path());
         case.change(&|world| world.rendering = Some("theirs".to_owned()));
-        assert!(case.bridge.remove_project(&remove(NAME)).is_err());
+        let order = remove_open(NAME, "temp");
+        assert!(case.bridge.remove_project(&order).is_err());
         let mut next = Simulated::new();
         let world = case.world();
         next.change(&|there| *there = world.clone());
-        next.bridge.remove_project(&remove(NAME)).unwrap();
+        next.bridge.remove_project(&order).unwrap();
         assert_eq!(names(&next.world()), ["Film"], "cut {cut}");
     }
 }

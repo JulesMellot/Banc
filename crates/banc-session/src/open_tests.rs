@@ -765,6 +765,17 @@ fn a_resolve_that_does_not_come() {
 }
 
 #[test]
+fn nothing_is_opened_during_a_render() {
+    let mut here = at_work();
+    here.world().open_new("p9", "Pub");
+    here.world().rendering = Some("theirs".to_owned());
+    let before = here.world().clone();
+    assert_eq!(here.open(), blocked("resolve_rendering"));
+    assert_eq!(here.starts, 0);
+    assert_eq!(*here.world(), before);
+}
+
+#[test]
 fn a_resolve_already_open_that_does_not_answer() {
     for (fault, reason, at_once) in [
         (Fault::Refuses, "resolve_busy", false),

@@ -389,6 +389,7 @@ impl Bridge for ScriptBridge {
             "command": "observe",
             "timeline": watch.timeline,
             "local_projects": watch.local_projects,
+            "team_project": watch.team_project,
         });
         if let Some(index) = watch.clips {
             request["clips"] = json!(index);
@@ -509,6 +510,7 @@ fn failure(kind: &str, detail: String) -> Failure {
         "module_not_loaded" => Failure::Python(detail),
         "no_answer" => BridgeError::ScriptingDisabled.into(),
         "refused" => BridgeError::Refused(detail).into(),
+        "rendering" => BridgeError::Rendering.into(),
         _ => BridgeError::Failed(detail).into(),
     }
 }

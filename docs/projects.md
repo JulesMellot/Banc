@@ -170,6 +170,8 @@ A colorist can restore, which takes nothing away from anyone, but not retire. Th
 4. Resolve goes to the team's library.
 5. The project is opened, or created there, then set up.
 
+While Resolve renders, it changes neither library nor project: the window says to wait for the end (`resolve_rendering`).
+
 **At the same time as something else.** Only one synchronization runs in a project, whoever started it. An opening waits for the other one for 2 minutes, then says that the project is being synchronized: publishing a big card can take longer than that. A [card being copied](ingest.md) does not prevent the opening, which publishes the files already verified on the way. One opening at a time per user.
 
 **An open project stays open.** The answer is `project_open`, and the window offers to save it and go on (`--close-project`).
@@ -195,12 +197,12 @@ An admin makes the templates in the web admin. A project keeps the settings of i
 | Setting | When |
 |---|---|
 | Resolution, frame rate, color management with its spaces, scaling of other sizes | once, in a new and empty project |
-| Capture and render folders | at each opening, in the project's folder |
+| Render folder | at each opening, in the project's folder |
 | Cache and stills | at each opening, on the workstation's own disk: `/Users/Shared/Banc`, `C:\Users\Public\Banc` or `/var/lib/banc-resolve` |
 | Proxy location, "Render in Place" | by hand: Resolve has no documented key. The window says so when the project is created |
 | Proxy format | when Banc [makes the proxies](ingest.md#the-proxies) |
 
-A setting that Resolve refuses is listed in the window. The project is open all the same.
+A setting that Resolve refuses is listed in the window. The project is open all the same. The capture folder is left alone: Resolve refuses it on both systems, and what someone records elsewhere is [moved into the project](#files-imported-from-elsewhere).
 
 What the admin leaves on "Réglage de Resolve" is not sent, and Resolve keeps its default. `Template::is_valid` refuses a setting that the color management does not have. The names of the camera spaces are not confirmed on a real Resolve: the `color_settings` check tries each one.
 
@@ -219,6 +221,7 @@ Resolve does the sharing and the locking. Banc adds four things around it.
 - While Resolve is open and the tunnel too, the session helper [observes Resolve](resolve-bridge.md#the-interface) once a minute and tells the server the identifier of the open project (`Request::Present`). An opening from Banc tells it at once. When Resolve closes, it says so once.
 - A project of another library is never told. One of the team's library that Banc does not know counts as none.
 - The server keeps one line per enrolled workstation, in memory only. It forgets a workstation after 3 minutes of silence: a computer that sleeps, crashes or loses its network disappears by itself. A project closed while Resolve stays open disappears within a minute.
+- While Resolve renders, it does [not say which library is open](resolve-bridge.md#while-resolve-renders). The project told just before stays told, and is followed by its identifier. A project opened less than a minute before its render is told once the render is over.
 - It is information, never a lock: it prevents nothing, and the server can do nothing with it on a workstation. 64 workstations at most are listed.
 - The window asks when it opens, when a person comes back to it, and every 30 seconds while Resolve is open.
 
@@ -251,6 +254,7 @@ Someone drags a file from Downloads into Resolve. For the others, the clip is of
 - The new clips come with the one observation of Resolve a minute (`banc_session::presence`). A list of the clips already seen stays in memory until Resolve closes, so only new clips are read. The clips follow one observation after the project was first seen open, 1,000 a minute at most.
 - `banc-session` decides (`banc_session::consolidation`). `banc-agent project consolidate` copies and publishes, as the user, with the lock of the synchronization and the one of the card copies. A long copy runs beside the observations, one at a time.
 - A second call to Resolve is made only when a clip is ready to be replaced.
+- While Resolve renders, nothing is looked for nor replaced. It goes on at the first observation after the render.
 - While Banc [imports rushes or makes proxies](ingest.md#into-resolve), nothing is followed. The new clips come at the next observation. The rushes are in the project's folder, so they are not copied.
 
 ### Which file goes where
@@ -382,6 +386,7 @@ Someone renders in Resolve, to any folder. When the render ends, Banc copies the
 - Like [consolidation](#files-imported-from-elsewhere): only while Resolve is open, on a project of the team's library that is linked to a folder of this workstation by Resolve's identifier.
 - The queue comes with the one observation of Resolve a minute. One call lists it, then one call per job that is not known to be over, 200 at most, the latest ones first.
 - `banc-session` decides (`banc_session::renders`). `banc-agent project export` copies and publishes, as the user, with the code and the locks of consolidation. A long copy runs beside the observations.
+- During a render, the queue of the project told before it is still followed. That of a project that nobody could place yet is read after the end, and what ended since that render was first seen is not taken for an old one.
 
 ### Which render is published
 
@@ -450,6 +455,7 @@ banc-session versions --restore 3 "Film"
 
 - **A project closes in Resolve.** The session helper notices it at its [observation of the minute](resolve-bridge.md#the-background-observation), exports the project, and leaves alone the one that is open now.
 - **Someone asks in the window.** The project may be open: Resolve saves it first. Resolve must be open, on the team's library.
+- **Resolve renders.** Nothing is exported, and nothing counts as closed. The version follows the end of the render.
 - **Resolve closed with the project.** Nothing can be exported any more. `.banc/versions/state.json` remembers it, the window says so, and the export happens the next time Resolve is open on the library.
 
 Only a project opened once with **Ouvrir dans Resolve** on this workstation gets versions from it: that is how Banc knows its identifier. One opened by hand for less than a minute, between two observations, may go unnoticed.
@@ -458,7 +464,7 @@ Only a project opened once with **Ouvrir dans Resolve** on this workstation gets
 
 Two exports are the same if the files inside the `.drp` have the same names, sizes and checksums. Their dates do not count. If the `.drp` is not a zip, the whole file is compared. Banc compares with the newest version of the team, fetched if this workstation did not make it. If it cannot be had, the project counts as changed.
 
-**Not confirmed**: that Resolve writes the same content twice for a project that did not change. If it does not, there is a version too many, never a change missed. To keep the list short all the same, an automatic version waits until the newest one, whoever made it, is 15 minutes old. It is held, not dropped, then exported again before it goes, so that an old state does not become the newest version. When Resolve closes, what is held goes at once. Two people who close the project together therefore make one version, or two at worst. `bridge-check` tells (`versions`, `same_content_twice`).
+**Not confirmed**: that Resolve writes the same content twice for a project that did not change. On Windows with 21.1, an export of the open project and one of the same project just closed were not the same. Banc compares versions made once the project is closed, which has not been tried yet. If those differ too, every closing makes a version, even without a change, and the last version is never recognized as [the final one](#the-final-version). One made on request with the project open is followed by one more when it closes. A change is never missed. To keep the list short all the same, an automatic version waits until the newest one, whoever made it, is 15 minutes old. It is held, not dropped, then exported again before it goes, so that an old state does not become the newest version. When Resolve closes, what is held goes at once. Two people who close the project together therefore make one version, or two at worst. `bridge-check` tells (`versions`, `same_content_closed` and `same_content_reopened`).
 
 A version that someone asks for does not wait. Without a comment, it is not made if nothing changed.
 

@@ -512,8 +512,10 @@ fn a_render_of_a_person_is_never_disturbed() {
     let mut fake = Fake::new(&["A001.mov"]);
     fake.known(Step::Import);
     fake.bridge.world.rendering = Some("theirs".to_owned());
-    let run = fake.render();
-    assert_eq!(stopped_by(&run), "resolve_rendering");
+    for step in [Step::Import, Step::Plan, Step::Render] {
+        let answer = fake.answer(step);
+        assert_eq!(reason_of(&answer), ("resolve_rendering", vec![]));
+    }
     assert_eq!(fake.bridge.world.rendering.as_deref(), Some("theirs"));
     assert_eq!(fake.bridge.world.projects[0].render.jobs, [theirs()]);
 }

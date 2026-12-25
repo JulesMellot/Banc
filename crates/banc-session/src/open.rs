@@ -459,6 +459,7 @@ fn failed(error: &BridgeError) -> State {
         BridgeError::ResolveClosed => "resolve_closed",
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
+        BridgeError::Rendering => "resolve_rendering",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
     })

@@ -305,6 +305,28 @@ fn a_cut_call_that_did_nothing_is_only_tried_again() {
     assert_eq!(fake.stopped(), None);
 }
 
+/// The person starts a render between the observation and the replacement.
+#[test]
+fn a_render_only_delays_a_replacement() {
+    let mut fake = Fake::new();
+    fake.import("c1", "a.wav");
+    let mut consolidator = fake.consolidator();
+    fake.minute(&mut consolidator);
+    let watch = Watch {
+        clips: consolidator.watched(),
+        ..Watch::default()
+    };
+    let seen = fake.bridge.observe(&watch).unwrap();
+    fake.bridge.world.rendering = Some("theirs".to_owned());
+    let volume = fake.volume();
+    consolidator.look(&mut fake, &volume, &seen);
+    assert!(fake.state().trying.is_empty(), "nothing was tried");
+    fake.bridge.world.rendering = None;
+    fake.minutes(&mut consolidator, 2);
+    assert_eq!(fake.path_of("c1"), fake.target("a.wav"));
+    assert_eq!(fake.stopped(), None);
+}
+
 #[test]
 fn another_project_opened_meanwhile_is_not_touched() {
     let mut fake = Fake::new();

@@ -18,6 +18,8 @@ struct Fake {
     /// The files asked for, call after call.
     asked: Vec<Vec<Item>>,
     now: i64,
+    /// The project that the server was told last.
+    known: Option<String>,
     dir: tempfile::TempDir,
 }
 
@@ -71,6 +73,7 @@ impl Fake {
             pending: None,
             asked: Vec::new(),
             now: NOW,
+            known: Some("p1".to_owned()),
             dir,
         }
     }
@@ -123,6 +126,7 @@ impl Fake {
         let settled = follower.settled().clone();
         let watch = Watch {
             renders: Some(&settled),
+            team_project: self.known.as_deref(),
             ..Watch::default()
         };
         let seen = self.bridge.observe(&watch).unwrap();
@@ -539,6 +543,50 @@ fn the_jobs_of_the_proxies_are_not_exports() {
     assert_eq!(fake.state().jobs, BTreeMap::new());
 }
 
+/// Resolve hides its library for the whole render, and the project was never
+/// seen before: its queue cannot be read until the end.
+#[test]
+fn a_render_begun_before_the_project_was_known_is_published() {
+    let mut fake = Fake::new();
+    let mut follower = fake.follower();
+    let (film, old) = (fake.out("film.mov"), fake.out("old.mov"));
+    fake.write(&old, "old", 3600);
+    fake.job("old", "old.mov", 100);
+    fake.job("j1", "film.mov", 10);
+    fake.known = None;
+    fake.bridge.world.rendering = Some("j1".to_owned());
+    for _ in 0..30 {
+        fake.minute(&mut follower);
+    }
+    assert_eq!(fake.state(), State::default(), "nothing was read");
+
+    fake.write(&film, "whole", 0);
+    fake.job("j1", "film.mov", 100);
+    fake.bridge.world.rendering = None;
+    fake.minute(&mut follower);
+    assert_eq!(fake.sent(), sent("film.mov", "j1"));
+    assert_eq!(fake.stage("old"), Some(Stage::Old));
+}
+
+#[test]
+fn a_render_of_a_known_project_is_followed_to_its_end() {
+    let mut fake = Fake::new();
+    let mut follower = fake.follower();
+    fake.minute(&mut follower);
+    let film = fake.out("film.mov");
+    fake.write(&film, "ha", 0);
+    fake.job("j1", "film.mov", 10);
+    fake.bridge.world.rendering = Some("j1".to_owned());
+    fake.minute(&mut follower);
+    assert_eq!(fake.stage("j1"), Some(Stage::Unfinished));
+    assert_eq!(fake.held(), std::slice::from_ref(&film));
+    fake.write(&film, "whole", 0);
+    fake.job("j1", "film.mov", 100);
+    fake.bridge.world.rendering = None;
+    fake.minute(&mut follower);
+    assert_eq!(fake.sent(), sent("film.mov", "j1"));
+}
+
 #[test]
 fn the_pause_is_renewed_and_ends() {
     let mut fake = Fake::new();
@@ -551,6 +599,9 @@ fn the_pause_is_renewed_and_ends() {
         })
     };
     let (busy, idle) = (look(Some("j1".to_owned())), look(None));
+    // The first look during a render is enough, even at a project that
+    // nobody can place.
+    assert_eq!(busy.as_ref().unwrap().project, None);
     let silent = Err(BridgeError::ScriptingDisabled);
     let mut pause = Pause::default();
     assert_eq!(pause.after(&idle, 0), None, "nothing to say");

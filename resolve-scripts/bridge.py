@@ -17,6 +17,7 @@ MODULE_MISSING = "module_missing"
 MODULE_NOT_LOADED = "module_not_loaded"
 NO_ANSWER = "no_answer"
 REFUSED = "refused"
+RENDERING = "rendering"
 FAILED = "failed"
 
 # Folders inside folders that Banc looks into, in Resolve's project manager.
@@ -36,6 +37,9 @@ CLIP_PROPERTIES = (
 )
 # Clips that get another file between two comparisons.
 LARGEST_GROUP = 50
+# How long Resolve has to end a render it was told to stop: under a second on
+# the ones that were measured.
+STOP_SECONDS = 10
 # Outcomes after which no other clip is tried.
 STOPS = ("undone", "not_undone", "unchecked")
 
@@ -252,9 +256,52 @@ def describe_database(database):
     }
 
 
+def is_rendering(project):
+    """True only if Resolve says so. No answer is not a render."""
+    if project is None or not has(project, "IsRenderingInProgress"):
+        return False
+    return call(project, "IsRenderingInProgress") is True
+
+
+def library_now(manager):
+    """The database Resolve is connected to, None while a render hides it.
+
+    During a render Resolve answers nothing to GetCurrentDatabase, and does
+    not save, import or change page either (docs/resolve-behavior.md). Without
+    a render, the same silence is an error.
+    """
+    for _ in range(2):
+        database = call(manager, "GetCurrentDatabase")
+        if database is not None:
+            return describe_database(database)
+        if is_rendering(call(manager, "GetCurrentProject")):
+            return None
+        # The render may have ended between the two questions: once more.
+    raise BridgeError(REFUSED, "GetCurrentDatabase returned nothing")
+
+
 def current_database(manager):
-    """The database Resolve is connected to."""
-    return describe_database(need(manager, "GetCurrentDatabase"))
+    """The database Resolve is connected to, for what needs to be sure of it."""
+    database = library_now(manager)
+    if database is None:
+        raise BridgeError(RENDERING, "Resolve renders, and does not say which library is open")
+    return database
+
+
+def wait_for_end(project, seconds):
+    """Waits until Resolve renders no more. False if it still does after this time."""
+    deadline = time.monotonic() + seconds
+    while is_rendering(project):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def stop_rendering(project):
+    """Stops the render. Resolve says nothing, and goes on for a moment."""
+    call(project, "StopRendering")
+    return wait_for_end(project, STOP_SECONDS)
 
 
 def is_shared(database):
@@ -272,14 +319,36 @@ def observe(resolve, request):
 
     A project of a local database is the user's own business: unless the
     request allows it, nothing about it is read, only that there is one.
+    During a render the database is None, and the only project that is told is
+    the one the caller had seen in the team's library before.
     """
     manager = need(resolve, "GetProjectManager")
+    for _ in range(2):
+        answer = look(resolve, manager, request)
+        if answer is not None:
+            return answer
+        # The render ended during the reading: the library can be told now.
+    raise BridgeError(REFUSED, "renders started and ended during the call")
+
+
+def may_be_told(database, identifier, request):
+    """Whether the open project may be read."""
+    if request.get("local_projects"):
+        return True
+    if database is None:
+        return identifier == request.get("team_project")
+    return is_shared(database)
+
+
+def look(resolve, manager, request):
+    """One observation. None if a render that hid the library ended meanwhile."""
+    database = library_now(manager)
     answer = {
         "resolve": {
             "product": need(resolve, "GetProductName"),
             "version": need(resolve, "GetVersionString"),
         },
-        "database": current_database(manager),
+        "database": database,
         "project": None,
         "project_withheld": False,
         "clips": [],
@@ -289,11 +358,13 @@ def observe(resolve, request):
     }
     project = call(manager, "GetCurrentProject")
     if project is None:
-        return answer
-    if not (is_shared(answer["database"]) or request.get("local_projects")):
-        answer["project_withheld"] = True
+        if database is None:
+            raise BridgeError(REFUSED, "the project was closed during the call")
         return answer
     identifier = need(project, "GetUniqueId")
+    if not may_be_told(database, identifier, request):
+        answer["project_withheld"] = True
+        return answer
     answer["project"] = {"id": identifier, "name": need(project, "GetName")}
     wanted = request.get("clips")
     if wanted is not None:
@@ -308,8 +379,12 @@ def observe(resolve, request):
             # An unknown form: the rest of the answer does not depend on it.
             answer["renders"] = None
     # The user may have opened another project, or another database, during
-    # the reading.
-    if current_database(manager) != answer["database"]:
+    # the reading. A render that started meanwhile hides the database, but the
+    # project is still the one of before.
+    now = library_now(manager)
+    if database is None and now is not None:
+        return None
+    if now not in (None, database):
         raise BridgeError(REFUSED, "another database was opened during the call")
     current = call(manager, "GetCurrentProject")
     if current is None or call(current, "GetUniqueId") != identifier:
@@ -359,7 +434,7 @@ def render_queue(project, wanted):
     asked = [job for job in jobs if str(job["JobId"]) not in finished]
     asked = asked[-wanted["limit"] :]
     return {
-        "rendering": bool(call(project, "IsRenderingInProgress")),
+        "rendering": is_rendering(project),
         "queue": [str(job["JobId"]) for job in jobs],
         "jobs": [describe_render(project, job) for job in asked],
     }
@@ -473,7 +548,10 @@ def join(resolve, request):
 
 
 class Library:
-    """The team's library, checked again before each change."""
+    """The team's library, checked again before each change.
+
+    During a render nobody can check it: every question fails with RENDERING.
+    """
 
     def __init__(self, manager, wanted):
         self.manager = manager
@@ -982,9 +1060,16 @@ def replace_clips(resolve, request):
         return {"state": "other_library"}
 
     def is_open():
-        return library.is_open() and library.open_id() == request["project"]
+        try:
+            return library.is_open() and library.open_id() == request["project"]
+        except BridgeError as error:
+            if error.kind != RENDERING:
+                raise
+            # The person started a render between two clips: nothing more can
+            # be changed, nor compared.
+            return False
 
-    if not is_open():
+    if library.open_id() != request["project"]:
         return {"state": "other_project"}
     project = need(manager, "GetCurrentProject")
     deadline = time.monotonic() + request["seconds"]

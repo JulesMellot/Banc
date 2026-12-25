@@ -244,14 +244,30 @@ impl World {
         &mut self,
         place: &Place,
     ) -> Result<Result<&mut Project, Elsewhere>, BridgeError> {
-        self.answers()?;
+        self.library_is_told()?;
         if !self.database.is(&place.library) {
             return Ok(Err(Elsewhere::Library));
         }
+        Ok(self.enter_project(place))
+    }
+
+    /// Like `enter`, for what follows or stops a render of Banc's: during it,
+    /// the identifier of the project stands for the library.
+    fn enter_render(
+        &mut self,
+        place: &Place,
+    ) -> Result<Result<&mut Project, Elsewhere>, BridgeError> {
+        match self.library_is_told() {
+            Err(BridgeError::Rendering) => Ok(self.enter_project(place)),
+            other => other.and_then(|()| self.enter(place)),
+        }
+    }
+
+    fn enter_project(&mut self, place: &Place) -> Result<&mut Project, Elsewhere> {
         let open = self.current_project.as_ref() == Some(&place.project);
         let mut projects = self.projects.iter_mut();
         let found = projects.find(|one| open && one.id == place.project);
-        Ok(found.ok_or(Elsewhere::Project))
+        found.ok_or(Elsewhere::Project)
     }
 
     pub(super) fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError> {
@@ -302,17 +318,17 @@ impl World {
 
     pub(super) fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError> {
         let refused = |reason| Ok(Starting::NotStarted { reason });
-        let (locked, fault, rendering) =
-            (self.bins_locked, self.render_fault, self.rendering.clone());
+        self.answers()?;
+        if self.rendering.is_some() {
+            return refused(NotStarted::Rendering);
+        }
+        let (locked, fault) = (self.bins_locked, self.render_fault);
         let page = self.page.clone();
         let fixed = self
             .fixed_settings
             .iter()
             .any(|one| one == "colorScienceMode");
         let project = elsewhere!(self.enter(&order.place)?, Starting);
-        if rendering.is_some() {
-            return refused(NotStarted::Rendering);
-        }
         let clip = project.root.find_mut(&order.clip);
         let right = clip.is_some_and(|clip| {
             clip.path.as_ref() == Some(&order.path)
@@ -367,6 +383,7 @@ impl World {
             ..Job::default()
         });
         self.rendering = Some(order.tag.clone());
+        self.jobs_refused = 0;
         self.page = "deliver".to_owned();
         Ok(Starting::Started {
             job: order.tag.clone(),
@@ -378,7 +395,7 @@ impl World {
         let fault = self.render_fault;
         let running = self.rendering.is_some();
         let ours = self.rendering.as_ref() == Some(&order.job);
-        let project = elsewhere!(self.enter(&order.place)?, Following);
+        let project = elsewhere!(self.enter_render(&order.place)?, Following);
         let mut jobs = project.render.jobs.iter_mut();
         let Some(job) = jobs.find(|job| job.id == order.job) else {
             return Ok(Following::Gone);
@@ -417,17 +434,19 @@ impl World {
     }
 
     pub(super) fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError> {
-        let rendering = self.rendering.clone();
-        let project = elsewhere!(self.enter(&order.place)?, Sweeping);
-        if rendering.is_some_and(|job| !order.stop || job != order.tag) {
+        elsewhere!(self.enter_render(&order.place)?, Sweeping);
+        let rendering = self.rendering.as_ref();
+        if rendering.is_some_and(|job| !order.stop || *job != order.tag) {
             return Ok(Sweeping::Rendering);
         }
+        self.rendering = None;
+        // The library is told again.
+        let project = elsewhere!(self.enter(&order.place)?, Sweeping);
         project.render.jobs.retain(|job| job.timeline != order.tag);
         let is_ours = |bin: &Bin| bin.name == order.tag;
         let kept = |bin: &Bin| !bin.clips.is_empty() || !bin.bins.is_empty();
         project.root.bins.retain(|bin| !is_ours(bin) || kept(bin));
         let left = project.root.bins.iter().any(is_ours);
-        self.rendering = None;
         if let Some(page) = order.page.as_ref().filter(|_| self.page == "deliver") {
             self.page.clone_from(page);
         }

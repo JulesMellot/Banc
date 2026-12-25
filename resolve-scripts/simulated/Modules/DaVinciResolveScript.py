@@ -8,10 +8,17 @@ written back to it, and each changing call is added to `<file>.calls`.
 BANC_SIMULATED_FAULT adds what only a script can meet: `not_loadable`,
 `noise`, `crash`, `project_switched`, `database_switched`, `unsaved`,
 `timeline_moves`, `created_by_another`, `library_leaves`,
-`project_leaves`, and `cut_after:<n>`, which ends the script right after its
-n-th change, or `leaves_after:<n>`, when the person opens another project.
+`project_leaves`, `silent_library`, `render_starts` and `render_ends` (while
+the bridge reads), `job_added_in_silence`, `status_lost`, and `cut_after:<n>`,
+which ends the script right after its n-th change, or `leaves_after:<n>`, when
+the person opens another project.
 
 A media file may be a JSON object with its properties (`fake::Media`).
+
+While it renders, it answers as measured on real ones (the table of
+docs/resolve-behavior.md): no library, no page, nothing saved nor imported,
+until a stop is really over. Any other change ends the script with an error:
+nobody knows what Resolve does then, so Banc must not ask for it.
 """
 
 import json
@@ -30,6 +37,10 @@ COMPLETE = 100
 IMAGES = (".dpx", ".png", ".jpg")
 MEDIA = (*IMAGES, ".mov", ".mp4", ".mxf", ".wav")
 CHANGES = []
+# What may change during a render.
+OF_A_RENDER = ("StartRendering", "StopRendering", "Rendered")
+# How many times `IsRenderingInProgress` still says yes after a stop, and one.
+LOOKS_TO_STOP = 3
 
 with open(PATH, encoding="utf-8") as world_file:
     WORLD = json.load(world_file)
@@ -38,12 +49,24 @@ if FAULT == "not_loadable":
     raise ImportError("Could not locate module dependencies")
 
 
+def rendering():
+    return WORLD["rendering"] is not None
+
+
+def write_world():
+    with open(PATH, "w", encoding="utf-8") as file:
+        json.dump(WORLD, file)
+
+
 def changed(name):
+    if rendering() and name not in OF_A_RENDER:
+        sys.stderr.write(f"{name} was called during a render\n")
+        sys.stderr.flush()
+        os._exit(7)
     CHANGES.append(name)
     if FAULT == f"leaves_after:{len(CHANGES)}":
         WORLD["current_project"] = "another"
-    with open(PATH, "w", encoding="utf-8") as file:
-        json.dump(WORLD, file)
+    write_world()
     with open(PATH + ".calls", "a", encoding="utf-8") as file:
         file.write(name + "\n")
     if FAULT == f"cut_after:{len(CHANGES)}":
@@ -106,12 +129,18 @@ def current_bin(project):
     return next((one for one in bins(project["root"]) if one["name"] == wanted), project["root"])
 
 
+def numbered(images):
+    """The path of an image sequence given by its pattern."""
+    span = f"[{images['StartIndex']:04d}-{images['EndIndex']:04d}]"
+    return images["FilePath"].replace("%04d", span)
+
+
 def add_media(project, paths):
     """Into the current bin. A locked one takes nothing."""
     if WORLD["bins_locked"]:
         return []
     clips = []
-    for path in paths:
+    for path in (file if isinstance(file, str) else numbered(file) for file in paths):
         folder, name = os.path.split(path)
         if name in WORLD["unreadable"]:
             continue
@@ -155,6 +184,8 @@ class MediaStorage(Remote):
         return entries
 
     def AddItemListToMediaPool(self, paths):
+        if rendering():
+            return None
         project = ProjectManager({}).GetCurrentProject()
         clips = add_media(project.data, paths)
         changed("AddItemListToMediaPool")
@@ -328,6 +359,8 @@ class MediaPool(Remote):
         return Folder(self.project["root"], self.project)
 
     def ImportMedia(self, paths):
+        if rendering():
+            return None
         clips = add_media(self.project, paths)
         changed("ImportMedia")
         return clips
@@ -557,7 +590,12 @@ class Project(Remote):
     def AddRenderJob(self):
         timeline = self.GetCurrentTimeline()
         target = self.data["settings"].get("TargetDir")
-        if timeline is None or not target:
+        if timeline is None or not target or rendering():
+            return ""
+        if WORLD["jobs_refused"]:
+            # As a real one does now and then, for no reason that shows.
+            WORLD["jobs_refused"] -= 1
+            write_world()
             return ""
         job = {
             "id": str(uuid.uuid4()),
@@ -573,7 +611,7 @@ class Project(Remote):
         }
         self.render["jobs"].append(job)
         changed("AddRenderJob")
-        return job["id"]
+        return "" if FAULT == "job_added_in_silence" else job["id"]
 
     def DeleteRenderJob(self, identifier):
         self.render["jobs"].remove(self.job(identifier))
@@ -581,6 +619,8 @@ class Project(Remote):
         return True
 
     def StartRendering(self, jobs):
+        if rendering():
+            changed("StartRendering during a render")
         if WORLD["render_fault"] == "refused":
             return False
         WORLD["rendering"] = jobs[0]
@@ -589,16 +629,23 @@ class Project(Remote):
         return True
 
     def StopRendering(self):
-        WORLD["rendering"] = None
+        """Gives nothing back, and the render is not over when it returns."""
+        if rendering():
+            WORLD["stopping"] = LOOKS_TO_STOP
         changed("StopRendering")
 
     def IsRenderingInProgress(self):
-        return WORLD["rendering"] is not None
+        if WORLD["stopping"]:
+            WORLD["stopping"] -= 1
+            if not WORLD["stopping"]:
+                WORLD["rendering"] = None
+            write_world()
+        return rendering()
 
     def advance(self, job):
         """Half of the job each time someone looks at it."""
         fault = WORLD["render_fault"]
-        if fault == "stuck":
+        if fault == "stuck" or WORLD["stopping"]:
             return
         if fault == "fails":
             job["failed"] = True
@@ -632,6 +679,8 @@ class Project(Remote):
             json.dump(media, file)
 
     def GetRenderJobStatus(self, identifier):
+        if FAULT == "status_lost":
+            raise RuntimeError("the connection was lost")
         job = self.job(identifier)
         if WORLD["rendering"] == identifier:
             self.advance(job)
@@ -639,7 +688,12 @@ class Project(Remote):
         if job.get("silent"):
             return None
         # The status is translated by Resolve: French here, on purpose.
-        text = "Terminer" if job["percent"] == COMPLETE else "Prêt"
+        if WORLD["rendering"] == identifier:
+            text = "Exportation"
+        elif job["percent"] == COMPLETE:
+            text = "Terminer"
+        else:
+            text = "Annulé" if job["percent"] else "Prêt"
         status = {"JobStatus": text, "CompletionPercentage": job["percent"]}
         if job["failed"]:
             status.update(JobStatus="Échec", Error="Disque plein")
@@ -685,12 +739,18 @@ class ProjectManager(Remote):
         self.reads += 1
         if FAULT == "project_switched" and self.reads > 1:
             return None
+        if FAULT == "render_starts" and self.reads == 1:
+            WORLD["rendering"] = "theirs"
+        if FAULT == "render_ends" and self.reads > 1:
+            WORLD["rendering"] = None
         for project in WORLD["projects"]:
             if project["id"] == WORLD["current_project"]:
                 return Project(project)
         return None
 
     def SaveProject(self):
+        if rendering():
+            return None
         if FAULT == "unsaved" or WORLD["unsaved"]:
             return False
         changed("SaveProject")
@@ -772,6 +832,8 @@ class ProjectManager(Remote):
         return described
 
     def GetDatabaseList(self):
+        if rendering():
+            return None
         return [self.describe(item) for item in [WORLD["database"], *WORLD["other_databases"]]]
 
     def SetCurrentDatabase(self, wanted):
@@ -789,6 +851,8 @@ class ProjectManager(Remote):
         return found
 
     def GetCurrentDatabase(self):
+        if rendering() or FAULT == "silent_library":
+            return None
         described = self.describe(WORLD["database"])
         if FAULT == "database_switched" and self.reads > 0:
             described["DbName"] = "another"
@@ -816,7 +880,7 @@ class Resolve(Remote):
         return MediaStorage({})
 
     def GetCurrentPage(self):
-        return WORLD["page"]
+        return None if rendering() else WORLD["page"]
 
     def Quit(self):
         WORLD["fault"] = "closed"

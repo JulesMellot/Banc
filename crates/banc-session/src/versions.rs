@@ -512,7 +512,8 @@ impl Keeper {
                 self.disk(shelf, shelf.save(state));
                 tracing::warn!(name: "version_not_made", fault = "not_found", "a project closed in Resolve was not found again: no version");
             }
-            Ok((Exported::OtherLibrary, _)) => {}
+            // Later, for as long as it takes: Resolve did not refuse.
+            Ok((Exported::OtherLibrary, _)) | Err(BridgeError::Rendering) => {}
             Ok(_) | Err(_) => {
                 *tries += 1;
                 if *tries == TRIES {
@@ -737,7 +738,11 @@ fn shelf(volume: &Path, name: &str) -> Result<(PathBuf, Shelf), Answer> {
 /// The project open in Resolve, which must be on the team's library.
 fn observe(desk: &mut dyn Desk) -> Result<Option<Project>, Answer> {
     let seen = desk.bridge().observe(&Watch::default()).map_err(failed)?;
-    if !seen.database.is(&team_library()) {
+    if seen.is_rendering() {
+        // Nothing can be saved nor exported before the end.
+        return Err(failed(BridgeError::Rendering));
+    }
+    if !seen.is_on(&team_library()) {
         return Err(blocked("library_not_selected"));
     }
     Ok(seen.project)
@@ -753,6 +758,7 @@ pub(crate) fn reason(error: &BridgeError) -> &'static str {
         BridgeError::ResolveClosed => "resolve_needed",
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
+        BridgeError::Rendering => "resolve_rendering",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
     }
