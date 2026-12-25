@@ -75,16 +75,17 @@ pub struct Pause {
 }
 
 impl Pause {
-    /// For how long to say it, `Some(0)` when it is over. Resolve may not
-    /// answer during a render: no answer is not "no render", for a time.
+    /// For how long to say it, `Some(0)` when it is over. No answer is not
+    /// "no render", for a time.
     pub fn after(
         &mut self,
         observed: &Result<Observation, BridgeError>,
         now: i64,
     ) -> Option<Duration> {
         let rendering = match observed {
+            Ok(seen) if seen.is_rendering() => Some(true),
             Ok(seen) => match &seen.renders {
-                Some(renders) => Some(renders.rendering),
+                Some(_) => Some(false),
                 None => seen.project.is_none().then_some(false),
             },
             Err(BridgeError::ResolveClosed) => Some(false),
@@ -477,6 +478,9 @@ struct Job {
 /// Kept from one look to the next by the session helper.
 pub struct Follower {
     scene: Option<Scene>,
+    /// When a render was first seen in a project that nobody could place. Its
+    /// jobs were not read: they are not old ones once they can be.
+    unplaced: Option<i64>,
     settled: BTreeSet<String>,
     job: Option<Job>,
     failures: u32,
@@ -490,6 +494,7 @@ impl Default for Follower {
     fn default() -> Self {
         Self {
             scene: None,
+            unplaced: None,
             settled: BTreeSet::new(),
             job: None,
             failures: 0,
@@ -519,9 +524,15 @@ impl Follower {
         &self.settled
     }
 
-    /// After an observation of Resolve, on the team's library.
+    /// After an observation of Resolve, on the team's library, or during a
+    /// render, which hides the library.
     pub fn look(&mut self, desk: &mut dyn Desk, volume: &Path, seen: &Observation) {
         let open = seen.project.as_ref();
+        if open.is_none() && seen.is_rendering() {
+            self.unplaced.get_or_insert(desk.now());
+            return;
+        }
+        let unplaced = self.unplaced.take();
         let found = open.and_then(|open| Some((open, folder_of(volume, open)?)));
         let Some((open, folder)) = found else {
             self.scene = None;
@@ -542,6 +553,7 @@ impl Follower {
         let file = state_file(&scene.folder);
         let mut state: State = read_json(&file);
         let before = state.clone();
+        state.looked = state.looked.or(unplaced);
         state.take(renders, volume, desk.now());
         if save(&scene.folder, &before, &state).is_err() {
             return;
@@ -556,6 +568,7 @@ impl Follower {
             let state = read_json(&state_file(&scene.folder));
             self.bring(desk, &scene, state, true);
         }
+        self.unplaced = None;
         (self.failures, self.not_before) = (0, 0);
     }
 

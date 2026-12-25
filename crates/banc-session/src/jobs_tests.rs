@@ -394,6 +394,7 @@ fn a_render_that_someone_stops_is_given_back() {
     let mut fake = Fake::with_job().at("pause", |fake| {
         fake.bridge.world.fault = Some(Fault::Closed);
         fake.bridge.world.current_project = None;
+        fake.bridge.world.rendering = None;
     });
     assert_eq!(fake.offer(), After::Rest);
     assert_eq!(fake.library().len(), 2);

@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7, 8.8 and 8.9 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. Only 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7, 8.8, 8.9 and 8.10 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -24,14 +24,14 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Window | Redesigned, like the web admin (8.4): one project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
 | Diagnostics | Team journal and JSON export | |
 | Guides | One page for [editors](guides/monteur.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
-| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Never run on a real Resolve |
+| Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Only the self-test has run on a real Resolve (8.10) |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Never run on real preference files; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
 | Rendering | Renders made in Resolve copied to `Exports/`, published with their timeline and listed (6.1); renders asked from the window, for later or for another machine, with the permission of each machine (6.2), done on a workstation that nobody uses and published in `Exports/` (6.3); notifications of the system for a render, a conflict and a safe card, and an optional webhook for Discord, Slack and ntfy (6.4) | Never run on a real Resolve; renders in several files are only listed; a plugin outside the manifest is not noticed; no notification seen on a real desktop, nor a message sent to a real service |
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**42 lots of 43 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Nothing has run on a real Resolve yet: the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**43 lots of 44 are done.** The last one, 7.2 (signed installers), is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, once on a Mac and once on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -86,6 +86,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.7 | Dropping rushes and assets | 4.8, 8.4 | L | agent, resolve, session, `ui` |
 | 8.8 | Bringing in a project begun without Banc | 4.3, 4.5, 4.6 | L | bridge, agent, session, `ui` |
 | 8.9 | An invitation that helps to install everything | 7.3, 8.4 | L | `ui`, server, platform, CI |
+| 8.10 | What the bridge does while Resolve renders | 4.8, 6.1, 6.3 | M | bridge, scripts, session |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -447,6 +448,13 @@ Plan: section 5, "NAS depot".
 - **Removed on the way**: a workstation with a single disk gets its volume right after joining, so nobody has to open a project before setting up Resolve.
 - **By hand**: the page in the browsers of the team, the copied invitation on a Mac that asks before a paste, and the end of the Windows installer. In session 1.
 
+### 8.10 What the bridge does while Resolve renders
+
+- **Built**: what the first runs on a real Resolve showed. [During a render](resolve-bridge.md#while-resolve-renders) it hides its library and refuses every change, so the observation of the minute failed until the end, and Banc could neither follow nor stop its own renders. The project known before the render is now followed, the uploads wait for any render, and what changes something waits for the end. A job that Resolve refuses once is asked for again.
+- The simulated Resolve and the fake behave as [measured](resolve-behavior.md#during-a-render): a call that changes something during a render fails the tests.
+- **Left out**: image sequences that Resolve lists one image at a time on Windows, and versions of an unchanged project, which the next self-test tells more about.
+- **By hand**: steps 1 of session 3, 3 of session 4, and 1 to 4 of session 5, on the Mac and on the PC.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -494,6 +502,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.7 Dropping rushes and assets
 - [x] 8.8 Bringing in a project begun without Banc
 - [x] 8.9 An invitation that helps to install everything
+- [x] 8.10 What the bridge does while Resolve renders
 
 ## 7. What only a person can do
 
@@ -566,7 +575,7 @@ On a copy of a real project, with its files on an external disk or a network sha
 | | Do | Expected |
 |---|---|---|
 | 1 | Render a timeline to the Desktop, with Resolve in French. Then cancel one halfway. | The first is under **Exports** on the other machine within a few minutes, with its timeline. The second is not. |
-| 2 | During a long render, fetch from the other machine a rush that only this one has. | The window says that it renders. |
+| 2 | During a render of more than five minutes, fetch from the other machine a rush that only this one has. | The window says that it renders. The other machine still shows who has the project open, and the rush arrives after the end. |
 | 3 | Allow the renders on the second machine, close Resolve there and leave it for 5 minutes. Ask for a render from the first. | It comes back in **Exports**. No `Banc render` project is left, and Resolve is closed. |
 | 4 | Ask again: with a preset the second machine does not have; with its screen locked; moving the mouse before the start, then during it; opening a project during it; ending `banc-session` during it. | The missing preset is named. Your project stays open. |
 | 5 | Name a timeline with an apostrophe and an emoji, and ask for its render from the other machine. | A notification on the first one. Note under which name macOS shows it, and whether it asks something. With the notifications of the system off, the text is on the tray icon. |

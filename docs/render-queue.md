@@ -103,6 +103,8 @@ An older server closes the stream without an answer, and the caller gets `server
 7. Waits until exactly one file, not empty, no longer changes. Asks the server whether the job is still its own, then publishes with `banc-agent project export`, like [a render made in Resolve](projects.md#renders-made-in-resolve).
 8. Closes and deletes the temporary project, deletes the local file, and closes Resolve if Banc started it.
 
+While it renders, Resolve [does not say which library is open](resolve-bridge.md#while-resolve-renders). The render is followed and stopped by the identifier of the temporary project, known since its import. A job cancelled meanwhile is stopped, and its project is closed and deleted only once Resolve says that the render is over.
+
 Resolve cannot list the plugins that a project uses. "Missing plugin" therefore means a required package of the manifest that is not installed. A plugin that nobody put in the manifest is not noticed, and Resolve may render without it.
 
 ### Nobody there

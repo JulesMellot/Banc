@@ -41,8 +41,6 @@ pub enum Key {
     CacheFolder,
     #[serde(rename = "colorGalleryStillsLocation")]
     StillsFolder,
-    #[serde(rename = "videoCaptureLocation")]
-    CaptureFolder,
     /// Not a project setting: the destination of the renders to come.
     #[serde(rename = "TargetDir")]
     RenderFolder,
@@ -66,7 +64,6 @@ impl Key {
             Self::Scaling => "timelineInputResMismatchBehavior",
             Self::CacheFolder => "perfCacheClipsLocation",
             Self::StillsFolder => "colorGalleryStillsLocation",
-            Self::CaptureFolder => "videoCaptureLocation",
             Self::RenderFolder => "TargetDir",
         }
     }
@@ -86,7 +83,6 @@ impl Key {
             Self::Scaling => "scaling",
             Self::CacheFolder => "cache",
             Self::StillsFolder => "stills",
-            Self::CaptureFolder => "capture",
             Self::RenderFolder => "render",
         }
     }
@@ -226,7 +222,6 @@ pub fn folders(project: &Path, local: &LocalFolders) -> Vec<Setting> {
     vec![
         Setting::folder(Key::CacheFolder, &local.cache),
         Setting::folder(Key::StillsFolder, &local.stills),
-        Setting::folder(Key::CaptureFolder, &project.join("Media")),
         Setting::folder(Key::RenderFolder, &project.join("Exports")),
     ]
 }
@@ -350,7 +345,6 @@ mod tests {
             Key::Scaling,
             Key::CacheFolder,
             Key::StillsFolder,
-            Key::CaptureFolder,
             Key::RenderFolder,
         ] {
             assert_eq!(serde_json::to_value(key).unwrap(), key.name());

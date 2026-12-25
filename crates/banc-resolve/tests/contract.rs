@@ -17,7 +17,9 @@ use banc_resolve::bridge::{
     SettingOutcome, Settled, Setup, Sourced, Sources, Swap, Target, TimelineSources, TrackKind,
     Watch, CLIPS_PER_CALL, RENDERS_PER_CALL,
 };
-use banc_resolve::fake::{Bin, FakeBridge, Fault, Item, Job, ReplaceFault, Timeline, World};
+use banc_resolve::fake::{
+    Bin, FakeBridge, Fault, Item, Job, RenderFault, ReplaceFault, Timeline, World,
+};
 use banc_resolve::script::{ScriptBridge, Settings};
 use banc_resolve::settings::{Key, Setting};
 use serde_json::Value;
@@ -200,6 +202,8 @@ contract!(
     clips_are_replaced_in_the_right_project_only,
     a_clip_is_replaced_and_every_timeline_stays,
     the_render_queue_is_read,
+    a_render_hides_the_library,
+    nothing_changes_during_a_render,
     an_unknown_render_queue_is_not_an_empty_one,
     a_long_render_queue_stays_cheap,
     errors_are_told_apart,
@@ -248,9 +252,7 @@ fn resolve_without_a_project(case: &mut dyn Case) {
     });
     assert_eq!(seen.resolve.product, "DaVinci Resolve Studio");
     assert_eq!(seen.resolve.version, "21.1.0.14");
-    assert_eq!(seen.database.kind, DatabaseKind::PostgreSql);
-    assert_eq!(seen.database.name, "banc");
-    assert_eq!(seen.database.address.as_deref(), Some("127.0.0.2"));
+    assert_eq!(seen.database, Some(ours()));
     assert_eq!(seen.project, None);
     assert!(!seen.project_withheld);
     assert!(seen.clips.is_empty() && !seen.more_clips);
@@ -713,6 +715,7 @@ fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
         clips: Some(&index),
         timeline: true,
         local_projects: false,
+        team_project: None,
         renders: None,
     };
     let local_databases = [
@@ -729,7 +732,7 @@ fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
         };
         case.change(&|world| world.database = database.clone());
         let seen = case.observe(watch);
-        assert_eq!(seen.database, database);
+        assert_eq!(seen.database.unwrap(), database);
         assert!(seen.project_withheld, "{database:?}");
         assert_eq!(seen.project, None);
         assert!(seen.clips.is_empty() && !seen.more_clips);
@@ -782,7 +785,7 @@ fn join(case: &mut dyn Case, how: Join) -> Joining {
 }
 
 fn current(case: &mut dyn Case) -> Database {
-    case.observe(Watch::default()).database
+    case.observe(Watch::default()).database.unwrap()
 }
 
 fn the_library_is_selected_when_no_project_is_open(case: &mut dyn Case) {
@@ -827,7 +830,7 @@ fn an_open_project_is_never_closed_unasked(case: &mut dyn Case) {
         };
         let still_open = |case: &mut dyn Case| {
             let seen = case.observe(watch);
-            assert_eq!(seen.database, current);
+            assert_eq!(seen.database.as_ref(), Some(&current));
             assert_eq!(seen.project.unwrap().id, "p1");
         };
         assert_eq!(join(case, Join::WhenIdle), Joining::ProjectOpen);
@@ -841,7 +844,7 @@ fn an_open_project_is_never_closed_unasked(case: &mut dyn Case) {
         case.change(&|world| world.unsaved = false);
         assert_eq!(join(case, Join::CloseProject), Joining::Joined);
         let seen = case.observe(watch);
-        assert_eq!((seen.database, seen.project), (ours(), None));
+        assert_eq!((seen.database, seen.project), (Some(ours()), None));
     }
 }
 
@@ -1481,6 +1484,7 @@ fn settings_are_for_the_open_project_only(case: &mut dyn Case) {
 fn renders<'a>(finished: &'a BTreeSet<String>) -> Watch<'a> {
     Watch {
         renders: Some(finished),
+        team_project: Some("p1"),
         ..Watch::default()
     }
 }
@@ -1553,6 +1557,141 @@ fn the_render_queue_is_read(case: &mut dyn Case) {
     let seen = case.observe(renders(&finished)).renders.unwrap();
     assert_eq!(seen.queue, all);
     assert_eq!(seen.jobs[0].id, "cancelled");
+}
+
+/// What a real Resolve does (docs/resolve-behavior.md).
+fn a_render_hides_the_library(case: &mut dyn Case) {
+    with_clips(case);
+    let before = case.observe(Watch::default());
+    assert!(before.is_on(&ours()) && !before.is_rendering());
+    let project = before.project.unwrap();
+    let none = BTreeSet::new();
+    let index = ClipIndex::default();
+    let watch = Watch {
+        clips: Some(&index),
+        timeline: true,
+        ..renders(&none)
+    };
+    let full = case.observe(watch);
+    assert_eq!(full.project.as_ref(), Some(&project));
+
+    for library in [ours(), local()] {
+        case.change(&|world| {
+            world.rendering = Some("theirs".to_owned());
+            world.database = library.clone();
+        });
+        // Nobody can place this project: it may be one of the person's own.
+        for known in [None, Some("another")] {
+            let watch = Watch {
+                team_project: known,
+                ..watch
+            };
+            let seen = case.observe(watch);
+            assert!(seen.is_rendering() && !seen.is_on(&ours()));
+            assert_eq!((&seen.database, &seen.project), (&None, &None));
+            assert!(seen.project_withheld);
+            assert!(seen.clips.is_empty() && seen.timeline.is_none() && seen.renders.is_none());
+        }
+        // This one was seen in the team's library before the render.
+        let seen = case.observe(watch);
+        assert_eq!(seen.database, None);
+        assert_eq!(seen.project.as_ref(), Some(&project));
+        assert!(!seen.project_withheld);
+        assert!(seen.renders.unwrap().rendering);
+        assert_eq!((&seen.clips, &seen.timeline), (&full.clips, &full.timeline));
+    }
+    // The end tells the library again: it was another one all along.
+    case.change(&|world| world.rendering = None);
+    let seen = case.observe(watch);
+    assert_eq!((seen.database, seen.project), (Some(local()), None));
+}
+
+fn nothing_changes_during_a_render(case: &mut dyn Case) {
+    with_projects(case, &[("p1", "Film", ""), ("p2", "Pub", "")]);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Film.drp");
+    case.change(&|world| {
+        world.current_project = Some("p1".to_owned());
+        world.rendering = Some("theirs".to_owned());
+    });
+    let before = case.world();
+    let bridge = case.bridge();
+    let place = banc_resolve::rushes::Place {
+        library: ours(),
+        project: "p1".to_owned(),
+    };
+    let answers = [
+        bridge.join(&ours(), Join::CloseProject).map(drop),
+        bridge
+            .open(&order(known("p1", "Film"), Leave::Agreed))
+            .map(drop),
+        bridge
+            .open(&order(known("p2", "Pub"), Leave::Agreed))
+            .map(drop),
+        bridge.set_up(&setup("p1")).map(drop),
+        bridge
+            .export(&Export {
+                library: ours(),
+                project: "p1".to_owned(),
+                name: "Film".to_owned(),
+                save: true,
+                file: file.clone(),
+            })
+            .map(drop),
+        bridge
+            .import(&Import {
+                library: ours(),
+                file: file.clone(),
+                names: vec!["Film 2".to_owned()],
+            })
+            .map(drop),
+        bridge
+            .sources(&Sources {
+                library: ours(),
+                project: "p1".to_owned(),
+            })
+            .map(drop),
+        bridge
+            .replace(&Replace {
+                library: ours(),
+                project: "p1".to_owned(),
+                clips: Vec::new(),
+            })
+            .map(drop),
+        bridge.rushes(&place).map(drop),
+        bridge.media(&place).map(drop),
+    ];
+    for (index, answer) in answers.into_iter().enumerate() {
+        assert_eq!(answer, Err(BridgeError::Rendering), "{index}");
+    }
+    assert_eq!(BridgeError::Rendering.code(), "rendering");
+    assert!(!file.exists());
+    assert_eq!(case.world(), before);
+}
+
+/// Resolve says nothing, and does not render: that is no render.
+#[test]
+fn a_silent_library_is_an_error() {
+    let error = fails_with("silent_library");
+    assert!(matches!(&error, BridgeError::Refused(_)), "{error}");
+}
+
+#[test]
+fn a_render_that_starts_or_ends_during_the_reading() {
+    let none = BTreeSet::new();
+    let mut case = simulated("render_starts");
+    with_clips(&mut case);
+    let seen = case.observe(renders(&none));
+    assert_eq!(seen.database, Some(ours()), "asked before the start");
+    assert!(seen.project.is_some());
+
+    // The library is asked again, since it can be told now.
+    let mut case = simulated("render_ends");
+    with_clips(&mut case);
+    case.change(&|world| world.rendering = Some("theirs".to_owned()));
+    let seen = case.observe(renders(&none));
+    assert_eq!(seen.database, Some(ours()));
+    assert!(!seen.is_rendering() && seen.project.is_some());
 }
 
 fn an_unknown_render_queue_is_not_an_empty_one(case: &mut dyn Case) {
@@ -1834,6 +1973,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "proxy_command",
             "render_command",
             "existing_media",
+            "during_render",
         ] {
             assert_eq!(checked(&report, name)["status"], "works", "{report:#}");
         }
@@ -1845,6 +1985,19 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "Terminer"
         );
         assert_eq!(checked(&report, "render_queue")["status"], "works");
+        let calls = &checked(&report, "during_render")["facts"]["calls"];
+        for (call, kinds) in [
+            ("GetCurrentDatabase", "value > nothing > value"),
+            ("GetDatabaseList", "value > nothing > value"),
+            ("GetCurrentPage", "value > nothing > value"),
+            ("SaveProject", "true > nothing > true"),
+            ("ImportMedia", "value > nothing > value"),
+            ("AddRenderJob", "value > empty > value"),
+            ("GetUniqueId", "value > value > value"),
+            ("GetRenderJobList", "value > value > value"),
+        ] {
+            assert_eq!(calls[call], kinds, "{call}");
+        }
         assert_eq!(report["cleanup"]["temporary_project_deleted"], true);
         assert_eq!(report["cleanup"]["previous_project_reopened"], true);
         assert_eq!(report["cleanup"]["temporary_files_deleted"], true);
@@ -1855,6 +2008,53 @@ fn the_self_test_leaves_resolve_as_it_was() {
             assert!(!text.contains(private), "{private}: {text}");
         }
     }
+}
+
+/// What happened on the first real one: a check that failed during its render
+/// spoiled all the others, and the project of the person stayed closed.
+#[test]
+fn the_self_test_waits_for_the_end_of_its_renders() {
+    let mut case = simulated("status_lost");
+    with_clips(&mut case);
+    case.change(&|world| {
+        // Never over by itself, and in a folder of the project manager.
+        world.render_fault = Some(RenderFault::Stuck);
+        world.projects[0].folder = "Clients".to_owned();
+    });
+    let before = read(&case.file);
+    let report = case.bridge.check().unwrap();
+    assert_eq!(checked(&report, "render")["status"], "failed");
+    for name in ["media_storage", "asset_bins", "open_project", "versions"] {
+        assert_eq!(checked(&report, name)["status"], "works", "{report:#}");
+    }
+    assert_eq!(report["cleanup"]["temporary_project_deleted"], true);
+    assert_eq!(report["cleanup"]["previous_project_reopened"], true);
+    let mut after = read(&case.file);
+    after.opened.clear();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn the_self_test_does_not_start_during_a_render() {
+    let mut case = Simulated::new();
+    with_clips(&mut case);
+    case.change(&|world| world.rendering = Some("theirs".to_owned()));
+    let error = case.bridge.check().unwrap_err();
+    assert_eq!(error, BridgeError::Rendering);
+    assert!(case.calls().is_empty());
+}
+
+#[test]
+fn the_self_test_counts_how_often_a_job_is_asked_for() {
+    let mut case = Simulated::new();
+    with_clips(&mut case);
+    case.change(&|world| world.jobs_refused = 1);
+    let report = case.bridge.check().unwrap();
+    let render = checked(&report, "render");
+    assert_eq!(
+        (&render["status"], &render["facts"]["tries_to_add_the_job"]),
+        (&"works".into(), &2.into())
+    );
 }
 
 #[test]

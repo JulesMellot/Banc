@@ -59,7 +59,11 @@ impl World {
 
     pub(super) fn start_render(&mut self, order: &StartRender) -> Result<RenderStart, BridgeError> {
         let refused = |reason| Ok(RenderStart::NotStarted { reason });
-        let (rendering, fault) = (self.rendering.is_some(), self.render_fault);
+        self.answers()?;
+        if self.rendering.is_some() {
+            return refused(NotRendered::Rendering);
+        }
+        let fault = self.render_fault;
         let preset = self.presets.get(&order.preset).cloned();
         let project = match self.enter(&order.place)? {
             Ok(project) => project,
@@ -68,9 +72,6 @@ impl World {
         };
         if !is_temporary(&project.name) {
             return Err(not_ours());
-        }
-        if rendering {
-            return refused(NotRendered::Rendering);
         }
         if order.reload && project.locked {
             return refused(NotRendered::NotReloaded);
@@ -119,6 +120,7 @@ impl World {
             ..Job::default()
         });
         self.rendering = Some(id.clone());
+        self.jobs_refused = 0;
         self.page = "deliver".to_owned();
         Ok(RenderStart::Started { job: id })
     }
@@ -131,19 +133,27 @@ impl World {
         if !is_temporary(&order.name) || order.name == crate::renders::TAG {
             return Err(not_ours());
         }
-        if !self.database.is(&order.library) {
+        let hidden = self.rendering.is_some();
+        if !hidden && !self.database.is(&order.library) {
             return Ok(Removing::OtherLibrary);
         }
         let open = self.open_project().filter(|one| one.name == order.name);
         let was_open = open.is_some();
+        if hidden && !was_open {
+            return Err(BridgeError::Rendering);
+        }
         if let Some(open) = open {
-            if order.id.as_ref().is_some_and(|id| *id != open.id) {
+            let by_name = order.id.is_none() && !hidden;
+            if !by_name && order.id.as_ref() != Some(&open.id) {
                 return Ok(Removing::Kept);
             }
             if !order.close {
                 return Ok(Removing::Open);
             }
             self.rendering = None;
+            if !self.database.is(&order.library) {
+                return Ok(Removing::OtherLibrary);
+            }
             self.current_project = None;
         }
         let named = |one: &Project| one.saved && one.name == order.name;

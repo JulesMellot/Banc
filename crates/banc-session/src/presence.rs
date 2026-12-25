@@ -38,7 +38,8 @@ trait Station {
     async fn library_open(&mut self) -> bool;
     /// Whether the server knows about presence. An older one does not.
     async fn server_listens(&mut self) -> bool;
-    async fn observe(&mut self) -> Result<Observation, BridgeError>;
+    /// Looks at Resolve. `told` is the open project that the server knows of.
+    async fn observe(&mut self, told: Option<String>) -> Result<Observation, BridgeError>;
     /// The open project, and the version of the Resolve on the library.
     async fn tell(&mut self, resolve: Option<String>, library: Option<String>) -> bool;
     /// Resolve is on the team's library, with this project open. The
@@ -79,30 +80,45 @@ pub async fn run(
     follow(&mut here, open, PRESENCE_EVERY).await;
 }
 
-async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every: Duration) {
+async fn follow(here: &mut impl Station, open: watch::Receiver<bool>, every: Duration) {
+    follow_from(here, open, every, None).await;
+}
+
+/// `told` is the project that the server was told last.
+async fn follow_from(
+    here: &mut impl Station,
+    mut open: watch::Receiver<bool>,
+    every: Duration,
+    mut told: Option<String>,
+) {
     let mut listens = true;
     loop {
         if open.wait_for(|open| *open).await.is_err() {
             return std::future::pending().await;
         }
-        let mut told = None;
         let mut on_library = false;
         loop {
             // Resolve is not disturbed for a server that does not listen.
             if here.library_open().await && (listens || here.server_listens().await) {
-                let observed = here.observe().await;
+                // During a render, Resolve does not say which library is
+                // open: only the project told before it is known.
+                let observed = here.observe(told.clone()).await;
                 here.pause(Some(&observed)).await;
                 let ours = observed.as_ref().ok();
-                let ours = ours.filter(|o| is_ours(o) && !renders_for_someone(o));
-                let ours = ours.cloned();
+                let ours = ours.filter(|o| !renders_for_someone(o));
+                let rendering = ours.filter(|o| o.is_rendering()).cloned();
+                let ours = ours.filter(|o| is_ours(o)).cloned();
                 let now = seen(told.clone(), observed);
                 let library = ours.as_ref().map(|seen| seen.resolve.version.clone());
                 if now.is_some() || told.is_some() || library.is_some() {
                     listens = here.tell(now.clone(), library).await;
                     told = now;
                 }
-                if let Some(seen) = ours {
-                    on_library = true;
+                on_library |= ours.is_some() || told.is_some();
+                if let Some(seen) = rendering {
+                    // Nothing can be exported nor replaced before the end.
+                    here.follow_renders(seen).await;
+                } else if let Some(seen) = ours {
                     here.keep_versions(seen.project.clone()).await;
                     here.follow_renders(seen.clone()).await;
                     here.consolidate(seen).await;
@@ -114,7 +130,7 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
             }
         }
         here.pause(None).await;
-        if told.is_some() {
+        if told.take().is_some() {
             here.tell(None, None).await;
         }
         if on_library {
@@ -124,7 +140,7 @@ async fn follow(here: &mut impl Station, mut open: watch::Receiver<bool>, every:
 }
 
 fn is_ours(observation: &Observation) -> bool {
-    observation.database.is(&team_library())
+    observation.is_on(&team_library())
 }
 
 /// A temporary project is open, made for a render (`crate::jobs`): it is
@@ -138,9 +154,12 @@ fn renders_for_someone(observation: &Observation) -> bool {
 fn seen(before: Option<String>, observed: Result<Observation, BridgeError>) -> Option<String> {
     match observed {
         Ok(observation) if renders_for_someone(&observation) => None,
-        Ok(observation) if is_ours(&observation) => observation.project.map(|project| project.id),
+        // During a render, only the project of `before` is ever described.
+        Ok(observation) if is_ours(&observation) || observation.database.is_none() => {
+            observation.project.map(|project| project.id)
+        }
         Ok(_) | Err(BridgeError::ResolveClosed) => None,
-        // Resolve renders, or shows a dialog: the project did not close.
+        // Resolve shows a dialog: the project did not close.
         Err(_) => before,
     }
 }
@@ -229,11 +248,12 @@ impl Station for Here {
         self.project(project::Request::Presence).await
     }
 
-    async fn observe(&mut self) -> Result<Observation, BridgeError> {
-        self.work(|kept, _| {
+    async fn observe(&mut self, told: Option<String>) -> Result<Observation, BridgeError> {
+        self.work(move |kept, _| {
             let watch = Watch {
                 clips: kept.consolidator.watched(),
                 renders: Some(kept.follower.settled()),
+                team_project: told.as_deref(),
                 ..Watch::default()
             };
             kept.station.bridge.observe(&watch)
@@ -315,6 +335,7 @@ mod tests {
         brought: Vec<Option<String>>,
         /// The same for the renders, and what the service was told.
         followed: usize,
+        queues: Vec<Option<String>>,
         pause: Pause,
         said: Vec<Duration>,
         closings: usize,
@@ -330,16 +351,18 @@ mod tests {
             self.server
         }
 
-        async fn observe(&mut self) -> Result<Observation, BridgeError> {
+        async fn observe(&mut self, told: Option<String>) -> Result<Observation, BridgeError> {
             let finished = std::collections::BTreeSet::new();
             self.bridge.observe(&Watch {
                 renders: Some(&finished),
+                team_project: told.as_deref(),
                 ..Watch::default()
             })
         }
 
-        async fn follow_renders(&mut self, _seen: Observation) {
+        async fn follow_renders(&mut self, seen: Observation) {
             self.followed += 1;
+            self.queues.push(seen.project.map(|project| project.id));
         }
 
         async fn pause(&mut self, observed: Option<&Result<Observation, BridgeError>>) {
@@ -381,6 +404,7 @@ mod tests {
             looks: Vec::new(),
             brought: Vec::new(),
             followed: 0,
+            queues: Vec::new(),
             pause: Pause::default(),
             said: Vec::new(),
             closings: 0,
@@ -422,7 +446,7 @@ mod tests {
     async fn the_version_that_opened_the_library_is_told_without_a_project() {
         let mut here = station();
         here.bridge.world.current_project = None;
-        let version = here.observe().await.unwrap().resolve.version;
+        let version = here.observe(None).await.unwrap().resolve.version;
         let open = watch::Sender::new(true);
         for_a_while(&mut here, &open).await;
         assert!(!here.told.is_empty());
@@ -454,6 +478,48 @@ mod tests {
         assert!(here.said.iter().all(|time| *time == BUSY_LIMIT));
     }
 
+    /// Before, during and after: the project stays told, and nothing that
+    /// needs Resolve to change is tried meanwhile.
+    #[tokio::test]
+    async fn a_project_stays_told_while_it_renders() {
+        let film = Some("film".to_owned());
+        let mut here = station();
+        let version = Some(here.bridge.world.version.clone());
+        let mut told = None;
+        let mut minute = async |here: &mut Fake, rendering: Option<&str>| {
+            here.bridge.world.rendering = rendering.map(str::to_owned);
+            let open = watch::Sender::new(true);
+            // One look, from what the last one told.
+            let before = here.told.len();
+            let one = follow_from(here, open.subscribe(), EVERY * 100, told.clone());
+            let _ = tokio::time::timeout(EVERY * 4, one).await;
+            assert_eq!(here.told.len(), before + 1);
+            told = here.told.last().cloned().flatten();
+        };
+        for (rendering, looks) in [(None, 1), (Some("j1"), 1), (Some("j1"), 1), (None, 2)] {
+            minute(&mut here, rendering).await;
+            assert_eq!(here.told.last(), Some(&film));
+            assert_eq!((here.looks.len(), here.brought.len()), (looks, looks));
+        }
+        assert_eq!(here.queues, vec![film; 4], "the exports are followed");
+        // Nothing says which library is open during a render.
+        assert_eq!(here.libraries, [version.clone(), None, None, version]);
+    }
+
+    /// Nobody can place a project that was never seen before its render.
+    #[tokio::test]
+    async fn an_unknown_project_that_renders_is_not_told() {
+        let mut here = station();
+        here.bridge.world.database.address = None;
+        here.bridge.world.rendering = Some("j1".to_owned());
+        let open = watch::Sender::new(true);
+        for_a_while(&mut here, &open).await;
+        assert!(here.bridge.calls > 1);
+        assert!(here.told.is_empty() && here.looks.is_empty());
+        assert!(here.queues.iter().all(Option::is_none));
+        assert!(here.said.contains(&BUSY_LIMIT), "the uploads still wait");
+    }
+
     /// A project made for a render is nobody's work.
     #[tokio::test]
     async fn a_temporary_project_is_followed_by_nobody() {
@@ -465,7 +531,8 @@ mod tests {
         assert!(here.bridge.calls > 1);
         assert!(here.told.is_empty() && here.looks.is_empty());
         assert!(here.brought.is_empty());
-        assert_eq!(here.followed, 0);
+        // Only that something renders, not what.
+        assert!(here.queues.iter().all(Option::is_none));
         // The uploads still leave the line to the render.
         assert!(here.said.contains(&BUSY_LIMIT));
     }

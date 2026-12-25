@@ -236,9 +236,7 @@ export type OpenResult =
       state: 'opened';
       name: string;
       created: boolean;
-      refused: (
-        'resolution' | 'frame_rate' | 'color' | 'cache' | 'stills' | 'capture' | 'render'
-      )[];
+      refused: ('resolution' | 'frame_rate' | 'color' | 'cache' | 'stills' | 'render')[];
       unchecked: boolean;
       duplicate: string | null;
       /** The version it was made from, when the library had lost it. */

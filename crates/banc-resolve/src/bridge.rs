@@ -423,15 +423,22 @@ pub struct Watch<'a> {
     /// Also describe a project of a local database. Banc only looks at the
     /// projects of the shared one: leave this off outside a self-test.
     pub local_projects: bool,
+    /// Identifier of a project that the caller saw in the team's library,
+    /// from an observation that named the library. During a render, it is the
+    /// only project that is described.
+    pub team_project: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Observation {
     pub resolve: ResolveInfo,
-    pub database: Database,
+    /// `None` during a render, and only then: Resolve does not say which
+    /// library is open. Nothing may be changed in it meanwhile.
+    pub database: Option<Database>,
     /// `None` if no project is open, or if it is withheld.
     pub project: Option<Project>,
-    /// A project of a local database is open. Nothing about it was read.
+    /// A project of a local database is open, or one that nobody can place
+    /// during a render. Nothing about it was read.
     pub project_withheld: bool,
     /// The clips [`Watch::clips`] does not hold, in no particular order.
     pub clips: Vec<Clip>,
@@ -442,6 +449,18 @@ pub struct Observation {
     /// `None` if it was not asked for, or if this Resolve does not tell:
     /// never to be taken for an empty queue.
     pub renders: Option<Renders>,
+}
+
+impl Observation {
+    /// Resolve renders, whatever it renders.
+    pub fn is_rendering(&self) -> bool {
+        self.database.is_none() || self.renders.as_ref().is_some_and(|queue| queue.rendering)
+    }
+
+    /// Resolve says that this library is open. During a render, it does not.
+    pub fn is_on(&self, library: &Database) -> bool {
+        self.database.as_ref().is_some_and(|open| open.is(library))
+    }
 }
 
 /// The render queue of the open project.
@@ -602,6 +621,10 @@ pub enum BridgeError {
     ScriptingDisabled,
     #[error("no usable Python 3: {0}")]
     PythonMissing(String),
+    /// Resolve renders. It does not say which library is open, and saves and
+    /// imports nothing: ask again once the render is over. Nothing was done.
+    #[error("DaVinci Resolve is rendering")]
+    Rendering,
     /// Resolve answered no, or nothing.
     #[error("refused by DaVinci Resolve: {0}")]
     Refused(String),
@@ -620,6 +643,7 @@ impl BridgeError {
             Self::ResolveClosed => "resolve_closed",
             Self::ScriptingDisabled => "scripting_disabled",
             Self::PythonMissing(_) => "python_missing",
+            Self::Rendering => "rendering",
             Self::Refused(_) => "refused",
             Self::TimedOut(_) => "timed_out",
             Self::Failed(_) => "failed",

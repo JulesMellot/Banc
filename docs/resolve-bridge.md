@@ -2,7 +2,7 @@
 
 How Banc talks to an open DaVinci Resolve. The code is in `banc_resolve::bridge` (the interface), `banc_resolve::script` (the real bridge), `banc_resolve::fake` (the one of the tests) and `resolve-scripts/`.
 
-None of this has run on a real Resolve yet. The tests use a simulated scripting module, which shows what Banc believes, not what Resolve does. [`resolve-behavior.md`](resolve-behavior.md) keeps what was seen on real machines.
+The tests use a simulated scripting module, which shows what Banc believes, not what Resolve does. [`resolve-behavior.md`](resolve-behavior.md) keeps what was seen on real machines, by the self-test only so far: the proxies and the render queue have not run on a real Resolve.
 
 ## The interface
 
@@ -32,9 +32,9 @@ pub trait Bridge: Send {
 | Field | Content | When |
 |---|---|---|
 | `resolve` | product name (`DaVinci Resolve Studio`) and version | always |
-| `database` | the current library: type (`Disk`, `PostgreSql`, `Other`), name, address | always |
+| `database` | the current library: type (`Disk`, `PostgreSql`, `Other`), name, address | always, except [during a render](#while-resolve-renders) |
 | `project` | Resolve's identifier and the name | a project is open, and not withheld |
-| `project_withheld` | a project of a local database is open | |
+| `project_withheld` | a project of a local database is open, or one that nobody can place during a render | |
 | `clips`, `more_clips` | clips not in the index given: identifier, name, path | `Watch::clips` |
 | `timeline` | items of the current timeline: track, start, end, source range, clip, path | `Watch::timeline` |
 | `renders` | whether Resolve renders, the identifiers of the queue, and for the jobs not known to be over: timeline, file, percentage, whether there is an error, duration | `Watch::renders` |
@@ -48,6 +48,19 @@ One call for everything, rather than one per question, because each call starts 
 Banc only looks at the projects of the shared database (decided 2026-12-22). For a project of a local database, the script reads neither its name, nor its identifier, nor its clips, and `project_withheld` is true. A database is shared (`Database::is_shared`) when it is a PostgreSQL server at an address other than `127.0.0.1`, `localhost` or `::1`. `127.0.0.2` is Banc's tunnel. Without an address, or with an unknown type, it counts as local. That it is shared does not prove that it is the team's: `Database::is` compares the name and the address.
 
 `Watch::local_projects` lifts this. Only the self-test uses it, for its own temporary project.
+
+### While Resolve renders
+
+[Measured](resolve-behavior.md#during-a-render) on a Mac and a PC: during any render, Resolve does not say which library is open, and neither saves nor imports. The project, its identifier, its timelines and its queue still answer.
+
+- **A render, or a failure.** The library counts as hidden by a render only if `GetCurrentDatabase` gives nothing and `IsRenderingInProgress` is exactly true, in the same look. Anything else is `Refused`, as before. A render that starts or ends in the middle makes the script look a second time.
+- **What is told.** `Watch::team_project` is the identifier of a project that the caller saw in the team's library before the render. If that one is open, it is described as usual, with `database` at `None`. Any other project is withheld, name and queue included: all that is known is that Resolve renders (`Observation::is_rendering`).
+- **What changes something** stops before doing anything: `BridgeError::Rendering`, or `NotStarted` for a render that Banc wants to start.
+- **Banc's own renders** are followed, and stopped, by the identifier of their project and the tag of their job. `StopRendering` is the only change made during a render, and only when no job but ours can be running. It gives no answer, and the render ends 0.3 to 0.8 s later: Banc waits for that, up to 10 seconds, then checks the library again before it cleans.
+
+### Adding a job
+
+`AddRenderJob` sometimes gives nothing at once, though the settings are right, and gives a job a second later. `rushes.add_job` is the only way to add one. It tries for 3 seconds, and compares the queue with the one from before each new try: a job that came in silence is taken, never added twice.
 
 ### New clips
 
@@ -101,7 +114,7 @@ The empty, never saved project that Resolve starts with does not count as open, 
 `set_up` gives the open project its settings, and renames it. It answers `OtherProject` without touching anything if the open project is not the one named.
 
 - `first` (resolution, frame rate, color) only goes to a project that still has its provisional name and is empty. A project that holds a timeline or a clip is never changed this way.
-- `always` (capture, cache, stills and render folders) goes in at each opening.
+- `always` (cache, stills and render folders) goes in at each opening.
 - Each setting is read back: `Applied`, `Accepted` (Resolve said yes and has no way to read it: the render folder), `Kept` or `Refused`. `Kept` is for the folders in `Setup::keep`: one that belongs to another system, by the way it is written, [stays](projects.md#a-mac-and-a-pc-in-one-project). A setting that already has its value is not written: a new stills path could empty the gallery.
 - `Setup::imported` says that the project comes from a version ([reopening an archive](projects.md#reopening)): it is new, and has timelines and settings of its own, that stay.
 - The name comes last. A project that still has its provisional name is one whose settings are not finished. If another project has the wanted name, the provisional one stays.
@@ -225,6 +238,7 @@ Four commands, in `renders.py` and `banc_resolve::renders`, for [the render queu
 | `ResolveClosed` | Resolve is not running | the list of processes, before the call and after a failure |
 | `ScriptingDisabled` | Resolve runs and does not answer | `scriptapp` returns nothing |
 | `PythonMissing` | no Python 3 loads Resolve's module | every interpreter found was tried |
+| `Rendering` | Resolve renders, and nothing was changed | [see above](#while-resolve-renders) |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
 | `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources`, `replace` and the commands of the rushes, except `follow_proxy` |
 | `Failed` | a bug or a damaged installation | anything else |
@@ -277,7 +291,9 @@ A test of another crate uses `FakeBridge` and arranges `FakeBridge::world`.
 
 ## The self-test
 
-`banc-session bridge-check` tries on a real Resolve what section 12 of the plan assumes, and prints a JSON report. It saves the open project, creates a temporary one, works in it, deletes it and opens the first one again. It stops before doing anything if the open project cannot be saved.
+`banc-session bridge-check` tries on a real Resolve what section 12 of the plan assumes, and prints a JSON report. It saves the open project, creates a temporary one, works in it, deletes it and opens the first one again. It stops before doing anything if the open project cannot be saved, or if Resolve renders.
+
+After each check it waits for the real end of its renders, even if the check failed, and until Resolve says again which library is open. Otherwise the next checks are `not_tried`. It cleans up in the same order, and tries for a few seconds: the render ends, the temporary project closes, the first one opens again, the temporary one is deleted. If someone opened another project meanwhile, that one stays open.
 
 1. Open Resolve on a saved project, on a local library. Nobody else should be working in the project. Run it once more with the shared library open: only that shows how Resolve writes its address.
 2. Run the command, and do not touch Resolve until it ends (six minutes at most):

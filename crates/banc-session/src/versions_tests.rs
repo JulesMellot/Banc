@@ -492,6 +492,27 @@ fn resolve_that_refuses_is_left_alone_after_a_few_tries() {
     assert_eq!(desk.versions.len(), 1);
 }
 
+/// Resolve exports nothing during a render, however long it lasts.
+#[test]
+fn a_render_does_not_use_up_the_tries() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().no_export = true;
+    desk.session(&mut keeper);
+    desk.world().no_export = false;
+    // Another project renders when the export is asked for.
+    desk.opens(Some("pub"));
+    desk.world().rendering = Some("theirs".to_owned());
+    let volume = desk.volume();
+    for _ in 0..10 {
+        keeper.look(&mut desk, &volume, None);
+    }
+    assert!(desk.state().due);
+    desk.world().rendering = None;
+    desk.opens(None);
+    desk.look(&mut keeper);
+    assert_eq!(desk.versions.len(), 1);
+}
+
 #[test]
 fn only_the_project_of_the_team_gets_versions() {
     let (mut desk, mut keeper) = (desk(), Keeper::default());
@@ -548,6 +569,9 @@ fn what_prevents_a_version_is_said() {
     desk.world().fault = Some(Fault::Closed);
     assert_eq!(desk.asked(""), blocked("resolve_needed"));
     desk.world().fault = None;
+    desk.world().rendering = Some("theirs".to_owned());
+    assert_eq!(desk.asked(""), blocked("resolve_rendering"));
+    desk.world().rendering = None;
     desk.world().database.address = Some("192.168.1.10".to_owned());
     assert_eq!(desk.asked(""), blocked("library_not_selected"));
     let record = desk.folder().join(LOCAL_DIR).join(RESOLVE_PROJECT);

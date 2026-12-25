@@ -36,7 +36,11 @@ NOT_TRIED = "not_tried"
 # After this time, the remaining checks are skipped, to leave time to clean up.
 # banc_resolve::script stops the whole script after 6 minutes.
 TIME_FOR_CHECKS = 240
-TIME_FOR_RENDER = 90
+TIME_FOR_RENDER = 60
+# For a render that a check left behind to end by itself, before it is stopped.
+TIME_TO_END = 5
+# For Resolve to answer again after a render, and to let go of a project.
+TIME_TO_LET_GO = 5
 COMPLETE = 100
 RATE = 48000
 
@@ -90,6 +94,10 @@ def verdict(facts, *needed):
     return (WORKS if all(facts[name] for name in needed) else DIFFERS), facts
 
 
+# Where an item sits in a timeline.
+PLACES = ("track", "track_index", "start", "end", "source_start", "source_end")
+
+
 class Workbench:
     """The temporary project and the files the checks share."""
 
@@ -129,8 +137,15 @@ class Workbench:
     def positions(self):
         """Where each item of the current timeline sits, whatever its media."""
         items = self.observe(timeline=True)["timeline"]["items"]
-        names = ("track", "track_index", "start", "end", "source_start", "source_end")
-        return [[item[name] for name in names] for item in items]
+        return [[item[name] for name in PLACES] for item in items]
+
+    def add_job(self, facts):
+        """Adds a job for the current timeline as Banc does. Gives its identifier."""
+        name = bridge.need(bridge.need(self.project, "GetCurrentTimeline"), "GetName")
+        # Resolve now and then gives nothing the first time.
+        job, facts["tries_to_add_the_job"] = rushes.add_job_counted(BenchSession(self), name)
+        facts["job_added"] = job is not None
+        return None if job is None else job["JobId"]
 
 
 def check_project_id(bench):
@@ -177,14 +192,18 @@ def check_project_settings(bench):
         ("timelineResolutionHeight", "2160"),
         ("perfCacheClipsLocation", cache),
         ("colorGalleryStillsLocation", cache),
-        ("videoCaptureLocation", cache),
         (bridge.RENDER_FOLDER, cache),
     )
     facts = {"blank": bridge.is_blank(bench.project)}
     for key, value in settings:
         name = key if value == cache else f"{key}={value}"
         facts[name] = bridge.apply_setting(bench.project, key, value) != "refused"
-    return verdict(facts, *facts)
+    needed = list(facts)
+    # Recorded: Resolve refuses `videoCaptureLocation`. Perhaps another name.
+    listed = bridge.call(bench.project, "GetSetting", "")
+    names = listed if isinstance(listed, dict) else {}
+    facts["capture_names"] = sorted(name for name in names if "capture" in name.lower())
+    return verdict(facts, *needed)
 
 
 def check_color_settings(bench):
@@ -326,7 +345,11 @@ def check_replace_command(bench):
 
 
 def check_replace_open_file(bench):
-    """Replaces on the disk a file the open project uses, then has Resolve read it again."""
+    """Replaces on the disk a file the open project uses, then has Resolve read it again.
+
+    What moves in the timeline is only recorded: Banc never gives a clip the
+    path it has already.
+    """
     path = bench.path("media", "tone.wav")
     newer = bench.path("media", "newer.wav")
     write_tone(newer, 3, 880)
@@ -339,11 +362,18 @@ def check_replace_open_file(bench):
     facts = {
         "file_replaced": True,
         "reload_accepted": bool(bridge.call(bench.tone, "ReplaceClip", path)),
-        "timeline_unchanged": bench.positions() == before,
     }
+    after = bench.positions()
+    facts["timeline_unchanged"] = after == before
+    facts["items_kept"] = len(after) == len(before)
+    facts["moved"] = [
+        name
+        for number, name in enumerate(PLACES)
+        if any(old[number] != new[number] for old, new in zip(before, after))
+    ]
     # The new file is one second longer.
     facts["new_content_seen"] = bridge.call(bench.tone, "GetClipProperty", "Duration") != duration
-    return verdict(facts, *facts)
+    return verdict(facts, "file_replaced", "reload_accepted", "new_content_seen")
 
 
 def check_timeline_sources(bench):
@@ -432,8 +462,7 @@ def check_render(bench):
         "individual_clips": bool(bridge.call(project, "SetCurrentRenderMode", 0)),
         "settings_accepted": bool(bridge.call(project, "SetRenderSettings", settings)),
     }
-    job = bridge.call(project, "AddRenderJob")
-    facts["job_added"] = bool(job)
+    job = bench.add_job(facts)
     if not job:
         return DIFFERS, facts
     facts["started"] = bool(bridge.call(project, "StartRendering", [job]))
@@ -465,7 +494,7 @@ def check_render_queue(bench):
         "single_clip": bool(bridge.call(project, "SetCurrentRenderMode", 1)),
         "settings_accepted": bool(bridge.call(project, "SetRenderSettings", settings)),
     }
-    job = bridge.call(project, "AddRenderJob")
+    job = bench.add_job(facts)
     if not job:
         return DIFFERS, facts
 
@@ -506,6 +535,114 @@ def check_render_queue(bench):
         "percentage_complete",
         "file_named",
     )
+
+
+def kind_of(function, *args):
+    """What a call gives, without its value, which may be a name or a path."""
+    try:
+        value = function(*args)
+    except Exception:
+        return "error", None
+    if value is None:
+        return "nothing", None
+    if isinstance(value, bool):
+        return ("true" if value else "false"), value
+    if isinstance(value, (str, list, tuple, dict)) and not value:
+        return "empty", value
+    return "value", value
+
+
+def calls_to_try(bench, job, added):
+    """What Banc calls, and Resolve may refuse during a render.
+
+    Nothing that opens, closes or deletes a project, nor starts another
+    render: nobody knows whether a dialog would then wait for a person.
+    """
+    project, manager = bench.project, bench.manager
+
+    def add_job():
+        identifier = bridge.call(project, "AddRenderJob")
+        if identifier:
+            added.append(identifier)
+        return identifier
+
+    def on(target, name, *args):
+        return name, lambda: bridge.call(target, name, *args)
+
+    return (
+        on(bench.resolve, "GetProductName"),
+        on(bench.resolve, "GetVersionString"),
+        on(bench.resolve, "GetProjectManager"),
+        on(bench.resolve, "GetCurrentPage"),
+        on(bench.resolve, "GetMediaStorage"),
+        on(manager, "GetCurrentDatabase"),
+        on(manager, "GetDatabaseList"),
+        on(manager, "GetCurrentProject"),
+        on(manager, "GetProjectListInCurrentFolder"),
+        on(manager, "SaveProject"),
+        on(project, "GetName"),
+        on(project, "GetUniqueId"),
+        on(project, "GetSetting", "timelineFrameRate"),
+        on(project, "GetTimelineCount"),
+        on(project, "GetCurrentTimeline"),
+        on(project, "GetMediaPool"),
+        on(bench.pool, "GetRootFolder"),
+        on(bench.pool, "GetCurrentFolder"),
+        on(bench.pool, "ImportMedia", [bench.path("media", "tone.wav")]),
+        on(project, "GetRenderPresetList"),
+        on(project, "GetRenderJobList"),
+        on(project, "GetRenderJobStatus", job),
+        ("AddRenderJob", add_job),
+    )
+
+
+def check_during_render(bench):
+    """The table of docs/resolve-behavior.md: each call before, during and after a render."""
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the timeline and the format of the render"}
+    project = bench.project
+    image = bench.import_file(bench.path("media", "still.png"))
+    # Long enough for all the calls: the render is stopped after them.
+    timeline = bridge.need(bench.pool, "CreateTimelineFromClips", "long", [image] * 20)
+    bridge.call(project, "SetCurrentTimeline", timeline)
+    output = os.path.dirname(bench.path("during", "file"))
+    settings = {"TargetDir": output, "CustomName": "during", "SelectAllFrames": True}
+    facts = {"settings_accepted": bool(bridge.call(project, "SetRenderSettings", settings))}
+    job = bench.add_job(facts)
+    if not job:
+        return DIFFERS, facts
+    added = []
+    calls = calls_to_try(bench, job, added)
+
+    def try_all():
+        return [kind_of(function)[0] for _, function in calls]
+
+    before = try_all()
+    identifier = bridge.need(project, "GetUniqueId")
+    facts["started"] = bool(bridge.call(project, "StartRendering", [job]))
+    rendering = bridge.is_rendering(project)
+    during = try_all()
+    current = bridge.call(bench.manager, "GetCurrentProject")
+    # What Banc knows its project by meanwhile.
+    facts["project_known"] = (
+        current is not None and bridge.call(current, "GetUniqueId") == identifier
+    )
+    # False: it was over before the end of the calls, which prove nothing.
+    facts["rendering_all_along"] = rendering and bridge.is_rendering(project)
+    started = time.monotonic()
+    facts["stopped"] = bridge.stop_rendering(project)
+    facts["seconds_to_stop"] = round(time.monotonic() - started, 2)
+    facts["answers_after"] = answers_again(bench.manager)
+    facts["seconds_to_answer"] = round(time.monotonic() - started, 2)
+    after = try_all()
+    for identifier in added:
+        bridge.call(project, "DeleteRenderJob", identifier)
+    facts["calls"] = {
+        name: " > ".join(kinds) for (name, _), *kinds in zip(calls, before, during, after)
+    }
+    facts["same_after"] = before == after
+    needed = ("started", "rendering_all_along", "project_known", "stopped", "answers_after")
+    return verdict(facts, *needed, "same_after")
 
 
 def check_proxy_link(bench):
@@ -573,6 +710,15 @@ def check_media_storage(bench):
     known = rushes.Known(bench.project, [folder])
     facts["added"] = len(clips) == 1
     facts["found_again"] = all(known.has(rushes.inside(path, [folder])) for path in entries)
+    # Recorded: another way to one clip, where Resolve lists the images one by one.
+    for number in range(1, 4):
+        write_image(bench.path("pattern", f"shot.{number:04d}.png"), 64, 64)
+    pattern = {"FilePath": bench.path("pattern", "shot.%04d.png"), "StartIndex": 1, "EndIndex": 3}
+    kind, clips = kind_of(bridge.call, bench.pool, "ImportMedia", [pattern])
+    clips = clips if kind == "value" else []
+    facts["clips_by_pattern"] = len(clips)
+    paths = [bridge.clip_path(clip) or "" for clip in clips]
+    facts["sequence_by_pattern"] = any(len(rushes.files_of(path)) > 1 for path in paths)
     return verdict(facts, "one_entry", "read_as_sequence", "added", "found_again")
 
 
@@ -642,7 +788,8 @@ def check_proxy_command(bench):
     shutil.copyfile(bench.rendered, original)
     clip = bench.import_file(original)
     project = bench.project
-    theirs = bridge.call(project, "AddRenderJob")
+    facts = {}
+    theirs = bench.add_job(facts)
     session = BenchSession(bench)
     output = os.path.dirname(bench.path("proxies", "Proxy", "file"))
     tag = "Banc proxy check"
@@ -657,7 +804,8 @@ def check_proxy_command(bench):
     }
     before = bridge.call(project, "GetRenderJobList") or []
     fields = sorted(before[0]) if before else []
-    facts = {"their_job_added": bool(theirs), "job_fields": fields}
+    facts = {"tries_to_add_the_job": facts["tries_to_add_the_job"]}
+    facts.update(their_job_added=bool(theirs), job_fields=fields)
     render_as_banc_does(session, request, facts)
     facts["cleaned"] = rushes.clean(session, tag, output) == "clean"
     facts["queue_unchanged"] = bridge.call(project, "GetRenderJobList") == before
@@ -859,12 +1007,30 @@ def drp_content(path):
         return sorted((one.filename, one.file_size, one.CRC) for one in archive.infolist())
 
 
-def check_versions(bench):
-    """Exports the temporary project, closed, twice, and brings it back beside itself.
+def same_export(first, second):
+    there = os.path.isfile(first) and os.path.isfile(second)
+    return there and drp_content(first) == drp_content(second)
 
-    `same_content_twice` false means that Banc publishes a version at each
-    closing, changed or not, four an hour at most. `new_id` false means that
-    a restored project passes for the original by its identifier.
+
+def drp_differences(first, second):
+    """The files of Resolve that are not the same in two .drp, by their name."""
+    if not (os.path.isfile(second) and zipfile.is_zipfile(first) and zipfile.is_zipfile(second)):
+        return []
+    names = {entry[0] for entry in set(drp_content(first)) ^ set(drp_content(second))}
+    # A folder may have the name of a bin or of a timeline.
+    return sorted({name if "/" not in name else "in a folder" for name in names})
+
+
+def check_versions(bench):
+    """Exports the temporary project several times, and brings it back beside itself.
+
+    Banc compares two exports to know whether something changed. What it finds
+    is only recorded: a difference costs a version, and never misses a change.
+    `same_content_twice` is of the project open, then closed,
+    `same_content_closed` of the closed one twice, and `same_content_reopened`
+    with an opening in between, which is what a person does who changes
+    nothing. `new_id` false means that a restored project passes for the
+    original by its identifier.
     """
     manager = bench.manager
     name = bridge.need(bench.project, "GetName")
@@ -872,16 +1038,18 @@ def check_versions(bench):
     timelines = int(bridge.need(bench.project, "GetTimelineCount"))
     if not bridge.call(manager, "SaveProject"):
         return NOT_TRIED, {"reason": "the temporary project could not be saved"}
-    first, second = bench.path("versions", "1.drp"), bench.path("versions", "2.drp")
+    first, second, third, last = (bench.path("versions", f"{n}.drp") for n in range(1, 5))
     facts = {"exported_open": bool(bridge.call(manager, "ExportProject", name, first, True))}
     bridge.call(manager, "CloseProject", bench.project)
     facts["exported_closed"] = bool(bridge.call(manager, "ExportProject", name, second, True))
     facts["files_written"] = os.path.isfile(first) and os.path.isfile(second)
     facts["still_closed"] = bridge.keep_open(manager, False) is None
     if facts["files_written"]:
-        contents = drp_content(first), drp_content(second)
         facts["is_zip"] = zipfile.is_zipfile(first)
-        facts["same_content_twice"] = contents[0] == contents[1]
+        facts["same_content_twice"] = drp_content(first) == drp_content(second)
+        facts["parts_that_differ"] = drp_differences(first, second)
+        bridge.call(manager, "ExportProject", name, third, True)
+        facts["same_content_closed"] = same_export(second, third)
     restored = name + " restored"
     facts["imported"] = bool(bridge.call(manager, "ImportProject", second, restored))
     facts["listed"] = restored in bridge.project_names(manager)
@@ -898,10 +1066,15 @@ def check_versions(bench):
     facts["copy_deleted"] = bool(bridge.call(manager, "DeleteProject", restored))
     if project is None:
         return DIFFERS, facts
+    bridge.call(manager, "CloseProject", project)
+    bridge.call(manager, "ExportProject", name, last, True)
+    facts["same_content_reopened"] = same_export(second, last)
+    facts["parts_changed_by_opening"] = drp_differences(second, last)
+    project = bridge.need(manager, "LoadProject", name)
     bench.project = project
     bench.pool = bridge.need(project, "GetMediaPool")
-    # Recorded only: Banc compares a file that is no zip as a whole.
-    needed = [key for key in facts if key != "is_zip"]
+    recorded = ("is_zip", "parts_that_differ", "parts_changed_by_opening")
+    needed = [key for key in facts if key not in recorded and not key.startswith("same_content")]
     return (WORKS if copy is not None and all(facts[key] for key in needed) else DIFFERS), facts
 
 
@@ -936,9 +1109,11 @@ def check_select_library(bench):
         return NOT_TRIED, {"reason": "the temporary project could not be saved"}
     facts["accepted"] = bool(bridge.call(bench.manager, "SetCurrentDatabase", entry))
     facts["still_current"] = bridge.current_database(bench.manager) == wanted
-    # Banc waits for no open project: this tells what Resolve calls none.
+    # Recorded: Resolve may open its project without a name, which counts as none.
     facts["no_project_after"] = bridge.call(bench.manager, "GetCurrentProject") is None
-    return verdict(facts, "current_in_list", "accepted", "still_current", "no_project_after")
+    facts["nothing_to_keep_after"] = bridge.keep_open(bench.manager, False) is None
+    needed = ("current_in_list", "accepted", "still_current", "nothing_to_keep_after")
+    return verdict(facts, *needed)
 
 
 # In this order: some use what an earlier one left in the workbench.
@@ -957,6 +1132,7 @@ CHECKS = (
     ("proxy_format", check_proxy_format),
     ("render", check_render),
     ("render_queue", check_render_queue),
+    ("during_render", check_during_render),
     ("proxy_link", check_proxy_link),
     ("media_storage", check_media_storage),
     ("asset_bins", check_asset_bins),
@@ -973,17 +1149,34 @@ CHECKS = (
 )
 
 
+def answers_again(manager):
+    """Waits until Resolve says which library is open, as after a render."""
+    return until(lambda: bridge.call(manager, "GetCurrentDatabase") is not None)
+
+
+def let_renders_end(manager, project):
+    """Waits for the real end of what a check started: before that, Resolve
+    saves, closes and deletes nothing. False if it does not answer again."""
+    if bridge.is_rendering(project) and not bridge.wait_for_end(project, TIME_TO_END):
+        bridge.stop_rendering(project)
+    return bool(answers_again(manager))
+
+
 def run_checks(bench):
     deadline = time.monotonic() + TIME_FOR_CHECKS
     results = []
+    stuck = False
     for name, function in CHECKS:
-        if time.monotonic() > deadline:
+        if stuck:
+            status, facts = NOT_TRIED, {"reason": "Resolve did not answer again after a render"}
+        elif time.monotonic() > deadline:
             status, facts = NOT_TRIED, {"reason": "out of time"}
         else:
             try:
                 status, facts = function(bench)
             except Exception as error:
                 status, facts = FAILED, {"error": bridge.describe_error(error)}
+            stuck = not attempt(let_renders_end, bench.manager, bench.project)
         results.append({"name": name, "status": status, "facts": facts})
     for name, reason in NOT_TRIED_HERE:
         results.append({"name": name, "status": NOT_TRIED, "facts": {"reason": reason}})
@@ -998,26 +1191,74 @@ def attempt(function, *args):
         return None
 
 
+def until(function, *args):
+    """Tries again for a few seconds: Resolve may still hold what it had open."""
+    deadline = time.monotonic() + TIME_TO_LET_GO
+    while True:
+        done = attempt(function, *args)
+        if done or time.monotonic() > deadline:
+            return done
+        time.sleep(0.5)
+
+
 def our_projects(manager):
-    names = attempt(bridge.call, manager, "GetProjectListInCurrentFolder") or []
-    return sorted(name for name in names if name.startswith(PREFIX))
+    """In all the folders. What was found, if one of them cannot be opened."""
+    found = set()
+
+    def look():
+        for names in bridge.folders(manager):
+            found.update(name for name in names if name.startswith(PREFIX))
+
+    attempt(look)
+    return sorted(found)
+
+
+def is_open(manager, identifier):
+    current = bridge.call(manager, "GetCurrentProject")
+    return current is not None and bridge.need(current, "GetUniqueId") == identifier
+
+
+def close(manager, project, identifier):
+    if is_open(manager, identifier):
+        bridge.call(manager, "CloseProject", project)
+    return not is_open(manager, identifier)
+
+
+def reopen(manager, previous, temporary):
+    """Opens the project of the person, wherever it is. Another may have its name."""
+    if is_open(manager, previous["id"]):
+        return True
+    if not is_open(manager, temporary) and bridge.keep_open(manager, False) is not None:
+        # The person opened something else meanwhile, perhaps with work in it.
+        return False
+    for names in bridge.folders(manager):
+        if previous["name"] in names:
+            bridge.call(manager, "LoadProject", previous["name"])
+            if is_open(manager, previous["id"]):
+                return True
+    return False
+
+
+def delete(manager, name):
+    if bridge.go_to(manager, name):
+        bridge.call(manager, "DeleteProject", name)
+    return not bridge.is_in_library(manager, name)
 
 
 def clean_up(manager, project, name, previous):
     """Deletes the temporary project, and only it, then opens the previous one again."""
-    if attempt(bridge.call, project, "IsRenderingInProgress"):
-        attempt(bridge.call, project, "StopRendering")
-    attempt(bridge.call, manager, "CloseProject", project)
-    reopened = None
-    if previous is not None:
-        opened = attempt(bridge.call, manager, "LoadProject", previous["name"])
-        identifier = None if opened is None else attempt(bridge.call, opened, "GetUniqueId")
-        reopened = identifier == previous["id"]
-    attempt(bridge.call, manager, "DeleteProject", name)
+    identifier = attempt(bridge.need, project, "GetUniqueId")
+    attempt(let_renders_end, manager, project)
+    until(close, manager, project, identifier)
+    # None when no project was open.
+    reopened = None if previous is None else bool(until(reopen, manager, previous, identifier))
+    # After the other one is open: Resolve has let go of this one.
+    until(delete, manager, name)
     left = our_projects(manager)
+    if bridge.has(manager, "GotoRootFolder"):
+        attempt(bridge.call, manager, "GotoRootFolder")
     return {
         "temporary_project_deleted": name not in left,
-        # None when no project was open.
         "previous_project_reopened": reopened,
         # Left by a check that was interrupted. To delete by hand.
         "leftover_projects": left,
@@ -1034,6 +1275,8 @@ def check(_request):
             "version": bridge.need(resolve, "GetVersionString"),
         },
     }
+    # Fails during a render of the person's: nothing can be saved then.
+    bridge.current_database(manager)
     page = attempt(bridge.call, resolve, "GetCurrentPage")
     previous = None
     current = bridge.call(manager, "GetCurrentProject")
