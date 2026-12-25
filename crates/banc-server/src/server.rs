@@ -19,6 +19,7 @@ use crate::backup::{self, Backups};
 use crate::cache::{self, Cache, OffersProtocol, SourceProtocol};
 use crate::config::Config;
 use crate::control::ControlProtocol;
+use crate::invite_page::InvitePage;
 use crate::library::{self, Library};
 use crate::packages::PackagesProtocol;
 use crate::state::{AppState, Clock, SetupToken};
@@ -92,6 +93,7 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         config.packages_dir(),
     )?;
     state.trusted_proxies = config.http.trusted_proxies.clone();
+    state.invite_page = config.invite_page.clone().map(InvitePage::new);
     state.library = Library::new(&config.collaboration);
     let cache = Cache::open(config, &state.db()).context("opening the file cache")?;
     state.cache = cache;

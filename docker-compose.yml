@@ -12,6 +12,9 @@ services:
       - BANC_DOMAIN=${BANC_DOMAIN:-}
       # Optional, see "Address behind a proxy" in docs/server.md.
       - BANC_TRUSTED_PROXIES=${BANC_TRUSTED_PROXIES:-}
+      # Optional: the page that an invitation links to, `off` for none. See
+      # docs/server.md.
+      - BANC_INVITE_PAGE=${BANC_INVITE_PAGE:-}
       # Optional: disk space of the media cache, in GB. See docs/server.md.
       - BANC_CACHE_QUOTA_GB=${BANC_CACHE_QUOTA_GB:-0}
     expose:

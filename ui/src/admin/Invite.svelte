@@ -71,6 +71,7 @@
         {t('invites.once', { when: whenText(created.invite.expires_at, team.now) })}
       </strong>
     </p>
+    {#if created.page_missing}<p class="warn">{t('invites.page_missing')}</p>{/if}
     {@render secret('link', created.link)}
     <Fold title={t('invites.by_hand')}>
       <div class="stack">

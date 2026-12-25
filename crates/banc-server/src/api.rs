@@ -592,8 +592,12 @@ fn default_machine_role() -> MachineRole {
 #[derive(Serialize)]
 struct InviteCreated {
     invite: store::InviteRow,
-    /// Shown once: the server only keeps the token's hash.
+    /// Shown once: the server only keeps the token's hash. To the page that
+    /// helps to install Banc, or `banc://` for a depot or without that page.
     link: String,
+    /// The page was wanted and does not answer: this link needs Banc on the
+    /// computer.
+    page_missing: bool,
     key: String,
     server: String,
 }
@@ -611,6 +615,11 @@ async fn create_invite(
             "open the server through its https:// address",
         )
     })?;
+    // The link of a depot is pasted, never clicked.
+    let page = match &state.invite_page {
+        Some(page) if request.machine_role != MachineRole::Depot => Some(page.found().await),
+        _ => None,
+    };
     let db = state.db();
     let admin_key = store::admin_key(&db)?.ok_or_else(|| {
         ApiError::new(
@@ -637,7 +646,11 @@ async fn create_invite(
     };
     Ok(Json(InviteCreated {
         invite: row,
-        link: invite.link(),
+        link: match page {
+            Some(Some(page)) => invite.page_link(page),
+            _ => invite.link(),
+        },
+        page_missing: page == Some(None),
         key: invite.key(),
         server: invite.server,
     }))

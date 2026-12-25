@@ -17,6 +17,7 @@ pub mod db;
 pub mod diagnostics;
 pub mod erasure;
 pub mod history;
+pub mod invite_page;
 pub mod library;
 pub mod news;
 pub mod notices;

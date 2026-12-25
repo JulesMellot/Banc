@@ -13,6 +13,12 @@ data_dir = "/var/lib/banc"
 # creates the first admin.
 public_url = "https://banc.mycompany.com"
 
+# Page that helps a person install Banc and join: an invitation links to it.
+# The server only checks that it answers. Without this key, or while the page
+# does not answer, an invitation is a banc:// link, which does nothing on a
+# computer without Banc.
+invite_page = "https://julesmellot.github.io/Banc/"
+
 [http]
 # API and web admin. TLS (port 443) is terminated in front of the server.
 listen = "127.0.0.1:8080"

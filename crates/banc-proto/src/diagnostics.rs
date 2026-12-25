@@ -88,6 +88,7 @@ pub enum Code {
     InternalError,
     InvitationCreated,
     InvitationRevoked,
+    InvitePageMissing,
     LibraryAvailable,
     LibraryHeld,
     LibraryJoined,

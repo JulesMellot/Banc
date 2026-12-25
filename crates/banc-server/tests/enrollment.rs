@@ -38,12 +38,18 @@ struct Harness {
 
 impl Harness {
     async fn start(relay: bool) -> Self {
+        Self::start_with(relay, "").await
+    }
+
+    /// `settings`: more lines for the top of the configuration.
+    async fn start_with(relay: bool, settings: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("data");
         let text = format!(
             r#"
             data_dir = '{}'
             public_url = "http://localhost:8080"
+            {settings}
             [http]
             listen = "127.0.0.1:0"
             [iroh]
@@ -409,6 +415,59 @@ async fn enrollment_then_control_channel_then_revocation() {
     assert_eq!(close_code(&again).await, u64::from(close::UNKNOWN_MACHINE));
 
     endpoint.close().await;
+    harness.server.shutdown().await.unwrap();
+}
+
+/// A link to the page only while the page is there, and never for a depot,
+/// whose link is pasted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invitation_links_to_the_page_once_it_answers() {
+    let there = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shown = there.clone();
+    let page = axum::Router::new().route(
+        "/Banc/",
+        axum::routing::get(move || {
+            let there = shown.load(Ordering::SeqCst);
+            async move {
+                if there {
+                    (
+                        StatusCode::OK,
+                        r#"<meta name="banc-invitation" content="1" />"#,
+                    )
+                } else {
+                    (StatusCode::NOT_FOUND, "")
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let page_url = format!("http://{}/Banc/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, page).await });
+
+    let harness = Harness::start_with(false, &format!("invite_page = '{page_url}'")).await;
+    let cookie = harness.first_admin().await;
+    let admin = SecretKey::generate();
+    harness.register_admin_key(&cookie, &admin).await;
+    for (answers, role, start, missing) in [
+        (false, "workstation", "banc://join?", true),
+        (true, "workstation", page_url.as_str(), false),
+        (true, "render", page_url.as_str(), false),
+        (true, "depot", "banc://join?", false),
+    ] {
+        there.store(answers, Ordering::SeqCst);
+        let body = json!({ "user_name": "Léa", "person_role": "editor", "machine_role": role });
+        let path = "/api/v1/admin/invites";
+        let (status, _, json) = harness
+            .call(Method::POST, path, Some(body), Some(&cookie))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        let link = json["link"].as_str().unwrap();
+        assert!(link.starts_with(start), "{role}: {link}");
+        assert_eq!(json["page_missing"], missing, "{role}");
+        let (server, key) = (json["server"].as_str(), json["key"].as_str());
+        let by_hand = Invite::from_server_and_key(server.unwrap(), key.unwrap()).unwrap();
+        assert_eq!(Invite::parse_link(link), Ok(by_hand));
+    }
     harness.server.shutdown().await.unwrap();
 }
 

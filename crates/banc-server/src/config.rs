@@ -32,6 +32,11 @@ pub struct Config {
     /// creates the first admin.
     #[serde(default)]
     pub public_url: Option<String>,
+    /// Page that helps a person install Banc and join. An invitation links to
+    /// it as long as it answers. When absent, invitations are `banc://` links,
+    /// which do nothing on a computer without Banc.
+    #[serde(default)]
+    pub invite_page: Option<String>,
     #[serde(default)]
     pub http: HttpConfig,
     #[serde(default)]
@@ -243,6 +248,11 @@ impl Config {
             .map(normalize_server)
             .transpose()
             .map_err(|_| ConfigError::Invalid("public_url must be an https:// address"))?;
+        config.invite_page = config
+            .invite_page
+            .as_deref()
+            .map(page_address)
+            .transpose()?;
         if let Some(url) = &config.relay.url {
             let url = normalize_server(url)
                 .map_err(|_| ConfigError::Invalid("relay.url must be an https:// address"))?;
@@ -313,6 +323,14 @@ impl Config {
     }
 }
 
+/// The address of the page, with the slash at its end that its host would
+/// otherwise add with a redirect.
+fn page_address(url: &str) -> Result<String, ConfigError> {
+    normalize_server(url)
+        .map(|url| format!("{url}/"))
+        .map_err(|_| ConfigError::Invalid("invite_page must be an https:// address"))
+}
+
 /// `localhost:5432`, `10.0.0.2:5432`, `[::1]:5432`. The name itself is only
 /// looked up when a tunnel opens: the database may start after the server.
 fn is_host_port(text: &str) -> bool {
@@ -364,6 +382,27 @@ mod tests {
             config.relay_url().as_deref(),
             Some("https://banc.example.com")
         );
+    }
+
+    #[test]
+    fn page_of_the_invitations() {
+        assert_eq!(parse(MINIMAL).unwrap().invite_page, None);
+        let with = |page: &str| parse(&format!("{MINIMAL}invite_page = \"{page}\"\n"));
+        for page in [
+            "https://example.github.io/Banc",
+            "https://example.github.io/Banc/",
+        ] {
+            let page = with(page).unwrap().invite_page;
+            assert_eq!(page.as_deref(), Some("https://example.github.io/Banc/"));
+        }
+        for page in [
+            "",
+            "example.github.io",
+            "http://example.com/",
+            "https://a/#b",
+        ] {
+            assert!(with(page).is_err(), "{page}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ use crate::backup::Backups;
 use crate::cache::Cache;
 use crate::client_address::Network;
 use crate::control::Registry;
+use crate::invite_page::InvitePage;
 use crate::library::Library;
 use crate::presence::Present;
 use crate::renders::Board;
@@ -70,6 +71,8 @@ pub struct AppState {
     pub library: Option<Library>,
     /// Version of the latest manifest: connected agents follow it.
     pub manifest_version: watch::Sender<u64>,
+    /// The page an invitation links to, if there is one.
+    pub invite_page: Option<InvitePage>,
     /// Failed admin sign-ins.
     pub throttle: Throttle,
     /// Proxies whose `X-Forwarded-For` is believed.
@@ -125,6 +128,7 @@ impl AppState {
             cache: None,
             library: None,
             manifest_version: watch::Sender::new(latest),
+            invite_page: None,
             throttle: Throttle::new()?,
             trusted_proxies: Vec::new(),
         })
