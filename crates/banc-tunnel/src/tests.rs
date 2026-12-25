@@ -102,7 +102,7 @@ impl Tunnel {
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = listener.local_addr().unwrap();
-        let entry = tokio::spawn(entry::serve(listener, dial, report));
+        let entry = tokio::spawn(async move { entry::serve(&listener, None, dial, report).await });
         Self {
             local,
             entry,

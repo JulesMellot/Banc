@@ -82,11 +82,12 @@ impl<D> Drop for CloseOnDrop<D> {
 }
 
 /// Carries the connections of `listener` through the connection that `dial`
-/// opens. Never ends by itself: dropping the future closes the port, every
-/// TCP connection and the iroh connection.
+/// opens, `first` before them if it was already accepted. Never ends by itself:
+/// dropping the future closes every TCP connection and the iroh connection. The
+/// port is the caller's.
 ///
 /// `report` gets `Ok` when the database answers, and the reason otherwise.
-pub async fn serve<D, F>(listener: TcpListener, dial: D, report: Report)
+pub async fn serve<D, F>(listener: &TcpListener, first: Option<TcpStream>, dial: D, report: Report)
 where
     D: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = Result<Connection, String>> + Send + 'static,
@@ -97,6 +98,17 @@ where
     });
     let _close = CloseOnDrop(shared.clone());
     let mut carried = JoinSet::new();
+    let start = |carried: &mut JoinSet<()>, tcp: TcpStream| {
+        let (shared, report) = (shared.clone(), report.clone());
+        carried.spawn(async move {
+            if let Err(failure) = carry(tcp, &shared, &report).await {
+                report(Err(failure));
+            }
+        });
+    };
+    if let Some(tcp) = first {
+        start(&mut carried, tcp);
+    }
     loop {
         tokio::select! {
             Some(_) = carried.join_next(), if !carried.is_empty() => {}
@@ -106,12 +118,7 @@ where
                     tokio::time::sleep(ACCEPT_PAUSE).await;
                     continue;
                 };
-                let (shared, report) = (shared.clone(), report.clone());
-                carried.spawn(async move {
-                    if let Err(failure) = carry(tcp, &shared, &report).await {
-                        report(Err(failure));
-                    }
-                });
+                start(&mut carried, tcp);
             }
         }
     }

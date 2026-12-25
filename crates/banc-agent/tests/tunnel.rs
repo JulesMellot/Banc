@@ -225,12 +225,25 @@ fn places(root: &Path) -> Places {
 impl Agent {
     /// Joins the team under `name`, with Resolve closed.
     async fn join(server: &Server, name: &str, token: u8, role: MachineRole) -> Self {
-        let dir = tempfile::tempdir().unwrap();
         // Two agents on one machine: a port each, instead of 127.0.0.2:5432.
         let library = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap();
+        let check = Duration::from_millis(50);
+        Self::join_on(server, name, token, role, library, check).await
+    }
+
+    /// The same with the port of the library and the time between two looks.
+    async fn join_on(
+        server: &Server,
+        name: &str,
+        token: u8,
+        role: MachineRole,
+        library: SocketAddr,
+        check: Duration,
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
         let resolve = Arc::new(AtomicBool::new(false));
         let socket = banc_platform::local::endpoint_in(dir.path(), "agent");
         let config = Config {
@@ -251,7 +264,7 @@ impl Agent {
                     let resolve = resolve.clone();
                     Arc::new(move || Some(resolve.load(Ordering::SeqCst)))
                 },
-                check: Duration::from_millis(50),
+                check,
             },
         };
         let (stop, stopped) = oneshot::channel::<()>();
@@ -346,6 +359,16 @@ impl Agent {
         TcpStream::connect(self.library).await.is_err()
     }
 
+    /// The port may listen for Resolve, but nothing answers.
+    async fn is_refused(&self) -> bool {
+        let Ok(mut tcp) = TcpStream::connect(self.library).await else {
+            return true;
+        };
+        let _ = tcp.write_all(b"?").await;
+        assert_cut(&mut tcp).await;
+        true
+    }
+
     async fn stop(self) {
         let _ = self.stop.send(());
         self.task.await.unwrap().unwrap();
@@ -365,6 +388,17 @@ async fn exchange(tcp: &mut TcpStream, message: &[u8]) {
     assert_eq!(answer, message);
 }
 
+/// Waits without connecting: that would count as a knock.
+async fn until_listening(address: SocketAddr) {
+    for _ in 0..200 {
+        if TcpListener::bind(address).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("nothing listens on {address}");
+}
+
 async fn assert_cut(tcp: &mut TcpStream) {
     let mut byte = [0];
     let read = within(tcp.read(&mut byte)).await;
@@ -380,7 +414,8 @@ async fn two_workstations_reach_the_library_until_one_is_revoked() {
 
     // Nothing while Resolve is closed.
     lea.wait_tunnel(TunnelState::WaitingForResolve).await;
-    assert!(lea.is_closed().await);
+    assert!(lea.is_refused().await);
+    assert_eq!(database.open.load(Ordering::SeqCst), 0);
 
     lea.set_resolve(true);
     tom.set_resolve(true);
@@ -409,11 +444,11 @@ async fn two_workstations_reach_the_library_until_one_is_revoked() {
     lea.wait_tunnel(TunnelState::Off).await;
     assert!(lea.is_closed().await);
 
-    // Resolve closes: so does the port.
+    // Resolve closes: so does the way.
     tom.set_resolve(false);
     tom.wait_tunnel(TunnelState::WaitingForResolve).await;
     assert_cut(&mut b).await;
-    assert!(tom.is_closed().await);
+    assert!(tom.is_refused().await);
     database.wait_open(0).await;
 
     lea.stop().await;
@@ -503,11 +538,37 @@ async fn the_relay_is_enough() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resolve_finds_its_library_at_its_very_start() {
+    let database = Database::start().await;
+    let server = Server::start(Some(database.address), false).await;
+    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let library = free.local_addr().unwrap();
+    drop(free);
+    // Nobody looks for Resolve again during this test.
+    let check = Duration::from_secs(3600);
+    let role = MachineRole::Workstation;
+    let lea = Agent::join_on(&server, "lea", 1, role, library, check).await;
+    lea.wait_tunnel(TunnelState::WaitingForResolve).await;
+    until_listening(library).await;
+
+    lea.set_resolve(true);
+    let mut tcp = lea.open().await;
+    exchange(&mut tcp, b"first try").await;
+    lea.wait_tunnel(TunnelState::Open).await;
+    lea.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_port_already_taken_is_reported_then_used_once_free() {
     let database = Database::start().await;
     let server = Server::start(Some(database.address), false).await;
-    let lea = Agent::join(&server, "lea", 1, MachineRole::Workstation).await;
-    let other = TcpListener::bind(lea.library).await.unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (library, check) = (other.local_addr().unwrap(), Duration::from_millis(50));
+    let role = MachineRole::Workstation;
+    let lea = Agent::join_on(&server, "lea", 1, role, library, check).await;
+    // Nobody needs it yet.
+    lea.wait_tunnel(TunnelState::WaitingForResolve).await;
     lea.set_resolve(true);
     lea.wait_tunnel(TunnelState::PortTaken).await;
     drop(other);

@@ -1,9 +1,13 @@
 //! The way to the shared library: a local PostgreSQL port that comes out on
-//! the server's database, open only while Resolve runs.
+//! the server's database, only while Resolve runs.
 //!
 //! Nothing here runs unless the server says it has a database. Then the
 //! agent looks for Resolve every [`CHECK`], since no system announces the
-//! start of a program. The agent never says where the tunnel leads.
+//! start of a program. That is too late for Resolve, which goes to its last
+//! library as soon as it starts and does not try again: the port listens
+//! before it, and a connection makes the agent look at once. Anything else
+//! that knocks while Resolve is closed is hung up on, and the server is not
+//! called. The agent never says where the tunnel leads.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -12,14 +16,15 @@ use std::time::Duration;
 use banc_proto::local::TunnelState;
 use banc_tunnel::entry::{self, Failure};
 use iroh::Endpoint;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 use crate::control::{server_addr, Link};
 use crate::state::Enrolled;
 use crate::Shared;
 
-/// Resolve takes longer than this to start.
 pub const CHECK: Duration = Duration::from_secs(10);
+/// After a connection that was not Resolve's: looking for it has a cost.
+const KNOCK_PAUSE: Duration = Duration::from_secs(1);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Whether DaVinci Resolve is running, `None` when the OS cannot tell.
@@ -71,9 +76,12 @@ async fn follow_resolve(
     settings: &Settings,
 ) {
     shared.set_tunnel(TunnelState::WaitingForResolve);
+    let mut port = None;
     loop {
-        until_resolve(settings, true).await;
+        let first = until_wanted(settings, &mut port).await;
         if is_ahead(shared).await {
+            // Closed, for Resolve not to wait for an answer.
+            port = None;
             if shared.set_tunnel(TunnelState::Held) != TunnelState::Held {
                 tracing::warn!(name: "library_held", "this Resolve is ahead of the shared library: tunnel closed until the change of version");
             }
@@ -83,7 +91,11 @@ async fn follow_resolve(
             }
             continue;
         }
-        let listener = match listen(settings.address).await {
+        let ready = match port.take() {
+            Some(listener) => Ok(listener),
+            None => listen(settings.address).await,
+        };
+        let listener = match ready {
             Ok(listener) => listener,
             Err(error) => {
                 report_port(shared, settings.address, &error);
@@ -98,18 +110,53 @@ async fn follow_resolve(
         shared.set_tunnel(TunnelState::Open);
         tracing::info!(name: "tunnel_opened", address = %settings.address, "Resolve is open: tunnel to the shared library opened");
         tokio::select! {
-            () = carry(endpoint, enrolled, shared, listener) => {}
-            () = until_resolve(settings, false) => {}
+            () = carry(endpoint, enrolled, shared, &listener, first) => {}
+            () = until_closed(settings) => {}
         }
+        port = Some(listener);
         shared.set_tunnel(TunnelState::WaitingForResolve);
         tracing::info!(name: "tunnel_closed", "Resolve is closed: tunnel closed");
     }
 }
 
-/// Returns once Resolve is known to run, or known not to. An unknown answer
-/// changes nothing.
-async fn until_resolve(settings: &Settings, running: bool) {
-    while resolve(settings).await != Some(running) {
+/// Returns once Resolve is known to run, with its connection if that is what
+/// told. Keeps the port listening meanwhile. A port that cannot be opened is
+/// only told once Resolve needs it.
+async fn until_wanted(settings: &Settings, port: &mut Option<TcpListener>) -> Option<TcpStream> {
+    loop {
+        if resolve(settings).await == Some(true) {
+            return None;
+        }
+        if port.is_none() {
+            *port = listen(settings.address).await.ok();
+        }
+        tokio::select! {
+            tcp = knock(port.as_ref()) => {
+                if resolve(settings).await == Some(true) {
+                    return Some(tcp);
+                }
+                drop(tcp);
+                tokio::time::sleep(KNOCK_PAUSE.min(settings.check)).await;
+            }
+            () = tokio::time::sleep(settings.check) => {}
+        }
+    }
+}
+
+/// The next connection to the port. Never without a port.
+async fn knock(port: Option<&TcpListener>) -> TcpStream {
+    if let Some(listener) = port {
+        if let Ok((tcp, _)) = listener.accept().await {
+            return tcp;
+        }
+    }
+    std::future::pending().await
+}
+
+/// Returns once Resolve is known not to run. An unknown answer changes
+/// nothing.
+async fn until_closed(settings: &Settings) {
+    while resolve(settings).await != Some(false) {
         tokio::time::sleep(settings.check).await;
     }
 }
@@ -170,7 +217,8 @@ async fn carry(
     endpoint: &Endpoint,
     enrolled: &Enrolled,
     shared: &Arc<Shared>,
-    listener: TcpListener,
+    listener: &TcpListener,
+    first: Option<TcpStream>,
 ) {
     let addr = server_addr(enrolled);
     let endpoint = endpoint.clone();
@@ -213,7 +261,7 @@ async fn carry(
             }
         }
     });
-    entry::serve(listener, dial, report).await;
+    entry::serve(listener, first, dial, report).await;
 }
 
 #[cfg(test)]
@@ -234,14 +282,15 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_answer_neither_opens_nor_closes() {
         let settings = Settings {
+            address: "127.0.0.1:0".parse().unwrap(),
             resolve: Arc::new(|| None),
             check: Duration::from_millis(1),
-            ..Settings::default()
         };
-        for running in [true, false] {
-            let wait = until_resolve(&settings, running);
-            let waited = tokio::time::timeout(Duration::from_millis(50), wait).await;
-            assert!(waited.is_err(), "{running}");
-        }
+        let wait = Duration::from_millis(50);
+        let mut port = None;
+        let opened = tokio::time::timeout(wait, until_wanted(&settings, &mut port)).await;
+        assert!(opened.is_err());
+        let closed = tokio::time::timeout(wait, until_closed(&settings)).await;
+        assert!(closed.is_err());
     }
 }
