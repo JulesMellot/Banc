@@ -152,11 +152,13 @@ fn code<T>(result: Result<T>) -> String {
 }
 
 fn reasons(plan: &Plan) -> Vec<(&str, Reason)> {
-    let name = |path: &str| path.rfind('/').map_or(0, |at| at + 1);
     let mut found: Vec<_> = plan
         .left_out
         .iter()
-        .map(|left| (&left.path[name(&left.path)..], left.reason))
+        .map(|left| {
+            let name = Path::new(&left.path).file_name().unwrap();
+            (name.to_str().unwrap(), left.reason)
+        })
         .collect();
     found.sort_by_key(|(name, _)| *name);
     found
@@ -305,6 +307,18 @@ fn only_a_whole_card_may_be_formatted_one_day() {
         .collect();
     loose.sort_unstable();
     assert_eq!(loose, [("card", false), ("rushes", true)]);
+}
+
+#[test]
+fn a_path_is_shown_as_its_system_writes_it() {
+    let shown = |path| inside(Path::new("disk"), path).display().to_string();
+    let written = |names: &[&str]| names.join(std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(
+        shown("in/sub/.hidden"),
+        written(&["disk", "in", "sub", ".hidden"])
+    );
+    assert_eq!(shown("in/"), written(&["disk", "in"]));
+    assert_eq!(shown(""), "disk");
 }
 
 #[test]

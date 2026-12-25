@@ -228,7 +228,7 @@ impl Drops {
     fn walk(&mut self, drop: &mut Dropped) -> Result<()> {
         let mut folders = vec![(drop.root.clone(), String::new())];
         while let Some((folder, prefix)) = folders.pop() {
-            let shown = |path: &str| drop.root.join(path).display().to_string();
+            let shown = |path: &str| inside(&drop.root, path).display().to_string();
             let Ok(entries) = fs::read_dir(&folder) else {
                 self.leave(shown(prefix.trim_end_matches('/')), Reason::Unreadable);
                 continue;
@@ -284,6 +284,14 @@ impl Drops {
         }
         hasher.finalize().into()
     }
+}
+
+/// A path with `/`, under a folder of this system. `join` alone would keep the
+/// `/` on Windows, and add one at the end for the folder itself.
+fn inside(root: &Path, path: &str) -> PathBuf {
+    let mut whole = root.to_owned();
+    whole.extend(path.split('/').filter(|name| !name.is_empty()));
+    whole
 }
 
 fn name_of(path: &Path) -> Option<String> {
@@ -342,17 +350,13 @@ impl Sorted {
 
     /// Of a group that goes with the rushes.
     fn order(&self, group: &Group, choice: &Choice) -> Order {
-        let mut source = self.drops.dropped[group.dropped].root.clone();
-        source.extend(group.root.split('/').filter(|name| !name.is_empty()));
+        let source = inside(&self.drops.dropped[group.dropped].root, &group.root);
         let order = Order::card(source, choice.day, choice.camera.clone());
         if group.kind == Kind::Card {
             return order;
         }
-        let inside = group.root.len() + usize::from(!group.root.is_empty());
-        let files = group
-            .files
-            .iter()
-            .map(|(_, path)| path[inside..].to_owned());
+        let start = group.root.len() + usize::from(!group.root.is_empty());
+        let files = group.files.iter().map(|(_, path)| path[start..].to_owned());
         Order {
             only: Some(files.collect()),
             loose: true,
@@ -369,9 +373,7 @@ impl Sorted {
     ) -> impl Iterator<Item = Result<Asset, String>> + 'a {
         group.files.iter().map(move |(number, path)| {
             let drop = &self.drops.dropped[*number];
-            let from = path
-                .split('/')
-                .fold(drop.root.clone(), |at, name| at.join(name));
+            let from = inside(&drop.root, path);
             match target(drop, path, folder) {
                 Some(target) => Ok(Asset {
                     from,
@@ -395,7 +397,7 @@ impl Sorted {
         Shown {
             kind: group.kind,
             name,
-            source: drop.map(|drop| drop.root.join(&group.root).display().to_string()),
+            source: drop.map(|drop| inside(&drop.root, &group.root).display().to_string()),
             files: group.files.len(),
             bytes: group.bytes,
             names: names
