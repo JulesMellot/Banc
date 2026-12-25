@@ -10,7 +10,7 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.97"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/JulesMellot/Banc"
 
 [workspace.dependencies]

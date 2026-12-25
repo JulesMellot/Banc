@@ -5,7 +5,7 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.97"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Noncommercial-1.0.0"
 
 # Separate from the repository's workspace: see the root Cargo.toml.
 [workspace]
