@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+use banc_proto::collaborators::OlderResolve;
 use banc_proto::local::{Request, Response};
 use banc_proto::project::{valid_name, Presence, Reply, LAST_SYNC, LOCAL_DIR, OPENED};
 use serde::Serialize;
@@ -26,17 +27,23 @@ pub async fn project_list() -> CommandResult<Value> {
     run("project", vec!["list".to_owned()], "projects", |_| {}).await
 }
 
+#[derive(Default, Serialize)]
+pub struct People {
+    present: Vec<Presence>,
+    older: Vec<OlderResolve>,
+}
+
 /// Who has a project open in Resolve. Empty with an older server.
 #[tauri::command]
-pub async fn project_presence() -> CommandResult<Vec<Presence>> {
+pub async fn project_presence() -> CommandResult<People> {
     let request = Request::Project {
         request: banc_proto::project::Request::Presence,
     };
     Ok(match ask(&request).await? {
         Response::Project {
-            reply: Reply::Presence { present },
-        } => present,
-        _ => Vec::new(),
+            reply: Reply::Presence { present, older },
+        } => People { present, older },
+        _ => People::default(),
     })
 }
 

@@ -323,7 +323,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |
 | `GET`, `POST /api/v1/admin/invites` | yes | List, create (answer contains the link and the key, once; `page_missing` when the page of the invitations does not answer) |
 | `POST /api/v1/admin/invites/{id}/revoke` | yes | Cancel a pending invitation |
-| `GET /api/v1/admin/machines` | yes | Machines, with `online` and the last inventory |
+| `GET /api/v1/admin/machines` | yes | Machines, with `online`, the last inventory, and `older_resolve` while someone in the library has a newer Resolve |
 | `POST /api/v1/admin/machines/{id}/revoke` | yes | Revoke a machine and cut its connection |
 | `POST /api/v1/admin/packages/uploads` | yes | Starts or resumes sending a package file. See [large files](#large-files) |
 | `PUT /api/v1/admin/packages/uploads/{id}?offset=&name=` | yes | One piece of it, 4 MiB from the web admin |

@@ -1,6 +1,7 @@
 // Client of the server's HTTP API (crates/banc-server/src/api.rs).
 // The session cookie is HttpOnly: the browser sends it, this code never sees it.
 
+import type { OlderResolve } from './agent';
 import type { Agreement, ArchiveStanding } from './archive';
 
 export type Os = 'macos' | 'windows' | 'linux';
@@ -126,6 +127,8 @@ export interface Machine {
   resolve: { edition: 'studio' | 'free' | null; version: string } | null;
   revoked_at: number | null;
   online: boolean;
+  /** Someone else in the library has a newer Resolve. Absent: no one. */
+  older_resolve?: OlderResolve;
 }
 
 export interface InviteRow {

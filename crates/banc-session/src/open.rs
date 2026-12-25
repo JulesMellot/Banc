@@ -768,7 +768,7 @@ fn forget(file: &Path) {
 /// server is older, or cannot be reached.
 fn others(here: &mut impl Station, project: i64, request: project::Request) -> Option<Vec<String>> {
     let me = here.status()?.enrollment?.machine_id;
-    let Ok(Reply::Presence { present }) = here.server(request) else {
+    let Ok(Reply::Presence { present, .. }) = here.server(request) else {
         return None;
     };
     let mut people: Vec<_> = present

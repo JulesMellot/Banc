@@ -116,6 +116,8 @@
           seen,
           imports: projects.imports,
           space: projects.space,
+          // It concerns whoever is in the library.
+          older: resolveOpen ? projects.older : [],
         }),
   );
   const elsewhere = $derived(all.filter((notice) => !isPlace(notice.place, place)));

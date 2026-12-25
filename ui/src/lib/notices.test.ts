@@ -33,6 +33,7 @@ const situation = (more: Partial<Situation> = {}): Situation => ({
   seen: {},
   imports: {},
   space: null,
+  older: [],
   ...more,
 });
 const ids = (more: Partial<Situation>) => notices(situation(more)).map((one) => one.id);
@@ -114,6 +115,25 @@ describe('notices', () => {
     expect(ids({ status: status({}, 'render'), mayRender: false })).toEqual(['consent']);
     expect(ids({ status: status({}, 'render'), mayRender: null })).toEqual([]);
     expect(ids({ mayRender: false })).toEqual([]);
+  });
+
+  it('name the older Resolve when two versions are in the library', () => {
+    const one = {
+      machine_id: 2,
+      user: 'Léa',
+      machine: 'MAC',
+      version: '21.0.4',
+      newer_machine: 'PC',
+      newer_version: '21.1',
+    };
+    const [there] = notices(situation({ older: [one] }));
+    expect(there?.level).toBe('warn');
+    expect(there?.text).toEqual({
+      key: 'window.older_resolve',
+      values: { machine: 'MAC', version: '21.0.4', other: 'PC', newer: '21.1' },
+    });
+    const [here] = notices(situation({ older: [{ ...one, machine_id: 1 }] }));
+    expect(here?.text.key).toBe('window.older_resolve_here');
   });
 
   it('ask to open the window again after an update', () => {

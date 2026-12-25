@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::collaborators::OlderResolve;
 use crate::hash::Hash;
 use crate::template::{NamedTemplate, Template};
 
@@ -515,6 +516,10 @@ pub enum Reply {
     /// Those of the project just reported come first.
     Presence {
         present: Vec<Presence>,
+        /// Those in the shared library with an older Resolve than another
+        /// one there, at most [`crate::collaborators::MAX_OLDER`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        older: Vec<OlderResolve>,
     },
     Browsed {
         files: Vec<FileSummary>,
@@ -638,6 +643,17 @@ mod tests {
                     apart: Some(crate::collaborators::Apart::Agent),
                 };
                 MAX_PRESENT
+            ],
+            older: vec![
+                OlderResolve {
+                    machine_id: i64::MAX,
+                    user: name.clone(),
+                    machine: name.clone(),
+                    version: "21.1.0".to_owned(),
+                    newer_machine: name.clone(),
+                    newer_version: "21.1.0".to_owned(),
+                };
+                crate::collaborators::MAX_OLDER
             ],
         };
         let summary = FileSummary {

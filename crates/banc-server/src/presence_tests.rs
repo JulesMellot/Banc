@@ -30,7 +30,7 @@ fn present(id: Option<&str>) -> Request {
 
 fn machines(reply: Reply) -> Vec<i64> {
     match reply {
-        Reply::Presence { present } => present.into_iter().map(|one| one.machine_id).collect(),
+        Reply::Presence { present, .. } => present.into_iter().map(|one| one.machine_id).collect(),
         other => panic!("{other:?}"),
     }
 }
@@ -39,7 +39,7 @@ fn machines(reply: Reply) -> Vec<i64> {
 fn everyone_sees_who_has_the_project_open() {
     let mut team = team();
     assert_eq!(machines(team.ask(PAUL, present(Some("film")))), [1]);
-    let Reply::Presence { present: seen } = team.ask(LEA, Request::Presence) else {
+    let Reply::Presence { present: seen, .. } = team.ask(LEA, Request::Presence) else {
         panic!("presence expected");
     };
     assert_eq!(

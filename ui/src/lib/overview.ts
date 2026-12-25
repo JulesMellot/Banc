@@ -9,6 +9,14 @@ export type Attention =
   | { kind: 'unpublished'; severity: Severity }
   | { kind: 'refused'; severity: Severity; machine: string }
   | { kind: 'resolve_mismatch'; severity: Severity; machine: string; version: string }
+  | {
+      kind: 'older_resolve';
+      severity: Severity;
+      machine: string;
+      version: string;
+      other: string;
+      newer: string;
+    }
   | { kind: 'failed'; severity: Severity; machine: string; package: string; error: string | null }
   | { kind: 'manual'; severity: Severity; machine: string; package: string }
   | { kind: 'backup_none' | 'backup_never' | 'backup_late'; severity: Severity }
@@ -94,6 +102,17 @@ export function attention(
   }
   const published = manifest?.published?.version ?? null;
   for (const machine of activeMachines(machines)) {
+    const older = machine.older_resolve;
+    if (older) {
+      items.push({
+        kind: 'older_resolve',
+        severity: 'warn',
+        machine: machine.name,
+        version: older.version,
+        other: older.newer_machine,
+        newer: older.newer_version,
+      });
+    }
     const line = grid.find((entry) => entry.machine_id === machine.id);
     if (!line) {
       continue;

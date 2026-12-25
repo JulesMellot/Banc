@@ -479,7 +479,8 @@ Four faults found with 0.20.1 on a Mac and a PC.
 ### 8.13 The Resolves of a project reach each other
 
 - **Built**: what the first project opened on two machines showed. Each Resolve [connects to the others](resolve-behavior.md#several-people-in-one-project) and closes the project if it cannot. Each workstation now has [its own address](server.md#an-address-per-workstation) in PostgreSQL, and the agents [carry the connections](workstation.md#between-the-resolves-of-a-project), directly or through the relay. The window names the machine to update when two people cannot be in a project together.
-- **Not solved**: how Resolve takes a colleague who left without closing, and whether it learns their port, which Banc needs, or tries them all. Nothing but a real Resolve can tell. If it tries them all, the agent has to take the lower ports of each colleague too.
+- **Seen on a Mac and a PC** (0.21.0, one network): the project stays open on both, and Resolve learns the port of its colleague. With 21.0.4 and 21.1, [the two refuse to talk to each other](resolve-behavior.md#several-people-in-one-project), so changes come late and the chat goes one way. Banc now names the older version, and connects from the address of the colleague.
+- **Not solved**: how Resolve takes a colleague who left without closing. Whether the rest works with the same version on both.
 - **By hand**: steps 6 to 9 of session 3, after a redeployment of the server and an update of Banc on both machines.
 
 ### 8.14 A home page in French and English
@@ -579,8 +580,8 @@ Before you start:
 | 3 | Open a new project from the window on one machine, then on the other. Rename it in Resolve and open it again. Create another, and press the button on both machines at the same time. | One project in Resolve each time, never two. |
 | 4 | Import a clip from the Banc volume on one machine, open the project on the other. | The clip is online on both. |
 | 5 | Close a project in Resolve. Close it again unchanged. Restore the version on the other machine. `banc versions <project>` lists them. | A version within two minutes, then none. The restored project has its timeline, media and proxies; the current one is untouched. |
-| 6 | Redeploy the server and update Banc on both machines. Open the same project in collaboration on both, on one network, then from two homes. Each one edits a bin. | The project stays open on both, and each sees the changes of the other. |
-| 7 | With the project open on both, note the port of Resolve: `lsof -nP -iTCP -sTCP:LISTEN` on the Mac, `netstat -ano` on the PC. | 50059 on the PC. On the Mac, 50063 or the first of [its four ports](workstation.md#between-the-resolves-of-a-project). |
+| 6 | Redeploy the server and update Banc on both machines. Open the same project in collaboration on both, on one network, then from two homes. Each one edits a bin and a timeline, and writes in the chat. Once with the same version of Resolve on both. | The project stays open on both (seen on one network). Each sees the name, the changes and the messages of the other: to see again with one version. With two versions, the window names the older one. |
+| 7 | With the project open on both, note the port of Resolve: `lsof -nP -iTCP -sTCP:LISTEN` on the Mac, `netstat -ano` on the PC. | 50059 on the PC. On the Mac, the first of [its four ports](workstation.md#between-the-resolves-of-a-project): 50063, plus 4 for each Mac or Linux workstation enrolled before it, revoked ones included. Seen: 50067 for the second one. |
 | 8 | Kill Resolve on one machine (not a normal exit), keep the project open on the other, then close it and open it again there. | Note whether Resolve keeps the project, says something, or closes it: this is not known. |
 | 9 | Close Resolve on the Mac and wait ten seconds: `ifconfig lo0`. | No address in `127.77` is left. |
 

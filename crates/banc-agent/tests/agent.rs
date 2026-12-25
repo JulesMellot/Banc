@@ -1610,7 +1610,7 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
     let present = async |who: usize, request| {
         let answer = studio.agents[who].ask(&Request::Project { request }).await;
         let Response::Project {
-            reply: Reply::Presence { present },
+            reply: Reply::Presence { present, .. },
         } = answer
         else {
             panic!("{answer:?}");

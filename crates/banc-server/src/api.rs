@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
+use banc_proto::collaborators::OlderResolve;
 use banc_proto::enroll::{self, EnrollRequest, EnrollResponse, ServerInfo};
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{AdminKeyRegistration, Fingerprint, PublicKey};
@@ -26,6 +27,7 @@ use banc_proto::project::{Project, Refusal, Reply};
 use banc_proto::template::{NamedTemplate, Template};
 use serde::{Deserialize, Serialize};
 
+use crate::collaborators::older_resolves;
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
 use crate::switchover::{self, rules::Refused};
@@ -684,6 +686,9 @@ struct MachineView {
     machine: store::MachineRow,
     /// Its control connection is open right now.
     online: bool,
+    /// Set while the library is open there and on a machine with a newer one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    older_resolve: Option<OlderResolve>,
 }
 
 async fn interface_error(
@@ -721,6 +726,7 @@ async fn list_machines(
     _admin: AdminSession,
 ) -> AppResult<Json<Vec<MachineView>>> {
     let machines = store::list_machines(&state.db())?;
+    let mut older = older_resolves(&machines, &state.in_library(state.now()));
     let views = machines
         .into_iter()
         .map(|machine| {
@@ -728,7 +734,12 @@ async fn list_machines(
                 .public_key
                 .parse::<PublicKey>()
                 .is_ok_and(|key| state.connections.is_connected(&key));
-            MachineView { machine, online }
+            let found = older.iter().position(|one| one.machine_id == machine.id);
+            MachineView {
+                older_resolve: found.map(|index| older.swap_remove(index)),
+                machine,
+                online,
+            }
         })
         .collect();
     Ok(Json(views))

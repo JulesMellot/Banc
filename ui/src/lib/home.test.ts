@@ -12,7 +12,7 @@ import {
   troubles,
 } from './home';
 import { t } from './i18n';
-import type { Attention, Verdict } from './overview';
+import { attention, type Attention, type Verdict } from './overview';
 
 const NOW = 1_800_000_000;
 
@@ -229,6 +229,26 @@ describe('a machine', () => {
       'machine.failed',
       'machine.manual',
     ]);
+  });
+
+  it('says that someone else in the library has a newer Resolve', () => {
+    const older = machine(1, {
+      older_resolve: {
+        machine_id: 1,
+        user: 'Léa',
+        machine: 'MAC',
+        version: '21.0.4',
+        newer_machine: 'PC',
+        newer_version: '21.1',
+      },
+    });
+    const [found] = troubles(older, undefined, undefined, null);
+    expect(found?.tone).toBe('warn');
+    expect(found?.text).toEqual({
+      key: 'machine.older_resolve',
+      values: { version: '21.0.4', other: 'PC', newer: '21.1' },
+    });
+    expect(attention([older], [], null, true).map((item) => item.kind)).toEqual(['older_resolve']);
   });
 
   it('is behind only when nothing worse is said', () => {
