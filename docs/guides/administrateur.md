@@ -63,6 +63,7 @@ L'**Accueil** commence par la réponse : ce qui n'existe qu'à un seul endroit, 
 ![L'accueil de l'administration web](images/vue-d-ensemble.png)
 
 - Pour mettre un fichier à l'abri, laissez allumés le NAS et le poste qui l'a. Un rush demande deux machines.
+- Un rush supprimé des postes pour faire de la place reste **Seulement au NAS, par choix**. Ce n'est pas une alerte, et l'Accueil dit alors **Tout est à sa place**. _Si le NAS tombe en panne, ce rush est perdu_ : un second NAS protège mieux. L'alerte revient si le NAS ne répond plus ou si sa copie s'abîme.
 - _Banc ne connaît pas ce qui n'est pas publié_, ni les projets des bibliothèques locales de Resolve.
 - Le NAS garde tout, sans limite : surveillez sa place. Il n'est pas lui-même sauvegardé par Banc.
 

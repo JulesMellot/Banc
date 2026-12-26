@@ -263,7 +263,7 @@ The first page of the web admin answers this question (`banc_server::safety`, an
 
 | Content | Safe with |
 |---|---|
-| Rush (`01_RUSHES/`) | Two machines |
+| Rush (`01_RUSHES/`) | Two machines. One depot when the workstations [left it there on purpose](#can-something-be-lost-today): told, but no alert |
 | Other media, exports, versions | The depot, or two machines |
 | Proxy | Nothing: it is made again from its original |
 
@@ -274,6 +274,22 @@ The first page of the web admin answers this question (`banc_server::safety`, an
 - for a depot, the file was received or read again in the last 90 days.
 
 The others are shown as **Pas sûr**. A freed file has no line any more, a damaged copy does not count, and the cache of the VPS is never a copy.
+
+**A rush left to the depot on purpose** (`Standing::Offloaded`). A workstation that [frees a rush](projects.md#freeing-space) often leaves the depot with the only copy. The team chose it, so it is no alert: the first page says on a quiet line how many there are, and that a failure of the NAS would lose them. The answer stays *no*, under the title "Tout est à sa place" instead of "Tout est à l'abri". The list of files shows them last, apart, and the page of the NAS says the same.
+
+`blobs.offloaded_at` remembers it. The release that takes the content away from the last workstation writes it, in the same transaction. The first workstation that announces the content again clears it. It only excuses a rush with one copy, on a depot, that counts today, and that no depot found damaged. In doubt, the alert:
+
+| What happened | What the page says |
+|---|---|
+| Fetched again by a workstation, then lost in another way | Alert |
+| Freed by one workstation while another one still had it, and that one lost it later | Alert: nobody chose to leave the depot alone |
+| Freed before the server had this column | Alert, until a workstation fetches it and frees it again |
+| Depot silent, unplugged, or file not read again for 90 days | Alert |
+| Found damaged on a depot | Alert. Quiet again once the depot has a good copy, unless a workstation had to bring it |
+| Used by several projects | One content, one answer: a release takes the copy away for all of them |
+| Server restored from a backup | Alert until the depot is back. The mark is in the backup. A rush freed after that backup is an alert |
+
+It changes nothing else: neither the rule to format a card, nor what may be deleted.
 
 **What the server cannot know.** A file that a workstation has not published yet: the page says so. A file deleted by hand on a workstation counts until that workstation announces it. The copies of the workstations are never read again, only those of the depot.
 
@@ -300,6 +316,8 @@ The page **NAS** of the web admin (`banc_server::depot`, `ui/src/lib/depot.ts`) 
 | Damaged | The copy of the depot is damaged, and no other one is known |
 | Missing | No machine has it |
 
+A rush that only this depot has gets a sentence more, on its page and on the page of the depot: an alert, or a quiet line when it was [left there on purpose](#can-something-be-lost-today) (`safety::standing_of`).
+
 The cache of the VPS is a place that a file can come from, never a copy. What is expected is what must be kept: current files and versions. Retired files and replaced revisions only count in the space.
 
 **A depot that is off** promises nothing. The page then begins with "On ne sait pas", and says when the depot was last seen.
@@ -320,7 +338,7 @@ What the depots do is in [peer files](peer-files.md#erasing-on-the-depot).
 
 **After a restored backup** that is older than an erasure, the depot tells the server what it deleted. The signed order comes back with it, and the server carries it out again. If the project is not archived there any more, or if its list is no longer the same, the server keeps the project and only withdraws the depot from the files that it does not hold any more. A project that comes back this way does not count on what was deleted.
 
-**In "Can something be lost today"**, an archived project counts like any other: its rushes still need two machines. An erased one has no file any more.
+**In "Can something be lost today"**, an archived project counts like any other: its rushes still need two machines, unless the workstations freed them. An erased one has no file any more.
 
 ## Notifications
 

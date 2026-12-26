@@ -65,14 +65,16 @@ export interface CopyCounts {
   copies: [number, number, number, number];
   alone: number;
   alone_originals: number;
+  /** Rushes that only a NAS has, on purpose. Not in `alone`. */
+  offloaded: number;
   unsure: number;
   damaged: number;
   missing: number;
 }
 
-/** A file that is not safe. `path` null: `version` of the project. */
+/** A file that is not safe, or `offloaded`. `path` null: `version` of the project. */
 export interface ExposedFile {
-  standing: 'unsure' | 'alone' | 'damaged' | 'missing';
+  standing: 'unsure' | 'alone' | 'damaged' | 'missing' | 'offloaded';
   original: boolean;
   project: number;
   path: string | null;
@@ -94,6 +96,7 @@ export interface MachineSafety {
   storage: Storage | null;
   low: boolean;
   alone: number;
+  offloaded: number;
 }
 
 export interface Safety {
@@ -212,6 +215,8 @@ export interface DepotDetail {
   state: DepotState;
   checked_at: number | null;
   damaged: boolean;
+  /** As on the first page. `null`: no project uses it now. */
+  standing: ExposedFile['standing'] | 'safe' | null;
   holders: DepotHolder[];
 }
 

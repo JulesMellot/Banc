@@ -15,6 +15,8 @@ import {
   lack,
   memory,
   nearExports,
+  onlyCopy,
+  onlyHere,
   orderOf,
   owned,
   slices,
@@ -78,6 +80,40 @@ describe('a folder next to the one of the exports', () => {
   it('is the one of the exports with numbered folders', () => {
     expect(nearExports({ layout: 'numbered' }, '', [folder('Export')])).toBeNull();
     expect(nearExports(undefined, '', [folder('Export')])).toBeNull();
+  });
+});
+
+describe('what only this NAS has', () => {
+  const state = { id: 3, silent: false, storage: null, low: false, alone: 0, offloaded: 0 };
+
+  it('is said as on the first page', () => {
+    expect(onlyHere(undefined)).toEqual([]);
+    expect(onlyHere(state)).toEqual([]);
+    expect(onlyHere({ ...state, alone: 1, offloaded: 2 })).toEqual([
+      { text: "1 rush n'existe que sur ce NAS.", tone: 'bad' },
+      {
+        text: '2 rushes sont seulement ici, par choix. Si ce NAS tombe en panne, ils sont perdus.',
+        tone: 'muted',
+      },
+    ]);
+  });
+
+  it('is said on the page of the file, only when the copy is here', () => {
+    const holder = {
+      id: 3,
+      name: 'NAS',
+      role: 'depot' as const,
+      connected: true,
+      last_seen_at: NOW,
+      counts: true,
+    };
+    const only = (standing: Parameters<typeof onlyCopy>[0]['standing'], id = 3) =>
+      onlyCopy({ standing, holders: [{ ...holder, id }] }, depot())?.tone;
+    expect(only('offloaded')).toBe('muted');
+    expect(only('alone')).toBe('bad');
+    expect(only('alone', 1)).toBeUndefined();
+    expect(only('safe')).toBeUndefined();
+    expect(only(null)).toBeUndefined();
   });
 });
 

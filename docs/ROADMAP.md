@@ -99,6 +99,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.20 | The video of a link straight from the NAS | 8.13, 8.19 | L | agent (depot), server, `ui`, packaging |
 | 8.21 | Offload a project, files that come by themselves | 3.2, 3.6, 8.2 | L | agent, session, `banc-proto`, `ui` |
 | 8.22 | Numbered folders | 8.7, 8.18 | M | proto, server, agent, session, scripts, `ui` |
+| 8.23 | Rushes left to the NAS on purpose | 8.1, 8.15, 8.21 | S | server, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -556,6 +557,12 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Left out**: moving a project from one layout to the other. The paths that Resolve keeps would all break.
 - **By hand**: sessions 1 and 3: the folders of a new project, and the order of the bins in Resolve.
 
+### 8.23 Rushes left to the NAS on purpose
+
+- **Asked by the user** (2026-12-26): since lot 8.21 a rush is often on the NAS alone, and the first page was always red. A calm line for the rushes taken off the workstations on purpose, and the alert unchanged for all the others.
+- **Built**: the server [remembers the release](server.md#can-something-be-lost-today) that left a content to the depots alone, and forgets it when a workstation has the content again. The first page, the list of files, the projects and the pages of the NAS say the same thing. A silent or damaged depot brings the alert back.
+- **Watch**: rushes freed before this version stay an alert, since nobody wrote down why. Fetching them on a workstation and freeing them again settles it.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -616,6 +623,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.20 The video of a link straight from the NAS
 - [x] 8.21 Offload a project, files that come by themselves
 - [x] 8.22 Numbered folders
+- [x] 8.23 Rushes left to the NAS on purpose
 
 ## 7. What only a person can do
 

@@ -95,10 +95,16 @@ pub(crate) struct Asked<'a> {
     pub revision: u32,
     pub hash: &'a Hash,
     pub witnesses: &'a [PublicKey],
+    pub now: i64,
 }
 
 /// Withdraws this machine's copy, if one of the witnesses is a depot that
 /// still counts. `false`: nothing changed, and the file must stay.
+///
+/// The one that leaves the content to the depots alone writes it down
+/// (`blobs.offloaded_at`), in the same transaction: from then on nobody has to
+/// be alarmed by it. When another workstation still says that it has the
+/// content, nothing is written: how that copy ends is not known yet.
 pub(crate) fn release(
     db: &mut Connection,
     machine: &MachineRow,
@@ -141,12 +147,31 @@ pub(crate) fn release(
     if !at_depot {
         return Ok(false);
     }
-    tx.execute(
+    let given_up = tx.execute(
         "DELETE FROM blob_locations WHERE blob_id = ?1 AND machine_id = ?2",
         params![file.blob, machine.id],
     )?;
+    // Nothing given up: this machine lost its copy in another way.
+    if given_up > 0 {
+        tx.execute(
+            "UPDATE blobs SET offloaded_at = ?2 WHERE id = ?1 AND NOT EXISTS
+             (SELECT 1 FROM blob_locations l JOIN machines m ON m.id = l.machine_id
+              WHERE l.blob_id = ?1 AND m.role <> 'depot' AND m.revoked_at IS NULL)",
+            params![file.blob, asked.now],
+        )?;
+    }
     tx.commit()?;
     Ok(true)
+}
+
+/// A workstation has the content again. Whatever becomes of that copy, only
+/// another release makes the depots its only place on purpose.
+pub(crate) fn taken_back(db: &Connection, hash: &Hash) -> Result<()> {
+    db.execute(
+        "UPDATE blobs SET offloaded_at = NULL WHERE hash = ?1 AND offloaded_at IS NOT NULL",
+        [hash.to_string()],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

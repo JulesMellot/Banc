@@ -75,7 +75,7 @@ CREATE TABLE blobs (
     hash TEXT UNIQUE NOT NULL CHECK (length(hash) = 64),
     size INTEGER NOT NULL CHECK (size >= 0),
     published_at INTEGER NOT NULL
-);
+, offloaded_at INTEGER);
 
 CREATE TABLE cache_files (
     blob_id INTEGER PRIMARY KEY REFERENCES blobs (id) ON DELETE CASCADE,

@@ -1,6 +1,7 @@
 // What the pages of the NAS say, and in which order.
 import type {
   Depot,
+  DepotDetail,
   DepotEntry,
   DepotExpected,
   DepotPage,
@@ -9,6 +10,7 @@ import type {
   DepotState,
   DepotTotals,
   DepotUse,
+  MachineSafety,
 } from './api';
 import { isNearExports, type Layout } from './folders';
 import { t, type MessageKey } from './i18n';
@@ -125,6 +127,33 @@ export function stateSays(state: DepotState, depot: Depot, now: number): Line {
     state === 'coming' ? '' : state === 'missing' || state === 'damaged' ? 'bad' : 'warn';
   const away = state === 'waiting' && !depot.connected;
   return { text: t(away ? 'nas.says.waiting_nas' : `nas.says.${state}`), tone };
+}
+
+/** What this NAS is the only one to have, as the first page says it. */
+export function onlyHere(state: MachineSafety | undefined): Line[] {
+  const lines: [number, MessageKey, Line['tone']][] = [
+    [state?.alone ?? 0, 'nas.alone', 'bad'],
+    [state?.offloaded ?? 0, 'nas.offloaded', 'muted'],
+  ];
+  return lines.filter(([n]) => n > 0).map(([n, key, tone]) => ({ text: t(key, { n }), tone }));
+}
+
+/** The same for one file. `null`: it is elsewhere too, or the NAS is enough for it. */
+export function onlyCopy(
+  detail: Pick<DepotDetail, 'standing' | 'holders'>,
+  depot: Depot,
+): Line | null {
+  if (!detail.holders.some((holder) => holder.id === depot.id)) {
+    return null;
+  }
+  switch (detail.standing) {
+    case 'alone':
+      return { text: t('nas.says.alone'), tone: 'bad' };
+    case 'offloaded':
+      return { text: t('nas.says.offloaded'), tone: 'muted' };
+    default:
+      return null;
+  }
 }
 
 const USES: DepotUse[] = ['original', 'proxy', 'export', 'media', 'version', 'past'];

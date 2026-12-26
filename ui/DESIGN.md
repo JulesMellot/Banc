@@ -109,7 +109,9 @@ phone. It answers one question before the others: can something be lost today?
   and back work. Old addresses still lead somewhere.
 - Accueil starts with the answer, as a title (`lib/home.ts`). `verdict`
   (`lib/overview.ts`) decides it. In doubt it says so. "Tout est à l'abri", and
-  never "en double": a file other than a rush may be on the NAS alone.
+  never "en double": a file other than a rush may be on the NAS alone. Rushes left
+  to the NAS on purpose get one quiet line that says the risk (`chosen`), and the
+  title is then "Tout est à sa place".
 - A list has one line per thing: its name, how it stands, one figure. The name
   is the link. Rare actions are quiet links under the list.
 - What is not needed is not shown: no empty "À faire", no bar without a change

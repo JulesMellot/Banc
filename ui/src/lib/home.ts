@@ -67,7 +67,12 @@ function holder(safety: Safety | null | undefined, machines: Machine[]): Machine
 }
 
 /** What to do for files that a single machine has. */
-function shelter(machines: Machine[], on: Machine | null, count: number): Message[] {
+function shelter(
+  machines: Machine[],
+  on: Machine | null,
+  count: number,
+  safety: Safety | null | undefined,
+): Message[] {
   const nas = activeMachines(machines).filter((machine) => machine.role === 'depot');
   if (nas.length === 0) {
     return [{ key: 'home.alone_no_nas' }];
@@ -76,6 +81,11 @@ function shelter(machines: Machine[], on: Machine | null, count: number): Messag
     return [{ key: 'home.alone_several', values: { n: count } }];
   }
   if (on.role === 'depot') {
+    const state = safety?.machines.find((one) => one.id === on.id);
+    if (state?.silent || state?.storage?.missing) {
+      // Nobody can fetch them from there.
+      return [{ key: 'home.alone_nas_away', values: { machine: on.name, n: count } }];
+    }
     return [{ key: 'home.alone_at_nas', values: { n: count } }];
   }
   return [
@@ -104,10 +114,13 @@ export function headline(
       };
     }
     const nothing = safety.total.files === 0;
+    const left = safety.total.offloaded > 0;
     return {
       answer: 'no',
-      title: { key: nothing ? 'home.no_files' : 'home.all_safe' },
-      help: [{ key: nothing ? 'home.no_files_help' : 'home.safe_help' }],
+      title: { key: nothing ? 'home.no_files' : left ? 'home.as_chosen' : 'home.all_safe' },
+      help: [
+        { key: nothing ? 'home.no_files_help' : left ? 'home.as_chosen_help' : 'home.safe_help' },
+      ],
       action: null,
       rest: [],
     };
@@ -143,7 +156,7 @@ export function headline(
     case 'alone': {
       const on = holder(safety, machines);
       const { count: n } = worst;
-      const help = shelter(machines, on, n);
+      const help = shelter(machines, on, n, safety);
       if (rest.length === 0) {
         help.push({ key: 'home.rest_safe' });
       }
@@ -184,6 +197,13 @@ export function headline(
     default:
       return say('home.unknown', undefined, [{ key: 'home.unknown_help' }]);
   }
+}
+
+/** The rushes that the workstations left to the NAS on purpose. Nothing to do, but always
+ * told: a failure of the NAS would lose them. `null`: none. */
+export function chosen(safety: Safety | null | undefined): Link | null {
+  const n = safety?.total.offloaded ?? 0;
+  return n > 0 ? { route: FILES, text: { key: 'home.offloaded', values: { n } } } : null;
 }
 
 /** One thing to do, and where. */
@@ -317,6 +337,9 @@ export function copiesOf(counts: CopyCounts | undefined): Standing | null {
   }
   if (counts.files === 0) {
     return { tone: 'muted', text: { key: 'copies.empty' } };
+  }
+  if (counts.offloaded > 0) {
+    return { tone: 'muted', text: { key: 'copies.offloaded', values: { n: counts.offloaded } } };
   }
   return { tone: 'ok', text: { key: 'copies.safe' } };
 }

@@ -177,6 +177,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 return Ok(Reply::Refused);
             }
             crate::damage::repaired(&tx, &hash, id)?;
+            if machine.role != MachineRole::Depot {
+                crate::release::taken_back(&tx, &hash)?;
+            }
             tx.commit()?;
             if machine.role != MachineRole::Depot {
                 state.connections.catalog.send_replace(());
@@ -345,6 +348,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 revision,
                 hash: &hash,
                 witnesses: &witnesses,
+                now,
             };
             if !crate::release::release(&mut db, &machine, &asked)? {
                 return Ok(Reply::Refused);

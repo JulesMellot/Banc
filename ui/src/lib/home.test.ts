@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { BackupStatus, CopyCounts, InviteRow, Machine, MachinePackages, Safety } from './api';
 import {
   backupLine,
+  chosen,
   copiesOf,
   firstSteps,
   headline,
@@ -46,6 +47,7 @@ const counts = (change: Partial<CopyCounts> = {}): CopyCounts => ({
   copies: [0, 0, 10, 0],
   alone: 0,
   alone_originals: 0,
+  offloaded: 0,
   unsure: 0,
   damaged: 0,
   missing: 0,
@@ -63,6 +65,7 @@ const safety = (total: Partial<CopyCounts> = {}, holders: Record<number, number>
     storage: null,
     low: false,
     alone,
+    offloaded: 0,
   })),
 });
 
@@ -130,6 +133,33 @@ describe('the answer of the first page', () => {
     expect(said(verdict('yes', rush(1)), found, [nas()]).help).toContain('sur deux machines');
     const alone = safety({ alone: 1, alone_originals: 1 }, { 1: 1 });
     expect(said(verdict('yes', rush(1)), alone, [machine(1)]).help).toContain('pas de NAS');
+  });
+
+  it('does not send anyone to a NAS that does not answer', () => {
+    const found = safety({ alone: 2, alone_originals: 2 }, { 9: 2 });
+    found.machines[0]!.silent = true;
+    const { help } = said(verdict('yes', rush(2)), found, [machine(1), nas()]);
+    expect(help).toContain('Ils sont sur Le NAS, qui ne répond plus');
+    expect(help).not.toContain('récupérez');
+  });
+
+  it('tells the rushes left to the NAS on purpose, without alarm nor promise', () => {
+    const found = safety({ offloaded: 12 });
+    const team = [machine(1), nas()];
+    const answer = said(verdict('no'), found, team);
+    expect(answer).toMatchObject({ answer: 'no', title: 'Tout est à sa place', rest: [] });
+    // Not true of the rushes of the line below.
+    expect(answer.help).toContain('sauf ceux laissés au NAS par choix');
+    const line = chosen(found);
+    expect(line?.route.page).toBe('files');
+    expect(t(line!.text.key, line!.text.values)).toBe(
+      '12 rushes sont seulement au NAS, par choix. Si le NAS tombe en panne, ils sont perdus.',
+    );
+    // Beside an alert too, and never without one of them.
+    expect(chosen(safety({ alone: 1, alone_originals: 1, offloaded: 1 }))).not.toBeNull();
+    expect(chosen(safety())).toBeNull();
+    expect(chosen(null)).toBeNull();
+    expect(chosen(undefined)).toBeNull();
   });
 
   it('puts what is lost before the rest, and keeps the rest', () => {
@@ -268,7 +298,7 @@ describe('a machine', () => {
   });
 
   it('is worse when the NAS is full', () => {
-    const state = { id: 1, silent: false, storage: null, low: true, alone: 0 };
+    const state = { id: 1, silent: false, storage: null, low: true, alone: 0, offloaded: 0 };
     expect(troubles(machine(1), undefined, state, null)[0]?.tone).toBe('warn');
     expect(troubles(nas(), undefined, state, null)[0]?.tone).toBe('bad');
   });
@@ -285,6 +315,8 @@ describe('the copies of a project', () => {
     expect(said({ alone: 1, unsure: 3 })).toBe('1 fichier en un seul endroit');
     expect(said({ unsure: 1 })).toContain('pas sûre');
     expect(said({ files: 0, copies: [0, 0, 0, 0] })).toBe('Aucun fichier');
+    expect(said({ alone: 1, offloaded: 3 })).toBe('1 fichier en un seul endroit');
+    expect(said({ offloaded: 3 })).toBe('3 rushes seulement au NAS, par choix');
   });
 
   it('uses the same words for every safe project', () => {

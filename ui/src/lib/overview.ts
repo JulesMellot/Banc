@@ -239,7 +239,8 @@ function backupAttention(status: BackupStatus): Attention[] {
   return items;
 }
 
-/** The damaged files come with the backups, from the same check of the depot. */
+/** The damaged files come with the backups, from the same check of the depot. The rushes
+ * left to a NAS on purpose ask for nothing: `chosen` (`home.ts`) tells them. */
 function safetyAttention(safety: Safety | null, machines: Machine[]): Attention[] {
   if (!safety) {
     return [{ kind: 'safety_unknown', severity: 'warn' }];

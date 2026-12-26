@@ -83,16 +83,21 @@
     </Row>
     <Row title={t('machines.only_here')}>
       {#if safety}
-        <span class={safety.alone > 0 ? 'warn' : ''}>
-          {t(safety.alone > 0 ? 'space.alone' : 'space.none_alone', { n: safety.alone })}
-        </span>
+        {#if safety.alone > 0 || safety.offloaded === 0}
+          <span class={safety.alone > 0 ? 'warn' : ''}>
+            {t(safety.alone > 0 ? 'space.alone' : 'space.none_alone', { n: safety.alone })}
+          </span>
+        {/if}
+        {#if safety.offloaded > 0}
+          <span class="muted">{t('space.offloaded', { n: safety.offloaded })}</span>
+        {/if}
       {:else}
         <span class="muted">
           {t(team.safety === undefined ? 'copies.counting' : 'copies.unknown')}
         </span>
       {/if}
       {#snippet action()}
-        {#if safety && safety.alone > 0}
+        {#if safety && safety.alone + safety.offloaded > 0}
           <a href={hrefOf({ page: 'files' })}>{t('projects.see_files')}</a>
         {/if}
       {/snippet}
