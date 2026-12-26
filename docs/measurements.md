@@ -458,6 +458,18 @@ A first run, while containers were running, gave 13.3 MB for the connected agent
 
 The machine was busy with other builds. This lot adds nothing to the service at rest.
 
+## Lot 8.21, files that arrive with Resolve closed, 2026-12-26
+
+`cargo xtask idle-bench`, release build, Linux. The helper has a project on its volume and Resolve is closed: it now waits for a notice of the server all the time, through the service.
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.5 MB | 0 |
+| Agent, enrolled and connected | 13.5 MB | 2 |
+| Session helper, with its icon | 5.7 MB | 1 |
+
+The same as lot 8.17, within what changes from one start to the next. macOS and Windows were not measured.
+
 ## Transfers from a Mac, 2026-12-25
 
 A 300 MB file left a Mac at 4.9 MB/s, over a Wi-Fi of 648 Mbit/s and a direct path. The service was registered with `ProcessType` set to `Background`: launchd reported `spawn type = background`, priority 4.
