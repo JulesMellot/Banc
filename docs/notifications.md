@@ -1,6 +1,6 @@
 # Notifications
 
-A person is told once, by a notification of their system, when a render ended, when a file has two versions, and when a card is safe. An admin can also have the server write to Discord, Slack or ntfy.
+A person is told once, by a notification of their system, when a render ended, when a file has two versions, when a card is safe, and when an export was commented on. An admin can also have the server write to Discord, Slack or ntfy.
 
 ## Who is told what
 
@@ -11,6 +11,7 @@ A person is told once, by a notification of their system, when a render ended, w
 | Render cancelled by a person | Nobody | No |
 | Render cancelled because its project was archived | The one that asked | Yes |
 | File changed by two people | Both | Yes |
+| [Comments](server.md#links-to-watch-an-export) of someone outside of the team on an export | Those that have the project | Yes |
 | Card safe to format | The one that copied it | No |
 
 Someone who synchronizes from the window (`project sync --by-hand`) sees the conflict there, so only the other person is told. A person who has the state of a card in front of them (`ingest --check --seen`, window visible and in focus) gets no notification for it. Restoring a file gives none.
@@ -22,6 +23,8 @@ The server writes the event in the table `news`, for a machine, in the same tran
 **Once.** The helper writes the last number in `notifications.json` before it shows anything. If it stops in between, the notification is lost rather than repeated. The first time in a team, what happened before is not told. A server rebuilt from a backup numbers its news from the current time, so that they come after the numbers already seen.
 
 **Not too many.** What happens within 3 seconds makes one notification, which counts: "2 rendus terminés, 1 fichier en deux versions".
+
+**Comments of an export** (`banc_server::review::told`). Someone who watches writes for several minutes, so 3 seconds would not group anything. The server waits until nothing came for 3 minutes, 15 minutes at most after the first comment, then makes one event with their number. Neither the words nor the names of the viewers are in it. Comments that an admin already saw on the page, or that were removed meanwhile, are not counted, and what the team writes is not told. What waits is in the database (`review_links.untold_since`). The server tells the workstations that hold some content of the project, and the helper shows it only if the folder of the project is there.
 
 **Cards.** The server knows only what the depot says it holds, and that is not enough to format a card. It calls the workstation when the depot seems to have all its rushes of a project. The helper then runs `banc-agent ingest --check --news`, which asks the depot for the [proof](ingest.md#two-verified-copies). Only that proof makes a notification. It is written in the report of the card (`told`) before it is shown. If the depot does not prove everything, the helper looks three more times with growing pauses, then waits for the next call. A card of a project whose content was [deleted](projects.md#deleting-the-content-of-an-archived-project) is not told.
 
@@ -41,7 +44,7 @@ None of the three has been seen on a real desktop yet.
 
 Page **Notifications** of the web admin, off by default. `banc_server::webhook`.
 
-**What leaves the server.** Without the names, only numbers. With them, the names of projects, timelines, files and people. The page says so next to the box, which is not ticked at first. The test message holds no name.
+**What leaves the server.** Without the names, only numbers. With them, the names of projects, timelines, files, links and people. The page says so next to the box, which is not ticked at first. The test message holds no name.
 
 **The address is a secret**, since it lets anyone write to the channel. It goes in, and never comes out: the page only gets the host. It is in no log, event, diagnostic or error. It is in the database, and so in the backup sealed for the admin key.
 

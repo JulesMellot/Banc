@@ -233,6 +233,40 @@ pub(crate) fn conflict(db: &Connection, asked: &Conflict<'_>, now: i64) -> Resul
     webhook::add(db, &event, now)
 }
 
+/// People outside of the team commented on an export: for the workstations
+/// that have something of the project. Each one checks that the project is
+/// really there, since two projects can share a file.
+pub(crate) fn commented(
+    db: &Connection,
+    project: i64,
+    link: &str,
+    count: usize,
+    now: i64,
+) -> Result<()> {
+    let folder = db.query_row(
+        "SELECT name FROM projects WHERE id = ?1",
+        [project],
+        |row| row.get(0),
+    )?;
+    let event = Event::Comments {
+        project: title(db, project)?,
+        folder,
+        link: link.to_owned(),
+        count,
+    };
+    let mut query = db.prepare_cached(
+        "SELECT m.id FROM machines m WHERE m.role != 'depot' AND m.revoked_at IS NULL
+         AND EXISTS (SELECT 1 FROM project_files f
+           JOIN blob_locations l ON l.blob_id = f.blob_id AND l.machine_id = m.id
+           WHERE f.project_id = ?1 AND f.retired_at IS NULL) ORDER BY m.id",
+    )?;
+    let machines = query.query_map([project], |row| row.get(0))?;
+    for machine in machines.collect::<rusqlite::Result<Vec<i64>>>()? {
+        tell(db, machine, &event, now)?;
+    }
+    webhook::add(db, &event, now)
+}
+
 /// Calls the workstations whose rushes `depot` now holds entirely, in the
 /// projects of this content: a card may be safe. The answer is not here, but
 /// in the proof that they ask the depot for.

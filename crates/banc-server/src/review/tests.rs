@@ -3,9 +3,11 @@ use super::comments::{
 };
 use super::links::{self, *};
 use super::movie::Movie;
+use super::told;
 use crate::projects::tests::{Team, NOW};
 use crate::store::Admin;
 use banc_blobs::Hash;
+use banc_proto::news::Event;
 use banc_proto::review::{Drawing, Ink, Stroke, Tool, MOST_POINTS};
 
 const DAY: i64 = 24 * 3600;
@@ -297,4 +299,70 @@ fn the_team_sees_what_is_new() {
     seen(&team.db, link, 0).unwrap();
     let listed = of_project(&team.db, team.project).unwrap();
     assert_eq!((listed[0].comments, listed[0].unseen), (3, 1));
+}
+
+/// What each machine was told, in the order of the news.
+fn told(team: &Team) -> Vec<(i64, Event)> {
+    let mut query = team
+        .db
+        .prepare("SELECT machine_id, event FROM news ORDER BY id")
+        .unwrap();
+    let rows = query.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)));
+    rows.unwrap()
+        .map(|row| row.map(|(machine, event)| (machine, serde_json::from_str(&event).unwrap())))
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn twenty_comments_are_told_once() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let mut now = NOW;
+    for _ in 0..20 {
+        now += 20;
+        written(add(&mut team.db, link, &viewer(VIEWER), &said("a"), now).unwrap());
+        told::tell(&mut team.db, now).unwrap();
+    }
+    assert_eq!(told(&team), []);
+    // Machine 1 has the export, machine 2 nothing of the project, and the
+    // depot nobody to tell.
+    team.announce(3, b"one");
+    told::tell(&mut team.db, now + 180).unwrap();
+    let event = Event::Comments {
+        project: "Film".into(),
+        folder: "Film".into(),
+        link: "Pub".into(),
+        count: 20,
+    };
+    assert_eq!(told(&team), [(1, event)]);
+    told::tell(&mut team.db, now + 9_000).unwrap();
+    assert_eq!(told(&team).len(), 1);
+    // Later, only what is new.
+    written(add(&mut team.db, link, &viewer(VIEWER), &said("b"), now + 9_000).unwrap());
+    told::tell(&mut team.db, now + 9_180).unwrap();
+    assert!(matches!(told(&team)[1].1, Event::Comments { count: 1, .. }));
+}
+
+#[test]
+fn the_team_is_not_told_what_it_knows() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let admin = Admin {
+        id: 1,
+        name: "admin".into(),
+    };
+    let late = NOW + DAY;
+    // Its own words.
+    add(&mut team.db, link, &Author::Team(&admin), &said("a"), NOW).unwrap();
+    told::tell(&mut team.db, late).unwrap();
+    // What it saw on the page, and what was taken away.
+    let first = written(add(&mut team.db, link, &viewer(VIEWER), &said("b"), NOW).unwrap());
+    seen(&team.db, link, first).unwrap();
+    let second = written(add(&mut team.db, link, &viewer(VIEWER), &said("c"), NOW).unwrap());
+    remove(&team.db, link, second, Reader::Team).unwrap();
+    told::tell(&mut team.db, late).unwrap();
+    assert_eq!(told(&team), []);
 }

@@ -95,6 +95,7 @@ fn receive(config: &Config, folder: &Path, input: impl Read, now: i64) -> anyhow
     )?;
     // Told since, or too old to be told.
     conn.execute("DELETE FROM webhook_events", [])?;
+    conn.execute("UPDATE review_links SET untold_since = NULL", [])?;
     crate::news::renumber(&conn, now)?;
     let packages = config.packages_dir();
     let missing_packages = store::list_package_files(&conn)?

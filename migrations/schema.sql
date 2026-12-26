@@ -380,7 +380,7 @@ CREATE TABLE review_links (
     cut_at INTEGER,
     -- By someone outside of the team.
     watched_at INTEGER
-, seen_comment INTEGER NOT NULL DEFAULT 0);
+, seen_comment INTEGER NOT NULL DEFAULT 0, untold_since INTEGER);
 
 CREATE INDEX review_links_project ON review_links (project_id);
 

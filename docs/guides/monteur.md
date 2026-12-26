@@ -169,7 +169,7 @@ Pour Resolve, _attendez que Banc le demande_, puis cliquez sur **Installer cette
 
 ## Les notifications
 
-Banc vous prévient une fois quand un rendu se termine ou échoue, quand un fichier existe en deux versions et quand une carte est sauvegardée. Sur Mac, elles portent le nom de l'éditeur de script : autorisez-les sous ce nom dans Réglages Système > Notifications. Sinon, le texte reste sur l'icône de Banc.
+Banc vous prévient une fois quand un rendu se termine ou échoue, quand un fichier existe en deux versions, quand une carte est sauvegardée et quand un export d'un de vos projets reçoit des commentaires. Sur Mac, elles portent le nom de l'éditeur de script : autorisez-les sous ce nom dans Réglages Système > Notifications. Sinon, le texte reste sur l'icône de Banc.
 
 ## Ce que disent les messages
 

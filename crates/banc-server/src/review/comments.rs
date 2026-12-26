@@ -11,7 +11,7 @@ use banc_proto::review::Drawing;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use super::held;
+use super::{held, told};
 use crate::store::{Admin, Result};
 
 pub const LONGEST_TEXT: usize = 2_000;
@@ -109,6 +109,9 @@ pub fn add(
         ],
     )?;
     let id = tx.last_insert_rowid();
+    if admin.is_none() {
+        told::wrote(&tx, link, now)?;
+    }
     tx.commit()?;
     Ok(Added::Comment(id))
 }
