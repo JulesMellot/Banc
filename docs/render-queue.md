@@ -99,7 +99,7 @@ An older server closes the stream without an answer, and the caller gets `server
 3. Fetches the `.drp` by its hash and compares it once more.
 4. Starts Resolve normally (never `-nogui`), selects the team's library, and imports the version as a new project, `Banc render <job>-<attempt>-<16 random digits>`. It is linked to nothing.
 5. Compares the timeline and the preset with the names that Resolve lists. Fetches the originals that are missing. Anything that cannot come ends the job with its name, before any render.
-6. Renders the whole timeline into one file, in a folder of its own on the local disk, outside the Banc volume. The file is named `<project> v<version> (<job>)`.
+6. Hides [the drawings of a review](projects.md#comments-of-an-export-in-the-timeline), then renders the whole timeline into one file, in a folder of its own on the local disk, outside the Banc volume. The file is named `<project> v<version> (<job>)`.
 7. Waits until exactly one file, not empty, no longer changes. Asks the server whether the job is still its own, then publishes with `banc-agent project export`, like [a render made in Resolve](projects.md#renders-made-in-resolve).
 8. Closes and deletes the temporary project, deletes the local file, and closes Resolve if Banc started it.
 

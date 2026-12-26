@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. 7.2 and 8.17 are left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-25, with lots 8.7 to 8.16, 8.18, 8.19 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.19 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**50 lots of 52 are done.** 8.17 brings the comments of an export into Resolve. 7.2 (signed installers) is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**51 lots of 52 are done.** 7.2 (signed installers) is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -97,7 +97,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.18 | The files of a project already in Resolve | 4.8, 8.7 | L | server, agent, session, `banc-resolve`, `ui` |
 | 8.19 | Direct links, with no open port | 3.3, 5.2, 8.13 | L | link, agent, server, `ui`, packaging |
 
-Every lot is merged except 7.2, which waits for the certificates, and 8.17.
+Every lot is merged except 7.2, which waits for the certificates.
 
 ## 3. Rules for parallel work
 
@@ -509,17 +509,10 @@ Four faults found with 0.20.1 on a Mac and a PC.
 
 ### 8.17 Comments and drawings in the timeline
 
-- **Goal**: the comments of a link arrive in Resolve. Each comment becomes a marker. Each drawing becomes a transparent PNG of the size of the timeline, made on the workstation from the strokes, at its frame, on one video track named for the review, above the others.
-- **When**: only on a person's click, on the timeline that is open. Only on the version of the timeline the export came from, or with a warning when it changed since.
-- **What the server has** (`review_comments`, `review_versions`): for each comment its number, version, frame, name, text and strokes. For each version the content, path and timeline name of the export, the rate as a fraction, the number of frames, the size, and the start time code counted in frames, with drop frame or not. That is enough to place a marker. Missing: a way for a workstation to ask for it, to add under the services of the agent, and which version of the project the timeline had, since only its name is known.
-- **The drawing**: `banc_proto::review` has the scale and the thickness, `pathOf` in `ui/src/lib/drawing.ts` the shapes, and `--ink-*` in `ui/src/styles.css` the colors. The PNG must look like the page.
-- **Place**: a comment has the frame in the export, its rate and its start time code. The frame in the timeline is that frame, plus the start time code of the export, less the start time code of the timeline. Without a start time code in the file, ask instead of guessing. The rates must be equal. `TimelineItem` and `Timeline.AddMarker` count from the start of the timeline; confirm it.
-- **Again**: doing it twice adds what is new and never duplicates. Each marker carries `banc-review:<comment>` as its `customData`. One action removes everything Banc added, and nothing else.
-- **Never in a render**: the renders of Banc turn the track off, and a person who starts a render is warned.
-- **Consolidation**: it compares the timelines before and after, so it must know this track.
-- **Collaboration**: someone else may hold the timeline locked. Say so, and do not force.
-- **To confirm on a real Resolve**, with checks in `bridge-check`: adding a track, naming it, placing a still at a frame with a chosen length, turning a track off. **Fallback**: markers only, with the address of the drawing in their note: `/review/#team-<link>/<comment>` opens the page on it, for an admin who is signed in.
-- **Already built**: a [notification](notifications.md) when comments arrive, for the workstations that have the project and for the webhook, one for all that a person writes in a row.
+- **Built**: the comments of a link [come into the open timeline](projects.md#comments-of-an-export-in-the-timeline) on a click, from the window or with `banc review`. A marker for each comment, with its answers. A transparent PNG for each drawing, on a track of its own. It shows first what it will add, adds nothing twice, and takes away what it added and nothing else. The renders of Banc hide the drawings, and a person who renders by hand is warned. A [notification](notifications.md) tells when comments arrive, one for all that a person writes in a row.
+- **Decided**: red to do, green done. Two seconds per drawing. The pictures are files of the project, in `Graphics/Banc review`, so that every workstation and the final version have them. A marker that a person changed is theirs. Banc refuses another frame rate, asks when the start is not known, and warns when the timeline may have changed.
+- **Left out**: following the shots that moved since the export, since only the name of the timeline is known. Sending a change of a marker back to the page. Taking away the marker of one comment that was removed on the page.
+- **By hand**: session 5, steps 7 to 12, and the check `review` of the self-test.
 
 ### 8.18 The files of a project already in Resolve
 
@@ -589,7 +582,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.14 A home page in French and English
 - [x] 8.15 What the NAS holds, folder by folder
 - [x] 8.16 Links to watch an export and comment on it
-- [ ] 8.17 Comments and drawings in the timeline
+- [x] 8.17 Comments and drawings in the timeline
 - [x] 8.18 The files of a project already in Resolve
 - [x] 8.19 Direct links, with no open port
 
@@ -677,6 +670,12 @@ On a copy of a real project, with its files on an external disk or a network sha
 | 4 | Ask again: with a preset the second machine does not have; with its screen locked; moving the mouse before the start, then during it; opening a project during it; ending `banc-session` during it. | The missing preset is named. Your project stays open. |
 | 5 | Name a timeline with an apostrophe and an emoji, and ask for its render from the other machine. | A notification on the first one. Note under which name macOS shows it, and whether it asks something. With the notifications of the system off, the text is on the tray icon. |
 | 6 | Set Discord, Slack and ntfy in turn and press the test button. Name a timeline `@everyone`. | The messages arrive, and nobody is called. |
+| 7 | On a copy of a project, share an H.264 export. From a phone, write three comments, two with a drawing, and answer one. | One notification a few minutes later, not three. |
+| 8 | Open the timeline, then **Exports**, **Voir ce qu'il y a à ajouter** and **Ajouter à la timeline**. | The markers are on the pictures that were commented on. The drawings look like those of the page, at the same place and size, for two seconds. No clip nor other track moved. |
+| 9 | Add again. Then answer on the page, mark one as done, change the text of another marker by hand, and add again. | Nothing twice. The answer is in the note, the done one is green, and the marker you changed is as you left it. |
+| 10 | Ask Banc for a render of this timeline. Then render it by hand. | No drawing in the first one. A warning for the second. |
+| 11 | Put a clip of yours on the track, then press **Retirer ce que Banc a ajouté**. | Your clip and its track stay. Everything else of Banc is gone. |
+| 12 | Hold the timeline open on the other machine, in collaboration, and add from this one. Then look at the drawings from the other machine after a few minutes. | Banc says that the timeline is held, or adds. Note which. The drawings are online on both. |
 
 #### Session 6: the admin (one day, on the server for tests)
 

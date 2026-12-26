@@ -50,6 +50,15 @@ async fn a_file_that_the_team_imported_is_fresh_nowhere() {
     assert_eq!(at_lea.units[0].fresh, [MUSIC]);
     assert_eq!(at_lea.elsewhere, ["Rushes/Drone"]);
 
+    // The drawings of a review only come with their timeline.
+    let drawing = "Graphics/Banc review/comment-4-1920x1080.png";
+    studio.write(0, drawing, b"drawing");
+    studio.write(0, "Graphics/Banc review/logo.png", b"logo");
+    studio.sync(0, false).await;
+    let logo = "Graphics/Banc review/logo.png";
+    assert_eq!(studio.fresh(0).await, [MUSIC, logo, RUSH]);
+    studio.note(0, logo).await;
+
     studio.note(1, MUSIC).await;
     assert_eq!(studio.fresh(0).await, [RUSH]);
     // Changed since, here only.

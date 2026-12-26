@@ -113,7 +113,9 @@ impl World {
                 .or_insert_with(|| 1080.into());
         }
         let id = format!("job-{}", project.render.jobs.len() + 1);
-        project.current_timeline = Some(timeline.id.clone());
+        let timeline = timeline.id.clone();
+        project.hide_review();
+        project.current_timeline = Some(timeline);
         project.render.jobs.push(Job {
             id: id.clone(),
             name: "Job".to_owned(),

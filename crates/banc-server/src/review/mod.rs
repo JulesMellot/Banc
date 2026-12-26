@@ -12,6 +12,7 @@
 //! - [`stream`]: these parts on their way to a browser, with a bound on what
 //!   waits in memory. Nothing is written on the disk;
 //! - [`comments`]: what is said of a version, and drawn on its pictures;
+//! - [`shared`]: what the workstations of the team get of it;
 //! - [`told`]: when the team hears of it;
 //! - [`page`]: the page, with a policy that lets nothing else in.
 //!
@@ -24,6 +25,7 @@ mod links;
 mod movie;
 pub(crate) mod page;
 mod session;
+pub(crate) mod shared;
 mod source;
 mod stream;
 pub(crate) mod told;

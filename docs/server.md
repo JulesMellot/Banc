@@ -368,6 +368,8 @@ An admin shares an export of a project with someone who has no Banc: a link open
 
 **Comments.** Whoever has the link can comment on a picture, after typing a name once, and answer. The team answers and marks a comment as done with its admin session: the page then shows "L'équipe" and no name. A comment belongs to a version and to a frame of it. A viewer can remove what they wrote in the same session, as long as nobody answered; the team removes any. The list of the links says what is new, and the team is [told once](notifications.md) when a viewer is done writing. The team still reads the comments of a link that ended.
 
+**In Resolve.** A workstation asks for the commented exports of a project, then for the comments of one, over its authenticated connection (`Request::Reviews`, `Request::ReviewComments`, `review::shared`). It gets text, strokes and frames, never the token of a link, and it changes nothing here. An archived project answers too. See [the comments in the timeline](projects.md#comments-of-an-export-in-the-timeline).
+
 What strangers send is text, shown as text: 2,000 characters, a name of 60, no control character and none that turns the reading direction. A link takes 500 comments. In a minute: 15 per address (or per session when a proxy hides the address), 60 per link, 600 for the server.
 
 **Drawings** are kept as strokes (`banc_proto::review`), never as SVG, HTML or a picture: a tool among three, a color among four, and points from 0 to 10,000 across and down the picture. 40 strokes and 2,000 points per drawing, and 2 MiB of drawings per link. Anything else is refused.

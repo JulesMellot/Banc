@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use banc_resolve::bridge::Join;
 
-use banc_session::{ask, consolidation, rushes, versions};
+use banc_session::{ask, consolidation, review, rushes, versions};
 
 use crate::library::Step;
 use crate::open::{existing, Missing};
@@ -33,6 +33,9 @@ Usage: banc-session [options]
        banc-session originals [options] <name>
        banc-session preferences [--confirm] [options]
        banc-session renders [options] <name>
+       banc-session review [--export <n>] [--start <timecode> | --start timeline]
+                           [--add] [--timeline <id>] [options] <name>
+       banc-session review --remove [--timeline <id>] [options] <name>
        banc-session rushes [--import | --automatic | --plan | --render |
                          --stop | --resume]
                          [options] <name>
@@ -87,6 +90,14 @@ waits for it to close. --confirm says that a person made these settings.
 
 renders lists the renders of the queue of a project that the team does not
 have, and why, as a JSON state.
+
+review shows which comments and drawings of an export the timeline open in
+DaVinci Resolve would get, as a JSON state, and changes nothing. --export
+chooses the export by its number in that state: without it, the newest one of
+this timeline. --start says where it begins, for a file without a time code.
+--add adds them, as markers and as pictures on a track of their own. --remove
+takes away what Banc added. With --timeline, nothing is done if another
+timeline is open.
 
 rushes says what became of the rushes of a project in DaVinci Resolve, as a JSON
 state. --import adds the files of the open project that no one has imported to
@@ -163,6 +174,11 @@ pub enum Command {
         options: Options,
         name: String,
     },
+    Review {
+        options: Options,
+        name: String,
+        step: review::Step,
+    },
     Rushes {
         options: Options,
         name: String,
@@ -200,6 +216,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut not_before = None;
     let mut own_only = false;
     let mut existing: Option<existing::Step> = None;
+    let mut choice_of = review::Choice::default();
+    let (mut add, mut remove) = (false, false);
     while let Some(arg) = parser.next()? {
         match arg {
             Long("log-dir") => options.log_dir = Some(parser.value()?.into()),
@@ -238,7 +256,20 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Value(name) if command.is_none() && name == "ask-render" => {
                 command = Some("ask-render");
             }
-            Long("timeline") if command == Some("ask-render") => {
+            Value(name) if command.is_none() && name == "review" => command = Some("review"),
+            Long("export") if command == Some("review") => {
+                choice_of.export = Some(parser.value()?.parse()?);
+            }
+            Long("start") if command == Some("review") => {
+                let start = parser.value()?.string()?;
+                choice_of.start = match start.as_str() {
+                    "timeline" => review::Start::Timeline,
+                    _ => review::Start::At(start),
+                };
+            }
+            Long("add") if command == Some("review") => add = true,
+            Long("remove") if command == Some("review") => remove = true,
+            Long("timeline") if matches!(command, Some("ask-render" | "review")) => {
                 timeline = Some(parser.value()?.string()?);
             }
             Long("preset") if command == Some("ask-render") => {
@@ -305,6 +336,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                             | "open"
                             | "originals"
                             | "renders"
+                            | "review"
                             | "rushes"
                             | "versions"
                     )
@@ -368,6 +400,21 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         Some("renders") => Command::Renders {
             options,
             name: project.ok_or("renders needs the name of a project")?,
+        },
+        Some("review") => Command::Review {
+            options,
+            name: project.ok_or("review needs the name of a project")?,
+            step: match (add, remove) {
+                (false, false) if timeline.is_none() => review::Step::Look(choice_of),
+                (true, false) => review::Step::Add {
+                    choice: choice_of,
+                    timeline,
+                },
+                (false, true) if choice_of == review::Choice::default() => {
+                    review::Step::Remove { timeline }
+                }
+                _ => return Err("these options of review do not go together".into()),
+            },
         },
         Some("rushes") => Command::Rushes {
             options,
@@ -445,6 +492,44 @@ mod tests {
         );
         assert!(parse_args(&["originals"]).is_err());
         assert!(parse_args(&["originals", "Film", "Pub"]).is_err());
+    }
+
+    #[test]
+    fn a_review() {
+        use review::{Choice, Start, Step};
+        let parsed = |args: &[&str]| match parse_args(&[&["review", "Film"], args].concat()) {
+            Ok(Command::Review { step, .. }) => Some(step),
+            _ => None,
+        };
+        let choice = Choice::default;
+        assert_eq!(parsed(&[]), Some(Step::Look(choice())));
+        let chosen = Choice {
+            export: Some(3),
+            start: Start::At("01:00:00:00".to_owned()),
+        };
+        let start = ["--export", "3", "--start", "01:00:00:00"];
+        assert_eq!(parsed(&start), Some(Step::Look(chosen)));
+        let added = Step::Add {
+            choice: Choice {
+                export: None,
+                start: Start::Timeline,
+            },
+            timeline: Some("t1".to_owned()),
+        };
+        let args = ["--add", "--start", "timeline", "--timeline", "t1"];
+        assert_eq!(parsed(&args), Some(added));
+        let removed = Step::Remove { timeline: None };
+        assert_eq!(parsed(&["--remove"]), Some(removed));
+        for wrong in [
+            &["--add", "--remove"][..],
+            &["--remove", "--export", "3"],
+            &["--timeline", "t1"],
+            &["--export", "a"],
+            &["Pub"],
+        ] {
+            assert_eq!(parsed(wrong), None, "{wrong:?}");
+        }
+        assert!(parse_args(&["review"]).is_err());
     }
 
     #[test]

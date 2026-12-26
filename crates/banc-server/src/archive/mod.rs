@@ -44,6 +44,8 @@ pub(crate) fn refusal(db: &Connection, request: &Request) -> Result<Option<Refus
         | Request::LinkResolve { project, .. } => (*project, true),
         Request::Files { project, .. }
         | Request::NotInResolve { project, .. }
+        | Request::Reviews { project, .. }
+        | Request::ReviewComments { project, .. }
         | Request::Browse { project, .. }
         | Request::History { project, .. }
         | Request::Versions { project, .. } => (*project, false),

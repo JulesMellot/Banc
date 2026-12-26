@@ -8,6 +8,7 @@ use crate::projects::tests::{Team, NOW};
 use crate::store::Admin;
 use banc_blobs::Hash;
 use banc_proto::news::Event;
+use banc_proto::project::{Refusal, Reply, Request};
 use banc_proto::review::{Drawing, Ink, Stroke, Tool, MOST_POINTS};
 
 const DAY: i64 = 24 * 3600;
@@ -365,4 +366,115 @@ fn the_team_is_not_told_what_it_knows() {
     remove(&team.db, link, second, Reader::Team).unwrap();
     told::tell(&mut team.db, late).unwrap();
     assert_eq!(told(&team), []);
+}
+
+#[test]
+fn a_workstation_reads_every_review_of_its_project() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let project = team.project;
+    let reviews = |team: &mut Team, machine| {
+        let request = Request::Reviews { project, after: 0 };
+        team.ask(machine, request)
+    };
+    let Reply::Reviews { reviews: none, .. } = reviews(&mut team, 2) else {
+        panic!("reviews expected");
+    };
+    assert_eq!(none, []);
+
+    let large = drawing(MOST_POINTS);
+    let new = New {
+        drawing: Some(&large),
+        ..said("Too dark")
+    };
+    let first = written(add(&mut team.db, link, &viewer(VIEWER), &new, NOW).unwrap());
+    let answer = New {
+        parent: Some(first),
+        ..said("Yes")
+    };
+    add(&mut team.db, link, &viewer(VIEWER), &answer, NOW).unwrap();
+    for _ in 0..8 {
+        add(&mut team.db, link, &viewer(VIEWER), &new, NOW).unwrap();
+    }
+    set_done(&team.db, link, first, 1, true, NOW).unwrap();
+    // The work goes on after the end of the link.
+    cut(&team.db, 1, link, NOW).unwrap();
+    let Reply::Reviews {
+        reviews: found,
+        more,
+        ..
+    } = reviews(&mut team, 2)
+    else {
+        panic!("reviews expected");
+    };
+    assert_eq!((found.len(), more), (1, false));
+    assert_eq!((found[0].comments, found[0].drawings), (9, 9));
+    assert_eq!((found[0].link, found[0].start_frame), (link, Some(90_000)));
+    assert_eq!(
+        (found[0].project_version, found[0].changed_since),
+        (None, false)
+    );
+
+    // The drawings take several pages, and none is lost.
+    let (mut after, mut all, mut pages) = (0, Vec::new(), 0);
+    loop {
+        let request = Request::ReviewComments {
+            project,
+            review: found[0].id,
+            after,
+        };
+        let Reply::ReviewComments { comments, more } = team.ask(2, request) else {
+            panic!("comments expected");
+        };
+        after = comments.last().unwrap().id;
+        all.extend(comments);
+        pages += 1;
+        if !more {
+            break;
+        }
+    }
+    assert!(pages > 1);
+    assert_eq!(all.len(), 10);
+    assert!(all[0].done && all[0].drawing.as_ref() == Some(&large));
+    assert_eq!(all[1].parent, Some(first));
+
+    // Not through another project, and not for the depot.
+    let elsewhere = Request::ReviewComments {
+        project: project + 1,
+        review: found[0].id,
+        after: 0,
+    };
+    let Reply::ReviewComments { comments, .. } = team.ask(2, elsewhere) else {
+        panic!("comments expected");
+    };
+    assert_eq!(comments, []);
+    let reason = Refusal::NotAllowed;
+    assert_eq!(reviews(&mut team, 3), Reply::Refused { reason });
+}
+
+#[test]
+fn a_project_that_changed_since_its_export_says_so() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    add(&mut team.db, link, &viewer(VIEWER), &said("a"), NOW).unwrap();
+    for (content, at) in [(b"v1", NOW - 60), (b"v2", NOW + 60)] {
+        let request = Request::PublishVersion {
+            project: team.project,
+            hash: team.announce(1, content),
+            base: None,
+            comment: String::new(),
+        };
+        team.ask_at(1, request, at);
+        let request = Request::Reviews {
+            project: team.project,
+            after: 0,
+        };
+        let Reply::Reviews { reviews, .. } = team.ask(1, request) else {
+            panic!("reviews expected");
+        };
+        assert_eq!(reviews[0].project_version, Some(1));
+        assert_eq!(reviews[0].changed_since, at > NOW);
+    }
 }

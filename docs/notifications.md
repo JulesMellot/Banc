@@ -12,6 +12,7 @@ A person is told once, by a notification of their system, when a render ended, w
 | Render cancelled because its project was archived | The one that asked | Yes |
 | File changed by two people | Both | Yes |
 | [Comments](server.md#links-to-watch-an-export) of someone outside of the team on an export | Those that have the project | Yes |
+| [Drawings of a review](projects.md#comments-of-an-export-in-the-timeline) that show in a render started by hand | The one that renders | No |
 | Card safe to format | The one that copied it | No |
 
 Someone who synchronizes from the window (`project sync --by-hand`) sees the conflict there, so only the other person is told. A person who has the state of a card in front of them (`ingest --check --seen`, window visible and in focus) gets no notification for it. Restoring a file gives none.
@@ -25,6 +26,8 @@ The server writes the event in the table `news`, for a machine, in the same tran
 **Not too many.** What happens within 3 seconds makes one notification, which counts: "2 rendus terminés, 1 fichier en deux versions".
 
 **Comments of an export** (`banc_server::review::told`). Someone who watches writes for several minutes, so 3 seconds would not group anything. The server waits until nothing came for 3 minutes, 15 minutes at most after the first comment, then makes one event with their number. Neither the words nor the names of the viewers are in it. Comments that an admin already saw on the page, or that were removed meanwhile, are not counted, and what the team writes is not told. What waits is in the database (`review_links.untold_since`). The server tells the workstations that hold some content of the project, and the helper shows it only if the folder of the project is there.
+
+**Drawings in a render.** The session helper sees it at its look of every minute, and tells it once per render. The server is not involved.
 
 **Cards.** The server knows only what the depot says it holds, and that is not enough to format a card. It calls the workstation when the depot seems to have all its rushes of a project. The helper then runs `banc-agent ingest --check --news`, which asks the depot for the [proof](ingest.md#two-verified-copies). Only that proof makes a notification. It is written in the report of the card (`told`) before it is shown. If the depot does not prove everything, the helper looks three more times with growing pauses, then waits for the next call. A card of a project whose content was [deleted](projects.md#deleting-the-content-of-an-archived-project) is not told.
 

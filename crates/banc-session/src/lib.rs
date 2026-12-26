@@ -9,6 +9,7 @@ pub mod notify;
 pub mod originals;
 pub mod presence;
 pub mod renders;
+pub mod review;
 pub mod rushes;
 pub mod sync;
 pub mod versions;

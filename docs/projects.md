@@ -442,6 +442,69 @@ While Resolve renders, any job, this workstation sends no file to the others. Se
 - Two workstations do not know of each other's queue: each publishes its own renders.
 - A project of a local library, or never synchronized here, is not followed. Neither is anything with a server older than presence (5.4).
 
+## Comments of an export in the timeline
+
+What people said of [an export shown by a link](server.md#links-to-watch-an-export) comes into Resolve: a marker for each comment, a picture for each drawing. **Commentaires dans la timeline**, in the tab **Exports** of the window, or `banc review <project>` (`banc_session::review`). Only on a click, on the timeline open in Resolve, for a project of the shared library.
+
+It first looks and changes nothing: how many comments and drawings would be added, how many are there already. The second click adds them, only if the timeline open is still the one that was shown (`other_timeline` otherwise).
+
+### Which export, and where
+
+Banc proposes the newest commented export whose timeline has the name of the open one. Otherwise the person chooses in the list. The comments of a link that ended are there too: the work goes on after it.
+
+A comment has a frame of the export. Its frame in the timeline is that one, plus the start time code of the export, less the start time code of the timeline.
+
+| Situation | What Banc does |
+|---|---|
+| Other frame rate than the timeline, or Resolve does not give it | Refuses |
+| No start time code in the file, or drop frame on one side only | Asks: the start of the timeline, or a time code |
+| Other name, or other length | Warns, before anything is added |
+| A version of the project was published after the export | Warns, with the number of the version that the export came from |
+| Comment that falls outside of the timeline | Counted, not added |
+
+These are warnings, because Banc cannot tell what moved: only the name of the timeline and the date of the export are known. If shots moved, a comment is beside its shot.
+
+### The markers
+
+Red while there is something to do, green once the comment is marked as done. The name is that of who wrote. The note holds the text, then the answers, each after its name. It is cut at 2,000 characters, without control characters. A frame that has a marker already is left alone: the next free one within a second is used.
+
+The custom data is `banc-review:<comment>:<digest>`. The digest is that of the color, the name and the note as Banc wrote them. So a new answer or a "done" replaces the marker of Banc, and one that a person changed is never touched again.
+
+What a stranger typed is a value in the JSON that the script reads, and an argument of `AddMarker`. It is never part of a command nor of a script.
+
+### The drawings
+
+A drawing is a transparent PNG of the size of the timeline, made on the workstation from the strokes with the shapes, colors and thickness of the page (`banc_session::review::picture`). It lasts two seconds, or until the next drawing. It goes on a video track named `Banc review`, above the others. Drawings at the same moment take one track each, four at most.
+
+**The file** is `Graphics/Banc review/comment-<number>-<width>x<height>.png` in the project. It is published like any other: the other workstations get it with the next synchronization, a few minutes later, and until then see a missing file on that track. It is in the final version of an archived project, and goes when the content is erased. The PNG has the same bytes on every machine (a test holds its hash), so two people who add the same comments do not make two versions of a file.
+
+**Without the picture**, the note ends with the address of the page on this comment (`/review/#team-<link>/<comment>`), for an admin who is signed in. This happens when Resolve does not take the picture, or when the export has not the shape of the timeline, since the drawing would be in the wrong place.
+
+### Nothing else moves
+
+The script reads all the tracks and markers that are not Banc's before and after, as [the consolidation](#the-replacement) does. After a difference, it takes the pictures away and compares again: `timeline_undone` if the timeline is as before, `timeline_changed` if not, and the window says what to do.
+
+- **A timeline held by someone else** takes no marker. Banc says so, and does not force.
+- **Twice** adds what is new and nothing twice. The markers and pictures are read in the timeline itself, so it does not matter which machine added them.
+- **Retirer ce que Banc a ajouté** takes away the markers with this custom data, the pictures of these files, and their track once it is empty. A clip that someone put on that track stays, with the track. So does a picture that someone put on a track of theirs. The files stay in the folder of the project: Banc does not delete what is published.
+
+### With the rest
+
+| | |
+|---|---|
+| Renders of [the queue](render-queue.md#doing-a-job) | The track is turned off in the temporary project. If it cannot be, there is no render |
+| Render started by hand | The track shows. Banc says so after an addition, and once per render when it sees it start: nobody can stop the render for the person |
+| [Consolidation](#files-imported-from-elsewhere) | The pictures are in the folder of the project, so there is nothing to move. The lock of the bridge keeps an addition out of its comparison |
+| [Import of the files](ingest.md#the-import) | Skips these pictures: they have their own bin, and come on a click only |
+| [Originals of a timeline](#originals-of-a-timeline) | Do not count them |
+| Archived project | It can be looked at, and nothing can be added |
+
+### Not solved
+
+- Nothing of this has run on a real Resolve: the check `review` of [the self-test](resolve-bridge.md#the-self-test) tries it.
+- A comment removed on the page stays in the timeline until everything is taken away and added again.
+- A render seen at the once-a-minute look only: a very short one can end before the warning.
+
 ## Versions
 
 The server keeps numbered versions of a project: exported `.drp` files, to render, restore or archive it. **Versions**, under each project of the window, lists them, makes one, and restores one.

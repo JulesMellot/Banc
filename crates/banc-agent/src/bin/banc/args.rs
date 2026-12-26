@@ -59,6 +59,12 @@ DaVinci Resolve (in the session of a person, with a screen)
   versions <project>           its versions; --publish [--comment <text>] makes
                                one, --restore <n> brings one back as a new
                                project
+  review <project>             what people said of an export, for the timeline
+                               open in Resolve: shows it, then --add puts
+                               markers and drawings there, --remove takes away
+                               those of Banc; --export <n> chooses the export
+      --start <place>          where the export begins, if its file does not
+                               say: a time code, or `timeline` for its start
   bridge-check                 try on the open Resolve what Banc relies on
 
 Options
@@ -126,6 +132,14 @@ pub enum Step {
     Restore { number: u32 },
 }
 
+/// What to do with the comments of an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Review {
+    Show,
+    Add,
+    Remove,
+}
+
 /// A project begun without Banc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Import {
@@ -181,6 +195,12 @@ pub enum Command {
         name: String,
         step: Step,
     },
+    Review {
+        name: String,
+        what: Review,
+        export: Option<i64>,
+        start: Option<String>,
+    },
     BridgeCheck,
     Enroll {
         invite: InviteInput,
@@ -203,7 +223,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 19] = [
+const COMMANDS: [(&str, &[&str]); 20] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -233,6 +253,10 @@ const COMMANDS: [(&str, &[&str]); 19] = [
         &["search", "close-project", "done", "volume", "yes"],
     ),
     ("versions", &["publish", "comment", "restore", "volume"]),
+    (
+        "review",
+        &["add", "remove", "export", "start", "volume", "yes"],
+    ),
     ("bridge-check", &["yes"]),
 ];
 
@@ -277,6 +301,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
     let (mut server, mut key, mut machine) = (None, None, None);
     let (mut day, mut camera) = (None, None);
     let (mut comment, mut restore) = (None, None);
+    let (mut export, mut start) = (None, None);
     let mut sets = Vec::new();
     while let Some(arg) = parser.next()? {
         match arg {
@@ -288,7 +313,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                     "json" => options.json = true,
                     "yes" => options.yes = true,
                     "follow" | "originals" | "freed" | "plan" | "close-project" | "fetch-freed"
-                    | "leave-freed" | "publish" | "resolve" | "resume" | "forget" | "done" => {}
+                    | "leave-freed" | "publish" | "resolve" | "resume" | "forget" | "done"
+                    | "add" | "remove" => {}
                     "set" => {
                         let text = parser.value()?.string()?;
                         let wrong = || format!("--set {text}: write 2=D03/CamB or 2=audio");
@@ -306,6 +332,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                     "day" => day = Some(parser.value()?.parse()?),
                     "camera" => camera = Some(parser.value()?.string()?),
                     "comment" => comment = Some(parser.value()?.string()?),
+                    "export" => export = Some(parser.value()?.parse()?),
+                    "start" => start = Some(parser.value()?.string()?),
                     "restore" => restore = Some(parser.value()?.parse()?),
                     _ => return Err(lexopt::Error::UnexpectedOption(format!("--{option}"))),
                 }
@@ -462,6 +490,17 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                 (false, Some(_), _) => return Err("--comment goes with --publish".into()),
                 _ => return Err("--publish and --restore do not go together".into()),
             },
+        },
+        "review" => Command::Review {
+            name: needs(project)?,
+            what: match (is_given("add"), is_given("remove")) {
+                (false, false) => Review::Show,
+                (true, false) => Review::Add,
+                (false, true) if export.is_none() && start.is_none() => Review::Remove,
+                _ => return Err("--remove goes alone with the project".into()),
+            },
+            export,
+            start,
         },
         _ => Command::BridgeCheck,
     };
@@ -674,6 +713,33 @@ mod tests {
             &["--restore", "x"],
         ] {
             assert!(step(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_review_is_shown_added_or_taken_away() {
+        let review = |args: &[&str]| match command(&[&["review", "Film"], args].concat()) {
+            Ok(Command::Review {
+                what,
+                export,
+                start,
+                ..
+            }) => Ok((what, export, start)),
+            other => Err(other),
+        };
+        assert_eq!(review(&[]), Ok((Review::Show, None, None)));
+        let start = Some("01:00:00:00".to_owned());
+        assert_eq!(
+            review(&["--add", "--export", "3", "--start", "01:00:00:00"]),
+            Ok((Review::Add, Some(3), start))
+        );
+        assert_eq!(review(&["--remove"]), Ok((Review::Remove, None, None)));
+        for wrong in [
+            &["--add", "--remove"][..],
+            &["--remove", "--export", "3"],
+            &["--export", "film"],
+        ] {
+            assert!(review(wrong).is_err(), "{wrong:?}");
         }
     }
 

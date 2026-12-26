@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
+use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
     StartProxy, Starting, SweepProxy, Sweeping,
@@ -120,6 +121,19 @@ pub trait Bridge: Send {
 
     /// Closes Resolve if no project is open. Says the same if it was closed.
     fn quit(&mut self) -> Result<Quitting, BridgeError>;
+
+    /// What the open timeline is, and what Banc added to it from a review.
+    /// Changes nothing.
+    fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError>;
+
+    /// Adds markers and pictures to the open timeline. Everything else of it
+    /// is compared before and after: with a difference, what was just added
+    /// goes away again.
+    fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError>;
+
+    /// Takes away from the open timeline what [`Bridge::add_review`] added,
+    /// whoever added it, and nothing else.
+    fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -451,6 +465,10 @@ pub struct Observation {
     /// `None` if it was not asked for, or if this Resolve does not tell:
     /// never to be taken for an empty queue.
     pub renders: Option<Renders>,
+    /// With the renders: the name of the open timeline, if the drawings of a
+    /// review show in it ([`crate::review`]).
+    #[serde(default)]
+    pub review_shown: Option<String>,
 }
 
 impl Observation {

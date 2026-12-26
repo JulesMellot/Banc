@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::control::MAX_FRAME;
+
 /// The width of the picture, and its height, whatever the size on the screen:
 /// a point is relative to the picture, not to the player.
 pub const SIDE: u16 = 10_000;
@@ -73,6 +75,103 @@ impl Stroke {
     }
 }
 
+/// Where the pictures of the drawings are in a project, so that every
+/// workstation gets them as it gets any other picture. Only Banc writes
+/// there: such a file is never imported, consolidated nor taken for a source.
+/// `bridge.py` has the same.
+pub const PICTURES: &str = "Graphics/Banc review";
+
+/// The picture of a comment, for a timeline of this size. The same strokes
+/// always give the same file, whoever makes it.
+pub fn picture_name(comment: i64, width: u32, height: u32) -> String {
+    format!("comment-{comment}-{width}x{height}.png")
+}
+
+/// Whether Banc made this file of a project from a drawing.
+pub fn is_picture(path: &str) -> bool {
+    let Some((folder, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let numbers = name
+        .strip_prefix("comment-")
+        .and_then(|name| name.strip_suffix(".png"))
+        .and_then(|name| name.split_once('-'))
+        .and_then(|(comment, size)| Some((comment, size.split_once('x')?)));
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    folder.eq_ignore_ascii_case(PICTURES)
+        && numbers.is_some_and(|(comment, (width, height))| {
+            [comment, width, height].into_iter().all(is_number)
+        })
+}
+
+/// An export that was commented on, for a workstation of the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewed {
+    /// Also the cursor of the next page.
+    pub id: i64,
+    pub link: i64,
+    /// Of the link, typed by an admin.
+    pub title: String,
+    pub number: i64,
+    pub path: String,
+    /// The name of the timeline when it was rendered.
+    pub timeline: Option<String>,
+    /// When the export was published.
+    pub at: i64,
+    pub width: u32,
+    pub height: u32,
+    /// Frames per second, as a fraction.
+    pub rate: (u32, u32),
+    pub frames: u32,
+    /// The time code of the first frame, counted in frames. `None`: the file
+    /// does not say.
+    pub start_frame: Option<u32>,
+    pub drop_frame: bool,
+    /// Without the answers.
+    pub comments: u32,
+    pub drawings: u32,
+    /// The last version of the project when the export was published.
+    pub project_version: Option<u32>,
+    /// Another version of the project came after it.
+    pub changed_since: bool,
+}
+
+/// What someone said of a picture. The text and the name were typed by people
+/// that nobody knows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    /// Also the cursor of the next page.
+    pub id: i64,
+    /// The comment that this one answers.
+    pub parent: Option<i64>,
+    pub team: bool,
+    pub name: String,
+    pub text: String,
+    pub frame: u32,
+    pub drawing: Option<Drawing>,
+    pub at: i64,
+    pub done: bool,
+}
+
+/// Room in a frame for what goes around a page.
+const AROUND: usize = 1024;
+
+/// The first of these entries that fit in one frame. `true`: others are left.
+/// One alone always fits, with the limits of a comment and of a drawing.
+pub fn page<T: Serialize>(mut all: Vec<T>) -> (Vec<T>, bool) {
+    let mut room = MAX_FRAME - AROUND;
+    let fit = all.iter().take_while(|one| {
+        let size = serde_json::to_vec(one).map_or(usize::MAX, |json| json.len() + 1);
+        let fits = size <= room;
+        room = room.saturating_sub(size);
+        fits
+    });
+    let fit = fit.count();
+    let more = fit < all.len();
+    all.truncate(fit);
+    (all, more)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +228,49 @@ mod tests {
         ] {
             assert!(read(&json).is_none(), "{json}");
         }
+    }
+
+    #[test]
+    fn a_picture_is_known_by_its_whole_path() {
+        let path = format!("{PICTURES}/{}", picture_name(12, 1920, 1080));
+        assert!(crate::project::valid_path(&path));
+        assert!(is_picture(&path) && is_picture(&path.to_lowercase()));
+        for other in [
+            "comment-12-1920x1080.png",
+            "Graphics/comment-12-1920x1080.png",
+            "Graphics/Banc review/logo.png",
+            "Graphics/Banc review/comment--1x1.png",
+            "Graphics/Banc review/comment-1-1920.png",
+            "Graphics/Banc review/sub/comment-1-1920x1080.png",
+            "Rushes/Banc review/comment-1-1920x1080.png",
+        ] {
+            assert!(!is_picture(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_largest_comment_fits_in_a_page() {
+        let comment = |id| Comment {
+            id,
+            parent: Some(i64::MAX),
+            team: false,
+            name: "\u{1f600}".repeat(60),
+            text: "\u{1f600}".repeat(2_000),
+            frame: u32::MAX,
+            drawing: Some(Drawing {
+                strokes: vec![Stroke {
+                    tool: Tool::Pen,
+                    color: Ink::Yellow,
+                    points: vec![[SIDE, SIDE]; MOST_POINTS],
+                }],
+            }),
+            at: i64::MAX,
+            done: false,
+        };
+        let (kept, more) = page((0..5).map(comment).collect());
+        assert!(more && !kept.is_empty() && kept[0].id == 0);
+        assert!(serde_json::to_vec(&kept).unwrap().len() < MAX_FRAME);
+        assert_eq!(page(Vec::<Comment>::new()), (Vec::new(), false));
     }
 
     #[test]

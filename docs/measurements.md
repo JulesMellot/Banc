@@ -392,6 +392,18 @@ The helper holds one more wait on the agent, answered every 5 minutes at most. T
 
 A first run, while containers were running, gave 13.3 MB for the connected agent and the same figures for the rest.
 
+## Lot 8.17, comments in the timeline, 2026-12-26
+
+`cargo xtask idle-bench`, release build, Linux. The drawings are made in a process that ends (`banc-session review`): nothing of them stays in the helper.
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.9 MB | 0 |
+| Agent, enrolled and connected | 13.4 MB | 3 |
+| Session helper, with its icon | 5.7 MB | 0 |
+
+The machine was busy with other builds. This lot adds nothing to the service at rest.
+
 ## Transfers from a Mac, 2026-12-25
 
 A 300 MB file left a Mac at 4.9 MB/s, over a Wi-Fi of 648 Mbit/s and a direct path. The service was registered with `ProcessType` set to `Background`: launchd reported `spawn type = background`, priority 4.

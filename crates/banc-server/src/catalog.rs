@@ -308,6 +308,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 state.collaborators.mark(present);
                 *older = older_resolves(&store::list_machines(&db)?, &state.in_library(now));
             }
+            if let project::Reply::Reviews { address, .. } = &mut reply {
+                *address = state.public_url();
+            }
             // A commit sent twice changes nothing the second time.
             if let Some(project) = committed.filter(|_| position(&db).is_ok_and(|p| p != before)) {
                 state

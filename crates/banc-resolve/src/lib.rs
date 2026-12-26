@@ -17,6 +17,7 @@ pub mod fake;
 pub mod media;
 pub mod preferences;
 pub mod renders;
+pub mod review;
 pub mod rushes;
 pub mod script;
 pub mod settings;

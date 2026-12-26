@@ -8,6 +8,7 @@ and presets are compared with those that Resolve lists, and nothing else.
 """
 
 import bridge
+import review
 import rushes
 
 # `banc_resolve::renders::TAG` is the same.
@@ -74,6 +75,8 @@ def prepare(session, request):
         return "timeline"
     if request["preset"] not in presets_of(project):
         return "preset"
+    if not review.hide(session, timelines_of(project)):
+        return "review"
     session.change(project, "SetCurrentTimeline", wanted[0])
     current = bridge.call(project, "GetCurrentTimeline")
     if current is None or bridge.need(current, "GetName") != request["timeline"]:

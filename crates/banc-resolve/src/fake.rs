@@ -6,6 +6,7 @@
 
 mod media;
 mod renders;
+mod review;
 mod rushes;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,12 +22,14 @@ use crate::bridge::{
 };
 use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
+use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
     StartProxy, Starting, SweepProxy, Sweeping,
 };
 use crate::settings::{self, Key, Setting};
 
+pub use review::{Mark, Montage, ReviewFault, VideoTrack};
 pub use rushes::{Job, Media, Render, RenderFault};
 
 /// The time limit the fake says it reached, without waiting.
@@ -88,6 +91,9 @@ pub struct World {
     #[serde(default)]
     pub jobs_refused: u32,
     pub render_fault: Option<RenderFault>,
+    /// What goes wrong when a review is shown.
+    #[serde(default)]
+    pub review_fault: Option<ReviewFault>,
     /// The render presets of the person.
     pub presets: BTreeMap<String, serde_json::Value>,
     /// This version of Resolve has no list of the render jobs.
@@ -150,6 +156,10 @@ pub struct Project {
     pub current_bin: String,
     #[serde(default)]
     pub render: Render,
+    /// What a timeline has besides its items, by its identifier. Nothing is
+    /// said of most of them.
+    #[serde(default)]
+    pub montages: BTreeMap<String, Montage>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +244,7 @@ impl Default for World {
             stopping: 0,
             jobs_refused: 0,
             render_fault: None,
+            review_fault: None,
             presets: BTreeMap::new(),
             no_render_list: false,
             no_delete: false,
@@ -259,6 +270,7 @@ impl World {
             current_timeline: None,
             current_bin: String::new(),
             render: Render::default(),
+            montages: BTreeMap::new(),
         });
         let last = self.projects.len() - 1;
         &mut self.projects[last]
@@ -504,7 +516,7 @@ impl Project {
                     found.generated += 1;
                     continue;
                 };
-                if !seen.insert(&clip.id) {
+                if !seen.insert(&clip.id) || review::picture(clip).is_some() {
                     continue;
                 }
                 for path in clip.path.iter().chain(&clip.linked_audio) {
@@ -624,6 +636,7 @@ impl Bridge for FakeBridge {
             more_clips: false,
             timeline: None,
             renders: None,
+            review_shown: None,
         };
         let Some(project) = world.open_project() else {
             return Ok(observation);
@@ -646,6 +659,9 @@ impl Bridge for FakeBridge {
         }
         if watch.timeline {
             observation.timeline = project.open_timeline();
+        }
+        if watch.renders.is_some() {
+            observation.review_shown = project.review_shown();
         }
         if let Some(finished) = watch.renders.filter(|_| !world.no_render_list) {
             observation.renders = Some(project.render_queue(finished, world.rendering.is_some()));
@@ -916,5 +932,20 @@ impl Bridge for FakeBridge {
     fn quit(&mut self) -> Result<Quitting, BridgeError> {
         self.calls += 1;
         self.world.quit()
+    }
+
+    fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError> {
+        self.calls += 1;
+        self.world.look_at_review(place)
+    }
+
+    fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError> {
+        self.calls += 1;
+        self.world.add_review(order)
+    }
+
+    fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError> {
+        self.calls += 1;
+        self.world.remove_review(order)
     }
 }

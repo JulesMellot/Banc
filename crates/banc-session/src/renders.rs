@@ -161,6 +161,9 @@ struct Entry {
     tries: u32,
     #[serde(default)]
     not_before: i64,
+    /// The drawings of a review show in it, and the person was told.
+    #[serde(default)]
+    drawings: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +345,7 @@ impl State {
             begun,
             tries: 0,
             not_before: 0,
+            drawings: before.is_some_and(|entry| entry.drawings && !entry.is_over()),
         };
         self.jobs.insert(job.id.clone(), entry);
     }
@@ -379,6 +383,24 @@ impl State {
         } else {
             skipped("several")
         }
+    }
+
+    /// Whether a job that started renders this timeline, for the first time
+    /// that it is asked.
+    fn shows_drawings(&mut self, renders: &Renders, timeline: &str) -> bool {
+        let started = |job: &&RenderJob| {
+            job.percent
+                .is_some_and(|percent| (1..100).contains(&percent))
+        };
+        let mut found = false;
+        for job in renders.jobs.iter().filter(started) {
+            let entry = self.jobs.get_mut(&job.id);
+            if let Some(entry) = entry.filter(|one| one.timeline == timeline && !one.drawings) {
+                entry.drawings = true;
+                found = true;
+            }
+        }
+        found
     }
 
     fn paths(&self) -> BTreeSet<PathBuf> {
@@ -555,8 +577,17 @@ impl Follower {
         let before = state.clone();
         state.looked = state.looked.or(unplaced);
         state.take(renders, volume, desk.now());
+        let drawn = seen.review_shown.as_ref();
+        let drawn = drawn.filter(|timeline| state.shows_drawings(renders, timeline));
         if save(&scene.folder, &before, &state).is_err() {
             return;
+        }
+        // Within a minute: soon enough to stop a long render.
+        if let (Some(timeline), Some(teller)) = (drawn, &self.teller) {
+            teller.tell(Event::ReviewShown {
+                project: scene.name.clone(),
+                timeline: timeline.clone(),
+            });
         }
         self.scene = Some(scene.clone());
         self.bring(desk, &scene, state, false);

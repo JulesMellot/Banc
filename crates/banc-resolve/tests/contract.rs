@@ -157,6 +157,8 @@ macro_rules! contract {
 mod media;
 #[path = "contract/renders.rs"]
 mod renders;
+#[path = "contract/review.rs"]
+mod review;
 #[path = "contract/rushes.rs"]
 mod rushes;
 
@@ -2018,6 +2020,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "import_beside",
             "proxy_command",
             "render_command",
+            "review",
             "existing_media",
             "during_render",
         ] {

@@ -56,6 +56,16 @@ pub fn blocked(reason: &str, detail: &[String]) -> String {
         "resolve_dialog" => "Resolve seems to wait for an answer to a message. Look at Resolve and answer it, then try again.",
         "resolve_rendering" => "Resolve is rendering, and Banc leaves it alone. Try again when it is done.",
         "maybe_imported" => "Resolve did not answer in time. Look in the library whether the project is there before trying again.",
+        "no_export" => "No export of this timeline has comments. `banc review` lists the others: choose one with --export.",
+        "other_timeline" => "Another timeline is open in Resolve now. Nothing was changed. Try again.",
+        "no_timeline" => "No timeline is open in Resolve. Open the one you want, then try again.",
+        "other_rate" => "The export and this timeline do not have the same number of frames per second: Banc cannot place the comments.",
+        "unknown_rate" => "Resolve does not say how many frames per second this timeline has. Nothing was added.",
+        "start_needed" => "The file of the export does not say where it begins in the timeline. Add --start timeline if it begins with it, or --start with the time code of its first picture.",
+        "bad_start" => "This is not a time code of this timeline. Write it like 01:00:00:00.",
+        "timeline_held" => "Resolve took no marker. Someone else may hold this timeline: ask them, or try again later.",
+        "timeline_undone" => "Something else moved in the timeline while Banc added the drawings. Banc took everything away again: the timeline is as before.",
+        "timeline_changed" => "The timeline is not as before, and Banc could not put it back. Undo in Resolve, or bring back a version, before you go on.",
         "existing_no_file" => return format!("The file \"{with}\" cannot be read. Check its path."),
         "existing_damaged" => return format!("The file \"{with}\" is damaged. Export the project from Resolve again."),
         "existing_newer" => return format!("This project comes from Resolve {with}, newer than the one here. Nothing was created."),
@@ -121,6 +131,7 @@ mod tests {
             .filter_map(|key| {
                 key.strip_prefix("open.blocked.")
                     .or_else(|| key.strip_prefix("versions.blocked."))
+                    .or_else(|| key.strip_prefix("timeline.blocked."))
             })
             .collect();
         assert!(reasons.len() > 40, "{reasons:?}");

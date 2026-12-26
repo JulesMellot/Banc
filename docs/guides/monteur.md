@@ -4,7 +4,7 @@ Pour les monteurs et les étalonneurs. Un texte en gras est un bouton ou un mess
 
 Banc garde les projets de l'équipe au même endroit sur chaque poste, et envoie aux autres ce que vous y ajoutez. Il n'a pas encore servi avec DaVinci Resolve en conditions réelles : gardez vos habitudes de sauvegarde, et signalez ce qui vous étonne.
 
-[Installer et rejoindre](#installer-et-rejoindre-léquipe) · [Bibliothèque](#relier-resolve-à-la-bibliothèque) · [Ouvrir un projet](#ouvrir-un-projet) · [Fichiers](#ajouter-des-fichiers) · [Rushes](#ajouter-les-rushes-dune-carte) · [Dans Resolve](#retrouver-les-fichiers-dans-resolve) · [Ce qui part](#ce-qui-est-envoyé-à-léquipe-et-quand) · [Originaux](#récupérer-les-originaux) · [Faire de la place](#faire-de-la-place) · [Deux versions](#un-fichier-en-deux-versions) · [Revenir en arrière](#revenir-en-arrière) · [Rendus](#demander-un-rendu) · [Avant de partir](#avant-de-partir) · [Mises à jour](#mettre-banc-à-jour) · [Messages](#ce-que-disent-les-messages)
+[Installer et rejoindre](#installer-et-rejoindre-léquipe) · [Bibliothèque](#relier-resolve-à-la-bibliothèque) · [Ouvrir un projet](#ouvrir-un-projet) · [Fichiers](#ajouter-des-fichiers) · [Rushes](#ajouter-les-rushes-dune-carte) · [Dans Resolve](#retrouver-les-fichiers-dans-resolve) · [Ce qui part](#ce-qui-est-envoyé-à-léquipe-et-quand) · [Originaux](#récupérer-les-originaux) · [Faire de la place](#faire-de-la-place) · [Deux versions](#un-fichier-en-deux-versions) · [Revenir en arrière](#revenir-en-arrière) · [Rendus](#demander-un-rendu) · [Commentaires](#voir-les-commentaires-dun-export-dans-la-timeline) · [Avant de partir](#avant-de-partir) · [Mises à jour](#mettre-banc-à-jour) · [Messages](#ce-que-disent-les-messages)
 
 ## Installer et rejoindre l'équipe
 
@@ -156,6 +156,21 @@ La machine qui rend doit avoir _un préréglage du même nom_. Si rien ne démar
 
 Pour que votre poste fasse aussi les rendus des autres, cochez **Faire aussi les rendus des autres quand personne n'utilise ce poste**, dans **Rendus**.
 
+## Voir les commentaires d'un export dans la timeline
+
+Quand quelqu'un a commenté un export dans son navigateur, Banc peut poser ses remarques dans votre timeline : un marqueur par commentaire, et ses dessins sur une piste à part.
+
+1. Dans Resolve, ouvrez le projet et affichez la timeline.
+2. Dans Banc, sous **Exports**, cliquez sur **Voir ce qu'il y a à ajouter**. Rien ne change encore.
+3. Lisez les avertissements : si le montage a bougé depuis l'export, les marqueurs peuvent être décalés. Si Banc demande le **Début de l'export**, répondez, puis cliquez sur **Utiliser ce début**.
+4. Cliquez sur **Ajouter à la timeline**, et ne touchez pas à Resolve pendant ce temps.
+
+- Un marqueur rouge est à faire, un vert est fait. Les réponses sont dans sa note.
+- De nouveaux commentaires ? Recommencez : Banc n'ajoute que ce qui manque. Un marqueur que vous avez modifié reste comme vous l'avez laissé.
+- _Avant un rendu fait à la main_, désactivez la piste « Banc review », sinon les dessins seront dans le fichier. Les rendus demandés à Banc ne les montrent pas.
+- **Retirer ce que Banc a ajouté** enlève ces marqueurs et ces dessins, et rien d'autre.
+- Vos collègues voient les dessins après quelques minutes.
+
 ## Avant de partir
 
 - _Votre poste doit rendre cette nuit_ : fermez Resolve, laissez votre session ouverte et empêchez la mise en veille. Vous pouvez verrouiller l'écran. Resolve resté ouvert, aucun rendu ne démarre.
@@ -169,7 +184,7 @@ Pour Resolve, _attendez que Banc le demande_, puis cliquez sur **Installer cette
 
 ## Les notifications
 
-Banc vous prévient une fois quand un rendu se termine ou échoue, quand un fichier existe en deux versions, quand une carte est sauvegardée et quand un export d'un de vos projets reçoit des commentaires. Sur Mac, elles portent le nom de l'éditeur de script : autorisez-les sous ce nom dans Réglages Système > Notifications. Sinon, le texte reste sur l'icône de Banc.
+Banc vous prévient une fois quand un rendu se termine ou échoue, quand un fichier existe en deux versions, quand une carte est sauvegardée et quand un export d'un de vos projets reçoit des commentaires. Il vous prévient aussi si des dessins du client apparaissent dans un rendu que vous venez de lancer. Sur Mac, elles portent le nom de l'éditeur de script : autorisez-les sous ce nom dans Réglages Système > Notifications. Sinon, le texte reste sur l'icône de Banc.
 
 ## Ce que disent les messages
 
