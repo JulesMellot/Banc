@@ -43,6 +43,15 @@ impl Harness {
 
     /// `settings`: more lines for the top of the configuration.
     async fn start_with(relay: bool, settings: &str) -> Self {
+        Self::launch(relay, settings, "off").await
+    }
+
+    /// With direct links on, and this service to ask.
+    async fn start_asking(relay: bool, service: &str) -> Self {
+        Self::launch(relay, "", service).await
+    }
+
+    async fn launch(relay: bool, settings: &str, discovery: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("data");
         let text = format!(
@@ -53,7 +62,7 @@ impl Harness {
             [http]
             listen = "127.0.0.1:0"
             [iroh]
-            address_discovery = "off"
+            address_discovery = "{discovery}"
             listen = "127.0.0.1:0"
             [relay]
             enabled = {relay}
@@ -552,6 +561,53 @@ async fn relay_serves_the_team_only() {
     assert!(matches!(welcome, ServerMessage::Welcome { .. }));
 
     endpoint.close().await;
+    harness.server.shutdown().await.unwrap();
+}
+
+/// It must send to each of them before they learn its address: see
+/// `dev/direct-links.sh`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_has_the_other_relayed_machines_call_too() {
+    // A service without an address: the discovery is on, and asks nobody.
+    let harness = Harness::start_asking(true, "nobody.invalid").await;
+    let relay_addr = harness.server.relay_addr.unwrap();
+    let relay_url: RelayUrl = format!("http://{relay_addr}").parse().unwrap();
+    let server = EndpointAddr::new(harness.server.endpoint_id).with_relay_url(relay_url.clone());
+    let mut machines = Vec::new();
+    let keys = [SecretKey::generate(), SecretKey::generate()];
+    let (cookie, _) = harness.enrolled(&keys[0]).await;
+    let invite = harness.invite(&cookie).await;
+    let (status, _) = harness.enroll(&invite, &keys[1]).await;
+    assert_eq!(status, StatusCode::OK);
+    for machine in keys {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(machine)
+            .relay_mode(RelayMode::Custom(RelayMap::from(relay_url.clone())))
+            // Never a direct path.
+            .clear_ip_transports()
+            .bind()
+            .await
+            .unwrap();
+        let streams = say_hello(&endpoint, server.clone()).await;
+        machines.push((endpoint, streams));
+    }
+    let calling = banc_proto::services::Request::Calling;
+    assert!(matches!(
+        rpc(&machines[0].1 .0, &calling).await,
+        banc_proto::services::Reply::Ok
+    ));
+    let (_, (_, _, notices, _)) = &mut machines[1];
+    let wanted = async {
+        loop {
+            let notice = control::read_frame::<_, ServerMessage>(notices).await;
+            if matches!(notice.unwrap().unwrap(), ServerMessage::CallsWanted) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wanted)
+        .await
+        .unwrap();
     harness.server.shutdown().await.unwrap();
 }
 

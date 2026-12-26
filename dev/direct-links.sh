@@ -7,6 +7,9 @@
 #
 # Usage: dev/direct-links.sh            every case, four at a time
 #        dev/direct-links.sh <case>...  these ones
+# With KEEP=<folder>, what each program said stays there, and
+# TOPOLOGY_LOG=banc_link=debug makes them say more.
+# STATION=<program> has the workstations run another version of it.
 # The programs: crates/banc-link/examples/topology.rs
 set -euo pipefail
 
@@ -73,8 +76,9 @@ network() { # <home 1> <home 2> <host of the server>
   public proxy 20 10ms
   public nat1 31 5ms
   public nat2 32 5ms
-  public one 53 5ms
-  public two 54 5ms
+  # On another continent, as the default ones may be.
+  public one 53 50ms
+  public two 54 70ms
   private vps srv 172.18.0
   # The same network in both homes, as with two boxes of one brand.
   private nat1 w1 192.168.1
@@ -94,6 +98,17 @@ N
   case $3 in
     # The host has no firewall at all.
     bare) at vps nft flush chain ip t inp ;;
+    # Another container has UDP 443 of the host, as the proxy of Coolify does
+    # for HTTP/3: whoever sends there first is noted as talking to it.
+    published)
+      ip -n srv addr add 172.18.0.3/24 dev eth0
+      at srv nft -f - <<N
+table ip t {
+  chain inp { type filter hook input priority 0; ip daddr 172.18.0.3 drop; }
+}
+N
+      at vps nft add rule ip t pre iifname pub udp dport 443 dnat to 172.18.0.3:443
+      ;;
     # Nor a recent kernel: before 6.12, a packet that nobody expects leaves a
     # trace for 30 s, and what a container sends there gets another port.
     old)
@@ -131,10 +146,25 @@ cut_udp() { # <seconds> [<port the router gives afterwards>]
 
 inside() { # <case> <folder> <program>
   local name=$1 dir=$2 run=$3
-  local home1=plain home2=plain host=firewall asks=on to=1 lasts=8
+  local home1=plain home2=plain host=firewall asks=on to=1 lasts=8 crowd= cold= between=0
   case $name in
     bare) host=bare ;;
     old) host=old ;;
+    published) host=published ;; # 443, below: the same port as the other.
+    # Three workstations at the same moment, two of them in one home, as
+    # after a new version of the server.
+    crowd-*) host=${name#crowd-} crowd=yes lasts=12 ;;
+    # The same, but the workstations wait for a server that starts, and only
+    # learn from it whom to ask.
+    cold-*) host=${name#cold-} crowd=yes cold=yes lasts=12 asks=later ;;
+    # They had a direct link to the server that a new one replaces.
+    redeploy-*) host=${name#redeploy-} crowd=yes lasts=12 asks=again ;;
+    # One after the other: each one arrives while the server shows its address
+    # to the one before, and does not know its own yet.
+    queue-*) host=${name#queue-} crowd=yes lasts=12 asks=later between=0.7 ;;
+    # They were linked to an older server, without all this, which gives its
+    # place to a new one.
+    update-*) host=${name#update-} crowd=yes lasts=12 asks=update ;;
     changing) home1=changing ;;
     blocked) home1=blocked lasts=12 ;;
     off) asks=off ;;
@@ -143,16 +173,34 @@ inside() { # <case> <folder> <program>
     cut) lasts=32 host=old ;;
     twice) lasts=48 ;;
   esac
+  case $name in
+    # As with a published port: the hardest, since the host knows it already.
+    published | queue-*) export TOPOLOGY_PORT=443 ;;
+  esac
   network $home1 $home2 $host
   at one "$run" service "$dir" >"$dir/$name.one" 2>&1 &
   at two "$run" service "$dir" >"$dir/$name.two" 2>&1 &
-  at srv "$run" server "$dir" "$asks" >"$dir/$name.server" 2>&1 &
+  if [ -n "$cold" ]; then
+    (sleep 3 && at srv "$run" server "$dir" on) >"$dir/$name.server" 2>&1 &
+  elif [ "$asks" = update ]; then
+    (at srv "$run" server "$dir" before && at srv "$run" server "$dir" on) >"$dir/$name.server" 2>&1 &
+  elif [ "$asks" = again ]; then
+    (at srv "$run" server "$dir" first && at srv "$run" server "$dir" on) >"$dir/$name.server" 2>&1 &
+  else
+    at srv "$run" server "$dir" "${asks/later/on}" >"$dir/$name.server" 2>&1 &
+  fi
   sleep 1.5
   if [ "$to" = 3 ]; then
-    at w2 "$run" station "$dir" 3 0 60 "$asks" >"$dir/$name.other" 2>&1 &
+    at w2 "${STATION:-$run}" station "$dir" 3 0 60 "$asks" >"$dir/$name.other" 2>&1 &
     sleep 1.5
   fi
-  at w1 "$run" station "$dir" 2 "$to" "$lasts" "$asks" >"$dir/$name.said" 2>&1 &
+  if [ -n "$crowd" ]; then
+    at w1 "${STATION:-$run}" station "$dir" 3 1 "$lasts" "$asks" >"$dir/$name.third" 2>&1 &
+    sleep "$between"
+    at w2 "${STATION:-$run}" station "$dir" 4 1 "$lasts" "$asks" >"$dir/$name.other" 2>&1 &
+    sleep "$between"
+  fi
+  at w1 "${STATION:-$run}" station "$dir" 2 "$to" "$lasts" "$asks" >"$dir/$name.said" 2>&1 &
   local station=$!
   case $name in
     cut)
@@ -183,14 +231,14 @@ cargo build --quiet --release -p banc-link --example topology
 program=$(cargo metadata --no-deps --format-version 1 |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/examples/topology
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap '[ -n "${KEEP:-}" ] && cp -r "$work" "$KEEP"; rm -rf "$work"' EXIT
 "$program" cert "$work"
 
 # expect <case>: how it must end, and how many times the way is told, which
 # must see each fall and each return.
 expect() {
   case $1 in
-    plain | bare | old | homes) echo "direct 2" ;;
+    plain | bare | old | published | crowd-* | cold-* | update-* | redeploy-* | queue-* | homes) echo "direct 2" ;;
     changing | blocked | off | homes-changing) echo "relayed 1" ;;
     cut) echo "direct 4" ;;
     twice) echo "direct 6" ;;
@@ -198,7 +246,7 @@ expect() {
   esac
 }
 # The long ones first.
-cases=${*:-twice cut plain bare old homes changing blocked off homes-changing}
+cases=${*:-twice cut queue-published queue-old queue-bare queue-firewall cold-old update-published redeploy-published plain bare old published homes changing blocked off homes-changing}
 for name in $cases; do
   expect "$name" >/dev/null || {
     echo "unknown case: $name" >&2
@@ -223,13 +271,23 @@ for name in $cases; do
     cut | twice) [ "$told" = "$moves" ] ;;
     *) [ "$told" -le "$moves" ] ;; # The first one may already be direct.
   esac || problem="$problem, $told ways told instead of $moves"
+  for one in third other; do
+    case $name in crowd-* | cold-* | update-* | redeploy-* | queue-*) ;; *) continue ;; esac
+    grep -E '^[0-9.]+ (direct|relayed),' "$work/$name.$one" | tail -n 1 | grep -q direct ||
+      problem="$problem, a workstation stayed relayed"
+  done
   grep -hq HTTPS "$work/$name.one" "$work/$name.two" && problem="$problem, a service was used as a relay"
   # Only ever the relay of the team.
   grep -h "own relay" "$said" "$work/$name.server" |
+    grep -v 'own relay \[\]' |
     grep -qv 'Url(\?"\?http://\(203.0.113.20\|127.0.0.1:8080\)/' &&
     problem="$problem, another relay was chosen"
   echo "== $name: ${problem:-ok}"
   sed 's/^/   /' "$said" || true
+  for one in third other; do
+    [ -e "$work/$name.$one" ] && sed "s/^/   $one: /" "$work/$name.$one" || true
+  done
+  grep STOPPED "$work/$name.server" | sed 's/^/   server: /' || true
   if [ -n "$problem" ]; then
     failed=1
     tail -n 5 "$work/$name.log" "$work/$name.server" >&2 || true

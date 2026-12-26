@@ -344,6 +344,19 @@ Between simulated routers, with [`dev/direct-links.sh`](../dev/direct-links.sh):
 
 The TCP connection was never cut. Where a direct link is impossible (UDP blocked, a router that changes the port for each destination, discovery off), it stayed relayed, as before this lot.
 
+**Three workstations, one after the other** (0.7 s apart, 2026-12-26). The server as released from 0.22.0 to 0.24.0 showed its address all the time; a single workstation then stayed relayed too on the three hosts without a firewall. In between: with an address shown only after a call, but to everyone at once. Relayed until the end of the test, 14 and 25 seconds:
+
+| Host of the server | As released | Shown after a call | After the correction |
+| --- | --- | --- | --- |
+| UDP 443 published for another program | 3 of 3 relayed | 1 of 3 relayed | direct after 0.4 to 1.2 s |
+| No firewall, kernel older than 6.12 | 3 of 3 relayed | 2 of 3 relayed | direct after 0.4 to 1.1 s |
+| No firewall, kernel 6.12 | 3 of 3 relayed | 2 of 3 relayed | direct after 0.4 to 1.1 s |
+| Firewall | direct after 0.3 to 0.5 s | direct after 0.4 to 0.6 s | direct after 0.4 to 1.2 s |
+
+With the workstations of 0.22.0 and the corrected server, all three are direct within about a second after a redeployment.
+
+The same three also become direct within 1.2 s of their connection when the server starts after them, replaces one without direct links, or replaces one they had a direct link to. The workstations of 0.22.0 took 18 to 24 seconds to ask for their address when the server started after them.
+
 **On a real network**, one Linux workstation behind an ordinary router asked the two services: an answer each time, the same port for both. The real server was not reached: `banc-check-udp` is for that.
 
 At rest, release build, 60 seconds each, `cargo xtask idle-bench`, then again with `BENCH_DISCOVERY=` for the discovery:

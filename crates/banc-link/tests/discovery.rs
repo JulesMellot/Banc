@@ -11,7 +11,7 @@ use banc_proto::direct::{Host, Outside, Why};
 use iroh::dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData};
 use iroh::endpoint::presets;
 use iroh::tls::CaTlsConfig;
-use iroh::{Endpoint, EndpointAddr, RelayUrl};
+use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey};
 use iroh_relay::server as relay;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -198,14 +198,26 @@ async fn the_server_only_shows_its_address_after_a_call() {
     let port = endpoint.bound_sockets()[0].port();
     let own = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let shown = || endpoint.addr().ip_addrs().any(|address| *address == own);
+    let first = SecretKey::from_bytes(&[9; 32]).public();
+    assert!(discovery.admits(Some(first)));
     discovery.set_hosts(net.hosts.clone());
+    // iroh gives the first answer to everyone.
+    assert!(!discovery.admits(Some(first)));
     until("the address", || discovery.outside() == Outside::Open).await;
+    until("a first machine", || discovery.admits(Some(first))).await;
     until("the answer forgotten", || !shown()).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!shown(), "{:?}", endpoint.addr());
-    discovery.expect_call();
+    let caller = SecretKey::from_bytes(&[7; 32]).public();
+    let other = SecretKey::from_bytes(&[8; 32]).public();
+    assert!(discovery.admits(Some(other)));
+    discovery.expect_call(caller);
     until("the address shown", shown).await;
+    // It would learn the address before the server sent to it.
+    assert!(!discovery.admits(Some(other)));
+    assert!(discovery.admits(Some(caller)) && discovery.admits(None));
     until("the address hidden", || !shown()).await;
+    until("the others admitted", || discovery.admits(Some(other))).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

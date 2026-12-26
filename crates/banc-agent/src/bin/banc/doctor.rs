@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use banc_platform::paths;
 use banc_platform::{command, machine};
-use banc_proto::direct::Why;
-use banc_proto::local::{AgentStatus, Connection, UpdatePhase, VolumeState};
+use banc_proto::direct::{Outside, Why};
+use banc_proto::local::{AgentStatus, Connection, UpdatePhase, VolumeState, Ways};
 use banc_proto::machine::MachineRole;
 use banc_proto::packages::{PackageReport, PackageState};
 use serde::Serialize;
@@ -282,7 +282,8 @@ fn team(status: &AgentStatus) -> Check {
 /// the relay too: never a failure. Nothing to say to an older service.
 fn direct(status: &AgentStatus) -> Option<Check> {
     let name = "Link";
-    let way = status.ways.as_ref()?.server.as_ref()?;
+    let ways = status.ways.as_ref()?;
+    let way = ways.server.as_ref()?;
     if !way.relayed {
         return Some(Check::new(name, Mark::Ok, "direct to the server"));
     }
@@ -298,10 +299,34 @@ fn direct(status: &AgentStatus) -> Option<Check> {
         Why::BlockedThere => {
             check(Mark::Warn).hint("tell the admin: `banc-check-udp` on the server says more")
         }
-        Why::ChangingHere | Why::ChangingThere | Why::Unknown => {
-            check(Mark::Warn).hint("Banc works, only slower; nothing to do on this machine")
+        Why::ChangingHere | Why::ChangingThere => check(Mark::Warn).hint(SLOWER),
+        Why::Unknown => {
+            let mut found = check(Mark::Warn).hint(SLOWER);
+            found.text.push_str(&more(ways));
+            found
         }
     })
+}
+
+const SLOWER: &str = "Banc works, only slower; nothing to do on this machine";
+
+/// What is known when both sides look fine and no direct path was found.
+fn more(ways: &Ways) -> String {
+    let mut text = match ways.server_outside {
+        Outside::Open => {
+            ". Both sides can send over UDP, but neither gets the packets of the other"
+        }
+        _ => ". The server does not know its own public address",
+    }
+    .to_owned();
+    if let Some(tries) = &ways.tries {
+        text.push_str(&format!(
+            "; {} so far, the next one in {}",
+            out::count(tries.made, "attempt"),
+            status::lasting(tries.next_secs)
+        ));
+    }
+    text
 }
 
 fn helper(facts: &Facts) -> Check {
@@ -575,6 +600,11 @@ mod tests {
             facts.status.as_mut().unwrap().ways = Some(Box::new(banc_proto::local::Ways {
                 server: Some(way),
                 peers: Vec::new(),
+                tries: Some(banc_proto::local::Tries {
+                    made: 13,
+                    next_secs: 600,
+                }),
+                server_outside: Outside::Open,
             }));
             let found = checks(&facts).into_iter().find(|c| c.name == "Link");
             found.unwrap()
@@ -594,6 +624,13 @@ mod tests {
             assert!(check.text.contains(status::reason(why)), "{check:?}");
             assert_eq!(check.hint.is_some(), mark == Mark::Warn, "{check:?}");
         }
+
+        let unknown = link(true, Some(Why::Unknown)).text;
+        assert!(unknown.contains("neither gets the packets"), "{unknown}");
+        assert!(
+            unknown.contains("13 attempts so far, the next one in 10 min"),
+            "{unknown}"
+        );
 
         // An older service says nothing about it.
         let mut facts = facts();
