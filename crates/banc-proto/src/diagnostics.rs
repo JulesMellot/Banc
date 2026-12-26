@@ -155,6 +155,7 @@ pub enum Code {
     ProjectFileRetired,
     ProjectFileReturned,
     ProjectKeepChosen,
+    ProjectOffloaded,
     ProjectRenamed,
     ProjectReopened,
     ProjectSyncFailed,

@@ -787,6 +787,7 @@ pub async fn sync(
     let private = root.join(LOCAL_DIR);
     fs::create_dir_all(&private).context("creating the project folder")?;
     let _lock = lock(&private)?;
+    keep::put_away(socket, volume, project, &root).await?;
     let choice = keep::load(&root);
     let index = Index::of(project, &root)?;
     // Nobody knows when it was last opened: it counts from now.

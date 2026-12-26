@@ -12,11 +12,12 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use banc_platform::fs::Space;
+use banc_proto::local::{Request, Response};
 use banc_proto::project::{valid_name, Choice, Class, Keep, Project, FOLDERS, KEEP, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
 use super::free::{Kept, Reason};
-use super::{check_open, folder_of, Index, ProjectError, Result};
+use super::{ask, check_open, folder_of, Index, ProjectError, Result};
 
 const GB: u64 = 1_000_000_000;
 /// Files that stay are named one by one up to here. The others are counted.
@@ -75,6 +76,28 @@ pub fn choose(volume: &Path, project: &Project, keep: Keep) -> Result<Choice> {
 pub(super) fn check_here(root: &Path) -> Result<()> {
     if load(root).unwrap_or_default().keep == Keep::Nothing {
         return Err(offloaded());
+    }
+    Ok(())
+}
+
+/// Of an archived project, chooses to keep nothing, if the team signed it.
+/// The word of the server is not enough: it only says what is archived. The
+/// choice stays once the project is reopened, until someone comes back.
+pub(super) async fn put_away(
+    socket: &Path,
+    volume: &Path,
+    project: &Project,
+    root: &Path,
+) -> Result<()> {
+    let kept = load(root).unwrap_or_default().keep;
+    if project.archived_at.is_none() || project.erased || kept == Keep::Nothing {
+        return Ok(());
+    }
+    let Response::Status(status) = ask(socket, &Request::Status).await? else {
+        return Err(ProjectError::unexpected());
+    };
+    if status.packages.is_some_and(|report| report.frees_archived) {
+        choose(volume, project, Keep::Nothing)?;
     }
     Ok(())
 }
