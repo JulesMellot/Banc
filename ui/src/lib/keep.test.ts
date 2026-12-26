@@ -79,6 +79,7 @@ describe('what a workstation keeps', () => {
       freed: { files: 3, bytes: 9 },
       alone: 2,
       stays: { files: 1, bytes: 4 },
+      waiting: true,
       leftOut: { files: 0, bytes: 0 },
     });
     expect(followed({ ...report, left_out: 2, left_out_bytes: 5 })?.leftOut.files).toBe(2);

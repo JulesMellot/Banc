@@ -167,6 +167,7 @@
               </ul>
             </details>
           {/each}
+          {#if result.waiting}<p class="muted">{t('keep.waits')}</p>{/if}
           {#if result.named.length < result.stays.files}
             <p class="muted">{t('keep.more', { n: result.stays.files - result.named.length })}</p>
           {/if}

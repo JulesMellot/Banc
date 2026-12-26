@@ -197,8 +197,11 @@ describe('the offer to synchronize', () => {
   it('comes when it is the only way', () => {
     expect(offer(undefined, null, false)?.action).toBe('projects.sync_first');
     expect(offer(synced(), media([], 2), false)?.why?.key).toBe('projects.offer.send');
-    expect(offer(synced(), media([], 0, 2), false)?.why?.key).toBe('projects.offer.receive');
-    expect(offer(synced(), media([], 1, 2), false)?.why?.key).toBe('projects.offer.both');
+    // What the others sent is on its way.
+    expect(offer(synced(), media([], 0, 2), false)).toBeNull();
+    const old = synced({ at: NOW - 3600 });
+    expect(offer(old, media([], 0, 2), false)?.why?.key).toBe('projects.offer.receive');
+    expect(offer(old, media([], 1, 2), false)?.why?.key).toBe('projects.offer.both');
     // The session helper has not come for a long time.
     const quiet = offer(synced({ at: NOW - 3600 }), media([]), true);
     expect(quiet?.why?.key).toBe('projects.offer.asleep');
