@@ -207,6 +207,10 @@ pub struct WorkstationReport {
     /// Above this many bytes, consolidation asks before it copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consolidation_ask_above: Option<u64>,
+    /// The signed manifest lets this workstation free archived projects by
+    /// itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frees_archived: bool,
     /// `None` when the version fits, and from an older agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolve_installer: Option<ResolveInstaller>,
@@ -398,6 +402,7 @@ mod tests {
             resolve_mismatch: true,
             resolve_required: Some("21.1.0".to_owned()),
             consolidation_ask_above: Some(5_000_000_000),
+            frees_archived: true,
             resolve_installer: Some(ResolveInstaller {
                 phase: InstallerPhase::WaitingForResolve,
                 fault: Some(Fault::DatabaseUnreachable),

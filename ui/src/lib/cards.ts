@@ -44,6 +44,9 @@ function wholeAnswer(card: Ingest, progress: IngestProgress | null): Answer {
     case 'stopped':
     case 'changed':
       return { text: { key: `ingest.answer.${card.state}` }, level: 'bad', percent: null };
+    // Nothing is wrong, and the card may still be the second copy.
+    case 'freed':
+      return { text: { key: 'ingest.answer.freed' }, level: 'warn', percent: null };
     default:
       return { text: { key: 'ingest.answer.waiting' }, level: 'warn', percent: null };
   }

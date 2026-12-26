@@ -86,7 +86,7 @@
     copies += 1;
     refresh();
   }}
-  onSend={() => void projects.sync(project, false)}
+  onSend={() => void projects.sync(project)}
 />
 <Cards
   {banc}
@@ -95,7 +95,7 @@
   {shown}
   {copies}
   withDisk={(then) => projects.withDisk(project, then)}
-  onSend={() => void projects.sync(project, false)}
+  onSend={() => void projects.sync(project)}
   onPublished={() => {
     copies += 1;
     refresh();

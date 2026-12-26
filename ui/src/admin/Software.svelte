@@ -189,6 +189,7 @@
   <details>
     <summary>{t('software.more')}</summary>
     <a href={hrefOf({ page: 'copies' })}>{t('packages.ask_above')}</a>
+    <br /><a href={hrefOf({ page: 'offload' })}>{t('packages.free_archived')}</a>
     {#if team.files.length > 0}
       <br /><a href={hrefOf({ page: 'stored' })}>{t('packages.files')}</a>
     {/if}

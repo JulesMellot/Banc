@@ -6,12 +6,14 @@
     agreement,
     blockers,
     goodToKnow,
+    offloadNote,
     toAgree,
     type Agreed,
     type ArchiveStanding,
     type Note,
   } from '../lib/archive';
   import { t } from '../lib/i18n';
+  import { hrefOf } from '../lib/routes';
   import type { Team } from './team.svelte';
 
   let { team, project }: { team: Team; project: AdminProject } = $props();
@@ -22,6 +24,7 @@
   let busy = $state(false);
 
   const blocked = $derived(standing ? blockers(standing) : []);
+  const offload = $derived(offloadNote(team.manifest));
   const questions = $derived(standing ? toAgree(standing) : []);
 
   async function look() {
@@ -80,6 +83,12 @@
         {/if}
         {#each goodToKnow(standing) as note (note.key)}<div>{@render text(note)}</div>{/each}
         {#if blocked.length === 0}
+          <p>
+            {t(offload.key)}
+            {#if offload.key === 'archive.offload.by_hand'}
+              <a href={hrefOf({ page: 'offload' })}>{t('archive.offload.change')}</a>
+            {/if}
+          </p>
           {#each questions as { what, note } (what)}
             <div>{@render text(note)}</div>
             <label class="check">

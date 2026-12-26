@@ -79,6 +79,8 @@ compared: codes, paths, hashes.
 - In the window (`app/app.css`): `.head` (name, one line, main action), `.part`
   (a part and its action), `.note` (what needs a person: one surface, no
   frame), `.stack`, `.actions`.
+- `app/Keep.svelte`: what this workstation keeps of a project, on one line under
+  its name. Choosing says what it deletes or brings, and asks once.
 - `app/Row.svelte`: a line of "Ce poste": what, how it stands, what can be
   done. `app/Fold.svelte`: folded away, starts its content once opened.
   `app/Help.svelte`: a longer explanation, behind the question it answers.
@@ -216,7 +218,8 @@ A change of a text quoted in `docs/guides/` changes the guide in the same PR:
 ## Where decisions live
 
 A component shows. What it shows is decided by pure functions in `src/lib`,
-with their tests: `project.ts` (where a project stands, tracks), `cards.ts` (may
+with their tests: `project.ts` (where a project stands, tracks), `keep.ts` (what a
+choice deletes and brings), `cards.ts` (may
 a card be formatted), `notices.ts` (what is announced, and in which order),
 `when.ts`, `tabs.ts`, `join.ts` (joining in one go), `todo.ts` (what is left to
 do on a new workstation). For the web admin: `overview.ts` and `home.ts` (what can be

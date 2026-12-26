@@ -130,13 +130,15 @@ The service reads the file from the disk a second time before announcing it to t
 The state of a card is worked out again at each look, and never stored. The message appears only if all of this is true:
 
 1. every file of the card was copied and verified, and the card did not change meanwhile;
-2. each copy here still has the size and the date it had when it was verified, or was [freed on purpose](projects.md#freeing-space) with that same content;
+2. each copy here still has the size and the date it had when it was verified, or was [freed on purpose](projects.md#freeing-space) with that same content, while another machine than the depot had just proved to hold it;
 3. each file is published in the project at its place, with the content that was read from the card;
 4. **the depot proved that it holds that content.** What the server believes is not enough: a depot may have lost a file since. The workstation asks the depot itself, over the transfer protocol, for the last 16 KiB of the file. They arrive with the hashes that tie them to the hash and size of the whole file.
 
 A depot that is off proves nothing, and the card waits. The window asks again every 10 seconds while a card waits; nothing runs when it is closed.
 
 **A look asks the depot for 5 seconds at most**, for all the cards shown, then answers with what is known. The proofs are written down, so the next look goes on from there. The files are asked by pages, one of each card in turn: a card that the depot does not have yet is left after 16 misses in a row and does not hold up the others. All the files of a page go through one connection, 16 at a time ([measurements](measurements.md#asking-the-depot)).
+
+A card whose files left the last workstation that had them is in the state `freed`: one verified copy, at the depot, and never the message. Until a card had the message once, [freeing](projects.md#freeing-space) leaves its files alone.
 
 A depot that has lost a file notices when it is asked, and fetches it again from the workstation.
 

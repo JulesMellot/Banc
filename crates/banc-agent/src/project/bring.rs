@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::ingest::assets::{self, Asset, Likely, Places};
 use super::ingest::{self, folder_of_reports, Destination, Here, Order, Outcome, Problem};
 use super::ingest::{plan::fits, plan::is_from_the_system, Progress, Team};
+use super::keep::check_here;
 use super::sort::{self, target, DayFrom, Dropped, Goes, Group, Guess, Kind};
 use super::{check_open, folder_of, is_clutter, ProjectError, Report, Result, Stamp};
 
@@ -319,7 +320,7 @@ impl Sorted {
     fn new(volume: &Path, project: &Project, wish: &Wish, team: &Team) -> Result<Self> {
         check_open(project)?;
         // An unplugged disk says so.
-        folder_of(volume, &project.name)?;
+        check_here(&folder_of(volume, &project.name)?)?;
         let drops = Drops::read(&wish.sources, volume)?;
         if drops.dropped.is_empty() && drops.left_out.is_empty() {
             return Err(ProjectError::new("ingest_empty", "no file to copy"));

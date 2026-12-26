@@ -12,18 +12,19 @@ import {
   type OlderResolve,
   type People,
   type Presence,
-  type SyncProgress,
+  type FolderProgress,
   type SyncState,
   type VolumeSpace,
   type VolumeState,
 } from '../lib/agent';
 import type { Project } from '../lib/api';
 import { errorMessage, nowSeconds } from '../lib/format';
+import type { Keep } from '../lib/keep';
 import type { Media } from '../lib/project';
 import { onlyDisk } from '../lib/todo';
 
 /** What the person started and has to wait for. One thing at a time. */
-type Work = 'sync' | 'open' | 'disk' | 'free' | 'leave' | 'existing';
+type Work = 'sync' | 'keep' | 'open' | 'disk' | 'leave' | 'existing';
 
 export class Projects {
   readonly banc: Commands;
@@ -48,7 +49,7 @@ export class Projects {
 
   /** What goes on, and in which project. */
   working = $state<{ what: Work; project: number | null } | null>(null);
-  progress = $state<SyncProgress | null>(null);
+  progress = $state<FolderProgress | null>(null);
   opening = $state<OpenProgress | null>(null);
   /** How the last opening ended, by project. */
   opened = $state<Record<number, OpenResult>>({});
@@ -196,10 +197,30 @@ export class Projects {
     void this.measure();
   };
 
-  sync = async (project: Project, originals: boolean): Promise<void> => {
-    this.start('sync', project);
+  sync = (project: Project): Promise<void> =>
+    this.move('sync', project, () => this.banc.syncProject(project.name));
+
+  /** Chooses what stays here, then deletes or fetches what that takes. */
+  keep = (project: Project, keep: Keep): Promise<void> =>
+    this.move('keep', project, () => this.banc.keepProject(project.name, keep));
+
+  /** Back to a project that this workstation had put away. */
+  comeBack = async (project: Project, keep: Keep): Promise<void> => {
+    delete this.opened[project.id];
+    await this.keep(project, keep);
+    if (this.failure[project.id] === undefined) {
+      await this.open(project, false);
+    }
+  };
+
+  private move = async (
+    what: 'sync' | 'keep',
+    project: Project,
+    work: () => Promise<unknown>,
+  ): Promise<void> => {
+    this.start(what, project);
     try {
-      await this.banc.syncProject(project.name, originals);
+      await work();
     } catch (e) {
       this.failure[project.id] = errorMessage(e);
     }
@@ -239,9 +260,9 @@ export class Projects {
     this.synced += 1;
   };
 
-  /** Files are being deleted here, looked at, sent before a shutdown, or
-   * those of a project begun without Banc. */
-  setBusy = (what: 'free' | 'leave' | 'existing', project: Project | null, busy: boolean): void => {
+  /** Files are sent before a shutdown, or those of a project begun without
+   * Banc are looked at. */
+  setBusy = (what: 'leave' | 'existing', project: Project | null, busy: boolean): void => {
     this.progress = null;
     this.working = busy ? { what, project: project?.id ?? null } : null;
   };

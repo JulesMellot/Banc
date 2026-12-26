@@ -1,5 +1,5 @@
-//! Automatic synchronization of the projects while Resolve is open (sections
-//! 5 and 10 of the plan).
+//! Automatic synchronization of the projects (sections 5 and 10 of the plan):
+//! regularly while Resolve is open, and on a notice of the server otherwise.
 //!
 //! The helper only decides when. The work is `banc-agent project sync`, the
 //! program that the window starts too, run as the user. The server's notices
@@ -115,9 +115,10 @@ pub async fn run(settings: Settings) {
     let mut names: BTreeMap<i64, String> = BTreeMap::new();
     let mut failing = BTreeSet::new();
     let mut runs = JoinSet::new();
-    // One wait at most, only while Resolve is open.
+    // One wait at most, only with a project here.
     let mut waits = JoinSet::new();
     let mut position = None;
+    let mut here = false;
     let mut check = Instant::now();
     loop {
         while let Some(project) = plan.start() {
@@ -131,19 +132,20 @@ pub async fn run(settings: Settings) {
                 (project, ended.unwrap_or_else(|_| Ended::failed("internal")))
             });
         }
-        if plan.is_open() && waits.is_empty() {
+        if here && waits.is_empty() {
             waits.spawn(next_change(settings.socket.clone(), position));
         }
         tokio::select! {
             () = tokio::time::sleep_until(check) => {
                 check = Instant::now() + settings.check;
-                if let Some(open) = resolve(&settings) {
+                here = has_projects(&settings.volume);
+                if let Some(open) = resolve(&settings, here) {
                     plan.resolve(open, now());
                 }
                 settings.open.send_if_modified(|open| {
                     std::mem::replace(open, plan.is_open()) != plan.is_open()
                 });
-                if !plan.is_open() {
+                if !here {
                     waits.abort_all();
                     position = None;
                 }
@@ -185,8 +187,8 @@ async fn until(wake: Option<std::time::Instant>) {
 ///
 /// The process list is read on the helper's background thread, where nothing
 /// else is in a hurry: another thread would cost more.
-fn resolve(settings: &Settings) -> Option<bool> {
-    if has_projects(&settings.volume) {
+fn resolve(settings: &Settings, here: bool) -> Option<bool> {
+    if here {
         (settings.resolve)()
     } else {
         Some(false)
@@ -300,6 +302,7 @@ fn command(settings: &Settings, name: &str) -> Command {
 struct Ended {
     outcome: Outcome,
     moved: usize,
+    freed: usize,
     conflicts: Vec<String>,
     /// Code of the error, when it failed.
     error: Option<String>,
@@ -310,6 +313,7 @@ impl Ended {
         Self {
             outcome: Outcome::Failed,
             moved: 0,
+            freed: 0,
             conflicts: Vec::new(),
             error: Some(code.to_owned()),
         }
@@ -336,6 +340,14 @@ struct Report {
     received: usize,
     conflicts: Vec<Conflict>,
     issues: Vec<Issue>,
+    #[serde(default)]
+    offload: Option<Offload>,
+}
+
+#[derive(Deserialize)]
+struct Offload {
+    files: usize,
+    waiting: bool,
 }
 
 #[derive(Deserialize)]
@@ -379,13 +391,17 @@ fn read(output: impl BufRead) -> Ended {
                 let left = |issue: &Issue| {
                     matches!(issue.kind.as_str(), "busy" | "failed" | "source_renders")
                 };
+                let waits = report.offload.as_ref().is_some_and(|one| one.waiting);
                 return Ended {
-                    outcome: if report.issues.iter().any(left) {
+                    outcome: if waits {
+                        Outcome::Waiting
+                    } else if report.issues.iter().any(left) {
                         Outcome::Partial
                     } else {
                         Outcome::Complete
                     },
                     moved: report.published + report.received,
+                    freed: report.offload.map_or(0, |one| one.files),
                     conflicts: report.conflicts.into_iter().map(|c| c.path).collect(),
                     error: None,
                 };
@@ -406,7 +422,7 @@ fn read(output: impl BufRead) -> Ended {
 }
 
 /// Only what changed something is written down: this runs every five
-/// minutes. A failure that lasts is said once.
+/// minutes with Resolve open. A failure that lasts is said once.
 fn report(project: i64, ended: &Ended, failing: &mut BTreeSet<i64>) {
     if let Some(code) = &ended.error {
         // A person synchronizes this project from the window, or an admin put
@@ -419,6 +435,9 @@ fn report(project: i64, ended: &Ended, failing: &mut BTreeSet<i64>) {
     failing.remove(&project);
     if ended.moved > 0 {
         tracing::info!(name: "project_synced", number = project, files = ended.moved, "project {project} synchronized");
+    }
+    if ended.freed > 0 {
+        tracing::info!(name: "project_offloaded", number = project, files = ended.freed, "files of project {project} deleted here, as chosen");
     }
     if !ended.conflicts.is_empty() {
         tracing::warn!(name: "project_conflict", number = project, files = ended.conflicts.len(), "files of project {project} changed by two people: both versions are kept");
@@ -447,6 +466,16 @@ mod tests {
         assert_eq!(done(&issue("source_renders")).outcome, Outcome::Partial);
         assert_eq!(done(&issue("damaged")).outcome, Outcome::Complete);
         assert_eq!(done(&issue("unfinished")).outcome, Outcome::Complete);
+
+        let freed = |waiting: bool, issues: &str| {
+            let line = format!(
+                r#"{{"type":"done","report":{{"published":0,"received":0,"conflicts":[],"issues":[{issues}],"offload":{{"files":4,"waiting":{waiting}}}}}}}"#
+            );
+            let ended = read(line.as_bytes());
+            (ended.outcome, ended.freed)
+        };
+        assert_eq!(freed(false, ""), (Outcome::Complete, 4));
+        assert_eq!(freed(true, &issue("busy")), (Outcome::Waiting, 4));
 
         let error = r#"{"type":"error","code":"project_syncing","message":"x"}"#;
         assert_eq!(read(error.as_bytes()), Ended::failed("project_syncing"));
@@ -489,14 +518,15 @@ mod tests {
             Conflicts::default(),
         );
         settings.resolve = Arc::new(|| panic!("looked for Resolve"));
-        assert_eq!(resolve(&settings), Some(false), "unplugged");
+        let look = |settings: &Settings| resolve(settings, has_projects(&settings.volume));
+        assert_eq!(look(&settings), Some(false), "unplugged");
         let private = dir.path().join("volume/Film").join(LOCAL_DIR);
         std::fs::create_dir_all(&private).unwrap();
-        assert_eq!(resolve(&settings), Some(false), "never synchronized");
+        assert_eq!(look(&settings), Some(false), "never synchronized");
         std::fs::write(private.join(INDEX), b"{}").unwrap();
         settings.resolve = Arc::new(|| None);
-        assert_eq!(resolve(&settings), None);
+        assert_eq!(look(&settings), None);
         settings.resolve = Arc::new(|| Some(true));
-        assert_eq!(resolve(&settings), Some(true));
+        assert_eq!(look(&settings), Some(true));
     }
 }

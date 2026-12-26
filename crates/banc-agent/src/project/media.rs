@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use banc_platform::volume::is_present;
-use banc_proto::project::{Class, Project};
+use banc_proto::project::{Class, Keep, Project};
 use serde::{Deserialize, Serialize};
 
+use super::keep::{fetches, load};
 use super::{scan, Index, Result, Scan};
 
 /// Folders below the project that make a group: a card of a camera, at most.
@@ -40,6 +41,9 @@ pub struct Group {
 pub struct Media {
     /// What the team has, by folder.
     pub groups: Vec<Group>,
+    /// What this workstation keeps of it.
+    #[serde(default)]
+    pub keep: Keep,
     /// Added or changed here since the last synchronization.
     pub to_send: Amount,
     /// What the next synchronization brings without anyone asking. A file
@@ -56,11 +60,17 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Med
     } else {
         Scan::default()
     };
-    Ok(count(&here, &index))
+    // As the next synchronization will.
+    let choice = load(&root);
+    index.follow(choice, here.files.keys());
+    Ok(count(&here, &index, choice.unwrap_or_default().keep))
 }
 
-fn count(here: &Scan, index: &Index) -> Media {
-    let mut media = Media::default();
+fn count(here: &Scan, index: &Index, keep: Keep) -> Media {
+    let mut media = Media {
+        keep,
+        ..Media::default()
+    };
     let mut groups: BTreeMap<(String, &str), Group> = BTreeMap::new();
     for (path, remote) in index.team.iter().filter(|(_, remote)| !remote.retired) {
         let class = index.layout.class_of(path);
@@ -101,10 +111,11 @@ fn count(here: &Scan, index: &Index) -> Media {
             .here
             .get(path)
             .is_some_and(|known| known.version.hash == remote.version.hash);
-        let awaited = index.layout.class_of(path).is_automatic()
+        let class = index.layout.class_of(path);
+        let freed = index.freed.contains_key(path);
+        let awaited = fetches(keep, class, false, freed)
             && !remote.retired
-            && !index.freed.contains_key(path)
-            && !(there && (current || !index.layout.class_of(path).is_mutable()));
+            && !(there && (current || !class.is_mutable()));
         if awaited {
             media.to_receive.add(remote.size);
         }
@@ -136,7 +147,7 @@ fn folder_of(path: &str, class: Class) -> String {
 mod tests {
     use banc_blobs::Hash;
 
-    use super::super::{Known, Remote, Stamp, Version};
+    use super::super::{Gone, Known, Remote, Stamp, Version};
     use super::*;
 
     fn team(files: &[(&str, u64, bool)]) -> Index {
@@ -221,6 +232,7 @@ mod tests {
                 ("Exports/v1.mov", 9),
             ]),
             &index,
+            Keep::Proxies,
         );
         assert_eq!(
             shown(&media),
@@ -238,7 +250,11 @@ mod tests {
     #[test]
     fn a_rush_of_another_size_is_not_here() {
         let index = team(&[("Rushes/D01/CamA/a.mov", 100, false)]);
-        let media = count(&here(&[("Rushes/D01/CamA/a.mov", 60)]), &index);
+        let media = count(
+            &here(&[("Rushes/D01/CamA/a.mov", 60)]),
+            &index,
+            Keep::Proxies,
+        );
         assert_eq!(shown(&media), [("original", "Rushes/D01/CamA", 0, 100)]);
         assert_eq!(media.to_send, Amount::default());
         assert_eq!(media.to_receive, Amount::default(), "on request only");
@@ -256,11 +272,15 @@ mod tests {
         let mut older = synced(4);
         older.version.hash = Hash::of(b"before");
         index.here.insert("Audio/older.wav".to_owned(), older);
-        let freed = index.team["Audio/freed.wav"].version;
+        let freed = Gone {
+            version: index.team["Audio/freed.wav"].version,
+            doubled: false,
+        };
         index.freed.insert("Audio/freed.wav".to_owned(), freed);
         let media = count(
             &here(&[("Audio/changed.wav", 2), ("Audio/older.wav", 4)]),
             &index,
+            Keep::Proxies,
         );
         assert_eq!(media.to_send, Amount { files: 1, bytes: 2 });
         let waiting = Amount {

@@ -17,6 +17,7 @@
   import ExportsTab from './ExportsTab.svelte';
   import FilesTab from './FilesTab.svelte';
   import Imports from './Imports.svelte';
+  import Keep from './Keep.svelte';
   import MediaTab from './MediaTab.svelte';
   import ProjectNews from './ProjectNews.svelte';
   import type { Projects } from './projects.svelte';
@@ -127,6 +128,7 @@
   // What is here changes with each synchronization.
   $effect(() => {
     void last?.at;
+    void last?.keep;
     if (shown && !project.erased) {
       untrack(() => void projects.lookAtMedia(project));
     }
@@ -148,7 +150,6 @@
     <p>
       {#if archived}
         {t(project.erased ? 'projects.erased_here' : 'projects.archived_note')}
-        {#if here && !project.erased}{t('projects.archived_free')}{/if}
       {:else}
         {line}
       {/if}
@@ -179,6 +180,7 @@
   {/if}
   {#if late}<p class="warn">{t(late.key, late.values)}</p>{/if}
   <ProjectNews {projects} {project} {media} {resolveOpen} {seen} {onSeen} />
+  {#key project.id}<Keep {projects} {project} {media} />{/key}
   {#if here && !archived}
     <ExistingNote {banc} {project} {shown} disabled={projects.busy} onSee={onExisting} />
   {/if}

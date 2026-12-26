@@ -20,6 +20,10 @@ struct Fake {
     syncs: Vec<Result<Synced, String>>,
     /// Files freed here, until someone asks for them.
     freed: usize,
+    /// Nothing of the project is kept here. `Some(n)`: chosen after `n`
+    /// synchronizations.
+    offloaded: Option<usize>,
+    synced: usize,
     answer: Missing,
     running: bool,
     starts: usize,
@@ -117,6 +121,8 @@ fn workstation() -> Fake {
         },
         syncs: Vec::new(),
         freed: 0,
+        offloaded: None,
+        synced: 0,
         answer: Missing::Ask,
         running: false,
         starts: 0,
@@ -312,6 +318,7 @@ impl Station for Fake {
         _say: &mut dyn FnMut(State),
     ) -> Result<Synced, String> {
         assert_eq!(name, "Film");
+        self.synced += 1;
         if freed {
             self.freed = 0;
         }
@@ -323,6 +330,10 @@ impl Station for Fake {
             });
         }
         self.syncs.remove(0)
+    }
+
+    fn is_offloaded(&self, _name: &str) -> bool {
+        self.offloaded.is_some_and(|after| self.synced >= after)
     }
 
     fn resolve_running(&mut self) -> Option<bool> {
@@ -738,6 +749,32 @@ fn freed_files_are_announced_before_anything_opens() {
     (here.freed, here.answer) = (3, Missing::Fetch);
     here.opens("Film", true);
     assert_eq!(here.freed, 0);
+}
+
+#[test]
+fn an_offloaded_project_waits_for_a_person_to_come_back() {
+    let mut here = workstation();
+    here.offloaded = Some(0);
+    assert_eq!(here.open(), blocked("project_offloaded"));
+    assert_eq!((here.synced, here.starts), (0, 0), "nothing is fetched");
+
+    // The choice changed while the files were coming.
+    here.offloaded = Some(1);
+    assert_eq!(here.open(), blocked("project_offloaded"));
+    assert_eq!((here.synced, here.starts), (1, 0));
+
+    let volume = tempfile::tempdir().unwrap();
+    let private = volume.path().join("Film").join(LOCAL_DIR);
+    fs::create_dir_all(&private).unwrap();
+    assert!(!keeps_nothing(volume.path(), "Film"), "never chosen");
+    for (json, nothing) in [
+        (r#"{"keep":"nothing","number":3}"#, true),
+        (r#"{"keep":"proxies","number":4}"#, false),
+        ("{", false),
+    ] {
+        fs::write(private.join(project::KEEP), json).unwrap();
+        assert_eq!(keeps_nothing(volume.path(), "Film"), nothing, "{json}");
+    }
 }
 
 #[test]

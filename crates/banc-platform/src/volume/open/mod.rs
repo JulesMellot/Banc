@@ -7,7 +7,7 @@
 //! never through a link, and every check looks at the open file rather than
 //! at its name. Swapping a folder for a link in the middle changes nothing.
 
-use std::fs::{File, Metadata};
+use std::fs::{self, File, Metadata};
 use std::io::{Error, ErrorKind, Result};
 use std::path::Path;
 use std::time::SystemTime;
@@ -80,6 +80,39 @@ impl Seen {
 pub fn remove_file(volume: &Path, path: &str, file: &File, seen: Seen) -> Result<()> {
     check(path)?;
     os::remove(volume, path, file, seen)
+}
+
+/// What the Finder and the Explorer leave in the folders they show. It is
+/// worth nothing without the files next to it.
+const LEFT_BEHIND: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+/// Deletes the folder `<project>/<path in the project>` if nothing is left
+/// in it, apart from the files that the systems put there by themselves.
+/// `false`: something else is there, and nothing was touched. Refuses a link
+/// at any level. For the programs of the user, never the service.
+pub fn remove_empty_folder(volume: &Path, path: &str) -> Result<bool> {
+    check(path)?;
+    os::find(volume, path)?;
+    let folder = volume.join(path);
+    let mut left = Vec::new();
+    for entry in fs::read_dir(&folder)? {
+        let entry = entry?;
+        let known = entry.file_name().to_str().is_some_and(|name| {
+            LEFT_BEHIND
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        });
+        if !known || !entry.file_type()?.is_file() {
+            return Ok(false);
+        }
+        left.push(entry.path());
+    }
+    for file in left {
+        fs::remove_file(file)?;
+    }
+    // Refused by the system if something came meanwhile.
+    fs::remove_dir(&folder)?;
+    Ok(true)
 }
 
 /// Opens a regular file below `root`, a folder of the system, with the same
@@ -197,6 +230,51 @@ mod tests {
         assert!(full.exists());
         remove_file(&volume, path, &file, seen).unwrap();
         assert!(!full.exists() && volume.join("Film/Audio/old.wav").exists());
+    }
+
+    #[test]
+    fn a_file_made_read_only_can_be_deleted() {
+        let (_dir, volume) = volume();
+        let path = "Film/Audio/a.wav";
+        let full = volume.join(path);
+        let mut rights = fs::metadata(&full).unwrap().permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(&full, rights).unwrap();
+        let file = open_file(&volume, path).unwrap();
+        let seen = Seen::of(&file.metadata().unwrap());
+        remove_file(&volume, path, &file, seen).unwrap();
+        assert!(!full.exists());
+    }
+
+    #[test]
+    fn only_an_empty_folder_goes() {
+        let (_dir, volume) = volume();
+        let audio = volume.join("Film/Audio");
+        fs::write(audio.join(".DS_Store"), b"x").unwrap();
+        assert!(!remove_empty_folder(&volume, "Film/Audio").unwrap());
+        assert!(audio.join(".DS_Store").exists(), "nothing was touched");
+
+        fs::remove_file(audio.join("a.wav")).unwrap();
+        for hidden in [".mine", "._a.wav"] {
+            fs::write(audio.join(hidden), b"x").unwrap();
+            assert!(!remove_empty_folder(&volume, "Film/Audio").unwrap());
+            fs::remove_file(audio.join(hidden)).unwrap();
+        }
+        // A folder with such a name is someone's.
+        fs::create_dir(audio.join("Thumbs.db")).unwrap();
+        assert!(!remove_empty_folder(&volume, "Film/Audio").unwrap());
+        fs::remove_dir(audio.join("Thumbs.db")).unwrap();
+
+        fs::write(audio.join("thumbs.db"), b"x").unwrap();
+        assert!(remove_empty_folder(&volume, "Film/Audio").unwrap());
+        assert!(!audio.exists() && volume.join("Film").exists());
+
+        for wrong in ["Film", "Film/.banc", "Film/../Film/Audio", "/tmp"] {
+            let error = remove_empty_folder(&volume, wrong).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{wrong}");
+        }
+        let missing = remove_empty_folder(&volume, "Film/Audio").unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
     }
 
     #[test]

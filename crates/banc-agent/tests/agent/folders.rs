@@ -10,7 +10,7 @@ const EXPORT: &str = "05_EXPORTS/v1.mov";
 const MUSIC: &str = "02_AUDIO/MUSIC/theme.wav";
 
 impl Studio {
-    async fn open_numbered() -> Self {
+    pub(super) async fn open_numbered() -> Self {
         let mut studio = Self::open().await;
         let db = studio.server.running.state.db();
         db.execute("UPDATE projects SET layout = 'numbered'", [])

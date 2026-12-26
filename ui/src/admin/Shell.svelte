@@ -9,6 +9,7 @@
   import Archives from './Archives.svelte';
   import Ask from './Ask.svelte';
   import Backups from './Backups.svelte';
+  import ArchiveOffload from './ArchiveOffload.svelte';
   import CopyLimit from './CopyLimit.svelte';
   import Exposed from './Exposed.svelte';
   import Home from './Home.svelte';
@@ -202,6 +203,8 @@
         <StoredFiles {team} {uploads} />
       {:else if route.page === 'copies'}
         <CopyLimit {team} />
+      {:else if route.page === 'offload'}
+        <ArchiveOffload {team} />
       {:else if route.page === 'settings'}
         <Settings {team} {admin} />
       {:else if route.page === 'backups'}

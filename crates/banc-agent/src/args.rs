@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use banc_agent::project::ingest::Telling;
+use banc_proto::project::Keep;
 
 pub const HELP: &str = "\
 banc-agent: Banc system service
@@ -27,6 +28,9 @@ Usage:
   banc-agent project sync --freed [--volume <dir>] <name>
                                            the same, and fetch the proxies and
                                            media that were freed here
+  banc-agent project keep [--volume <dir>] <name> everything|proxies|nothing
+                                           choose what this workstation keeps of
+                                           it, then fetch and free accordingly
   banc-agent project free --look [--volume <dir>] <name>
                                            list the files that could be deleted
                                            here to free some space, and why the
@@ -34,8 +38,8 @@ Usage:
   banc-agent project free [--volume <dir>] <name>
                                            delete here the files of a JSON list
                                            on standard input, as --look gives
-                                           them, once other machines prove that
-                                           they hold them
+                                           them, once a depot proves that it
+                                           holds them
   banc-agent project media [--volume <dir>] <name>
                                            what the project holds and what is
                                            here, by folder; changes nothing
@@ -148,6 +152,11 @@ pub enum ProjectAction {
         freed: bool,
         /// Someone reads the report.
         by_hand: bool,
+    },
+    Keep {
+        name: String,
+        volume: Option<PathBuf>,
+        keep: Keep,
     },
     Free {
         name: String,
@@ -373,6 +382,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         "originals",
         "media",
         "free",
+        "keep",
         "consolidate",
         "existing",
         "export",
@@ -456,6 +466,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 listed,
                 freed,
                 by_hand,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name, keep]) if action == "keep" => Ok(Command::Project {
+            action: ProjectAction::Keep {
+                name: name.clone(),
+                volume,
+                keep: parse_keep(keep)?,
             },
             socket,
         }),
@@ -592,12 +610,48 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
 }
 
+fn parse_keep(text: &str) -> Result<Keep, lexopt::Error> {
+    match text {
+        "everything" => Ok(Keep::Everything),
+        "proxies" => Ok(Keep::Proxies),
+        "nothing" => Ok(Keep::Nothing),
+        _ => Err("a workstation keeps everything, proxies or nothing".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn parse_args(args: &[&str]) -> Result<Command, lexopt::Error> {
         parse(lexopt::Parser::from_args(args))
+    }
+
+    #[test]
+    fn keep_takes_one_of_three_words() {
+        for (word, keep) in [
+            ("everything", Keep::Everything),
+            ("proxies", Keep::Proxies),
+            ("nothing", Keep::Nothing),
+        ] {
+            let args = ["project", "keep", "--volume", "/v", "Film", word];
+            let action = ProjectAction::Keep {
+                name: "Film".to_owned(),
+                volume: Some("/v".into()),
+                keep,
+            };
+            let expected = Command::Project {
+                action,
+                socket: None,
+            };
+            assert_eq!(parse_args(&args).unwrap(), expected);
+        }
+        for wrong in [
+            &["project", "keep", "Film"][..],
+            &["project", "keep", "Film", "x"],
+        ] {
+            assert!(parse_args(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

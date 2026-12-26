@@ -2,9 +2,9 @@
 //!
 //! Runs as the user, never in the service: it reads and writes the files of
 //! the Banc volume, and asks the service, through its local endpoint, for
-//! the transfers and the list. A synchronization never deletes a file, and
-//! a content it replaces is one the team already has. Only [`free`] deletes,
-//! when a person asks.
+//! the transfers and the list. What it fetches follows from the choice of
+//! [`keep`]. A content it replaces is one the team already has. Only
+//! [`free`] deletes, when a person asks or for that choice.
 //!
 //! The service holds the files where they are. It opens them itself, from
 //! the names given here; a file it refuses (a hard link, a folder other than
@@ -18,16 +18,18 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use banc_blobs::{Hash, Store};
+use banc_platform::fs::Space;
 use banc_platform::local;
-use banc_platform::volume::is_present;
+use banc_platform::volume::{is_present, remove_empty_folder};
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::folders::{Layout, LAYOUT};
 use banc_proto::local::{
     CacheFill, Creation, Holding, PlacedFile, Registration, Request, Response, HELD_PAGE,
+    RELEASE_PAGE,
 };
 use banc_proto::project::{
-    self, valid_name, valid_path, Behind, Class, Project, Refusal, Reply, INDEX, LAST_SYNC,
-    LOCAL_DIR, OPENED,
+    self, valid_name, valid_path, Behind, Choice, Class, Keep, Project, Refusal, Reply, INDEX,
+    LAST_SYNC, LOCAL_DIR, OPENED,
 };
 use banc_proto::template::NamedTemplate;
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,7 @@ pub mod free;
 pub mod hand_over;
 pub mod importable;
 pub mod ingest;
+pub mod keep;
 pub mod media;
 pub mod originals;
 pub mod refile;
@@ -53,6 +56,8 @@ const PARALLEL: usize = 4;
 /// Conflicts call for another look at the list. Someone who publishes faster
 /// than that is caught up at the next synchronization.
 const PASSES: usize = 4;
+/// While files are received, how soon a new choice stops them.
+const CHOICE_CHECK: Duration = Duration::from_secs(1);
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// A file written more recently than this may still be growing.
 pub const SETTLE: Duration = Duration::from_secs(2);
@@ -307,19 +312,19 @@ enum Decision {
 
 /// What to do with a path. `here` is the content on the disk, `known` the
 /// last version this workstation shared with the team, `team` the current
-/// one.
+/// one. `wanted`: a file that is not here comes ([`keep::fetches`]).
 fn decide(
     here: Option<Hash>,
     known: Option<Version>,
     team: Option<Version>,
     class: Class,
-    originals: bool,
+    wanted: bool,
 ) -> Decision {
     let (here, team) = match (here, team) {
         (None, None) => return Decision::Nothing,
         (Some(_), None) => return Decision::Publish { base: 0 },
         // Deleted here or never received: a deletion is not shared.
-        (None, Some(_)) if class.is_automatic() || originals => return Decision::Fetch,
+        (None, Some(_)) if wanted => return Decision::Fetch,
         (None, Some(_)) => return Decision::OnDemand,
         (Some(here), Some(team)) => (here, team),
     };
@@ -409,6 +414,17 @@ struct Remote {
     retired: bool,
 }
 
+/// A file deleted here to free some space.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Gone {
+    #[serde(flatten)]
+    version: Version,
+    /// Besides the depot, a workstation proved that it had it. Not known of
+    /// those freed by an older version.
+    #[serde(default)]
+    doubled: bool,
+}
+
 /// Written in the index. A version of Banc that did not know the retired
 /// files has read past them: the list is then read again from its start.
 const INDEX_FORMAT: u32 = 1;
@@ -433,8 +449,18 @@ struct Index {
     /// all loses its mark. An older version of Banc forgets them, and
     /// fetches the automatic ones again.
     #[serde(default)]
-    freed: BTreeMap<String, Version>,
-    /// Of the project, for good.
+    freed: BTreeMap<String, Gone>,
+    /// The number of the last choice taken into account, see [`keep`].
+    #[serde(default)]
+    followed: u64,
+    /// What was here and that this choice does not want.
+    #[serde(default)]
+    to_free: BTreeSet<String>,
+    /// Asked for one by one on a workstation that keeps nothing, with the
+    /// Unix time.
+    #[serde(default)]
+    asked: BTreeMap<String, i64>,
+    /// Of the project, for good: what the server says, at each run.
     #[serde(default, skip_serializing_if = "Layout::is_classic")]
     layout: Layout,
 }
@@ -457,8 +483,16 @@ impl Index {
                 format!("{} belongs to another project", root.display()),
             ));
         }
+        // A lost index does not know what came since the choice: nothing goes
+        // for it.
+        let followed = if index.uid.is_empty() {
+            keep::load(root).map_or(0, |choice| choice.number)
+        } else {
+            index.followed
+        };
         Ok(Self {
             uid: project.uid.clone(),
+            followed,
             // What is known of the team stays until then.
             change: if index.format < INDEX_FORMAT {
                 0
@@ -609,6 +643,10 @@ pub struct Options {
     pub settle: Duration,
     /// For the files that never change once published, see [`QUIET`].
     pub quiet: Duration,
+    /// For the files that the choice of [`keep`] does not want.
+    pub offload: free::Options,
+    /// Measures the disk of a folder.
+    pub disk: fn(&Path) -> io::Result<Space>,
 }
 
 impl Options {
@@ -643,6 +681,8 @@ impl Default for Options {
             publish_only: false,
             settle: SETTLE,
             quiet: SETTLE,
+            offload: free::Options::default(),
+            disk: banc_platform::fs::disk_space,
         }
     }
 }
@@ -689,8 +729,19 @@ pub struct Report {
     pub on_demand: usize,
     pub on_demand_bytes: u64,
     /// Among those on demand, the ones that Resolve expects to find: proxies
-    /// and media freed on this workstation.
+    /// and media freed on this workstation, or that it does not keep.
     pub freed: usize,
+    /// What this workstation keeps of the project.
+    #[serde(default)]
+    pub keep: Keep,
+    /// Wanted here, and left out to keep some space free on the disk.
+    #[serde(default)]
+    pub left_out: usize,
+    #[serde(default)]
+    pub left_out_bytes: u64,
+    /// What went from here, and what stays although it is not wanted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offload: Option<keep::Offload>,
     pub conflicts: Vec<Conflict>,
     pub issues: Vec<Issue>,
 }
@@ -700,6 +751,9 @@ pub struct Progress {
     pub done: usize,
     pub total: usize,
     pub path: String,
+    /// The files are being checked and deleted here, not received.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub frees: bool,
 }
 
 /// The folder of a project, there or not.
@@ -733,8 +787,11 @@ fn lock(private: &Path) -> Result<fs::File> {
 
 /// Publishes what is new here and fetches what is new elsewhere, once.
 ///
+/// Then follows the choice made for this workstation, and frees what it does
+/// not want. A choice made meanwhile is followed too, before the end.
+///
 /// Of an archived project, nothing moves: it only says which files the team
-/// does not have.
+/// does not have, and frees.
 pub async fn sync(
     socket: &Path,
     volume: &Path,
@@ -749,22 +806,23 @@ pub async fn sync(
     if project.erased || asks || !root.is_dir() {
         check_open(project)?;
     }
+    if options.originals || options.freed {
+        keep::check_here(&root)?;
+    }
     let private = root.join(LOCAL_DIR);
     fs::create_dir_all(&private).context("creating the project folder")?;
     let _lock = lock(&private)?;
+    keep::put_away(socket, volume, project, &root).await?;
+    let choice = keep::load(&root);
     let index = Index::of(project, &root)?;
     // Nobody knows when it was last opened: it counts from now.
     let opened = private.join(OPENED);
     if !opened.exists() {
         let _ = fs::write(opened, b"1");
     }
-    // Before the folders: the session helper, which does not ask the server,
-    // reads the names from it.
+    // The session helper does not ask the server, and reads the names from it.
     if !project.layout.is_classic() {
         fs::write(private.join(LAYOUT), project.layout.as_str()).context("noting the folders")?;
-    }
-    for folder in project.layout.created() {
-        fs::create_dir_all(root.join(folder)).context("creating the project folders")?;
     }
     // What an interrupted synchronization left. The lock is held.
     let work = private.join("tmp");
@@ -778,8 +836,10 @@ pub async fn sync(
 
     let mut run = Run {
         socket,
+        volume,
         project,
         options,
+        choice,
         index,
         in_resolve: consolidate::from_resolve(&root)
             .chain(ingest::from_resolve(&root))
@@ -792,7 +852,7 @@ pub async fn sync(
         work: work.clone(),
         saved: Instant::now(),
     };
-    let result = run.passes(&mut progress).await;
+    let result = run.follow(&mut progress).await;
     // What was done counts, even if the server went away in the middle.
     let saved = run.save();
     let _ = fs::remove_dir_all(&work);
@@ -810,6 +870,11 @@ pub async fn sync(
         let _ = ask(socket, &Request::FillCache { start }).await;
     }
     Ok(run.report)
+}
+
+fn unix_time(date: SystemTime) -> i64 {
+    date.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 /// How the last synchronizations of a project went on this workstation, by
@@ -855,9 +920,7 @@ impl LastSync {
     }
 
     fn after(mut self, report: &Report, error: Option<&ProjectError>, now: SystemTime) -> Self {
-        let now = now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        let now = unix_time(now);
         // A conflict of a synchronization that failed later is real too.
         let new = report.conflicts.iter().map(|conflict| PastConflict {
             at: now,
@@ -888,8 +951,10 @@ impl LastSync {
 
 struct Run<'a> {
     socket: &'a Path,
+    volume: &'a Path,
     project: &'a Project,
     options: &'a Options,
+    choice: Option<Choice>,
     root: PathBuf,
     /// On the same disk as the project, so that a rename is enough.
     work: PathBuf,
@@ -946,6 +1011,184 @@ impl Run<'_> {
         });
     }
 
+    fn keep(&self) -> Keep {
+        self.choice.unwrap_or_default().keep
+    }
+
+    /// The choice made since this one was read.
+    fn chosen_since(&self) -> Option<Choice> {
+        keep::load(&self.root).filter(|choice| Some(*choice) != self.choice)
+    }
+
+    async fn follow(&mut self, progress: &mut impl FnMut(Progress)) -> Result<()> {
+        loop {
+            self.report.keep = self.keep();
+            self.passes(progress).await?;
+            if self.options.publish_only {
+                return Ok(());
+            }
+            // The files of a list are for someone who waits for them.
+            if self.options.listed.is_empty() {
+                self.offload(progress).await?;
+            }
+            match self.chosen_since() {
+                Some(choice) => self.choice = Some(choice),
+                None => return Ok(()),
+            }
+        }
+    }
+
+    /// Frees what the choice does not want. Whatever cannot go stays, and is
+    /// named: this never fails for a file.
+    async fn offload(&mut self, progress: &mut impl FnMut(Progress)) -> Result<()> {
+        let keep = self.keep();
+        let now = unix_time(SystemTime::now());
+        let here = scan(&self.root)?.files;
+        self.index.to_free.retain(|path| here.contains_key(path));
+        self.index.asked.retain(|path, _| here.contains_key(path));
+        let unwanted: Vec<_> = here
+            .into_iter()
+            .filter(|(path, _)| self.index.frees(keep, path, now))
+            .collect();
+        // What the rounds before this one freed counts.
+        let mut done = self.report.offload.take().unwrap_or_default();
+        done = keep::Offload {
+            files: done.files,
+            bytes: done.bytes,
+            alone: done.alone,
+            ..keep::Offload::default()
+        };
+        if keep != Keep::Nothing && unwanted.is_empty() && done.files == 0 {
+            return Ok(());
+        }
+        let awaited = ingest::awaited(&self.root);
+        let mut free = Vec::new();
+        for (path, stamp) in unwanted {
+            let reason = if stamp.size == 0 {
+                free::Reason::Empty
+            } else if awaited.contains(&path) {
+                free::Reason::Card
+            } else {
+                free.push((path, stamp));
+                continue;
+            };
+            done.keep(free::Kept {
+                path,
+                size: stamp.size,
+                reason,
+                machine: None,
+            });
+        }
+        let settle = self.options.offload.settle;
+        let (asked, kept) = free::examine(&self.index, free.into_iter(), settle);
+        kept.into_iter().for_each(|file| done.keep(file));
+        if !asked.is_empty() {
+            self.free(asked, &mut done, progress).await?;
+        }
+        if keep == Keep::Nothing || done.files > 0 {
+            self.tidy(keep);
+        }
+        self.report.offload = Some(done);
+        Ok(())
+    }
+
+    async fn free(
+        &mut self,
+        files: Vec<free::Shown>,
+        done: &mut keep::Offload,
+        progress: &mut impl FnMut(Progress),
+    ) -> Result<()> {
+        let reports = ingest::folder_of_reports(&self.root);
+        fs::create_dir_all(&reports).context("locking the copies")?;
+        // What holds every file left.
+        let mut stopped = None;
+        let copies = ingest::lock_for_copy(&reports);
+        if copies.is_err() {
+            stopped = Some((free::Reason::Copying, None));
+        } else if let Err(error) =
+            free::in_use(self.socket, self.project.id, self.options.offload.resolve).await
+        {
+            let reason = match error.code.as_str() {
+                "resolve_unknown" | "project_in_resolve" => free::Reason::InUse,
+                _ => free::Reason::Unknown,
+            };
+            stopped = Some((reason, None));
+        }
+        let desk = free::Desk {
+            socket: self.socket,
+            volume: self.volume,
+            project: self.project,
+            options: &self.options.offload,
+        };
+        let total = files.len();
+        let mut seen = 0;
+        let mut left = files.into_iter().peekable();
+        while left.peek().is_some() {
+            let page: Vec<_> = left.by_ref().take(RELEASE_PAGE).collect();
+            let count = page.len();
+            if let Some((reason, machine)) = &stopped {
+                for file in page {
+                    done.keep(file.kept(*reason, Option::clone(machine)));
+                }
+                continue;
+            }
+            // Nothing is read before a first proof: with the depot off, this
+            // ends at once.
+            let (safe, kept) =
+                match free::prove(self.socket, self.project.layout, page.clone()).await {
+                    Ok(answer) => answer,
+                    Err(_) => {
+                        let unknown = |file: free::Shown| file.kept(free::Reason::Unknown, None);
+                        (Vec::new(), page.into_iter().map(unknown).collect())
+                    }
+                };
+            let mut index = std::mem::take(&mut self.index);
+            let chosen_since = || self.chosen_since().is_some();
+            let say = |at: usize, path: &str| {
+                progress(Progress {
+                    done: seen + at,
+                    total,
+                    path: path.to_owned(),
+                    frees: true,
+                });
+            };
+            let freed = desk.free(&mut index, &safe, chosen_since, say).await;
+            self.index = index;
+            let freed = freed?;
+            seen += count;
+            done.files += freed.files;
+            done.bytes += freed.bytes;
+            done.alone += freed.alone;
+            // One that timed out among others says nothing of the next page.
+            let nobody = safe.is_empty().then_some(&kept).into_iter().flatten();
+            stopped = nobody
+                .chain(&freed.kept)
+                .find(|file| file.reason.stops())
+                .map(|file| (file.reason, file.machine.clone()));
+            for file in kept.into_iter().chain(freed.kept) {
+                done.keep(file);
+            }
+            if self.chosen_since().is_some() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the folders that nothing is left in. Someone's own folder,
+    /// or one with anything else, stays.
+    fn tidy(&self, keep: Keep) {
+        let layout = self.index.layout;
+        for folder in keep::folders_to_look_at(layout, keep, self.index.freed.keys()) {
+            let path = format!("{}/{folder}", self.project.name);
+            if let Err(error) = remove_empty_folder(self.volume, &path) {
+                if error.kind() != io::ErrorKind::NotFound {
+                    tracing::debug!("an empty folder stays: {error}");
+                }
+            }
+        }
+    }
+
     async fn passes(&mut self, progress: &mut impl FnMut(Progress)) -> Result<()> {
         for _ in 0..PASSES {
             // Each pass looks at everything again: only the last one counts.
@@ -961,8 +1204,17 @@ impl Run<'_> {
 
     async fn pass(&mut self, progress: &mut impl FnMut(Progress)) -> Result<()> {
         self.refresh().await?;
+        let keep = self.keep();
+        if keep != Keep::Nothing {
+            for folder in self.index.layout.created() {
+                fs::create_dir_all(self.root.join(folder))
+                    .context("creating the project folders")?;
+            }
+        }
         let store = Store::open(self.work.join("read")).map_err(anyhow::Error::from)?;
         let files = self.read(&store).await?;
+        self.index.follow(self.choice, files.keys());
+        self.ask_for(keep);
 
         let paths: BTreeSet<String> = files
             .keys()
@@ -980,6 +1232,7 @@ impl Run<'_> {
         let mut settled = Vec::new();
         (self.report.on_demand, self.report.on_demand_bytes) = (0, 0);
         self.report.freed = 0;
+        (self.report.left_out, self.report.left_out_bytes) = (0, 0);
         // Back, or never deleted: the work was cut before.
         let gone = |path: &String| !files.contains_key(path) && !busy.contains(path);
         self.index.freed.retain(|path, _| gone(path));
@@ -993,21 +1246,21 @@ impl Run<'_> {
             let known = self.index.here.get(&path).map(|known| known.version);
             let class = self.index.layout.class_of(&path);
             let content = here.map(|file| file.hash);
-            let asked = self.options.originals || self.options.listed.contains(&path);
+            let asked = self.options.originals
+                || self.options.listed.contains(&path)
+                || (self.options.freed && class.is_automatic());
             let freed = self.index.freed.contains_key(&path);
+            let wanted_here = keep::fetches(keep, class, asked, freed);
             let decision = match team {
                 Some(remote) if remote.retired => {
                     decide_retired(content, known, remote.version, class)
-                }
-                Some(_) if freed && !asked && !(self.options.freed && class.is_automatic()) => {
-                    Decision::OnDemand
                 }
                 _ => decide(
                     content,
                     known,
                     team.map(|remote| remote.version),
                     class,
-                    asked,
+                    wanted_here,
                 ),
             };
             if let (Decision::Record | Decision::Replace, Some(file)) = (&decision, here) {
@@ -1031,7 +1284,7 @@ impl Run<'_> {
                 (Decision::OnDemand, _, Some(team)) => {
                     self.report.on_demand += 1;
                     self.report.on_demand_bytes += team.size;
-                    self.report.freed += usize::from(freed && class.is_automatic());
+                    self.report.freed += usize::from(class.is_automatic());
                 }
                 (Decision::Damaged, ..) => self.issue(
                     &path,
@@ -1047,7 +1300,9 @@ impl Run<'_> {
             self.check_space(&wanted)?;
         }
         let archived = self.project.archived_at.is_some();
-        if self.options.publish_only || archived {
+        // An old revision that this workstation does not keep has to be the
+        // current one before it can go.
+        if self.options.publish_only || (archived && keep != Keep::Nothing) {
             wanted.clear();
         }
         if archived {
@@ -1064,6 +1319,7 @@ impl Run<'_> {
                 done,
                 total,
                 path: path.to_owned(),
+                frees: false,
             });
         };
         for file in unplaced {
@@ -1077,6 +1333,20 @@ impl Run<'_> {
             self.save_sometimes()?;
         }
         self.receive(wanted, &mut step).await
+    }
+
+    /// What someone asks for is not freed by a choice they made before.
+    fn ask_for(&mut self, keep: Keep) {
+        if self.options.originals {
+            self.index.to_free.clear();
+        }
+        let now = unix_time(SystemTime::now());
+        for path in &self.options.listed {
+            self.index.to_free.remove(path);
+            if keep == Keep::Nothing {
+                self.index.asked.insert(path.clone(), now);
+            }
+        }
     }
 
     /// Names the files asked for that neither this folder nor the team has.
@@ -1431,15 +1701,57 @@ impl Run<'_> {
     }
 
     async fn receive(&mut self, wanted: Wanted, step: &mut impl FnMut(&str)) -> Result<()> {
-        let mut waiting = wanted.into_iter().enumerate();
+        // What editing needs first, in case the disk cannot take it all.
+        let mut wanted: Vec<_> = wanted.into_iter().collect();
+        let layout = self.index.layout;
+        let on_demand = |paths: &[(String, Option<Stamp>)]| {
+            !paths
+                .iter()
+                .any(|(path, _)| layout.class_of(path).is_automatic())
+        };
+        wanted.sort_by_cached_key(|(_, paths)| {
+            let first = paths.first().map(|(path, _)| path.clone());
+            (on_demand(paths), first)
+        });
+        let mut waiting = wanted.into_iter().enumerate().peekable();
         let mut transfers = JoinSet::new();
+        let mut on_the_way: BTreeMap<Hash, u64> = BTreeMap::new();
         loop {
             while transfers.len() < PARALLEL {
+                let Some((_, (hash, paths))) = waiting.peek() else {
+                    break;
+                };
+                let first = paths
+                    .first()
+                    .and_then(|(path, _)| self.index.team.get(path));
+                let size = first.map_or(0, |remote| remote.size);
+                let class = if on_demand(paths) {
+                    Class::Original
+                } else {
+                    Class::Proxy
+                };
+                let busy = on_the_way.values().sum();
+                if !self.has_room(class, size, busy) {
+                    // The others may leave more than this counts.
+                    if !transfers.is_empty() {
+                        break;
+                    }
+                    for (path, _) in paths {
+                        self.report.left_out += 1;
+                        self.report.left_out_bytes += size;
+                        step(path);
+                    }
+                    waiting.next();
+                    continue;
+                }
+                on_the_way.insert(*hash, size);
                 let Some((number, (hash, paths))) = waiting.next() else {
                     break;
                 };
                 // One folder per content: it goes away once placed.
                 let folder = self.work.join(format!("in-{number}"));
+                // Left by a pass that a new choice stopped.
+                let _ = fs::remove_dir_all(&folder);
                 let socket = self.socket.to_owned();
                 transfers.spawn(async move {
                     let received = async {
@@ -1449,10 +1761,21 @@ impl Run<'_> {
                     (received.await, folder, hash, paths)
                 });
             }
-            let Some(finished) = transfers.join_next().await else {
+            let finished = tokio::select! {
+                finished = transfers.join_next() => finished,
+                () = tokio::time::sleep(CHOICE_CHECK) => {
+                    if self.chosen_since().is_some() {
+                        transfers.shutdown().await;
+                        return Ok(());
+                    }
+                    continue;
+                }
+            };
+            let Some(finished) = finished else {
                 return Ok(());
             };
             let (received, folder, hash, paths) = finished.map_err(anyhow::Error::from)?;
+            on_the_way.remove(&hash);
             let last = paths.len();
             let waits = matches!(&received, Err(error) if error.is::<SourceBusy>());
             for (number, (path, before)) in (1..).zip(paths) {
@@ -1495,6 +1818,13 @@ impl Run<'_> {
             let _ = fs::remove_dir_all(folder);
             self.save_sometimes()?;
         }
+    }
+
+    /// The files of a list were measured before the first one.
+    fn has_room(&self, class: Class, size: u64, on_the_way: u64) -> bool {
+        !self.options.listed.is_empty()
+            || (self.options.disk)(&self.root)
+                .is_ok_and(|disk| keep::has_room(class, size, on_the_way, disk))
     }
 
     /// The content about to be replaced stays somewhere until the depot has
@@ -1562,7 +1892,7 @@ mod tests {
     }
 
     fn media(here: Option<&[u8]>, known: Option<Version>, team: Option<Version>) -> Decision {
-        decide(here.map(Hash::of), known, team, Class::Media, false)
+        decide(here.map(Hash::of), known, team, Class::Media, true)
     }
 
     #[test]
@@ -1693,10 +2023,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(
-            decide(None, None, version(b"a", 1), Class::Proxy, false),
-            Decision::Fetch
-        );
     }
 
     #[test]

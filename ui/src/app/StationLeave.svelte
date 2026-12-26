@@ -1,6 +1,6 @@
 <!-- Before this computer is turned off: sends the work others may need. -->
 <script lang="ts">
-  import { handOverNotes, type Commands, type HandOverReport } from '../lib/agent';
+  import { handOverNotes, progressValues, type Commands, type HandOverReport } from '../lib/agent';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import type { Projects } from './projects.svelte';
@@ -31,7 +31,7 @@
   {#if working}
     <p>
       {#if progress?.path}
-        {t('projects.progress', { ...progress })}
+        {t('projects.progress', progressValues(progress))}
       {:else if progress}
         {t('leave.sending', { done: progress.done, total: progress.total })}
       {:else}

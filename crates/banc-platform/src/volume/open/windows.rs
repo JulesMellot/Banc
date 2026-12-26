@@ -17,10 +17,11 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     FileDispositionInfo, FileDispositionInfoEx, GetFileInformationByHandle, GetFileType,
     SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
-    FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, SYNCHRONIZE,
+    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK,
+    SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -65,11 +66,14 @@ pub(super) fn remove(volume: &Path, path: &str, file: &File, seen: Seen) -> Resu
 }
 
 /// Deletes an open file. Its name goes at once, even if another program
-/// still has it open. A disk that cannot do that keeps the name until the
-/// last one closes it.
+/// still has it open, and even if it is marked read-only, as on the other
+/// systems. A disk that cannot do that keeps the name until the last one
+/// closes it, and keeps a read-only file.
 fn delete(file: &File) -> Result<()> {
     let at_once = FILE_DISPOSITION_INFO_EX {
-        Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
     };
     match set_information(file, FileDispositionInfoEx, &at_once) {
         Err(error)
@@ -229,6 +233,7 @@ mod tests {
     use std::path::Path;
 
     use super::super::tests::assert_refused;
+    use super::super::{open_file, remove_empty_folder, remove_file, Seen};
 
     /// Needs no particular right, unlike a symbolic link.
     fn junction(link: &Path, target: &Path) {
@@ -254,6 +259,48 @@ mod tests {
         for path in ["Linked/Audio/a.wav", "Film/Audio/a.wav", "Film/Audio"] {
             assert_refused(&volume, path);
         }
+    }
+
+    #[test]
+    fn nothing_is_deleted_through_a_junction() {
+        let dir = tempfile::tempdir().unwrap();
+        let (volume, private) = (dir.path().join("volume"), dir.path().join("private"));
+        fs::create_dir_all(volume.join("Film/Audio")).unwrap();
+        fs::create_dir_all(private.join("Empty")).unwrap();
+        fs::write(private.join("a.wav"), b"kept").unwrap();
+        fs::write(volume.join("Film/Audio/a.wav"), b"x").unwrap();
+        let file = open_file(&volume, "Film/Audio/a.wav").unwrap();
+        let seen = Seen::of(&file.metadata().unwrap());
+        drop(file);
+        let file = fs::File::open(private.join("a.wav")).unwrap();
+        // The folder is swapped for a link after the file was read.
+        fs::rename(volume.join("Film/Audio"), volume.join("Film/Old")).unwrap();
+        junction(&volume.join("Film/Audio"), &private);
+        remove_file(&volume, "Film/Audio/a.wav", &file, seen).unwrap_err();
+        for path in ["Film/Audio/Empty", "Film/Audio"] {
+            remove_empty_folder(&volume, path).unwrap_err();
+        }
+        assert!(private.join("a.wav").exists() && private.join("Empty").exists());
+    }
+
+    #[test]
+    fn a_file_open_in_another_program() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("Film")).unwrap();
+        let full = dir.path().join("Film/a.wav");
+        fs::write(&full, b"x").unwrap();
+        let file = open_file(dir.path(), "Film/a.wav").unwrap();
+        let seen = Seen::of(&file.metadata().unwrap());
+        // Someone may be writing to it.
+        let writer = fs::File::options().write(true).open(&full).unwrap();
+        remove_file(dir.path(), "Film/a.wav", &file, seen).unwrap_err();
+        assert!(full.exists());
+        drop(writer);
+        // Only read: its name goes at once.
+        let _reader = fs::File::open(&full).unwrap();
+        remove_file(dir.path(), "Film/a.wav", &file, seen).unwrap();
+        assert!(!full.exists());
+        assert!(remove_empty_folder(dir.path(), "Film/a.wav").is_err());
     }
 
     #[test]

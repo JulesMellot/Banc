@@ -1,24 +1,21 @@
 //! A workstation that wants to delete its file to free some space.
 //!
 //! The server never asks for a deletion. It arbitrates one that a person
-//! asked for: the workstation proved that other machines hold the content,
-//! and gives up its own copy here before it deletes anything. Two machines
-//! that rely on each other come one after the other, and the second one
-//! finds that its witness is gone.
+//! asked for: the workstation just had a depot prove that it holds the
+//! content, and gives up its own copy here before it deletes anything. Two
+//! workstations never rely on each other: only a depot counts, and a depot
+//! gives up nothing here.
 
-use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
-use banc_proto::folders::Layout;
 use banc_proto::hash::Hash;
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
-use banc_proto::project::Class;
 use banc_proto::services::{Holder, Reply, MAX_ADDRS, MAX_HOLDERS};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::projects::current;
-use crate::store::{parse, MachineRow, Result};
+use crate::store::{MachineRow, Result};
 
 /// Longest name of a machine shown to a person, so that a page of them fits
 /// in a control frame.
@@ -100,8 +97,8 @@ pub(crate) struct Asked<'a> {
     pub witnesses: &'a [PublicKey],
 }
 
-/// Withdraws this machine's copy, if a depot and enough other machines still
-/// count. `false`: nothing changed, and the file must stay.
+/// Withdraws this machine's copy, if one of the witnesses is a depot that
+/// still counts. `false`: nothing changed, and the file must stay.
 pub(crate) fn release(
     db: &mut Connection,
     machine: &MachineRow,
@@ -129,25 +126,19 @@ pub(crate) fn release(
     {
         return Ok(false);
     }
-    let mut copies = BTreeSet::new();
     let mut at_depot = false;
     for witness in asked.witnesses {
-        let found: Option<(i64, String)> = tx
+        let role: Option<String> = tx
             .query_row(
-                "SELECT m.id, m.role FROM machines m JOIN blob_locations l ON l.machine_id = m.id
+                "SELECT m.role FROM machines m JOIN blob_locations l ON l.machine_id = m.id
                  WHERE m.public_key = ?1 AND m.revoked_at IS NULL AND l.blob_id = ?2",
                 params![witness.as_bytes(), file.blob],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
             .optional()?;
-        let Some((id, role)) = found.filter(|(id, _)| *id != machine.id) else {
-            continue;
-        };
-        at_depot |= role.parse() == Ok(MachineRole::Depot);
-        copies.insert(id);
+        at_depot |= role.is_some_and(|role| role.parse() == Ok(MachineRole::Depot));
     }
-    let needed = if is_original(&tx, file.blob)? { 2 } else { 1 };
-    if !at_depot || copies.len() < needed {
+    if !at_depot {
         return Ok(false);
     }
     tx.execute(
@@ -156,23 +147,6 @@ pub(crate) fn release(
     )?;
     tx.commit()?;
     Ok(true)
-}
-
-/// Whether a rush anywhere has this content: the path given by the machine
-/// is not enough to say that a content matters less.
-fn is_original(db: &Connection, blob: i64) -> Result<bool> {
-    let mut query = db.prepare(
-        "SELECT f.path, p.layout FROM project_files f JOIN projects p ON p.id = f.project_id
-         WHERE f.blob_id = ?1",
-    )?;
-    let paths = query.query_map([blob], |row| Ok((row.get::<_, String>(0)?, parse(row, 1)?)))?;
-    for path in paths {
-        let (path, layout): (_, Layout) = path?;
-        if layout.class_of(&path) == Class::Original {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

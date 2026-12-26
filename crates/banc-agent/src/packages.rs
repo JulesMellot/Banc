@@ -276,6 +276,7 @@ pub fn report(
         resolve_mismatch: planned.resolve_mismatch,
         resolve_required: manifest.resolve.as_ref().map(|r| r.version.clone()),
         consolidation_ask_above: Some(manifest.limits.consolidation_ask_above()),
+        frees_archived: manifest.limits.free_archived,
         resolve_installer: None,
         switchover: None,
         packages,

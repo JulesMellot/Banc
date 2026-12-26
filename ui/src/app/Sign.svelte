@@ -86,6 +86,7 @@
     {#if manifest.limits?.consolidation_ask_above_gb != null}
       <p>{t('publish.ask_above', { size: manifest.limits.consolidation_ask_above_gb })}</p>
     {/if}
+    {#if manifest.limits?.free_archived}<p>{t('publish.free_archived')}</p>{/if}
     {#if manifest.packages.length === 0}
       <p class="warn">{t('publish.no_packages')}</p>
     {:else}

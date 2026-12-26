@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 
 use banc_agent::project::free::{Freed, Kept, Plan, Reason};
 use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
-use banc_agent::project::media::Media;
+use banc_agent::project::keep::Offload;
+use banc_agent::project::media::{Amount, Media};
 use banc_agent::project::refile::Moved;
 use banc_agent::project::{IssueKind, Report};
 use banc_proto::collaborators::{Apart, OlderResolve};
 use banc_proto::local::{Request, Response, VolumeState};
-use banc_proto::project::{self, Behind, Class, Presence, Project, Reply};
+use banc_proto::project::{self, Behind, Class, Keep, Presence, Project, Reply};
 use serde_json::{json, Value};
 
 use crate::args::{Card, Options};
@@ -45,6 +46,7 @@ fn progress_text(line: &Value) -> Option<String> {
     let step = match line["step"].as_str() {
         Some("copy") => "copying",
         Some("publish") => "publishing",
+        _ if progress["frees"] == true => "freeing",
         _ => "working",
     };
     let (done, total) = (progress["done"].as_u64()?, progress["total"].as_u64()?);
@@ -293,6 +295,15 @@ fn sync_text(name: &str, report: &Report) -> String {
         ),
         format!("Folder: {}", report.folder.display()),
     ];
+    if report.keep == Keep::Nothing {
+        lines.push(format!(
+            "This machine keeps nothing of it. In the project: {} ({}).",
+            count(report.on_demand, "file"),
+            size(report.on_demand_bytes)
+        ));
+        lines.extend(offload_text(report.offload.as_ref()));
+        return end_of_sync(lines, report);
+    }
     if report.on_demand > report.freed {
         lines.push(format!(
             "Not here, fetched on demand: {} ({}). --originals fetches them all.",
@@ -306,6 +317,50 @@ fn sync_text(name: &str, report: &Report) -> String {
             count(report.freed, "file")
         ));
     }
+    if report.left_out > 0 {
+        lines.push(format!(
+            "Not fetched, to leave some space on the disk: {} ({}).",
+            count(report.left_out, "file"),
+            size(report.left_out_bytes)
+        ));
+    }
+    lines.extend(offload_text(report.offload.as_ref()));
+    end_of_sync(lines, report)
+}
+
+/// What went from here because it is not kept any more, and what stays.
+fn offload_text(offload: Option<&Offload>) -> Vec<String> {
+    let Some(offload) = offload else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    if offload.files > 0 {
+        lines.push(format!(
+            "Deleted here: {} ({}).",
+            count(offload.files, "file"),
+            size(offload.bytes)
+        ));
+    }
+    if offload.alone > 0 {
+        lines.push(format!(
+            "The depot now has the only copy of {}.",
+            count(offload.alone, "file")
+        ));
+    }
+    if offload.kept_files > 0 {
+        lines.push(format!("Stay here:\n{}", kept_text(&offload.kept)));
+        let more = offload.kept_files - offload.kept.len().min(offload.kept_files);
+        if more > 0 {
+            lines.push(format!("  and {} more", count(more, "file")));
+        }
+    }
+    if offload.waiting {
+        lines.push("Banc tries again by itself.".to_owned());
+    }
+    lines
+}
+
+fn end_of_sync(mut lines: Vec<String>, report: &Report) -> String {
     for conflict in &report.conflicts {
         lines.push(format!(
             "Two versions of {}: the one of this machine is now {}.",
@@ -354,8 +409,74 @@ pub fn media(options: &Options, name: &str) -> anyhow::Result<Exit> {
     Ok(Exit::Good)
 }
 
+fn keep_name(keep: Keep) -> &'static str {
+    match keep {
+        Keep::Everything => "everything",
+        Keep::Proxies => "proxies, sounds and images",
+        Keep::Nothing => "nothing",
+    }
+}
+
+/// What is here and would go, and what would come.
+fn change(media: &Media, keep: Keep) -> (Amount, Amount) {
+    let (mut goes, mut comes) = (Amount::default(), Amount::default());
+    for group in &media.groups {
+        let (sum, more) = if keep.wants(group.class) {
+            (&mut comes, &group.away)
+        } else {
+            (&mut goes, &group.here)
+        };
+        sum.files += more.files;
+        sum.bytes += more.bytes;
+    }
+    (goes, comes)
+}
+
+pub fn keep(options: &Options, name: &str, keep: Keep) -> anyhow::Result<Exit> {
+    if keep != Keep::Nothing && !disk_is_agreed(options)? {
+        return Ok(Exit::Declined);
+    }
+    let call = agent(options, &["project", "media"])
+        .volume(options)
+        .args(&["--", name]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    let (goes, comes) = change(&part(&answer, "media")?, keep);
+    let files = |amount: &Amount| {
+        let files = usize::try_from(amount.files).unwrap_or(usize::MAX);
+        format!("{} ({})", count(files, "file"), size(amount.bytes))
+    };
+    if comes.files > 0 && !options.json {
+        out::line(&format!("To fetch: {}.", files(&comes)))?;
+    }
+    if goes.files > 0 {
+        let question = format!(
+            "Keep {} of \"{name}\" on this machine, and delete {} here once the depot proves that it has them? For what no other machine has, it will be the only copy.",
+            keep_name(keep),
+            files(&goes)
+        );
+        if !out::agrees(&question, options.yes)? {
+            return Ok(Exit::Declined);
+        }
+    }
+    let word = serde_json::to_value(keep)?;
+    let call = agent(options, &["project", "keep"]).volume(options).args(&[
+        "--",
+        name,
+        word.as_str().unwrap_or_default(),
+    ]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        out::line(&sync_text(name, &part(&answer, "report")?))?;
+    }
+    Ok(Exit::Good)
+}
+
 fn media_text(media: &Media) -> String {
-    let mut lines = Vec::new();
+    let mut lines = vec![format!("This machine keeps: {}.", keep_name(media.keep))];
     if media.groups.is_empty() {
         lines.push("The team has no file in this project yet.".to_owned());
     } else {
@@ -490,6 +611,7 @@ fn loose_text(card: &Summary) -> String {
         State::Interrupted | State::Stopped => {
             "not copied whole: add these files again, or `banc add <project> --resume`".to_owned()
         }
+        State::Freed => "deleted here since to free some space, and on the depot".to_owned(),
         State::Changed => format!(
             "{} changed here since the copy: {}",
             count(card.changed_total, "file"),
@@ -519,6 +641,9 @@ fn cards_text(cards: &[Summary]) -> String {
                 let why = card.stopped.as_ref().map(|stopped| stopped.message.clone());
                 let why = why.unwrap_or_default();
                 format!("DO NOT FORMAT, the copy stopped: {why}")
+            }
+            State::Freed => {
+                "DO NOT FORMAT, its files were deleted here and only the depot has them".to_owned()
             }
             State::Changed => format!(
                 "DO NOT FORMAT, {} changed here since the copy: {}",
@@ -646,13 +771,12 @@ fn kept_text(kept: &[Kept]) -> String {
             Reason::Link => "not plain files".to_owned(),
             Reason::NoDepot => "no depot has them".to_owned(),
             Reason::DepotSilent => format!("the depot \"{machine}\" does not answer"),
-            Reason::OnlyCopy => "originals that only the depot has besides this one".to_owned(),
-            Reason::OtherSilent => {
-                format!("\"{machine}\", which has the other copy, does not answer")
-            }
-            Reason::Contested => "another machine gave up its copy at the same time".to_owned(),
+            Reason::Contested => "the server refused: they changed meanwhile, or it is an older one that wants another copy of the rushes".to_owned(),
             Reason::Unknown => "nobody could tell whether they are safe".to_owned(),
-            Reason::InUse => "Resolve was opened meanwhile".to_owned(),
+            Reason::InUse => "Resolve is open on this project, or Banc cannot tell on which one".to_owned(),
+            Reason::Copying => "a card is being copied into the project".to_owned(),
+            Reason::Card => "of a card that cannot be formatted yet".to_owned(),
+            Reason::Empty => "empty files".to_owned(),
             Reason::Failed => "they could not be read or deleted".to_owned(),
         };
         let sum = reasons.entry(why).or_default();
@@ -705,7 +829,14 @@ mod tests {
         let safe = cards_text(&[card("safe")]);
         assert!(safe.contains("SAFE, it can be formatted"), "{safe}");
         assert!(!safe.contains("DO NOT"));
-        for state in ["copying", "interrupted", "stopped", "changed", "waiting"] {
+        for state in [
+            "copying",
+            "interrupted",
+            "stopped",
+            "changed",
+            "waiting",
+            "freed",
+        ] {
             let text = cards_text(&[card(state)]);
             assert!(text.contains("DO NOT FORMAT"), "{text}");
             assert!(!text.contains("SAFE"), "{text}");
@@ -717,6 +848,7 @@ mod tests {
             "stopped",
             "changed",
             "waiting",
+            "freed",
         ] {
             let loose = Summary {
                 loose: true,
@@ -768,6 +900,51 @@ mod tests {
             "1 file. --freed",
             "a.wav: the one of this machine is now a (lea).wav",
             "Not done: b.mov: it is not the file of the team any more",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
+
+    #[test]
+    fn what_a_machine_keeps() {
+        let amount = |files: u64, bytes: u64| json!({ "files": files, "bytes": bytes });
+        let group =
+            |class, here, away| json!({ "class": class, "folder": "", "here": here, "away": away });
+        let media: Media = serde_json::from_value(json!({
+            "groups": [
+                group("original", amount(2, 20), amount(1, 10)),
+                group("proxy", amount(3, 3), amount(4, 4)),
+            ],
+            "to_send": amount(0, 0), "to_receive": amount(0, 0)
+        }))
+        .unwrap();
+        assert!(media_text(&media).contains("keeps: proxies, sounds"));
+        let bytes = |keep| {
+            let (goes, comes) = change(&media, keep);
+            (goes.bytes, comes.bytes)
+        };
+        assert_eq!(bytes(Keep::Everything), (0, 14));
+        assert_eq!(bytes(Keep::Proxies), (20, 4));
+        assert_eq!(bytes(Keep::Nothing), (23, 0));
+
+        let report: Report = serde_json::from_value(json!({
+            "folder": "/v/Film", "published": 0, "received": 0, "on_demand": 3,
+            "on_demand_bytes": 30, "freed": 1, "conflicts": [], "issues": [], "keep": "nothing",
+            "offload": {
+                "files": 2, "bytes": 20, "alone": 1, "kept_files": 4, "kept_bytes": 9,
+                "waiting": true,
+                "kept": [{ "path": "a", "size": 9, "reason": "no_depot", "machine": null }]
+            }
+        }))
+        .unwrap();
+        let text = sync_text("Film", &report);
+        for part in [
+            "keeps nothing of it. In the project: 3 files (30 B)",
+            "Deleted here: 2 files (20 B).",
+            "only copy of 1 file.",
+            "1 file (9 B): no depot has them",
+            "and 3 files more",
+            "tries again by itself",
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
