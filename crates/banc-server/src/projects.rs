@@ -12,6 +12,7 @@ use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::presence::Present;
+use crate::review::shared;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
 use crate::{archive, history, in_resolve, news, resolve_link, templates, versions};
 
@@ -86,6 +87,12 @@ pub fn answer(
         Request::ImportTurn { project, hold } => in_resolve::turn(db, machine, project, hold, now),
         Request::NotInResolve { project, after } => in_resolve::missing(db, project, after, now),
         Request::InResolve { project, paths } => in_resolve::note(db, project, &paths, now),
+        Request::Reviews { project, after } => shared::reviews(db, project, after),
+        Request::ReviewComments {
+            project,
+            review,
+            after,
+        } => shared::comments(db, project, review, after),
         Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
         Request::LinkResolve { project, resolve } => {
             resolve_link::record(db, machine, project, resolve, now)

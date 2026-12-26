@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::collaborators::OlderResolve;
 use crate::hash::Hash;
+use crate::review::{Comment, Reviewed};
 use crate::template::{NamedTemplate, Template};
 
 /// Longest relative path, in bytes: a full page fits in a control frame.
@@ -467,6 +468,19 @@ pub enum Request {
         project: i64,
         paths: Vec<String>,
     },
+    /// The exports of the project that were commented on, after this one, as
+    /// many as fit.
+    Reviews {
+        project: i64,
+        after: i64,
+    },
+    /// What was said of one of them ([`Reviewed::id`]), after this comment,
+    /// the oldest first, as many as fit.
+    ReviewComments {
+        project: i64,
+        review: i64,
+        after: i64,
+    },
 }
 
 /// A file that no clip of the project of Resolve ever had.
@@ -570,6 +584,16 @@ pub enum Reply {
     },
     NotInResolve {
         files: Vec<Unimported>,
+    },
+    Reviews {
+        reviews: Vec<Reviewed>,
+        more: bool,
+        /// Where the pages of the server are, for the address of a comment.
+        address: Option<String>,
+    },
+    ReviewComments {
+        comments: Vec<Comment>,
+        more: bool,
     },
 }
 

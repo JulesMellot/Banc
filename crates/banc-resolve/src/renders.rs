@@ -86,6 +86,8 @@ pub enum NotRendered {
     Rendering,
     /// Resolve did not open the project again.
     NotReloaded,
+    /// The drawings of a review would show in it.
+    Review,
     /// Resolve did not take a setting or the job.
     Refused,
 }

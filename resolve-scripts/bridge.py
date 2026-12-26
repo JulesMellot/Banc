@@ -9,6 +9,7 @@ docs/resolve-bridge.md describes both.
 import json
 import os
 import platform
+import re
 import sys
 import time
 
@@ -47,6 +48,14 @@ HIDDEN_SECONDS = 10
 HIDDEN_PAUSE = 0.5
 # Resolve makes no timeline with one of these in its name.
 NOT_IN_A_TIMELINE_NAME = "/:"
+# The video tracks that Banc makes for the drawings of a review, and their
+# pictures. `banc_resolve::review::TRACK` and `banc_proto::review` are the same.
+REVIEW_TRACK = "Banc review"
+REVIEW_PICTURE = re.compile(
+    r"/graphics/banc review/(comment-\d+-\d+x\d+\.png)$", re.IGNORECASE | re.ASCII
+)
+# From the top, where to look for such a track during an observation.
+REVIEW_DEPTH = 8
 # Outcomes after which no other clip is tried.
 STOPS = ("undone", "not_undone", "unchecked")
 
@@ -184,6 +193,34 @@ def linked_audio(clip):
         return []
 
 
+def review_picture(clip):
+    """The name of the picture of a drawing, None for any other clip.
+
+    By its whole path, whatever system wrote it: only Banc writes there.
+    """
+    path = None if clip is None else clip_path(clip)
+    found = REVIEW_PICTURE.search((path or "").replace("\\", "/"))
+    return found and found.group(1).lower()
+
+
+def review_shown(project):
+    """The name of the open timeline if the drawings of a review show in it.
+
+    A few reads, for the observation of each minute: by the name of the track,
+    which is enough to warn someone and for nothing else.
+    """
+    timeline = call(project, "GetCurrentTimeline")
+    if timeline is None or not has(timeline, "GetTrackName"):
+        return None
+    top = int(need(timeline, "GetTrackCount", "video"))
+    for index in range(top, max(top - REVIEW_DEPTH, 0), -1):
+        named = call(timeline, "GetTrackName", "video", index) == REVIEW_TRACK
+        # Without an answer, it may show.
+        if named and call(timeline, "GetIsTrackEnabled", "video", index) is not False:
+            return need(timeline, "GetName")
+    return None
+
+
 def timeline_name_is_free(project, name):
     """Whether a timeline can be created with this name.
 
@@ -239,6 +276,9 @@ def timeline_sources(project, timeline):
                     if identifier in seen:
                         continue
                     seen.add(identifier)
+                    if review_picture(clip):
+                        # A remark on the film, not one of its files.
+                        continue
                     path = clip_path(clip)
                     paths.update(dict.fromkeys(([path] if path else []) + linked_audio(clip)))
                     if path:
@@ -381,6 +421,7 @@ def look(resolve, manager, request):
         "more_clips": False,
         "timeline": None,
         "renders": None,
+        "review_shown": None,
     }
     project = call(manager, "GetCurrentProject")
     if project is None:
@@ -404,6 +445,11 @@ def look(resolve, manager, request):
         except (BridgeError, TypeError, ValueError):
             # An unknown form: the rest of the answer does not depend on it.
             answer["renders"] = None
+        try:
+            answer["review_shown"] = review_shown(project)
+        except (BridgeError, TypeError, ValueError):
+            # Only there to warn someone.
+            answer["review_shown"] = None
     # The user may have opened another project, or another database, during
     # the reading. A render that started meanwhile hides the database, but the
     # project is still the one of before.

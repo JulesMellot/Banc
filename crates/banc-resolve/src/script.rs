@@ -25,6 +25,7 @@ use crate::bridge::{
 };
 use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
+use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
 use crate::rushes::{
     AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
     StartProxy, Starting, SweepProxy, Sweeping,
@@ -60,6 +61,7 @@ const RENDERS: Module = (
     "renders",
     include_str!("../../../resolve-scripts/renders.py"),
 );
+const REVIEW: Module = ("review", include_str!("../../../resolve-scripts/review.py"));
 const BRIDGE_CHECK: Module = (
     "bridge_check",
     include_str!("../../../resolve-scripts/bridge_check.py"),
@@ -163,7 +165,7 @@ impl ScriptBridge {
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
         self.call(
-            &[BRIDGE, RUSHES, RENDERS, MEDIA, BRIDGE_CHECK],
+            &[BRIDGE, RUSHES, REVIEW, RENDERS, MEDIA, BRIDGE_CHECK],
             &json!({}),
             CHECK_LIMIT,
         )
@@ -219,7 +221,19 @@ impl ScriptBridge {
         let mut request = json!(order);
         request["command"] = json!(command);
         let limit = self.settings.open_limit;
-        read(self.call(&[BRIDGE, RUSHES, RENDERS], &request, limit)?)
+        read(self.call(&[BRIDGE, RUSHES, REVIEW, RENDERS], &request, limit)?)
+    }
+
+    /// One command of `review.py`.
+    fn ask_review<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, REVIEW], &request, limit)?)
     }
 
     fn call(
@@ -499,6 +513,18 @@ impl Bridge for ScriptBridge {
             Err(BridgeError::ResolveClosed) => Ok(Quitting::Quitting),
             answer => answer,
         }
+    }
+
+    fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError> {
+        self.ask_review("look_at_review", place)
+    }
+
+    fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError> {
+        self.ask_review("add_review", order)
+    }
+
+    fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError> {
+        self.ask_review("remove_review", order)
     }
 }
 

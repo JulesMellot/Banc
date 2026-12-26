@@ -364,8 +364,103 @@ class Timeline(Remote):
     def of_kind(self, kind):
         return [item for item in self.data["items"] if item["track"] == kind]
 
+    @property
+    def montage(self):
+        """`fake::Montage`, what a timeline has besides its items."""
+        found = self.project.get("montages", {}).get(self.data["id"])
+        return found or {"start": 0, "markers": {}, "tracks": []}
+
+    def keep(self):
+        """The same, to change it: looking changes nothing."""
+        return self.project.setdefault("montages", {}).setdefault(self.data["id"], self.montage)
+
+    def tracks(self, montage=None):
+        """The video tracks, with the names Resolve gives to those nobody named."""
+        tracks = list(self.montage["tracks"]) if montage is None else montage["tracks"]
+        used = max([item["track_index"] for item in self.of_kind("video")], default=0)
+        while len(tracks) < used:
+            tracks.append({"name": f"Video {len(tracks) + 1}", "enabled": True})
+        return tracks
+
     def GetTrackCount(self, kind):
+        if kind == "video":
+            return len(self.tracks())
         return max([item["track_index"] for item in self.of_kind(kind)], default=0)
+
+    def GetTrackName(self, kind, index):
+        return self.tracks()[index - 1]["name"] if kind == "video" else f"Audio {index}"
+
+    def SetTrackName(self, _kind, index, name):
+        self.tracks(self.keep())[index - 1]["name"] = name
+        changed("SetTrackName")
+        return True
+
+    def GetIsTrackEnabled(self, kind, index):
+        return self.tracks()[index - 1]["enabled"] if kind == "video" else True
+
+    def SetTrackEnable(self, _kind, index, enabled):
+        if WORLD["review_fault"] != "stays_on":
+            self.tracks(self.keep())[index - 1]["enabled"] = enabled
+        changed("SetTrackEnable")
+        return True
+
+    def AddTrack(self, _kind):
+        if WORLD["review_fault"] == "no_track":
+            return False
+        tracks = self.tracks(self.keep())
+        tracks.append({"name": f"Video {len(tracks) + 1}", "enabled": True})
+        changed("AddTrack")
+        return True
+
+    def DeleteTrack(self, kind, index):
+        del self.tracks(self.keep())[index - 1]
+        self.data["items"] = [
+            item
+            for item in self.data["items"]
+            if item["track"] != kind or item["track_index"] != index
+        ]
+        for item in self.of_kind(kind):
+            item["track_index"] -= item["track_index"] > index
+        changed("DeleteTrack")
+        return True
+
+    def DeleteClips(self, items, _ripple=False):
+        gone = [id(item.data) for item in items]
+        self.data["items"] = [item for item in self.data["items"] if id(item) not in gone]
+        changed("Timeline.DeleteClips")
+        return True
+
+    def GetStartFrame(self):
+        return self.montage["start"]
+
+    def GetEndFrame(self):
+        return max([item["end"] for item in self.data["items"]], default=self.montage["start"])
+
+    def GetMarkers(self):
+        return {float(place): dict(one) for place, one in self.montage["markers"].items()}
+
+    def AddMarker(self, frame, color, name, note, duration, custom=""):
+        markers = self.keep()["markers"]
+        if WORLD["review_fault"] == "no_marker" or str(frame) in markers:
+            return False
+        markers[str(frame)] = {
+            "color": color,
+            "name": name,
+            "note": note,
+            "duration": duration,
+            "customData": custom,
+        }
+        changed("Timeline.AddMarker")
+        return True
+
+    def DeleteMarkerByCustomData(self, custom):
+        markers = self.keep()["markers"]
+        place = next((key for key, one in markers.items() if one["customData"] == custom), None)
+        if place is None:
+            return False
+        del markers[place]
+        changed("DeleteMarkerByCustomData")
+        return True
 
     def GetItemListInTrack(self, kind, index):
         found = [item for item in self.of_kind(kind) if item["track_index"] == index]
@@ -457,6 +552,8 @@ class MediaPool(Remote):
 
     def AppendToTimeline(self, clips):
         timeline = Project(self.project).GetCurrentTimeline()
+        if isinstance(clips[0], dict):
+            return self.place(timeline, clips[0])
         length = media_of(clips[0].data["path"])["frames"]
         item = {
             "track": "video",
@@ -466,6 +563,25 @@ class MediaPool(Remote):
             "source_start": 0,
             "source_end": length,
             "clip": clips[0].data["id"],
+        }
+        timeline.data["items"].append(item)
+        changed("AppendToTimeline")
+        return [Item(item, self.project)]
+
+    def place(self, timeline, wanted):
+        """One clip, on a track and at a frame."""
+        fault = WORLD["review_fault"]
+        start = wanted["recordFrame"] + (fault == "misplaced")
+        if fault == "moves_a_clip":
+            timeline.data["items"][0]["end"] += 1
+        item = {
+            "track": "video",
+            "track_index": wanted["trackIndex"],
+            "start": start,
+            "end": start + wanted["endFrame"] - wanted["startFrame"] + 1,
+            "source_start": 0,
+            "source_end": wanted["endFrame"],
+            "clip": wanted["mediaPoolItem"].data["id"],
         }
         timeline.data["items"].append(item)
         changed("AppendToTimeline")

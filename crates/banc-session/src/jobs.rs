@@ -455,7 +455,7 @@ fn steps(here: &mut dyn Station, memory: &mut Memory, job: &Job) -> Result<(), S
                 NotRendered::Timeline => Stop::missing(Failure::TimelineMissing, [&order.timeline]),
                 NotRendered::Preset => Stop::missing(Failure::PresetMissing, [&order.preset]),
                 NotRendered::Rendering => Stop::GiveBack,
-                NotRendered::NotReloaded | NotRendered::Refused => {
+                NotRendered::NotReloaded | NotRendered::Review | NotRendered::Refused => {
                     Stop::failed(Failure::ResolveFailed)
                 }
             })

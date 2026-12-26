@@ -157,6 +157,8 @@ macro_rules! contract {
 mod media;
 #[path = "contract/renders.rs"]
 mod renders;
+#[path = "contract/review.rs"]
+mod review;
 #[path = "contract/rushes.rs"]
 mod rushes;
 
