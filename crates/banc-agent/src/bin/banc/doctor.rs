@@ -363,7 +363,7 @@ fn disk(status: &AgentStatus) -> Check {
                 Mark::Warn,
                 format!("only {} free", size(storage.available)),
             )
-            .hint("`banc free <project>` deletes here what is safe elsewhere"),
+            .hint("`banc free <project>` deletes here what the depot has"),
             Some(storage) => {
                 Check::new(name, Mark::Ok, format!("{} free", size(storage.available)))
             }

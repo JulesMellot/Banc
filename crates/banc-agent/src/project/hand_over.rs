@@ -115,6 +115,7 @@ pub async fn hand_over(
     let mut fill = look(socket, everything).await?;
     while fill.running {
         progress(Progress {
+            frees: false,
             done: usize::try_from(fill.sent.files).unwrap_or(usize::MAX),
             total: usize::try_from(total.max(fill.sent.files)).unwrap_or(usize::MAX),
             path: String::new(),

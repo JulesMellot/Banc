@@ -175,6 +175,7 @@ describe('where a project stands', () => {
     expect(key(synced(), media([], 0, 1))).toBe('projects.last_look');
     expect(key(synced({ failed: { at: NOW, code: 'x' } }), media([]))).toBe('projects.last_look');
     expect(key(synced({ at: NOW - 3600 }), media([]))).toBe('projects.last_look');
+    expect(key(synced({ keep: 'nothing' }), media([]))).toBe('projects.offloaded');
     // Not looked at yet: nothing more is claimed.
     expect(key(synced(), null)).toBe('projects.last_look');
     expect(key(undefined, media([], 0, 3))).toBe('projects.not_here');
@@ -216,6 +217,18 @@ describe('the offer to synchronize', () => {
       issues: [{ path: 'a', kind: 'failed' as const, detail: '' }],
     };
     expect(offer(synced({ report }), null, true)?.action).toBe('projects.sync_retry');
+    // The NAS was off when files had to go.
+    const offload = {
+      files: 0,
+      bytes: 0,
+      alone: 0,
+      kept: [],
+      kept_files: 1,
+      kept_bytes: 1,
+      waiting: true,
+    };
+    const waits = synced({ keep: 'nothing', report: { ...report, issues: [], offload } });
+    expect(offer(waits, media([]), false)?.action).toBe('projects.sync_retry');
     // What a synchronization always leaves here is not a reason for another.
     const left = { ...report, issues: [{ path: 'a', kind: 'unfinished' as const, detail: '' }] };
     expect(offer(synced({ report: left }), media([], 1), false)).toBeNull();

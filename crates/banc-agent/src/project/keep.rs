@@ -1,0 +1,426 @@
+//! What a person wants of a project on this workstation, followed by each
+//! synchronization: what comes, what goes, and what the disk can take.
+//!
+//! The choice has a file of its own. It is written without waiting for the
+//! synchronization that runs, which looks at it again before each file, and
+//! it survives a lost index.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use anyhow::Context;
+use banc_platform::fs::Space;
+use banc_proto::project::{valid_name, Choice, Class, Keep, Project, FOLDERS, KEEP, LOCAL_DIR};
+use serde::{Deserialize, Serialize};
+
+use super::free::{Kept, Reason};
+use super::{check_open, folder_of, Index, ProjectError, Result};
+
+const GB: u64 = 1_000_000_000;
+/// Files that stay are named one by one up to here. The others are counted.
+const NAMED: usize = 200;
+/// The files of a list, a render most often, stay this long on a workstation
+/// that keeps nothing.
+pub(super) const ASKED_KEPT: Duration = Duration::from_secs(24 * 3600);
+
+/// The choice made here. `None`: nobody chose, or the file cannot be read,
+/// and then nothing goes because of it.
+pub(super) fn load(root: &Path) -> Option<Choice> {
+    let json = fs::read(root.join(LOCAL_DIR).join(KEEP)).ok()?;
+    serde_json::from_slice(&json).ok()
+}
+
+/// What this workstation keeps of a project.
+pub fn of(volume: &Path, name: &str) -> Keep {
+    let choice = valid_name(name).then(|| load(&volume.join(name))).flatten();
+    choice.unwrap_or_default().keep
+}
+
+/// Writes the choice. The next synchronization follows it, and the one that
+/// runs stops for it.
+pub fn choose(volume: &Path, project: &Project, keep: Keep) -> Result<Choice> {
+    // Nothing comes any more in an archived one.
+    if project.erased || keep != Keep::Nothing {
+        check_open(project)?;
+    }
+    let name = &project.name;
+    let root = folder_of(volume, name)?;
+    let private = root.join(LOCAL_DIR);
+    fs::create_dir_all(&private).context("creating the project folder")?;
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    let last = load(&root).map_or(0, |choice| choice.number);
+    let choice = Choice {
+        keep,
+        number: now.max(last + 1),
+    };
+    let write = || -> anyhow::Result<()> {
+        let path = private.join(KEEP);
+        // Two windows may choose at once: the last one wins, whole.
+        let temporary = private.join(format!("{KEEP}.{}", std::process::id()));
+        fs::write(&temporary, serde_json::to_vec(&choice)?)?;
+        fs::rename(&temporary, &path)?;
+        Ok(())
+    };
+    write().context("writing the choice")?;
+    tracing::info!(name: "project_keep_chosen", ?keep, "{name}: this workstation keeps another part of the project");
+    Ok(choice)
+}
+
+/// Refuses early what would only pass through this workstation: a card added
+/// to a project that nobody works on here.
+pub(super) fn check_here(root: &Path) -> Result<()> {
+    if load(root).unwrap_or_default().keep == Keep::Nothing {
+        return Err(offloaded());
+    }
+    Ok(())
+}
+
+pub(super) fn offloaded() -> ProjectError {
+    ProjectError::new(
+        "project_offloaded",
+        "this workstation keeps nothing of this project",
+    )
+}
+
+// ---------------------------------------------------------------- decisions
+
+/// Whether a file that is not here comes. `asked`: a person, or a render,
+/// wants this one. `freed`: it was deleted here to free some space.
+pub(super) fn fetches(keep: Keep, class: Class, asked: bool, freed: bool) -> bool {
+    asked || (!freed && keep.wants(class))
+}
+
+impl Index {
+    /// Takes note of a choice that was not followed yet: what is wanted
+    /// again is not freed any more, and what is here and not wanted has to
+    /// go.
+    pub(super) fn follow<'a>(
+        &mut self,
+        choice: Option<Choice>,
+        here: impl Iterator<Item = &'a String>,
+    ) {
+        let Some(choice) = choice.filter(|choice| choice.number != self.followed) else {
+            return;
+        };
+        self.followed = choice.number;
+        self.freed
+            .retain(|path, _| !choice.keep.wants(Class::of(path)));
+        self.asked.clear();
+        self.to_free = here
+            .filter(|path| !choice.keep.wants(Class::of(path)))
+            .cloned()
+            .collect();
+    }
+
+    /// The files of this folder that have to go. Without any project here,
+    /// everything that lands goes in the end. Otherwise only what was here
+    /// when the choice was made: a rush copied or asked for since then stays.
+    pub(super) fn frees(&self, keep: Keep, path: &str, now: i64) -> bool {
+        if keep.wants(Class::of(path)) {
+            return false;
+        }
+        if keep != Keep::Nothing {
+            return self.to_free.contains(path);
+        }
+        let kept = ASKED_KEPT.as_secs() as i64;
+        // A date in the future comes from another clock.
+        !self
+            .asked
+            .get(path)
+            .is_some_and(|at| (0..kept).contains(&(now - at)))
+    }
+}
+
+/// What stays free on the disk of the projects. Editing needs the proxies
+/// and the sounds: for them, only enough for the system to go on. The rest
+/// waits long before the disk is full.
+pub(super) fn reserve(class: Class, total: u64) -> u64 {
+    if class.is_automatic() {
+        (total / 50).min(2 * GB)
+    } else {
+        (total / 10).min(50 * GB)
+    }
+}
+
+/// Whether one more file can start. It takes twice its size until it is in
+/// place, like each of those `on_the_way`, given by their size: what they
+/// already wrote is counted twice, which errs on the safe side.
+pub(super) fn has_room(class: Class, size: u64, on_the_way: u64, disk: Space) -> bool {
+    let needed = size.saturating_add(on_the_way).saturating_mul(2);
+    disk.available.saturating_sub(reserve(class, disk.total)) >= needed
+}
+
+/// The folders to look at after some files went, the deepest first: those
+/// that held them, and with nothing kept, those that Banc makes in every
+/// project.
+pub(super) fn folders_to_look_at<'a>(
+    keep: Keep,
+    freed: impl Iterator<Item = &'a String>,
+) -> Vec<String> {
+    let mut folders = BTreeSet::new();
+    for path in freed {
+        let mut at = path.as_str();
+        while let Some((folder, _)) = at.rsplit_once('/') {
+            folders.insert(folder.to_owned());
+            at = folder;
+        }
+    }
+    let made = |folder: &String| FOLDERS.contains(&folder.as_str());
+    if keep == Keep::Nothing {
+        folders.extend(FOLDERS.map(str::to_owned));
+    } else {
+        folders.retain(|folder| !made(folder));
+    }
+    let mut folders: Vec<_> = folders.into_iter().collect();
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.matches('/').count()));
+    folders
+}
+
+// ---------------------------------------------------------------- the report
+
+/// What a synchronization freed to follow the choice, and what stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offload {
+    pub files: usize,
+    pub bytes: u64,
+    /// Among them, those that only the depot has now.
+    pub alone: usize,
+    /// The first ones that stay, each with its reason.
+    pub kept: Vec<Kept>,
+    pub kept_files: usize,
+    pub kept_bytes: u64,
+    /// Something may go later without anyone: the depot is off, or Resolve
+    /// is open.
+    pub waiting: bool,
+}
+
+impl Offload {
+    pub(super) fn keep(&mut self, file: Kept) {
+        self.kept_files += 1;
+        self.kept_bytes += file.size;
+        self.waiting |= file.reason.passes();
+        if self.kept.len() < NAMED {
+            self.kept.push(file);
+        }
+    }
+}
+
+impl Reason {
+    /// Whether time alone may let the file go.
+    fn passes(self) -> bool {
+        match self {
+            Self::Busy
+            | Self::NoDepot
+            | Self::DepotSilent
+            | Self::Contested
+            | Self::Unknown
+            | Self::InUse
+            | Self::Copying
+            | Self::Card => true,
+            Self::NotPublished
+            | Self::Changed
+            | Self::Retired
+            | Self::Link
+            | Self::Empty
+            | Self::Failed => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use banc_blobs::Hash;
+
+    use super::super::{Gone, Version};
+    use super::*;
+
+    const RUSH: &str = "Rushes/D01/CamA/A001.mov";
+    const PROXY: &str = "Rushes/D01/CamA/Proxy/A001.mov";
+    const MUSIC: &str = "Audio/a.wav";
+    const EXPORT: &str = "Exports/v1.mov";
+    const ALL: [Keep; 3] = [Keep::Everything, Keep::Proxies, Keep::Nothing];
+
+    fn index(freed: &[&str]) -> Index {
+        let gone = Gone {
+            version: Version {
+                hash: Hash::of(b"x"),
+                revision: 1,
+            },
+            doubled: false,
+        };
+        Index {
+            freed: freed
+                .iter()
+                .map(|path| ((*path).to_owned(), gone))
+                .collect(),
+            ..Index::default()
+        }
+    }
+
+    fn names(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    #[test]
+    fn what_comes_by_itself() {
+        let comes = |keep, freed| {
+            [RUSH, PROXY, MUSIC, EXPORT].map(|path| fetches(keep, Class::of(path), false, freed))
+        };
+        assert_eq!(comes(Keep::Everything, false), [true; 4]);
+        assert_eq!(comes(Keep::Proxies, false), [false, true, true, false]);
+        assert_eq!(comes(Keep::Nothing, false), [false; 4]);
+        for keep in ALL {
+            assert_eq!(comes(keep, true), [false; 4], "freed by hand");
+            for class in [Class::Original, Class::Media] {
+                assert!(fetches(keep, class, true, true), "someone asks");
+            }
+        }
+    }
+
+    #[test]
+    fn a_choice_is_followed_once() {
+        let here = names(&[RUSH, PROXY, MUSIC, EXPORT]);
+        let mut index = index(&[RUSH, PROXY]);
+        let choose = |index: &mut Index, keep, number| {
+            index.follow(Some(Choice { keep, number }), here.iter());
+        };
+        index.follow(None, here.iter());
+        assert!(index.to_free.is_empty(), "nobody chose: nothing goes");
+
+        choose(&mut index, Keep::Proxies, 1);
+        let freed: Vec<_> = index.freed.keys().map(String::as_str).collect();
+        assert_eq!(freed, [RUSH], "the proxy comes back");
+        assert!(index.frees(Keep::Proxies, RUSH, 0) && index.frees(Keep::Proxies, EXPORT, 0));
+        assert!(!index.frees(Keep::Proxies, PROXY, 0) && !index.frees(Keep::Proxies, MUSIC, 0));
+        // A card copied since then.
+        let later = "Rushes/D02/CamA/A001.mov";
+        assert!(!index.frees(Keep::Proxies, later, 0));
+
+        // Freed, then asked for again: the same choice does not take it.
+        index.to_free.clear();
+        choose(&mut index, Keep::Proxies, 1);
+        assert!(!index.frees(Keep::Proxies, RUSH, 0));
+        // Made again, it does.
+        choose(&mut index, Keep::Proxies, 2);
+        assert!(index.frees(Keep::Proxies, RUSH, 0));
+
+        choose(&mut index, Keep::Everything, 3);
+        assert!(index.freed.is_empty() && index.to_free.is_empty());
+        for path in [RUSH, PROXY, MUSIC, EXPORT] {
+            assert!(!index.frees(Keep::Everything, path, 0));
+        }
+        choose(&mut index, Keep::Nothing, 4);
+        for path in [RUSH, PROXY, MUSIC, EXPORT, later] {
+            assert!(index.frees(Keep::Nothing, path, 0), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_file_asked_for_stays_a_while_on_a_workstation_that_keeps_nothing() {
+        let mut index = index(&[]);
+        let day = ASKED_KEPT.as_secs() as i64;
+        index.asked.insert(RUSH.to_owned(), 1_000);
+        assert!(!index.frees(Keep::Nothing, RUSH, 1_000));
+        assert!(!index.frees(Keep::Nothing, RUSH, 999 + day));
+        assert!(index.frees(Keep::Nothing, RUSH, 1_000 + day));
+        assert!(index.frees(Keep::Nothing, RUSH, 0), "another clock");
+        assert!(index.frees(Keep::Nothing, MUSIC, 1_000));
+    }
+
+    #[test]
+    fn a_disk_is_never_filled() {
+        let disk = |available| Space {
+            available,
+            total: 1_000 * GB,
+        };
+        let rush = |size, busy, available| has_room(Class::Original, size, busy, disk(available));
+        assert!(rush(10 * GB, 0, 70 * GB));
+        assert!(!rush(10 * GB, 0, 69 * GB), "50 stay free");
+        assert!(!rush(10 * GB, 1, 70 * GB), "others are on their way");
+        assert!(!rush(1, 0, 10 * GB));
+        // Editing needs the proxies more than the system needs that room.
+        assert!(has_room(Class::Proxy, GB, 0, disk(10 * GB)));
+        assert!(!has_room(Class::Media, 5 * GB, 0, disk(10 * GB)));
+        assert!(!rush(u64::MAX, u64::MAX, u64::MAX));
+        assert_eq!(reserve(Class::Original, 100 * GB), 10 * GB);
+        assert_eq!(reserve(Class::Export, 8_000 * GB), 50 * GB);
+        assert_eq!(reserve(Class::Proxy, 8_000 * GB), 2 * GB);
+    }
+
+    #[test]
+    fn only_the_folders_of_freed_files_are_looked_at() {
+        let freed = names(&[RUSH, "Rushes/D01/CamA/Proxy/A002.mov", EXPORT]);
+        assert_eq!(
+            folders_to_look_at(Keep::Proxies, freed.iter()),
+            ["Rushes/D01/CamA/Proxy", "Rushes/D01/CamA", "Rushes/D01"]
+        );
+        let folders = folders_to_look_at(Keep::Nothing, freed.iter());
+        assert_eq!(folders.len(), 3 + FOLDERS.len());
+        assert_eq!(folders[0], "Rushes/D01/CamA/Proxy", "the deepest first");
+        assert!(!folders.contains(&"Audio/mine".to_owned()));
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_read_frees_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = |archived: Option<i64>| -> Project {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "uid": "u", "name": "Film", "files": 0, "bytes": 0, "at_depot": 0,
+                "created_at": 0, "archived_at": archived,
+            }))
+            .unwrap()
+        };
+        let volume = dir.path();
+        assert_eq!(of(volume, "Film"), Keep::Proxies);
+        assert_eq!(of(volume, "../Film"), Keep::Proxies);
+        let first = choose(volume, &project(None), Keep::Nothing).unwrap();
+        let second = choose(volume, &project(None), Keep::Nothing).unwrap();
+        assert!(second.number > first.number);
+        assert_eq!(of(volume, "Film"), Keep::Nothing);
+        assert!(check_here(&volume.join("Film")).is_err());
+
+        let error = choose(volume, &project(Some(5)), Keep::Everything).unwrap_err();
+        assert_eq!(error.code, "project_archived");
+        choose(volume, &project(Some(5)), Keep::Nothing).unwrap();
+
+        let file = volume.join("Film").join(LOCAL_DIR).join(KEEP);
+        for broken in [&b"{"[..], br#"{"keep":"invented_later","number":9}"#] {
+            fs::write(&file, broken).unwrap();
+            assert_eq!(load(&volume.join("Film")), None);
+            assert_eq!(of(volume, "Film"), Keep::Proxies);
+        }
+        // Lost, the index does not take the choice for a new one.
+        let known = choose(volume, &project(None), Keep::Proxies).unwrap();
+        let mut index = Index::of(&project(None), &volume.join("Film")).unwrap();
+        index.follow(Some(known), names(&[RUSH]).iter());
+        assert!(index.to_free.is_empty());
+    }
+
+    #[test]
+    fn a_long_list_is_counted_and_not_named() {
+        let mut offload = Offload::default();
+        for number in 0..NAMED + 5 {
+            offload.keep(Kept {
+                path: number.to_string(),
+                size: 2,
+                reason: Reason::Retired,
+                machine: None,
+            });
+        }
+        assert_eq!(offload.kept.len(), NAMED);
+        assert_eq!((offload.kept_files, offload.kept_bytes), (205, 410));
+        assert!(!offload.waiting, "time changes nothing");
+        offload.keep(Kept {
+            path: String::new(),
+            size: 0,
+            reason: Reason::DepotSilent,
+            machine: None,
+        });
+        assert!(offload.waiting);
+    }
+}

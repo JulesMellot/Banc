@@ -290,15 +290,13 @@ async fn an_archived_project_leaves_the_workstations_and_comes_back_complete() {
     let refused = studio.try_sync(0, &originals).await;
     assert_eq!(refused, Err("project_archived".to_owned()));
 
-    // The rush is only on the depot and here, and the late file only here.
-    assert_eq!(studio.free_all(0).await, 2);
+    // The depot has everything but the late file.
+    assert_eq!(studio.free_all(0).await, 1);
     assert!(!studio.file(0, PROXY).exists());
     assert!(!studio.file(0, MUSIC).exists());
-    assert_eq!(studio.read(0, RUSH), b"a rush");
+    assert!(!studio.file(0, RUSH).exists());
     let report = studio.try_sync(0, &settings()).await.unwrap();
     assert_eq!(report.received, 0, "what was freed does not come back");
-    // Someone deletes the rush by hand: the depot is enough.
-    std::fs::remove_file(studio.file(0, RUSH)).unwrap();
 
     studio.reopen().await;
     let report = studio.sync(1, true).await;

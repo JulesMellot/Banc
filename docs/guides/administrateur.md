@@ -112,7 +112,7 @@ Archiver met un projet terminé de côté. Rien n'est supprimé : sous **Projets
 
 1. Fermez le projet dans Resolve sur tous les postes.
 2. Dans **Projets**, ouvrez le projet et cliquez sur **Archiver…** Banc dit ce qui manque encore au NAS.
-3. Cliquez sur **Archiver le projet**. Chaque poste peut alors **Libérer de la place sur ce poste**.
+3. Cliquez sur **Archiver le projet**. Sur chaque poste, le projet propose alors de **Libérer cette place**.
 
 > [!CAUTION]
 > Supprimer le contenu est définitif. Il n'y a ni corbeille, ni délai.

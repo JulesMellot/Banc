@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use banc_agent::project::bring::Choice;
 use banc_agent::project::sort::Goes;
 use banc_proto::local::InviteInput;
+use banc_proto::project::Keep;
 
 pub const HELP: &str = "\
 banc: look at this machine and work on a project, from a terminal
@@ -44,8 +45,13 @@ Projects
   add <project> --resume       go on with a copy that was cut; --forget gives
                                it up
   cards <project>              which cards can be formatted
-  free <project>               delete here the files that are safe elsewhere,
-                               after showing them
+  keep <project> <what>        what this machine keeps of it, which Banc then
+                               follows by itself: `everything`, `proxies`
+                               (proxies, sounds and images, as at first), or
+                               `nothing`: what is here goes once the depot
+                               proves that it has it
+  free <project>               delete here the files that the depot has, after
+                               showing them
 
 DaVinci Resolve (in the session of a person, with a screen)
   open <project>               open it in Resolve; --close-project saves and
@@ -177,6 +183,10 @@ pub enum Command {
     Cards {
         name: String,
     },
+    Keep {
+        name: String,
+        keep: Keep,
+    },
     Free {
         name: String,
     },
@@ -223,7 +233,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 20] = [
+const COMMANDS: [(&str, &[&str]); 21] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -243,6 +253,7 @@ const COMMANDS: [(&str, &[&str]); 20] = [
         ],
     ),
     ("cards", &["volume"]),
+    ("keep", &["volume", "yes"]),
     ("free", &["volume", "yes"]),
     (
         "open",
@@ -453,6 +464,18 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
         "cards" => Command::Cards {
             name: needs(project)?,
         },
+        "keep" => Command::Keep {
+            name: needs(project)?,
+            keep: match needs("`everything`, `proxies` or `nothing`")?.as_str() {
+                "everything" => Keep::Everything,
+                "proxies" => Keep::Proxies,
+                "nothing" => Keep::Nothing,
+                word => {
+                    let wrong = "a machine keeps `everything`, `proxies` or `nothing`, not";
+                    return Err(format!("{wrong} `{word}`").into());
+                }
+            },
+        },
         "free" => Command::Free {
             name: needs(project)?,
         },
@@ -547,6 +570,13 @@ mod tests {
             (vec!["new", "Film"], Command::New { name: film() }),
             (vec!["media", "Film"], Command::Media { name: film() }),
             (vec!["cards", "Film"], Command::Cards { name: film() }),
+            (
+                vec!["keep", "Film", "nothing"],
+                Command::Keep {
+                    name: film(),
+                    keep: Keep::Nothing,
+                },
+            ),
             (vec!["free", "Film"], Command::Free { name: film() }),
             (vec!["bridge-check"], Command::BridgeCheck),
             (vec![], Command::Help),
@@ -765,6 +795,8 @@ mod tests {
             (vec!["sync"], "needs the name of a project"),
             (vec!["sync", "Film", "2"], "quotes"),
             (vec!["status", "--yes"], "--yes does not go with `status`"),
+            (vec!["keep", "Film"], "`everything`"),
+            (vec!["keep", "Film", "all"], "not `all`"),
             (vec!["free", "Film", "--force"], "--force"),
             (vec!["--yes"], "--yes goes with a command"),
             (vec!["ingest", "Film", "/c", "--camera", "a"], "--day"),

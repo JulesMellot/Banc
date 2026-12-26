@@ -1,13 +1,14 @@
-//! Frees space on this workstation, file by file, when a person asks.
+//! Frees space on this workstation, file by file: those that a person chose
+//! in a list, or those that the choice of [`super::keep`] does not want.
 //!
 //! The only code of Banc that deletes a file of a project. Everything here is
 //! made so that in doubt the file stays: it must be the one that was shown,
-//! with the content of the current revision, and other machines must prove
-//! at that very moment that they hold it. For each file, in this order:
+//! with the content of the current revision, and a depot must prove at that
+//! very moment that it holds it. For each file, in this order:
 //!
 //! 1. the index marks it as freed, before anything goes;
 //! 2. it is opened without following a link, and read whole;
-//! 3. the service gets the proofs, stops serving it, and has the server
+//! 3. the service gets the proof, stops serving it, and has the server
 //!    withdraw this machine's copy ([`Request::Release`]);
 //! 4. it is deleted, if it is still the file that was read.
 //!
@@ -29,12 +30,13 @@ use banc_proto::project::{self, valid_path, Class, Project, Reply, INDEX, LOCAL_
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ask, ask_server, folder_of, ingest, lock, place, scan, Index, Known, Progress, ProjectError,
-    Remote, Result, Scan, Stamp, QUIET,
+    ask, ask_server, folder_of, ingest, lock, place, scan, Gone, Index, Known, Progress,
+    ProjectError, Remote, Result, Scan, Stamp, QUIET,
 };
 
 const CLASSES: [Class; 4] = [Class::Original, Class::Export, Class::Proxy, Class::Media];
 
+#[derive(Debug, Clone, Copy)]
 pub struct Options {
     /// A file written more recently than this stays.
     pub settle: Duration,
@@ -76,15 +78,20 @@ pub enum Reason {
     Link,
     NoDepot,
     DepotSilent,
-    /// An original with no other copy besides the depot's.
-    OnlyCopy,
-    OtherSilent,
-    /// Another workstation gave up its copy at the same time.
+    /// The server refused: the depot does not count any more, or the file
+    /// changed for the team. An older server also wants another copy of a
+    /// rush.
     Contested,
     /// Nobody could tell: offline, or an older server.
     Unknown,
-    /// Resolve was opened meanwhile.
+    /// Resolve is open on this project, or nothing says on which one.
     InUse,
+    /// A card is being copied into the project.
+    Copying,
+    /// Of a card that nobody was told they can format yet.
+    Card,
+    /// It takes no space, and no machine can prove that it has it.
+    Empty,
     Failed,
 }
 
@@ -121,6 +128,9 @@ pub struct Plan {
 pub struct Freed {
     pub files: usize,
     pub bytes: u64,
+    /// Among them, those that only the depot has now.
+    #[serde(default)]
+    pub alone: usize,
     pub kept: Vec<Kept>,
 }
 
@@ -152,14 +162,19 @@ fn judge(
     Ok(team)
 }
 
-/// `Ok` only for enough proofs.
-fn verdict(standing: Standing) -> Result<(), (Reason, Option<String>)> {
+impl Reason {
+    /// Whether what keeps this file keeps the others too.
+    pub(super) fn stops(self) -> bool {
+        matches!(self, Self::DepotSilent | Self::Unknown | Self::InUse)
+    }
+}
+
+/// `Ok` only for a proof, and whether the depot is then alone to have it.
+fn verdict(standing: Standing) -> Result<bool, (Reason, Option<String>)> {
     Err(match standing {
-        Standing::Safe => return Ok(()),
+        Standing::Safe { alone } => return Ok(alone),
         Standing::NoDepot => (Reason::NoDepot, None),
         Standing::DepotSilent { machine } => (Reason::DepotSilent, Some(machine)),
-        Standing::OnlyCopy => (Reason::OnlyCopy, None),
-        Standing::OtherSilent { machine } => (Reason::OtherSilent, Some(machine)),
         Standing::Contested => (Reason::Contested, None),
         Standing::Unknown => (Reason::Unknown, None),
     })
@@ -168,7 +183,11 @@ fn verdict(standing: Standing) -> Result<(), (Reason, Option<String>)> {
 /// Refuses while the project may be open in Resolve on this workstation.
 /// Resolve itself is not asked: the session helper already tells the server
 /// once a minute what is open. Nothing told means nothing known.
-async fn in_use(socket: &Path, project: i64, resolve: fn() -> Option<bool>) -> Result<()> {
+pub(super) async fn in_use(
+    socket: &Path,
+    project: i64,
+    resolve: fn() -> Option<bool>,
+) -> Result<()> {
     if resolve() == Some(false) {
         return Ok(());
     }
@@ -219,25 +238,11 @@ pub async fn plan(
         kept: Vec::new(),
         opened_at: opened_at(&root),
     };
-    let mut asked = Vec::new();
     // An empty file frees nothing.
-    for (path, stamp) in here.files.iter().filter(|(_, stamp)| stamp.size > 0) {
-        let known = index.here.get(path).copied();
-        let team = index.team.get(path).copied();
-        match judge(*stamp, stamp.age(), known, team, options.settle) {
-            Ok(remote) => asked.push(Shown {
-                path: path.clone(),
-                hash: remote.version.hash,
-                stamp: *stamp,
-            }),
-            Err(reason) => plan.kept.push(Kept {
-                path: path.clone(),
-                size: stamp.size,
-                reason,
-                machine: None,
-            }),
-        }
-    }
+    let files = here.files.iter().filter(|(_, stamp)| stamp.size > 0);
+    let files = files.map(|(path, stamp)| (path.clone(), *stamp));
+    let (asked, kept) = examine(&index, files, options.settle);
+    plan.kept = kept;
     let total = asked.len();
     let mut done = 0;
     let mut left = asked.into_iter().peekable();
@@ -246,28 +251,67 @@ pub async fn plan(
             done,
             total,
             path: first.path.clone(),
+            frees: false,
         });
         let page: Vec<Shown> = left.by_ref().take(RELEASE_PAGE).collect();
-        let request = Request::CanRelease {
-            files: page.iter().map(check).collect(),
-            wait_ms: DEPOT_WAIT.as_millis() as u64,
-        };
-        let Response::Standings { standings } = ask(socket, &request).await? else {
-            return Err(ProjectError::unexpected());
-        };
-        if standings.len() != page.len() {
-            return Err(ProjectError::unexpected());
-        }
         done += page.len();
-        for (file, standing) in page.into_iter().zip(standings) {
-            match verdict(standing) {
-                Ok(()) => plan.files.push(file),
-                Err((reason, machine)) => plan.kept.push(file.kept(reason, machine)),
-            }
-        }
+        let (safe, kept) = prove(socket, page).await?;
+        plan.files.extend(safe);
+        plan.kept.extend(kept);
     }
     plan.kept.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(plan)
+}
+
+/// Sorts files by what the workstation alone knows: those to ask a depot
+/// about, and those that stay.
+pub(super) fn examine(
+    index: &Index,
+    files: impl Iterator<Item = (String, Stamp)>,
+    settle: Duration,
+) -> (Vec<Shown>, Vec<Kept>) {
+    let (mut asked, mut kept) = (Vec::new(), Vec::new());
+    for (path, stamp) in files {
+        let known = index.here.get(&path).copied();
+        let team = index.team.get(&path).copied();
+        match judge(stamp, stamp.age(), known, team, settle) {
+            Ok(remote) => asked.push(Shown {
+                path,
+                hash: remote.version.hash,
+                stamp,
+            }),
+            Err(reason) => kept.push(Kept {
+                path,
+                size: stamp.size,
+                reason,
+                machine: None,
+            }),
+        }
+    }
+    (asked, kept)
+}
+
+/// Has the service ask the depots about [`RELEASE_PAGE`] files at most:
+/// those that can go, and those that stay. Changes nothing.
+pub(super) async fn prove(socket: &Path, page: Vec<Shown>) -> Result<(Vec<Shown>, Vec<Kept>)> {
+    let request = Request::CanRelease {
+        files: page.iter().map(check).collect(),
+        wait_ms: DEPOT_WAIT.as_millis() as u64,
+    };
+    let Response::Standings { standings } = ask(socket, &request).await? else {
+        return Err(ProjectError::unexpected());
+    };
+    if standings.len() != page.len() {
+        return Err(ProjectError::unexpected());
+    }
+    let (mut safe, mut kept) = (Vec::new(), Vec::new());
+    for (file, standing) in page.into_iter().zip(standings) {
+        match verdict(standing) {
+            Ok(_) => safe.push(file),
+            Err((reason, machine)) => kept.push(file.kept(reason, machine)),
+        }
+    }
+    Ok((safe, kept))
 }
 
 fn check(file: &Shown) -> ReleaseCheck {
@@ -310,7 +354,7 @@ fn opened_at(root: &Path) -> Option<i64> {
 }
 
 impl Shown {
-    fn kept(self, reason: Reason, machine: Option<String>) -> Kept {
+    pub(super) fn kept(self, reason: Reason, machine: Option<String>) -> Kept {
         Kept {
             path: self.path,
             size: self.stamp.size,
@@ -339,118 +383,177 @@ pub async fn free(
     let _copies = ingest::lock_for_copy(&reports)?;
     in_use(socket, project.id, options.resolve).await?;
 
-    let saved = private.join(INDEX);
     let mut index = Index::of(project, &root)?;
     index.refresh(socket, project.id).await?;
-    // One that is already gone keeps the mark it has, or has not.
-    let is_there = |path: &str| place(&root, path).is_ok_and(|full| full.is_file());
-    for file in files.iter().filter(|file| is_there(&file.path)) {
-        if let Some(remote) = index.team.get(&file.path) {
-            index.freed.insert(file.path.clone(), remote.version);
-        }
-    }
-    index.save(&saved)?;
-
-    let mut freed = Freed::default();
-    // What is true of every file left, once it is of one.
-    let mut stopped: Option<(Reason, Option<String>)> = None;
-    for (done, file) in files.iter().enumerate() {
+    let desk = Desk {
+        socket,
+        volume,
+        project,
+        options,
+    };
+    let total = files.len();
+    let say = |done, path: &str| {
         progress(Progress {
             done,
-            total: files.len(),
-            path: file.path.clone(),
+            total,
+            path: path.to_owned(),
+            frees: true,
         });
-        let result = match &stopped {
-            Some(stopped) => Err(stopped.clone()),
-            None => free_one(socket, volume, project, &index, file, options).await,
-        };
-        match result {
-            Ok(()) => {
-                freed.files += 1;
-                freed.bytes += file.stamp.size;
-            }
-            Err((reason, machine)) => {
-                if matches!(
-                    reason,
-                    Reason::DepotSilent | Reason::Unknown | Reason::InUse
-                ) {
-                    stopped = Some((reason, machine.clone()));
-                }
-                if is_there(&file.path) {
-                    index.freed.remove(&file.path);
-                }
-                freed.kept.push(file.clone().kept(reason, machine));
-            }
-        }
-    }
-    // Otherwise the next synchronization removes the marks that are wrong:
-    // those files are there.
-    if let Err(error) = index.save(&saved) {
-        tracing::debug!("saving the index after freeing: {error:#}");
-    }
-    Ok(freed)
+    };
+    desk.free(&mut index, files, || false, say).await
 }
 
-async fn free_one(
-    socket: &Path,
-    volume: &Path,
-    project: &Project,
-    index: &Index,
-    file: &Shown,
-    options: &Options,
-) -> Result<(), (Reason, Option<String>)> {
-    let no = |reason: Reason| (reason, None);
-    let gone = |error: io::Error| {
-        no(match error.kind() {
-            io::ErrorKind::NotFound => Reason::Changed,
-            io::ErrorKind::InvalidInput => Reason::Link,
-            _ => Reason::Failed,
-        })
-    };
-    if !valid_path(&file.path) || !is_present(volume) {
-        return Err(no(Reason::Failed));
-    }
-    let full = place(&volume.join(&project.name), &file.path).map_err(|_| no(Reason::Failed))?;
-    let stamp = Stamp::of(&full).map_err(gone)?;
-    let known = index.here.get(&file.path).copied();
-    let team = index.team.get(&file.path).copied();
-    let team = judge(stamp, stamp.age(), known, team, options.settle).map_err(no)?;
-    if stamp != file.stamp || team.version.hash != file.hash {
-        return Err(no(Reason::Changed));
-    }
+/// What freeing files takes. The caller holds the lock of the project and
+/// that of the copies.
+pub(super) struct Desk<'a> {
+    pub socket: &'a Path,
+    pub volume: &'a Path,
+    pub project: &'a Project,
+    pub options: &'a Options,
+}
 
-    let relative = format!("{}/{}", project.name, file.path);
-    let open = open_file(volume, &relative).map_err(gone)?;
-    let seen = read(&open, file).map_err(|_| no(Reason::Failed))?;
-    let seen = seen.ok_or(no(Reason::Changed))?;
-
-    // Reading a rush takes minutes: Resolve may have been opened since.
-    in_use(socket, project.id, options.resolve)
-        .await
-        .map_err(|_| no(Reason::InUse))?;
-    let request = Request::Release {
-        file: PlacedFile {
-            project: project.name.clone(),
-            path: file.path.clone(),
-            hash: file.hash,
-        },
-        size: seen.size,
-        project: project.id,
-        revision: team.version.revision,
-    };
-    match ask(socket, &request).await {
-        Ok(Response::Standings { mut standings }) if standings.len() == 1 => {
-            verdict(standings.remove(0))?;
+impl Desk<'_> {
+    /// `stop` is asked before each file: the person may have changed their
+    /// mind. The files left then are neither freed nor reported.
+    pub(super) async fn free(
+        &self,
+        index: &mut Index,
+        files: &[Shown],
+        stop: impl Fn() -> bool,
+        mut progress: impl FnMut(usize, &str),
+    ) -> Result<Freed> {
+        let root = folder_of(self.volume, &self.project.name)?;
+        let saved = root.join(LOCAL_DIR).join(INDEX);
+        // One that is already gone keeps the mark it has, or has not.
+        let is_there = |path: &str| place(&root, path).is_ok_and(|full| full.is_file());
+        for file in files.iter().filter(|file| is_there(&file.path)) {
+            if let Some(remote) = index.team.get(&file.path) {
+                let gone = Gone {
+                    version: remote.version,
+                    doubled: false,
+                };
+                index.freed.insert(file.path.clone(), gone);
+            }
         }
-        // An older agent, or one that stopped.
-        _ => return Err(no(Reason::Unknown)),
+        index.save(&saved)?;
+
+        let mut freed = Freed::default();
+        // What is true of every file left, once it is of one.
+        let mut stopped: Option<(Reason, Option<String>)> = None;
+        // An older server wants a second copy of every rush. Each try reads
+        // a whole file: one is enough to know.
+        let mut contested = Vec::new();
+        for (done, file) in files.iter().enumerate() {
+            if stop() {
+                for file in files[done..].iter().filter(|file| is_there(&file.path)) {
+                    index.freed.remove(&file.path);
+                }
+                break;
+            }
+            progress(done, &file.path);
+            let class = Class::of(&file.path);
+            let result = match &stopped {
+                Some(stopped) => Err(stopped.clone()),
+                None if contested.contains(&class) => Err((Reason::Contested, None)),
+                None => self.free_one(index, file).await,
+            };
+            match result {
+                Ok(alone) => {
+                    if let Some(gone) = index.freed.get_mut(&file.path) {
+                        gone.doubled = !alone;
+                    }
+                    freed.files += 1;
+                    freed.bytes += file.stamp.size;
+                    freed.alone += usize::from(alone);
+                }
+                Err((reason, machine)) => {
+                    if reason == Reason::Contested {
+                        contested.push(class);
+                    }
+                    if reason.stops() {
+                        stopped = Some((reason, machine.clone()));
+                    }
+                    if is_there(&file.path) {
+                        index.freed.remove(&file.path);
+                    }
+                    freed.kept.push(file.clone().kept(reason, machine));
+                }
+            }
+        }
+        // Otherwise the next synchronization removes the marks that are
+        // wrong: those files are there.
+        if let Err(error) = index.save(&saved) {
+            tracing::debug!("saving the index after freeing: {error:#}");
+        }
+        Ok(freed)
     }
-    remove_file(volume, &relative, &open, seen).map_err(|error| {
-        no(match error.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::InvalidInput => Reason::Changed,
-            _ => Reason::Failed,
-        })
-    })
+
+    async fn free_one(
+        &self,
+        index: &Index,
+        file: &Shown,
+    ) -> Result<bool, (Reason, Option<String>)> {
+        let Self {
+            socket,
+            volume,
+            project,
+            options,
+        } = *self;
+        let no = |reason: Reason| (reason, None);
+        let gone = |error: io::Error| {
+            no(match error.kind() {
+                io::ErrorKind::NotFound => Reason::Changed,
+                io::ErrorKind::InvalidInput => Reason::Link,
+                _ => Reason::Failed,
+            })
+        };
+        if !valid_path(&file.path) || !is_present(volume) {
+            return Err(no(Reason::Failed));
+        }
+        let full =
+            place(&volume.join(&project.name), &file.path).map_err(|_| no(Reason::Failed))?;
+        let stamp = Stamp::of(&full).map_err(gone)?;
+        let known = index.here.get(&file.path).copied();
+        let team = index.team.get(&file.path).copied();
+        let team = judge(stamp, stamp.age(), known, team, options.settle).map_err(no)?;
+        if stamp != file.stamp || team.version.hash != file.hash {
+            return Err(no(Reason::Changed));
+        }
+
+        let relative = format!("{}/{}", project.name, file.path);
+        let open = open_file(volume, &relative).map_err(gone)?;
+        let seen = read(&open, file).map_err(|_| no(Reason::Failed))?;
+        let seen = seen.ok_or(no(Reason::Changed))?;
+
+        // Reading a rush takes minutes: Resolve may have been opened since.
+        in_use(socket, project.id, options.resolve)
+            .await
+            .map_err(|_| no(Reason::InUse))?;
+        let request = Request::Release {
+            file: PlacedFile {
+                project: project.name.clone(),
+                path: file.path.clone(),
+                hash: file.hash,
+            },
+            size: seen.size,
+            project: project.id,
+            revision: team.version.revision,
+        };
+        let alone = match ask(socket, &request).await {
+            Ok(Response::Standings { mut standings }) if standings.len() == 1 => {
+                verdict(standings.remove(0))?
+            }
+            // An older agent, or one that stopped.
+            _ => return Err(no(Reason::Unknown)),
+        };
+        remove_file(volume, &relative, &open, seen).map_err(|error| {
+            no(match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput => Reason::Changed,
+                _ => Reason::Failed,
+            })
+        })?;
+        Ok(alone)
+    }
 }
 
 /// Reads the open file whole. `None`: not the one that was shown, or it
@@ -537,15 +640,18 @@ mod tests {
         for standing in [
             Standing::NoDepot,
             Standing::DepotSilent { machine: machine() },
-            Standing::OnlyCopy,
-            Standing::OtherSilent { machine: machine() },
             Standing::Contested,
             Standing::Unknown,
-            // From a newer agent.
+            // From a newer agent, then an older one.
             serde_json::from_str(r#"{"state":"invented_later"}"#).unwrap(),
+            serde_json::from_str(r#"{"state":"only_copy"}"#).unwrap(),
         ] {
             assert!(verdict(standing.clone()).is_err(), "{standing:?}");
         }
-        assert!(verdict(Standing::Safe).is_ok());
+        for alone in [true, false] {
+            assert_eq!(verdict(Standing::Safe { alone }), Ok(alone));
+        }
+        let older = serde_json::from_str(r#"{"state":"safe"}"#).unwrap();
+        assert_eq!(verdict(older), Ok(false));
     }
 }
