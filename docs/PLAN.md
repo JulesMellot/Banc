@@ -194,6 +194,7 @@ Applied by script at creation, checked at every opening, restored if someone cha
 - **Automatic**: as soon as a file is published, the server notifies the workstations that have the project open. They fetch it right away. A workstation that opens the project later fetches the files on opening.
 - **On demand**: the file is available to everyone but only downloaded on request. Main button: "Fetch the originals for this timeline", which only takes the rushes used by the current timeline.
 - The person role can change the rule. Example: a colorist automatically receives the originals of the timelines they open.
+- One choice per project and per workstation changes this (decided 2026-12-26): **Tout** also brings the rushes and exports by themselves, **Proxys seulement** is the table above and the default, **Rien** keeps nothing here and fetches nothing. Going down frees, with the proofs below.
 
 ### Publishing
 
@@ -244,7 +245,7 @@ A file in these classes must never change. If its content differs from the publi
 - An original is "safe" when it exists in two verified copies: the workstation that did the ingest, and the depot.
 - At that point, and not before, Banc shows "Two verified copies, you can format the card".
 - Banc tells the ingest workstation that it holds the second copy and asks it to keep it.
-- "Free up space" is refused for an original as long as no other copy exists somewhere besides the depot (another workstation, the render machine, a second depot).
+- Freeing a workstation asks for a live proof from a depot for each file at that moment. The depot alone is enough, also for an original (decided 2026-12-26, before that another copy was required): Banc then says that the NAS becomes the only copy. The card is not "safe" any more from then on.
 - The admin sees the number of copies of each project in the dashboard.
 - A second depot (another disk or another site) can be added later. It enrolls like the first one.
 
@@ -255,7 +256,9 @@ A file in these classes must never change. If its content differs from the publi
 
 ### Workstation disk space
 
-- Proxies and media of a project not opened for N days (adjustable, 30 by default) are offered for freeing. Banc only frees what the depot has confirmed.
+- A person offloads a project in one click, and comes back when they want. Banc only frees what the depot proves, file by file, and names what stays.
+- A project not opened for 30 days is offered for it.
+- Banc never fills the disk: it stops before, and says so.
 - An alert warns when a workstation's Banc volume drops below 10% free space.
 - The window shows, per project, the space used on this workstation against the total, with "free up space" per project and per class.
 - The user chooses the disk that holds the Banc volume when it is created. The whole volume stays on that disk.

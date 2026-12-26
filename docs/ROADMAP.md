@@ -538,6 +538,15 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Left out**: IPv6, and a depot reached through TCP. The setting is for all the links, not for each.
 - **By hand**: session 7, from step 6. An iPhone above all: no simulated browser stands for it.
 
+### 8.21 Offload a project, files that come by themselves
+
+- **Asked by the user** after the first weeks with two workstations: remove a project from a computer in two seconds and come back later, keep the proxies only, offload everywhere when a project is archived, and stop clicking in Banc to be up to date.
+- **Decided** (2026-12-26): one choice per project and per workstation, [**Tout**, **Proxys seulement** or **Rien**](projects.md#what-a-workstation-keeps). The live proof of a depot is enough to free a file, also a rush. The rule to format a card does not change. An archive frees the workstations by itself only with a permission signed by the admin key.
+- **First part, built**: the choice in the window and in `banc keep`, followed by each synchronization, cut or not. What the depot does not prove stays and is named. The disk is never filled. **Ouvrir dans Resolve** offers to come back.
+- **Second part**: the archive, and files that arrive while Resolve is closed.
+- **Watch**: the files of a card that was never told "safe" stay on the workstation.
+- **By hand**: session 4, steps 7 and 13.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -596,6 +605,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.18 The files of a project already in Resolve
 - [x] 8.19 Direct links, with no open port
 - [x] 8.20 The video of a link straight from the NAS
+- [ ] 8.21 Offload a project, files that come by themselves
 
 ## 7. What only a person can do
 
@@ -650,12 +660,13 @@ Before you start:
 | 4 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
 | 5 | On a copy of a project, import files from Downloads and the Desktop, and edit with them. | The clips point to the copies in the project, and no timeline changed. |
 | 6 | Change the same file on both machines while one is offline, then connect it. | Two files, and both people are told. |
-| 7 | Free some space on one machine, on files that do not matter: in the window, then with `banc free <project>`. Fetch them again (`banc sync <project> --freed`). | Only files that the depot proved to have are deleted, and they all come back. |
+| 7 | On files that do not matter: choose **Rien** for a project on one machine, close the window at once, and look again later. Press **Ouvrir dans Resolve**, then come back with **Proxys seulement**. Another time with the depot off, then on. | The folder only keeps `.banc`. Note how long it takes for how many GB. Nothing goes with the depot off, and the window names it. Everything comes back, and the project of Resolve is as before. |
 | 8 | Unplug the disk of the volume, run `banc doctor`, then plug it back. | **Le volume Banc est introuvable…**, and nothing deleted or published. |
 | 9 | With cards, sounds and images already in a project, open it from Banc on the Mac, then on the PC a minute later. | Everything is in its bins without a click, once. The PC adds nothing twice, and says who is adding files if it comes too early. Note whether Resolve asks about the frame rate at the first clip. |
 | 10 | Delete a clip, move another, rename a third. Close and open the project on both machines. Then drop a sound on the project, on the machine where Resolve is not in front. | The three stay as you left them. The sound comes in a few minutes on both. |
 | 11 | Play a timeline, then select a clip, then several, while files come in. Hold a bin on the other machine. | Your bin and your clip are still selected. With several clips selected, nothing moves. Note any stutter. The held bin is filled later. |
 | 12 | Open a project with thousands of files and a few image sequences. Press **Arrêter**, quit Resolve, open it again, then press **Reprendre le rangement**. | Resolve freezes for some seconds at most: note how many, and the time per file. Nothing comes back before you press the button, and nothing is there twice. |
+| 13 | Choose **Tout** on a machine whose disk is too small for the project. | The window says so before. Banc stops before the disk is full, says how many files wait, and the proxies are there. |
 
 #### Session 4b: a project begun without Banc (half a day)
 
