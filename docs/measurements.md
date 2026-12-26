@@ -328,6 +328,47 @@ The space of the disk is read at the heartbeat that already existed.
 
 The indexes that existed are enough: no migration. A first page costs what its folder holds, because it adds up everything below. Not measured: the slow disk of a real VPS.
 
+## Lot 8.20, the video of a link straight from the NAS, 2026-12-26
+
+With [`dev/direct-video.sh`](../dev/direct-video.sh): the real server and agents, real browsers, between simulated routers. One way, 5 ms for each home and 10 ms for the server: 20 ms of round trip between the browser and the NAS, 30 ms with the server. The film is a `mov` of 60 seconds, 1080p, H.264, 25 Mbit/s, 190 MB, with its index at the end. One run each, on one machine that plays every part.
+
+| Browser | Way | First picture | Jumps (five) | 40 MB as fast as they come |
+| --- | --- | --- | --- | --- |
+| Chromium 161 | direct | 1.12 s | 235, 54, 246, 270, 250 ms | 10.0 MB/s |
+| | server | 1.10 s | 425, 47, 405, 393, 358 ms | 22.6 MB/s |
+| Firefox 162 | direct | 1.48 s | 300, 82, 289, 60, 284 ms | 6.3 MB/s |
+| | server | 1.31 s | 840, 41, 400, 59, 820 ms | 22.8 MB/s |
+| WebKit 27.2 | direct | 2.23 s | 229, 229, 267, 218, 224 ms | 8.1 MB/s |
+| | server | 1.78 s | 529, 379, 504, 402, 446 ms | 23.9 MB/s |
+
+- The first picture comes from the server both ways. The WebKit of Playwright is not the player of an iPhone: only the hand test can tell for it.
+- Three seconds after the start, nothing more came from the server.
+- The direct speed is held on purpose to 4 times the rate of the video, 12.5 MB/s here. The simulated lines have no limit, so the server looks faster than it is behind a real one.
+- Before that, a proof with the data channel alone gave 21 to 23 MB/s with a limit of 26 MB/s. Losses cost much: 3 MB/s with 0.05% of the packets lost, 0.8 MB/s with 0.5%. Below what the video needs, the page goes back to the server.
+
+| Case | Result |
+| --- | --- |
+| The router of the viewer, or of the NAS, gives a port to each destination | By the server, no difference seen |
+| No UDP out of the viewer's network | By the server, no difference seen |
+| UDP cut while the video plays, then a jump | The jump takes 3.9 s, the next ones 0.4 s, by the server |
+| Link cut by the admin | The NAS sends for 0.05 s more |
+
+| Depot | Before the viewer | With one | Processor |
+| --- | --- | --- | --- |
+| With `viewers` | 15.0 MB | 20.2 MB | 3.2 s for the whole visit |
+| The program of a workstation, by the server | 15.4 MB | 16.4 MB | 2.8 s |
+
+These depots had just received the film. The program is 15.1 MB with `viewers` and 11.7 MB without. The workstations have the second one.
+
+At rest, `cargo xtask idle-bench`, 60 seconds each, one run. It now measures the program of a workstation: its example turned the feature on.
+
+| Program | Memory | CPU |
+| --- | --- | --- |
+| Agent, not enrolled | 6.5 MB | 0 ticks |
+| Agent, enrolled and connected | 13.1 MB | 2 ticks |
+| The same with `viewers`, as on a depot, nobody watching | 14.2 MB | 1 tick |
+| Session helper | 5.6 MB | 1 tick |
+
 ## Lot 8.19, direct links, 2026-12-25
 
 Between simulated routers, with [`dev/direct-links.sh`](../dev/direct-links.sh): a server behind the NAT of its host with no open port, reached by a proxy that only lets TCP in, and two homes. One way, 2 ms for the server, 5 ms for a home, 10 ms for the proxy. One TCP connection through the tunnel of the library stays busy during the whole test. The rates are those of one machine that plays every part and compiles meanwhile: they compare the two ways and nothing else.

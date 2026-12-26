@@ -3,6 +3,9 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
+use banc_blobs::transfer::ALPN;
+use banc_proto::viewer::{self, Answer as DepotAnswer, Call};
+
 use super::*;
 
 /// Two seconds of a test pattern, H.264 and AAC, that starts at 10:00:00:00.
@@ -453,7 +456,7 @@ async fn the_depot_gives_the_server_nothing_more() {
     assert!(!needed(MOVIE));
     let depot = depot_key(state);
     let read = |content: Vec<u8>| async move {
-        let connection = state.depots.call(state, depot).await.unwrap();
+        let connection = state.depots.call(state, depot, ALPN).await.unwrap();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         let hash = banc_blobs::Hash::of(&content);
         let size = content.len() as u64;
@@ -630,4 +633,105 @@ async fn a_viewer_comments_a_picture_and_the_team_answers() {
         204
     );
     studio.close().await;
+}
+
+/// What a browser says of itself. Nobody is at this address.
+fn browser(addresses: &[&str]) -> Value {
+    json!({
+        "ufrag": "abcd",
+        "password": "p".repeat(24),
+        "fingerprint": "0a".repeat(32),
+        "addresses": addresses,
+    })
+}
+
+/// The two sides meet in `dev/direct-video.sh` and in the tests of
+/// `banc-viewers`: here, no service tells the depot its address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_direct_video_is_for_whoever_can_watch_it() {
+    let review = "[review]\naddress_discovery = \"stun.invalid\"\n";
+    let studio = Studio::open_on(Server::start_asking("relay.invalid", review).await).await;
+    publish(&studio, &[(EXPORT, MOVIE)], 1).await;
+    let admin = Browser::admin(&studio);
+    let made = admin.post(REVIEWS, new(EXPORT)).await;
+    let mut viewer = Browser::new(&studio, "");
+    let view = viewer.open(&token(&made), None).await.unwrap_or_default();
+    let direct = format!("{view}/direct");
+    let ask = |version: i64, browser: Value| {
+        let (viewer, direct) = (&viewer, &direct);
+        let body = json!({ "version": version, "browser": browser });
+        async move { viewer.post(direct, body).await.error() }
+    };
+    let public = || browser(&["5.6.7.8:40000"]);
+    let none = (409, "review_not_direct".to_owned());
+
+    let page = viewer.get(&view).await.json();
+    assert_eq!(page["direct"], json!(["stun.invalid:3478"]));
+    // The depot does not know its own address.
+    assert_eq!(ask(1, public()).await, none);
+    assert_eq!(ask(1, browser(&["192.168.1.5:40000"])).await, none);
+    assert_eq!(ask(2, public()).await.0, 404);
+    // Nothing else than what a session needs, and no other content.
+    let mut more = public();
+    more["hash"] = json!("00");
+    assert_eq!(ask(1, more).await.0, 400);
+    let stranger = Browser::new(&studio, "");
+    let body = json!({ "version": 1, "browser": public() });
+    let refused = stranger.post(&direct, body).await.error();
+    assert_eq!(refused, (401, "review_closed".into()));
+
+    // The admin turns it off, and on again.
+    let way = format!("{REVIEWS}/direct");
+    assert_eq!(viewer.get(&way).await.status, 401);
+    let on = json!({ "allowed": true, "possible": true });
+    assert_eq!(admin.get(&way).await.json(), on);
+    for allowed in [false, true] {
+        let set = admin.post(&way, json!({ "allowed": allowed })).await;
+        assert_eq!(set.status, 204);
+        let hosts = viewer.get(&view).await.json()["direct"].clone();
+        assert_eq!(hosts != json!([]), allowed);
+        assert_eq!(ask(1, public()).await, none);
+    }
+
+    // The depot only answers the server, for a file that it holds.
+    let state = &studio.server.running.state;
+    let depot = depot_key(state);
+    let call = |content: &[u8]| Call {
+        hash: banc_blobs::Hash::of(content),
+        size: content.len() as u64,
+        rate: 1,
+        browser: serde_json::from_value(public()).unwrap(),
+        discovery: vec!["stun.invalid:3478".into()],
+    };
+    let mut addr = iroh::EndpointAddr::new(depot);
+    for (content, expected) in [
+        (MOVIE, DepotAnswer::Unreachable),
+        (&b"another file"[..], DepotAnswer::NotFound),
+    ] {
+        let connection = state.depots.call(state, depot, viewer::ALPN).await;
+        let connection = connection.unwrap();
+        let answer = answer_to(&connection, &call(content)).await;
+        assert_eq!(answer, Some(expected));
+        for path in connection.paths().iter() {
+            if let iroh::TransportAddr::Ip(address) = path.remote_addr() {
+                addr = addr.with_ip_addr(*address);
+            }
+        }
+    }
+    assert!(!addr.is_empty(), "the depot has an address of its own");
+    let other = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal);
+    let other = other.bind().await.unwrap();
+    let connection = other.connect(addr, viewer::ALPN).await.unwrap();
+    assert_eq!(answer_to(&connection, &call(MOVIE)).await, None);
+
+    let cut = format!("{REVIEWS}/1/cut");
+    assert_eq!(admin.post(&cut, json!({})).await.status, 204);
+    assert_eq!(ask(1, public()).await, (404, "review_gone".into()));
+    studio.close().await;
+}
+
+async fn answer_to(connection: &iroh::endpoint::Connection, call: &Call) -> Option<DepotAnswer> {
+    let (mut send, mut recv) = connection.open_bi().await.ok()?;
+    control::write_frame(&mut send, call).await.ok()?;
+    control::read_frame(&mut recv).await.ok()?
 }

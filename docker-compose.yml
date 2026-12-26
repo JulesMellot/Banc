@@ -20,6 +20,9 @@ services:
       # Optional: who tells the machines their public address, for direct
       # links without an open port, `off` for nobody. See docs/server.md.
       - BANC_ADDRESS_DISCOVERY=${BANC_ADDRESS_DISCOVERY:-}
+      # Optional: the same for the browsers that watch an export straight from
+      # the NAS, `off` for none. See docs/server.md.
+      - BANC_REVIEW_DISCOVERY=${BANC_REVIEW_DISCOVERY:-}
     expose:
       - "8080"
     volumes:

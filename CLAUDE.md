@@ -8,7 +8,7 @@ The specification is in `docs/PLAN.md`. The work left, cut into lots, is in `doc
 
 - The user installs an application, pastes a URL and a key (or clicks an invitation link), and that's it. Any feature that requires one more manual step must be flagged before it is coded.
 - No VPN. Machines identify themselves by their iroh public key and connect outbound. No inbound port on workstations or on the NAS. The VPS only exposes 443 (API + iroh relay).
-- Peer-to-peer first. A file is fetched from a directly reachable machine (workstation or depot) before the VPS cache or relay. The VPS coordinates; it only carries media as a fallback. One exception, decided by the user: an export for which a link exists goes from the depot through the VPS to a browser.
+- Peer-to-peer first. A file is fetched from a directly reachable machine (workstation or depot) before the VPS cache or relay. The VPS coordinates; it only carries media as a fallback. This holds for a browser too: an export for which a link exists goes from the depot to the browser, and through the VPS when that fails.
 - Minimal, measured and maintained resource usage:
   - agent service at rest: under 15 MB of RAM, CPU at 0% outside an ongoing action;
   - session helper (system tray icon): under 10 MB;
@@ -46,6 +46,7 @@ crates/
   banc-tunnel/      TCP tunnel over iroh (PostgreSQL)
   banc-link/        direct links with no open port: public address, return to direct,
                     how each link travels
+  banc-viewers/     an export straight from the depot to a browser (WebRTC), only in the depot's image
   banc-agent/       binaries: system service (installs, transfers, tunnel), and `banc`,
                     the command for a terminal
   banc-session/     binary: system tray icon + Resolve bridge, in the user session
@@ -78,6 +79,7 @@ Details, with the tools to install, are in `docs/development.md`.
 - `cargo xtask schema` after adding a migration, then review the diff of `migrations/schema.sql`
 - `cargo xtask dist`: release binaries for the current machine in `dist/<target>/`, `--target <target>` for another target.
 - `dev/direct-links.sh`: direct links, cuts and returns between simulated routers, on Linux, in about two minutes
+- `dev/direct-video.sh`: an export watched in real browsers, straight from the depot and through the server, between simulated routers (needs Playwright)
 - `cargo xtask idle-bench`: memory and CPU at rest on Linux, the agent alone, the agent enrolled and connected, the session helper
 - `cargo xtask hooks`: enables the `commit-msg` hook
 
@@ -226,6 +228,7 @@ Phase 8 decisions:
 - **Archiving** (`banc_server::archive`): reversible, deletes nothing, refuses anything new. Work that comes late stays on its workstation and is named (`archived`), never dropped. The final version is made by a person, and `VersionMatches` tells whether the last one is enough. See [projects](docs/projects.md#archiving-a-project).
 - **A project begun without Banc** (`banc-session existing`, `banc_session::existing`, `banc_agent::project::existing`): from a `.drp` only, on a copy, and the first files are only read. A doubt about a file is shown, never decided, and `Likeness::Unknown` is a doubt. Until a person agreed, `existing::claim` keeps the consolidation out of the project. See [projects](docs/projects.md#a-project-begun-without-banc).
 - **Links to watch an export** (`banc_server::review`, `ui/src/review`): the only door for people outside of the team. A viewer's session opens one link: never answer it with a path, a project, a machine or a person, and never tell an unknown link from an ended one. No conversion, and nothing of the video on the disk of the VPS. A place is a frame number, never a time. A drawing is a list of strokes (`banc_proto::review`), never SVG nor HTML, and what a viewer types is only ever shown as text. The Tauri window is built with `build:window`, without this page. See [the server](docs/server.md#links-to-watch-an-export).
+- **Video of a link straight from the NAS** (`banc_viewers`, `banc_server::review::direct`, `ui/src/lib/route.ts`): the way through the server is always the first and the fallback, and the viewer is never told. The page checks every group against the hash: never give the video element a byte of the depot before `bao.ts` accepted it. The depot answers only the server of its team, for one content, and stops when the server no longer says `Stay`. The outside services tell an address (`BANC_REVIEW_DISCOVERY`): never a TURN server. The feature `viewers` is for the depot's image only. The service worker keeps nothing and answers for the video alone. See [the server](docs/server.md#the-video-straight-from-the-nas).
 - **Files of a project in Resolve** (`banc_session::rushes::import`, `banc_agent::project::importable`, `banc_server::in_resolve`): they come by themselves, once for the whole team. The server keeps the mark and gives the turn; it never asks a workstation to import. Take the turn, list, import, mark, in that order. Whatever publishes a file that already has a clip sets `Commit::in_resolve`. In doubt nothing is imported. See [adding rushes](docs/ingest.md#the-import).
 - **Comments of an export in the timeline** (`banc_session::review`, `banc_resolve::review`, `review.py`): on a click, on the open timeline, after a look that changes nothing. A marker is Banc's by its custom data, a picture by the path of its file, a track by the picture on it: never by a name alone, and what a person changed is theirs. Everything else is compared before and after. A place that is not sure is asked or refused, never guessed. The PNG has the same bytes on every machine: a test holds its hash. Whatever renders for Banc goes through `review.hide`. See [projects](docs/projects.md#comments-of-an-export-in-the-timeline).
 - **Home page** (`ui/src/invite/Home.svelte`): the page of the invitations when nothing follows `#`, and never for a damaged link (`pageState`). Same page, same policy: no request, and the language is the only thing kept. No link of the page may use a fragment. It presents Banc and nothing else: no form, no installer. See [the server](docs/server.md#the-home-page).

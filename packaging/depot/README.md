@@ -74,6 +74,10 @@ What to do with that file: [restoring a lost server](../server/README.md#restori
 
 Once a month, the depot reads each of its files whole, slowly and between the transfers, and compares it with its hash. A file that the disk damaged no longer counts as a copy, and the depot fetches it again from a workstation that has it. If none has it, the page **Sauvegardes** of the web admin says so, and the depot keeps what is left of the file.
 
+## Videos watched from outside
+
+When someone opens a link to an export, the depot sends them the video directly if both networks allow it, without any port to open. It then knows their public address, and they know the one of your network. An admin can turn this off in **Liens**. Eight people at once, and 25 MiB/s for all of them. [How it works](../../docs/server.md#the-video-straight-from-the-nas).
+
 ## Updating
 
 The container has no update of its own, unlike the workstations: a new version is a new image, and someone has to ask for it. Update the depot when you update the server. The volume is kept.

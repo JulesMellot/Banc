@@ -51,6 +51,8 @@ It takes a few seconds, changes nothing, and the server may run meanwhile. It as
 
 These two services belong to the authors of iroh and see the public address of your server and workstations, nothing else. Set `BANC_ADDRESS_DISCOVERY` to other names separated by commas to use yours, or to `off` for none: everything then goes through the relay. It applies to the whole team.
 
+The videos of the links go straight from the NAS to the browser in the same way ([how, and who sees what](../../docs/server.md#the-video-straight-from-the-nas)). Browsers need another kind of service: by default `stun.cloudflare.com` and `stun.nextcloud.com`, which see the public address of the viewer and of the NAS. `BANC_REVIEW_DISCOVERY` changes them in the same way, and `off` sends these videos through the server only. `BANC_ADDRESS_DISCOVERY` set to `off` does so too, and set to services of your own it asks nobody else until you also name some here.
+
 ## Forgotten admin password
 
 In the service's **Terminal** on Coolify or Dokploy, run:

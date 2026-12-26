@@ -15,6 +15,10 @@
 # BANC_ADDRESS_DISCOVERY  optional, the services that tell the server and the
 #                   workstations their public address, separated by commas;
 #                   nothing: two public ones. `off`: no direct links
+# BANC_REVIEW_DISCOVERY  optional, the same for a browser that watches an export
+#                   straight from the depot: STUN services; nothing: two public
+#                   ones, or none if BANC_ADDRESS_DISCOVERY is set. `off`: every
+#                   video goes through the server
 # BANC_LOG_LEVEL    optional, error, warn, info, debug or trace
 set -eu
 
@@ -29,6 +33,7 @@ trusted_proxies=${BANC_TRUSTED_PROXIES:-}
 invite_page=${BANC_INVITE_PAGE:-https://julesmellot.github.io/Banc/}
 cache_quota=${BANC_CACHE_QUOTA_GB:-0}
 address_discovery=${BANC_ADDRESS_DISCOVERY:-}
+review_discovery=${BANC_REVIEW_DISCOVERY:-}
 log_level=${BANC_LOG_LEVEL:-info}
 
 refuse() {
@@ -56,6 +61,9 @@ case "$cache_quota" in
 esac
 case "$address_discovery" in
   *[!A-Za-z0-9.:,-]*) refuse "BANC_ADDRESS_DISCOVERY is not a list of names: $address_discovery" ;;
+esac
+case "$review_discovery" in
+  *[!A-Za-z0-9.:,-]*) refuse "BANC_REVIEW_DISCOVERY is not a list of names: $review_discovery" ;;
 esac
 case "$log_level" in
   error | warn | info | debug | trace) ;;
@@ -102,6 +110,9 @@ trusted_proxies = [$proxies]
 listen = "$iroh_listen"
 public_addrs = [$public_addrs]
 address_discovery = "$address_discovery"
+
+[review]
+address_discovery = "$review_discovery"
 
 # Off until banc-postgres has written its password (COMPOSE_PROFILES).
 [collaboration]

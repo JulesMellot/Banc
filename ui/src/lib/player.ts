@@ -22,6 +22,14 @@ export interface Shown {
   expires_at: number;
   team: boolean;
   versions: Version[];
+  /** Who tells the browser its address, for a video straight from where it is
+      kept. Empty: through the server. Not from an older server. */
+  direct?: string[];
+}
+
+/** What the browser takes as it plays, in bytes per second. */
+export function rateOf({ size, frames, rate }: Version): number {
+  return (size * rate[0]) / (rate[1] * Math.max(frames, 1));
 }
 
 /** Where the address leads. The token stays after the `#`: a browser never

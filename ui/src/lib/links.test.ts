@@ -11,6 +11,7 @@ const link = (more: Partial<ReviewLink> = {}): ReviewLink => ({
   expires_at: 100,
   cut_at: null,
   watched_at: null,
+  watched_direct: false,
   comments: 0,
   unseen: 0,
   versions: [{ number: 1, path: 'Exports/a.mov', added_at: 0 }],

@@ -1,7 +1,9 @@
 // What the page of a link asks the server. The cookie is for one view: the
 // browser sends it, this code never sees it.
 import type { Comment, NewComment } from './comments';
+import type { Meeting } from './direct';
 import type { Shown } from './player';
+import type { Side } from './session';
 
 export type Code =
   | 'review_gone'
@@ -9,6 +11,7 @@ export type Code =
   | 'review_bad_password'
   | 'review_closed'
   | 'review_comments_full'
+  | 'review_not_direct'
   | 'wait'
   | 'network';
 
@@ -31,6 +34,7 @@ function codeOf(status: number, error: unknown): Code {
     case 'review_bad_password':
     case 'review_closed':
     case 'review_comments_full':
+    case 'review_not_direct':
       return error;
     default:
       return 'network';
@@ -86,6 +90,15 @@ export function viewer(fetcher: Fetch, memory: Memory | null) {
     done: (view: string, id: number, done: boolean) =>
       ask<null>(`${view}/comments/${id}/done`, { done }),
     remove: (view: string, id: number) => ask<null>(`${view}/comments/${id}/remove`, {}),
+    /** `null`: no direct way to this video, and another try will not help. */
+    async meet(view: string, version: number, browser: Side): Promise<Meeting | null> {
+      try {
+        return await ask<Meeting>(`${view}/direct`, { version, browser });
+      } catch (e) {
+        if (e instanceof Refused && e.code !== 'network' && e.code !== 'wait') return null;
+        throw e;
+      }
+    },
     /** The view of a link: the one of the last visit if it still opens. */
     async open(token: string, password?: string): Promise<{ view: string; shown: Shown }> {
       const before = password === undefined ? remembered(token) : null;
@@ -103,4 +116,6 @@ export function viewer(fetcher: Fetch, memory: Memory | null) {
   };
 }
 
-export const videoOf = (view: string, number: number) => `${ROOT}/${view}/video/${number}`;
+/** `plain`: straight from the server, past the service worker. */
+export const videoOf = (view: string, number: number, plain = false) =>
+  `${ROOT}/${view}/video/${number}${plain ? '?plain' : ''}`;

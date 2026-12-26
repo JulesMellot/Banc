@@ -364,7 +364,7 @@ The first page of the web admin shows, under "Transferts et cache du serveur", t
 
 ## Links to watch an export
 
-An admin shares an export of a project with someone who has no Banc: a link opens a page of this server, which plays the file in the browser (`banc_server::review`, `ui/src/review`). It is the one place where someone from outside of the team reaches the server, and the one use where the VPS carries media as its normal path. Both are decided exceptions, and only for the exports that a link shows.
+An admin shares an export of a project with someone who has no Banc: a link opens a page of this server, which plays the file in the browser (`banc_server::review`, `ui/src/review`). It is the one place where someone from outside of the team reaches the server. The video goes [straight from the NAS to the browser](#the-video-straight-from-the-nas) when the two networks allow it, and through the VPS otherwise.
 
 **The link** is `https://<server>/review/#<token>`. The token has 256 random bits and is in the fragment, so no log and no referrer holds it. The database only keeps its hash, so the address is shown once: "Nouvelle adresse" replaces a lost one, and closes the old one. A link ends after 30 days unless told otherwise (1 to 365), and can be cut at once: the videos being watched stop within one part. An unknown, ended or cut link gives the same answer, `review_gone`. With a password, the check goes through [the same delays](#slower-after-failures), counted per link and per address.
 
@@ -382,7 +382,7 @@ What strangers send is text, shown as text: 2,000 characters, a name of 60, no c
 
 **Drawings** are kept as strokes (`banc_proto::review`), never as SVG, HTML or a picture: a tool among three, a color among four, and points from 0 to 10,000 across and down the picture. 40 strokes and 2,000 points per drawing, and 2 MiB of drawings per link. Anything else is refused.
 
-**Streaming.** The browser asks for ranges of bytes. The server asks the depot for parts of 512 KiB, checks every 16 KiB group against the BLAKE3 hash as it arrives, and passes them on. Nothing touches the disk of the VPS, and [the cache](#file-cache) is not involved. The index of a `mov` is often at the end of the file: the browser then jumps there first, which costs one more request.
+**Streaming by the server.** The browser asks for ranges of bytes. The server asks the depot for parts of 512 KiB, checks every 16 KiB group against the BLAKE3 hash as it arrives, and passes them on. Nothing touches the disk of the VPS, and [the cache](#file-cache) is not involved. The index of a `mov` is often at the end of the file: the browser then jumps there first, which costs one more request.
 
 | Bound | Value |
 |---|---|
@@ -397,6 +397,67 @@ The depot learns nothing new. It gives the server a content as it gives one to a
 **The page** has its own strict policy: no script, picture or request from elsewhere, no referrer, no frame, `noindex`. It is in French only.
 
 **With the rest.** The links and their comments are in the [backup](#backups-on-the-depot). Those of a project go when [it is erased](#archived-and-erased-projects), and an archived project takes no new one. A retired export stays visible through its link until the link is cut.
+
+### The video straight from the NAS
+
+The video starts through the server. Meanwhile the page and the depot look for a direct way, with WebRTC. When they find one, the video goes on over it, between two bytes and without a cut. What the server has begun, it first goes on with for two seconds of the video, so that the first picture never waits for the change. When it fails, the server takes over the same way. The person who watches sees no difference and has nothing to press.
+
+| Step | Who |
+|---|---|
+| 1 | The page asks an outside service for its public address (STUN), and gives it to the server with the fingerprint of the certificate it has just made: `POST /api/v1/review/<view>/direct`. |
+| 2 | The server checks the session and the link, then calls the depot over iroh (`banc/viewer/1`) with the content, by its hash. The depot asks for its own public address, and answers with its side. |
+| 3 | The browser and the depot send to each other at the same moment. No port is open, as [between two workstations](#direct-links-with-no-open-port). |
+| 4 | The page asks the depot for ranges of the file, and checks what it gets. A service worker (`/review/worker.js`) gives the bytes to the `<video>` element, which believes it reads from the server. |
+
+**The right bytes.** WebRTC encrypts the link, and the fingerprint that the server passes on proves who is at the other end. It does not prove that the file is right. So the page checks each 16 KiB against the BLAKE3 hash that the server gave it (`ui/src/lib/bao.ts`), as a workstation does, before the video element gets it. One wrong group and this page never asks the depot again. The hash comes from the server over HTTPS, as does the page: whoever watches already trusts it for that.
+
+**Who can watch.** The depot takes such a call from the server of its team only, by its iroh key, and only if it is a depot. It gives the one content that the call names: the browser asks for places in it, and has no word for another file. Cutting the link closes its direct views at once. The server also checks every 10 seconds that the link has not ended and that the session is valid, and says so to the depot: one that hears nothing for 30 seconds stops by itself. A compromised server gains nothing: it can already ask the depot for a content by its hash. The call holds data only, and there is nothing in it to run.
+
+**Who sees what.**
+
+| | Sees | Does not see |
+|---|---|---|
+| The viewer | The public address of the network of the NAS. In that same network, or behind the same shared address of a provider, also the private address of the NAS | A path, a project, a machine, a person |
+| The NAS | The public address of the viewer | The name they typed, their comments |
+| The outside service | The public address and a port of the browser and of the NAS, and the time. It may also learn from the browser that a page asked | The video, the link, the address of the server, who watches what |
+
+The first line is inherent to a direct link. An admin can turn it off for all the links, in **Liens**: the videos then go through the server again, those being watched too, at once. It is on by default.
+
+**The outside service** is `stun.cloudflare.com` and `stun.nextcloud.com`. The services of [the links between machines](#direct-links-with-no-open-port) speak another language, which browsers do not know. They tell an address and never carry the video: Banc uses no TURN server.
+
+| `BANC_ADDRESS_DISCOVERY` | `BANC_REVIEW_DISCOVERY` | For the videos |
+|---|---|---|
+| empty | empty | The two above |
+| `off` | anything | None: always through the server |
+| anything | `off` | None: always through the server |
+| names of your own | empty | None. Your services were chosen for a reason, and Banc asks no other |
+| not `off` | names | These names, up to four, port 3478 unless told otherwise |
+
+**Bounds.** A viewer must not hold back the rushes nor the backup.
+
+| Bound | Value |
+|---|---|
+| Direct views | 1 per viewer, 6 per link, 24 for the server, 8 per depot. The next one goes through the server |
+| Speed of a view | 4 times the rate of the video, from 4 to 25 MiB/s |
+| Speed of a depot | 25 MiB/s for all its views |
+| Sent and not yet received | 512 KiB per view |
+| Browser that asks for nothing | Closed after 10 minutes. The page looks for the direct way again when it needs bytes |
+| Looking for the way | 20 seconds, then again after 5, 30 and 120 seconds, and only while bytes are needed |
+
+Without a viewer, nothing of it runs: no thread, no socket. The code is only in the image of the depot (the `viewers` feature of `banc-agent`), not in the program of a workstation.
+
+**When it stays on the server**, nothing is said to the viewer, and the list of links shows "par le serveur":
+
+- one of the two networks stops UDP, or its router gives a new port to each destination, as many phone networks and companies do;
+- the direct way gives less than the video needs, and the server does better;
+- the depot, the server or the browser is of before this version, or has no service worker (a private window of Firefox, for example);
+- a network with IPv6 only: the direct way uses IPv4.
+
+If the video fails to start through the service worker, the page puts it aside and plays from the server as before. The worker keeps nothing: no cache, and it only answers for the video of this page.
+
+**What a viewer could do with it.** Give a false address, to which the NAS sends a few small packets for 20 seconds at most. It must be a public address, with a port above 1023. No video leaves before the browser at that address has proved, by its certificate, that it is the one that asked.
+
+`dev/direct-video.sh` plays an export in real browsers between simulated routers, with the real server and the real agents. The [figures](measurements.md#lot-820-the-video-of-a-link-straight-from-the-nas-2026-12-26) are for both ways.
 
 ## HTTP API
 
@@ -450,6 +511,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/reviews?project=` | yes | [Links](#links-to-watch-an-export) of a project, with their versions and when each was last watched |
 | `POST /api/v1/admin/reviews/look` | yes | What an export is, before a link is made: `review_prores`, `review_dnxhr`, `review_codec`, `review_variable_rate`, `review_unreadable`, `review_not_at_depot`, `depot_offline` |
 | `POST /api/v1/admin/reviews` | yes | Creates a link. The answer contains the address, once |
+| `GET /api/v1/admin/reviews/direct`, `POST` | yes | Whether videos may go [straight from the NAS](#the-video-straight-from-the-nas) (`allowed`), and whether the configuration lets them (`possible`) |
 | `POST /api/v1/admin/reviews/{id}/versions`, `.../prolong`, `.../renew`, `.../cut` | yes | Adds a version, gives more days, changes the address, or cuts the link |
 | `POST /api/v1/review/open` | link | The token, and the password if there is one. Answers the name of the view and sets its cookie. `review_gone`, `password_required`, `review_bad_password` |
 | `GET /api/v1/review/{view}` | cookie of the link | Title and versions, and whether the depot answers |

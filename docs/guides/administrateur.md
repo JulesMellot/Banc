@@ -102,7 +102,9 @@ Un lien montre un export à quelqu'un qui n'a pas Banc, dans son navigateur. L'e
 - Une nouvelle version peut aller dans le même lien : l'adresse ne change pas.
 - La personne tape son nom, commente une image et peut dessiner dessus. Dans **Liens**, **Regarder** ouvre la même page pour vous : répondez, ou cliquez sur **Marquer comme fait**. Les monteurs peuvent [poser ces commentaires dans leur timeline](monteur.md#voir-les-commentaires-dun-export-dans-la-timeline).
 - Dans **Liens**, on voit aussi quand chacun a été regardé et ce qui est nouveau. **Couper** ferme la page tout de suite, et **Nouvelle adresse** remplace une adresse perdue.
-- Toute personne qui a l'adresse peut regarder. La vidéo passe par le serveur : pensez au volume de votre hébergement.
+- Toute personne qui a l'adresse peut regarder.
+- La vidéo va directement du NAS au navigateur quand les deux réseaux le permettent. Sinon elle passe par le serveur : pensez au volume de votre hébergement. La liste dit par où chaque lien a été regardé. Vous n'avez rien à régler ni aucun port à ouvrir.
+- En direct, la personne qui regarde peut connaître l'adresse Internet du lieu où se trouve le NAS. Pour l'éviter, décochez **Envoyer les vidéos directement depuis le NAS** dans **Liens** : tout passe alors par le serveur.
 
 ## Archiver ou supprimer un projet
 

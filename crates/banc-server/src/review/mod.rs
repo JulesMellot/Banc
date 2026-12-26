@@ -11,6 +11,8 @@
 //! - [`source`]: verified parts of a file, asked from the depot;
 //! - [`stream`]: these parts on their way to a browser, with a bound on what
 //!   waits in memory. Nothing is written on the disk;
+//! - [`direct`]: the same video from the depot straight to the browser, when
+//!   the two can reach each other. The server only makes them meet;
 //! - [`comments`]: what is said of a version, and drawn on its pictures;
 //! - [`shared`]: what the workstations of the team get of it;
 //! - [`told`]: when the team hears of it;
@@ -21,6 +23,7 @@
 
 pub(crate) mod api;
 mod comments;
+mod direct;
 mod links;
 mod movie;
 pub(crate) mod page;
@@ -43,6 +46,7 @@ use crate::store::Result;
 pub struct Review {
     seal: session::Seal,
     streams: stream::Streams,
+    views: direct::Views,
     lines: source::Lines,
     pace: comments::Pace,
     /// Exports whose index is being read, before any link shows them.
@@ -56,11 +60,18 @@ impl Review {
         Self {
             seal: session::Seal::new(secret),
             streams: stream::Streams::default(),
+            views: direct::Views::default(),
             lines: source::Lines::default(),
             pace: comments::Pace::default(),
             looked_at: Mutex::default(),
             looks: Semaphore::new(1),
         }
+    }
+
+    /// Nobody goes on watching this link.
+    fn stop(&self, link: i64) {
+        self.streams.stop(link);
+        self.views.stop(link);
     }
 
     fn look_at(&self, hash: Hash) -> Look<'_> {

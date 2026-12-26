@@ -12,6 +12,7 @@
     project,
     path,
     links,
+    direct,
     made,
     cancel,
   }: {
@@ -19,6 +20,8 @@
     project: number;
     path: string;
     links: ReviewLink[];
+    /** The video goes straight from the NAS when it can. */
+    direct: boolean;
     made: (text: string, address?: string) => Promise<void>;
     cancel: () => void;
   } = $props();
@@ -135,6 +138,7 @@
           </label>
         {/if}
       {/if}
+      {#if direct}<small>{t('links.direct_help')}</small>{/if}
       <div class="actions">
         <button type="submit" class="primary" disabled={busy} aria-busy={busy}>
           {t(busy ? 'links.creating' : target === 0 ? 'links.create' : 'links.add')}

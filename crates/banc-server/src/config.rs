@@ -44,6 +44,8 @@ pub struct Config {
     #[serde(default)]
     pub relay: RelayConfig,
     #[serde(default)]
+    pub review: ReviewConfig,
+    #[serde(default)]
     pub collaboration: CollaborationConfig,
     #[serde(default)]
     pub cache: CacheConfig,
@@ -96,6 +98,18 @@ impl Default for IrohConfig {
             address_discovery: String::new(),
         }
     }
+}
+
+/// The links to watch an export in a browser.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReviewConfig {
+    /// The services that tell a browser and a depot their public address
+    /// (STUN), for a video that does not go through the server: empty for two
+    /// public ones, "off" for none, or names separated by commas. With
+    /// another `iroh.address_discovery` than the default, empty is "off". See
+    /// [`banc_proto::direct::for_browsers`].
+    pub address_discovery: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

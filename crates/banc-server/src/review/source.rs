@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
-use banc_blobs::transfer::{Reading, TransferError};
+use banc_blobs::transfer::{self, Reading, TransferError};
 use banc_blobs::Hash;
 use banc_proto::keys::PublicKey;
 use iroh::endpoint::{Connection, RecvStream};
@@ -47,7 +47,7 @@ impl Lines {
             }
         }
         open.remove(&depot);
-        let connection = state.depots.call(state, depot).await?;
+        let connection = state.depots.call(state, depot, transfer::ALPN).await?;
         open.insert(depot, connection.clone());
         Some(connection)
     }

@@ -273,11 +273,11 @@ The cache is a fallback, not the normal path. It is used when no direct source e
 
 ### Links to watch an export
 
-Decided 2026-12-25. The VPS only carries media as a fallback, with this one exception: a browser cannot reach the depot, so an export that a link shows goes from the depot through the VPS to the viewer.
+Decided 2026-12-25, and 2026-12-26 for the direct way. An export that a link shows goes straight from the depot to the browser, with WebRTC, when the two networks allow it ([details](server.md#the-video-straight-from-the-nas)). Otherwise it goes through the VPS, which carries media as a fallback here too.
 
 - Only for exports for which an admin made a link, as long as it is open.
 - The file is played as it is, in H.264 or HEVC. No conversion, and other formats are refused when the link is made.
-- The VPS passes the file on by verified parts. It keeps none of it, and bounds the number of viewers and the memory.
+- Directly, the page checks each part against the hash. By the VPS, the VPS does, and passes the file on by verified parts. It keeps none of it, and bounds the number of viewers and the memory.
 
 ### NAS depot
 

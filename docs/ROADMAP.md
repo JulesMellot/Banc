@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.19 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.20 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -31,7 +31,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 
 **Released.** 0.18.0 (2026-12-24), with installers for macOS and Windows and packages for Linux, has everything in the table above, the `banc` command (8.5) included. Changing the admin password (8.6) came after it, in the server image. 0.17.0 was the first one with the Linux packages (7.3) and the new design of the window and of the web admin (#93, #94).
 
-**51 lots of 52 are done.** 7.2 (signed installers) is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
+**52 lots of 53 are done.** 7.2 (signed installers) is on hold until the product works on real machines (decision B). Until then, macOS and Windows warn at the first installation. Only the self-test has run on a real Resolve, on a Mac and on a PC ([results](resolve-behavior.md)): the tests of [section 7](#7-what-only-a-person-can-do) come before any new work.
 
 ## 2. Order
 
@@ -96,6 +96,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.17 | Comments and drawings in the timeline | 8.16, 4.6, 6.3 | L | bridge, scripts, session, `ui` |
 | 8.18 | The files of a project already in Resolve | 4.8, 8.7 | L | server, agent, session, `banc-resolve`, `ui` |
 | 8.19 | Direct links, with no open port | 3.3, 5.2, 8.13 | L | link, agent, server, `ui`, packaging |
+| 8.20 | The video of a link straight from the NAS | 8.13, 8.19 | L | agent (depot), server, `ui`, packaging |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -529,6 +530,14 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Left out**: asking the router for a port (UPnP, NAT-PMP), which would leave one open for incoming calls in each home. The page of a review in a browser, which cannot use these links: it would need WebRTC, in a lot of its own.
 - **By hand**: session 7, from step 3.
 
+### 8.20 The video of a link straight from the NAS
+
+- **Built**: the video of a link goes [from the depot to the browser](server.md#the-video-straight-from-the-nas) with WebRTC, with no open port, and comes back to the server when that fails, both without a cut. The page checks each part against the hash. The list of links says which way was used, and an admin can turn the direct way off.
+- **Decided**: a service worker that answers the ranges of the `<video>` element, rather than Media Source, which would need to read the files in the page. Two outside services tell a browser its address, `BANC_REVIEW_DISCOVERY` changes them or turns them off. No TURN server: without a direct path, the VPS.
+- **Seen**: Chromium, Firefox and the WebKit of Playwright between simulated routers, with the [figures](measurements.md#lot-820-the-video-of-a-link-straight-from-the-nas-2026-12-26). Never a real NAS, a real router nor an iPhone.
+- **Left out**: IPv6, and a depot reached through TCP. The setting is for all the links, not for each.
+- **By hand**: session 7, from step 6. An iPhone above all: no simulated browser stands for it.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -586,6 +595,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.17 Comments and drawings in the timeline
 - [x] 8.18 The files of a project already in Resolve
 - [x] 8.19 Direct links, with no open port
+- [x] 8.20 The video of a link straight from the NAS
 
 ## 7. What only a person can do
 
@@ -698,6 +708,10 @@ On a copy of a real project, with its files on an external disk or a network sha
 | 3 | In the container of the server: `banc-check-udp`, before and after its redeployment. | UDP works, and both services see the same port. If not, note its words: the links stay relayed, as before. |
 | 4 | On each machine, with the project open: `banc status`, then `banc doctor`. Again right after a redeployment of the server, with every machine on. | The server and the other machine are `direct`, with a latency below that of the relay. If not, a reason. |
 | 5 | With the project open, move a laptop to the hotspot of a phone, then back. Another time, let it sleep for ten minutes. | Resolve keeps the project, or note what it says. `banc status` says `direct` again within half a minute, or why not: many phone networks allow no direct link. |
+| 6 | Put the image of the depot of this version on the NAS. From another network, open a link in Chrome, Firefox, Edge and Safari on a Mac. Then look at **Liens**. | The video starts at once. The list says **directement depuis le NAS**, or **par le serveur** if a router allows no direct link. |
+| 7 | The same on a real iPhone, on Wi-Fi then on the phone network: play, jump, step to a frame and comment on it, full screen, with H.264, HEVC and a `mov` from Resolve. | The same as on a computer. Note the version of iOS, which way was used, and the time before the first picture. |
+| 8 | On the iPhone, lock the screen for a minute during the video, then come back. Another time, go from Wi-Fi to the phone network. | The video goes on, without the page being loaded again. |
+| 9 | While a video plays, publish a large rush. Cut the link, then turn **Envoyer les vidéos directement depuis le NAS** off with another link open. | The rush arrives at its usual speed. The cut video stops once it has played what it had received. The other one goes on, through the server. |
 
 #### Session 8: one real day
 

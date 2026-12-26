@@ -780,10 +780,19 @@ export interface ReviewLink {
   expires_at: number;
   cut_at: number | null;
   watched_at: number | null;
+  /** That time, straight from the NAS. */
+  watched_direct: boolean;
   comments: number;
   /** From viewers, since the team last opened the page. */
   unseen: number;
   versions: { number: number; path: string; added_at: number }[];
+}
+
+/** Whether a video may go from the NAS to a browser without the server. */
+export interface ReviewWay {
+  allowed: boolean;
+  /** `false`: the configuration of the server turns it off. */
+  possible: boolean;
 }
 
 export interface NewReviewLink {
@@ -966,6 +975,8 @@ export function client(
       request<void>('POST', `${REVIEWS}/${id}/prolong`, { days }),
     renewReview: (id: number, days: number) =>
       request<ReviewAddress>('POST', `${REVIEWS}/${id}/renew`, { days }),
+    reviewWay: () => request<ReviewWay>('GET', `${REVIEWS}/direct`),
+    setReviewWay: (allowed: boolean) => request<void>('POST', `${REVIEWS}/direct`, { allowed }),
     cutReview: (id: number) => request<void>('POST', `${REVIEWS}/${id}/cut`, {}),
   };
 }

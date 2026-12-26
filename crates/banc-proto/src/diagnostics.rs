@@ -212,6 +212,7 @@ pub enum Code {
     RestartFailed,
     Restarting,
     ReviewAdded,
+    ReviewDirectChanged,
     ReviewDisk,
     ReviewLinkCut,
     ReviewLinkMade,
