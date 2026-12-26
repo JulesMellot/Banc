@@ -125,7 +125,7 @@ impl AppState {
             }),
             relay_follows_public_url,
             setup: Mutex::new(None),
-            connections: Registry::default(),
+            connections: Registry::new(),
             discovery_hosts: Vec::new(),
             present: Present::default(),
             collaborators: Collaborators::default(),

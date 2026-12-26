@@ -97,11 +97,13 @@ The relay of the server is only there for when a direct path fails. [How a direc
 - its round trip;
 - why it is relayed, when that is known: outgoing UDP is blocked here or on the other side, a router gives another port to each destination, the discovery is off, or a direct path is still being looked for.
 
+The log says each try, when the next one is, and each change of way. That of the server says when it shows its address, and its port. `banc doctor` also gives the number of tries and what the server knows of its own way out.
+
 `banc status` shows it for the server and every other machine, the window in the details of the workstation, and `banc doctor` has a line `Link`, which is never a failure. The log and the diagnostics get `link_moved` at each change.
 
 **A change of path cuts nothing.** The connections of Resolve go on over the new path: `dev/direct-links.sh` keeps one busy during all its tests. When a direct path goes silent, iroh gives it up after 8 seconds, and the relay takes over. Its own delay is 15 seconds. Less than 8 would give up good paths: iroh sends something every 5 seconds, and a machine that renders may take a while to answer.
 
-**Back to direct.** iroh looks again by itself once a minute. That is long with Resolve open, so the agent asks sooner: after 1 second, then 2, 3, 5… and 12 times at most, over about three and a half minutes. When nobody uses the link, three times in a minute. Each try asks for the public address again, which may have changed, and has both sides send. The count starts again with a new fall, a new link, another network, or when Resolve opens the library or a transfer starts. On a network where a direct link never works, it therefore stops.
+**Back to direct.** iroh looks again by itself once a minute. That is long with Resolve open, so the agent asks sooner: after 1 second, then 2, 3, 5… 12 times in about three and a half minutes, or three times in a minute when nobody uses the link. Then once after 150 seconds, when hosts and routers have forgotten what a bad start left there, and every 15 minutes (30 when nobody uses the link). It never stops: no link stays relayed for a reason that is gone. Each try asks for the public address again, which may have changed, and has both sides send. The count starts again with a new fall, a new link, another network, or when Resolve opens the library or a transfer starts.
 
 **Another network** (sleep, phone, other Wi-Fi) is noticed by iroh, and the address is asked again at once.
 

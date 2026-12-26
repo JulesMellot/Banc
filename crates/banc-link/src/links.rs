@@ -88,6 +88,21 @@ impl<K: Copy + PartialEq + Send + 'static> Links<K> {
         self.count.subscribe()
     }
 
+    /// The machines reached through the relay alone, and since when.
+    pub(crate) fn relayed(&self) -> HashMap<EndpointId, Duration> {
+        let open = self.open();
+        let mut relayed = HashMap::new();
+        for link in open.values().filter(|link| link.relayed) {
+            let since = link.since.elapsed();
+            let known = relayed.entry(link.remote).or_insert(since);
+            *known = since.max(*known);
+        }
+        for link in open.values().filter(|link| !link.relayed) {
+            relayed.remove(&link.remote);
+        }
+        relayed
+    }
+
     /// Follows a connection until it closes, without keeping it open. A
     /// `wanted` one is only open while it is of use, unlike the one that a
     /// machine keeps with its server. Following one twice changes nothing.

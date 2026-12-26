@@ -61,6 +61,15 @@ struct Session {
 }
 
 impl Registry {
+    /// The server keeps its address for itself until machines call, unlike
+    /// the discovery of a workstation, which is the default one.
+    pub fn new() -> Self {
+        Self {
+            discovery: Arc::new(Discovery::default().called()),
+            ..Self::default()
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PublicKey, Session>> {
         self.connections
             .lock()
@@ -332,6 +341,7 @@ async fn announce(
     let mut collaborators = state.collaborators.subscribe();
     let mut outside = registry.discovery.subscribe();
     outside.mark_changed();
+    let mut gathering = registry.discovery.gathering();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
@@ -360,6 +370,7 @@ async fn announce(
                 }
                 continue;
             }
+            _ = gathering.changed() => ServerMessage::CallsWanted,
             _ = outside.changed() => ServerMessage::Outside { outside: *outside.borrow_and_update() },
             () = library::became_available(&mut library) => ServerMessage::LibraryAvailable,
         };

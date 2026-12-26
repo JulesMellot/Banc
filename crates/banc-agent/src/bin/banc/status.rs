@@ -128,7 +128,7 @@ fn way(way: &Way) -> String {
     text
 }
 
-fn lasting(secs: u64) -> String {
+pub fn lasting(secs: u64) -> String {
     match secs {
         0..60 => format!("{secs} s"),
         60..3600 => format!("{} min", secs / 60),

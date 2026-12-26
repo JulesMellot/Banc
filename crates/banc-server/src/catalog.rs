@@ -142,7 +142,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             state.connections.catalog.send_replace(());
             state.collaborators.moved(id);
         }
-        Request::Calling => state.connections.discovery.expect_call(),
+        Request::Calling => state.connections.discovery.expect_call(key),
         Request::Collaborators { elsewhere } => {
             let addresses = |key: &PublicKey| state.connections.addresses(key);
             return state

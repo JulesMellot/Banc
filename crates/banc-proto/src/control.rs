@@ -115,6 +115,11 @@ pub enum ServerMessage {
     /// What the server knows of its own way out, for a workstation to say why
     /// its link is relayed.
     Outside { outside: crate::direct::Outside },
+    /// The server is about to show its public address to every machine. One
+    /// whose link is relayed says where it is first, then
+    /// [`crate::services::Request::Calling`]: the server must have sent to it
+    /// before it sends to the server.
+    CallsWanted,
     /// Another machine opened or closed the shared library, or changed its
     /// network. Only a notice: a workstation whose Resolve runs asks with
     /// [`crate::services::Request::Collaborators`].

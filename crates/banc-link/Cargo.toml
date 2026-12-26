@@ -25,3 +25,4 @@ iroh-relay.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
 tokio-rustls.workspace = true
+tracing-subscriber.workspace = true

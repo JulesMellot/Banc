@@ -15,7 +15,7 @@ use anyhow::{bail, Context};
 use banc_link::{Discovery, Links};
 use banc_proto::direct::Outside;
 use iroh::dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData};
-use iroh::endpoint::{presets, Connection};
+use iroh::endpoint::{presets, Connection, IncomingAddr};
 use iroh::tls::CaTlsConfig;
 use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey};
 use iroh_relay::server as relay;
@@ -76,6 +76,16 @@ fn say(text: &str) {
 }
 
 fn main() -> anyhow::Result<()> {
+    if let Ok(filter) = std::env::var("TOPOLOGY_LOG") {
+        use tracing_subscriber::prelude::*;
+        let filter: tracing_subscriber::filter::Targets = filter.parse()?;
+        let lines = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(std::io::stderr);
+        tracing_subscriber::registry()
+            .with(lines.with_filter(filter))
+            .init();
+    }
     let args: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     // As the agent.
@@ -83,18 +93,50 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?
         .block_on(async {
+            watch_the_machine();
             match args[..] {
                 ["cert", dir] => cert(Path::new(dir)),
                 ["service", dir] => service(Path::new(dir)).await,
-                ["server", dir, asks] => server(Path::new(dir), asks == "on").await,
+                ["server", dir, asks] => server(Path::new(dir), asks).await,
                 ["station", dir, key, to, secs, asks] => {
                     let secs = Duration::from_secs(secs.parse()?);
                     let (key, to) = (key.parse()?, to.parse()?);
-                    station(Path::new(dir), key, to, secs, asks == "on").await
+                    station(Path::new(dir), key, to, secs, asks).await
                 }
                 _ => bail!("see dev/direct-links.sh"),
             }
         })
+}
+
+/// CPU time in ticks of 10 ms, and pages read from the disk.
+fn used() -> (u64, u64) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let after = stat.rsplit(')').next().unwrap_or_default();
+    let field = |place: usize| {
+        let text = after.split_whitespace().nth(place);
+        text.and_then(|text| text.parse::<u64>().ok()).unwrap_or(0)
+    };
+    (field(11) + field(12), field(9))
+}
+
+/// Tells when this program did not run at all, for a silence of the machine
+/// not to pass for one of the network.
+fn watch_the_machine() {
+    tokio::spawn(async {
+        let every = Duration::from_millis(100);
+        loop {
+            let (before, asked) = (used(), Instant::now());
+            tokio::time::sleep(every).await;
+            let late = asked.elapsed().saturating_sub(every).as_millis();
+            if late > 700 {
+                let now = used();
+                let (ticks, pages) = (now.0 - before.0, now.1 - before.1);
+                say(&format!(
+                    "STOPPED {late} ms, {ticks} ticks of CPU, {pages} pages read"
+                ));
+            }
+        }
+    });
 }
 
 fn cert(dir: &Path) -> anyhow::Result<()> {
@@ -159,8 +201,7 @@ async fn machine(
         .bind()
         .await?;
     if asks {
-        let hosts = SERVICES.iter().map(|(name, _)| name.parse());
-        discovery.set_hosts(hosts.collect::<Result<_, _>>()?);
+        ask(&discovery)?;
     }
     let (busy, needed) = watch::channel(true);
     let (discovery, links) = (Arc::new(discovery), Arc::<Links<Use>>::default());
@@ -186,6 +227,12 @@ async fn machine(
     })
 }
 
+fn ask(discovery: &Discovery) -> anyhow::Result<()> {
+    let hosts = SERVICES.iter().map(|(name, _)| name.parse());
+    discovery.set_hosts(hosts.collect::<Result<_, _>>()?);
+    Ok(())
+}
+
 impl Machine {
     /// Carries the tunnels of the others to the echo of this machine.
     fn serve(&self) {
@@ -193,6 +240,14 @@ impl Machine {
         let discovery = self.discovery.clone();
         tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
+                let from = match incoming.remote_addr() {
+                    IncomingAddr::Relay { endpoint_id, .. } => Some(endpoint_id),
+                    _ => None,
+                };
+                if !discovery.admits(from) {
+                    incoming.ignore();
+                    continue;
+                }
                 let Ok(connection) = incoming.await else {
                     continue;
                 };
@@ -200,10 +255,18 @@ impl Machine {
                 let discovery = discovery.clone();
                 tokio::spawn(async move {
                     if connection.alpn() == CALLS {
-                        while connection.accept_uni().await.is_ok() {
-                            discovery.expect_call();
+                        let mut gathering = discovery.gathering();
+                        loop {
+                            tokio::select! {
+                                call = connection.accept_uni() => {
+                                    if call.is_err() {
+                                        return;
+                                    }
+                                    discovery.expect_call(connection.remote_id());
+                                }
+                                Ok(()) = gathering.changed() => tell(&connection).await,
+                            }
                         }
-                        return;
                     }
                     let connect = || async {
                         let tcp = banc_tunnel::exit::direct(ECHO).await?;
@@ -216,8 +279,19 @@ impl Machine {
     }
 }
 
+/// One notice, whose only content is that it exists.
+async fn tell(connection: &Connection) {
+    if let Ok(mut stream) = connection.open_uni().await {
+        let _ = stream.write_all(b"!").await;
+    }
+}
+
 async fn echo() -> anyhow::Result<()> {
-    let listener = TcpListener::bind(ECHO).await?;
+    let listener = match TcpListener::bind(ECHO).await {
+        // Two workstations of one home share the machine.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => return Ok(()),
+        other => other?,
+    };
     tokio::spawn(async move {
         while let Ok((mut tcp, _)) = listener.accept().await {
             tokio::spawn(async move {
@@ -229,22 +303,29 @@ async fn echo() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn server(dir: &Path, asks: bool) -> anyhow::Result<()> {
+async fn server(dir: &Path, asks: &str) -> anyhow::Result<()> {
     let mut config = relay::ServerConfig::default();
     config.relay = Some(relay::RelayConfig::new((Ipv4Addr::UNSPECIFIED, 8080)));
     let _relay = relay::Server::spawn(config).await?;
     echo().await?;
     let relay = "http://127.0.0.1:8080".parse()?;
-    let machine = machine(dir, SERVER, 443, relay, asks).await?;
+    let port = std::env::var("TOPOLOGY_PORT").map_or(Ok(0), |port| port.parse())?;
+    let machine = machine(dir, SERVER, port, relay, matches!(asks, "on" | "first")).await?;
     machine.serve();
+    if matches!(asks, "before" | "first") {
+        // Makes room for a new version, as the real one.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        machine.endpoint.close().await;
+        return Ok(());
+    }
     std::future::pending().await
 }
 
 /// Opens one TCP connection through the tunnel, as Resolve does, uses it for
 /// `lasts`, and tells each change of way. `to` 0: only answers.
-async fn station(dir: &Path, key: u8, to: u8, lasts: Duration, asks: bool) -> anyhow::Result<()> {
+async fn station(dir: &Path, key: u8, to: u8, lasts: Duration, asks: &str) -> anyhow::Result<()> {
     let relay: RelayUrl = PUBLIC_RELAY.parse()?;
-    let machine = machine(dir, key, 0, relay.clone(), asks).await?;
+    let machine = machine(dir, key, 0, relay.clone(), matches!(asks, "on" | "again")).await?;
     echo().await?;
     machine.serve();
     if to == 0 {
@@ -253,14 +334,35 @@ async fn station(dir: &Path, key: u8, to: u8, lasts: Duration, asks: bool) -> an
     }
     let to = EndpointAddr::new(SecretKey::from_bytes(&[to; 32]).public()).with_relay_url(relay);
     // The agent has this connection long before that of the library.
-    let services = machine.endpoint.connect(to.clone(), CALLS).await?;
+    // Linked to a server that gives its place to another one.
+    let mut before = matches!(asks, "update" | "again").then_some(());
+    let services = loop {
+        let dial = machine.endpoint.connect(to.clone(), CALLS);
+        // The server may start later.
+        match tokio::time::timeout(Duration::from_secs(2), dial).await {
+            Ok(Ok(connection)) => {
+                if before.take().is_none() {
+                    break connection;
+                }
+                connection.closed().await;
+            }
+            _ => tokio::time::sleep(Duration::from_millis(200)).await,
+        }
+    };
     machine.links.follow(Use::Other, true, &services);
+    if asks == "later" || asks == "update" {
+        // As the welcome does.
+        ask(&machine.discovery)?;
+    }
     tokio::spawn({
-        let mut calls = machine.discovery.calls();
+        let discovery = machine.discovery.clone();
+        let mut calls = discovery.calls();
         async move {
-            while calls.changed().await.is_ok() {
-                if let Ok(mut stream) = services.open_uni().await {
-                    let _ = stream.write_all(b"!").await;
+            loop {
+                tokio::select! {
+                    Ok(()) = calls.changed() => tell(&services).await,
+                    Ok(_) = services.accept_uni() => discovery.call(),
+                    else => return,
                 }
             }
         }

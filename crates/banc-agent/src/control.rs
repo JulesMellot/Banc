@@ -139,7 +139,16 @@ impl Link {
                 });
             }
         }
-        Ways { server, peers }
+        let tries = self.discovery.tries().map(|(made, next)| local::Tries {
+            made,
+            next_secs: next.as_secs(),
+        });
+        Ways {
+            server,
+            peers,
+            tries,
+            server_outside: there,
+        }
     }
 
     /// Keeps the names that the server gave with the list of the team.
@@ -460,6 +469,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
             Ok(Some(ServerMessage::Outside { outside })) => {
                 link.server_outside.send_replace(outside);
             }
+            Ok(Some(ServerMessage::CallsWanted)) => link.discovery.call(),
             Ok(Some(ServerMessage::NewsWaiting)) => shared.news_notices.any(),
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,

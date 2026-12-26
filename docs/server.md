@@ -9,7 +9,7 @@ One process, three listeners:
 | Part | Default address | Role |
 |---|---|---|
 | HTTP API and web admin | `127.0.0.1:8080` (TCP) | Enrollment, server information, admin |
-| iroh endpoint | `0.0.0.0:443` (UDP) | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`), file cache when it has a quota (`banc/cache/1`, `banc/blobs/1`), and the exports of the [links](#links-to-watch-an-export), read from the depot |
+| iroh endpoint | UDP, another port at each start in the Docker image; 443 with `BANC_PUBLIC_IP` | Control channel with the agents (ALPN `banc/control/1`), tunnel to PostgreSQL (`banc/tunnel/1`), file cache when it has a quota (`banc/cache/1`, `banc/blobs/1`), and the exports of the [links](#links-to-watch-an-export), read from the depot |
 | iroh relay | `127.0.0.1:3340` (TCP), reached through the HTTP port | Relay of the team's iroh traffic, enrolled machines only |
 
 The server runs in Docker (`packaging/server/README.md`). TLS is terminated in front of it, by Coolify's proxy or by the Caddy of `packaging/server/compose.yaml`. The HTTP port carries everything: the API, the web admin, and the relay's `/relay`, `/ping` and `/generate_204` paths, which it forwards to the relay's local listener. UDP 443 does not have to be published: agents reach the server through the relay, then [directly](#direct-links-with-no-open-port).
@@ -107,9 +107,17 @@ They also have one in Europe, `euc1-1`, and one in Asia: on 2026-12-25, neither 
 - **What they see**: a public IP address, a port and the time. Not a name of the team, nor an iroh key, nor the domain of the server, nor who talks to whom.
 - **What they never get**: traffic. They also offer a relay, which Banc cannot use: they are in the relay map of iroh for the time of one question only, and their name answers for it alone. So iroh does not open their HTTPS port and cannot choose one as its relay, which `crates/banc-link/tests/discovery.rs` checks, also when the relay of the team is slow or absent.
 - **Two of them**, for when one is down, and to know whether the router gives the same port to everyone. If it does not, a direct link is rarely possible. Only over IPv4: an IPv6 address is already public.
-- **When**: at the start, after a change of network, and when a link falls back to the relay. Never at regular intervals.
+- **When**: at the start, after a change of network, and when a link falls back to the relay. As long as one stays relayed, the machine asks again, at the end every 15 to 30 minutes.
 
 **The server sends first.** A VPS often has no firewall. Its system then notes each packet from outside that nobody expects, and for 30 seconds and more it gives another port to what the container of Banc sends to the same place, so that the two never meet. So the server keeps its address for itself. A workstation says where it is through the relay, iroh on the server sends to it, and only then the workstation (`Request::Calling`) has the server show its address for two seconds.
+
+The server of 0.22.0 to 0.24.0 did not do so: `Discovery::called` was only set in the simulation, never in `banc-server`, which showed its address to everyone all the time. On a host without a firewall, workstations stayed relayed for good although their network was fine. `Registry::new` now sets it, and `a_call_has_the_other_relayed_machines_call_too` checks the real server.
+
+That alone is not enough with several machines. iroh shows an address to every connected machine at once, and gives it to one that connects at that moment. Such a machine would send first and spoil its own way in, and each of its tries would renew the trace. So nobody learns the address before the server has sent to them:
+
+- before it shows its address, or asks for it, the server has every relayed machine call (`CallsWanted`). It waits 2.5 seconds at most for them, and 8 for one that just arrived;
+- while the address is in sight, it ignores the first packet of a machine that has not called (`Discovery::admits`). iroh sends it again within a second or two. The same goes from the start until the first question is over;
+- it listens on another port at each start, unless `BANC_PUBLIC_IP` says that one is published. What the host remembers of the container before, or another program on UDP 443 (the proxy of Coolify, for HTTP/3), is then never in the way.
 
 `BANC_ADDRESS_DISCOVERY` changes them, for the server and every workstation: `off` for none, or up to four names separated by commas, each with an optional port. A service must speak the address discovery of QUIC as `iroh-relay` does. The server gives the list to the agents in the welcome (`discovery`), and tells them what it knows of its own router (`Outside`), only to say why a link is not direct.
 

@@ -156,11 +156,11 @@ Active collaborators updated 127.0.0.1,<identifier of the Mac>
 
 Banc therefore says it when two versions are in the library, and connects to a Resolve from the address of the colleague.
 
-**Seen by the user with one version on both** (Mac and PC on 21.1, Banc 0.21.1, 2026-12-25)
+**Seen by the user with one version on both** (Mac and PC on 21.2.0, Banc 0.21.1 on 2026-12-25, then 0.22.0 on 2026-12-26)
 
 - The chat goes both ways, and the changes of the other arrive, color grading included. The refused handshake of the two versions, or the address of the connection, explained the chat in one direction: both were corrected between the two tests, so which one did it is not known.
 - It also works with the Mac on the connection of a phone, away from the network of the PC.
-- A change of a timeline still takes long to show, or shows once the person changes page and comes back. The time was not measured.
+- Through the relay, a change of a timeline took very long to show, or showed once the person changed page and came back. The next day, with a [direct link to the server](workstation.md#direct-or-relayed) (27 to 34 ms, both machines on one home network) and the same Resolve, the user calls it "ultra fast". As far as this comparison shows, the delay came from the relayed path to the shared library. Neither was measured in seconds.
 
 **Said by Blackmagic's staff on their forum**: the ports go from 50059 to 50314, and Resolve takes the next one when one is busy.
 

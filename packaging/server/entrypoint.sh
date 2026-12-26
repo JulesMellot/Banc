@@ -63,7 +63,12 @@ case "$log_level" in
 esac
 
 public_addrs=""
+# Any free port, another one at each start: what the host remembers of the
+# container before, or of another program on UDP 443, cannot get in the way of
+# direct links. A published port must stay the same.
+iroh_listen="0.0.0.0:0"
 if [ -n "$public_ip" ]; then
+  iroh_listen="0.0.0.0:443"
   public_addrs="\"$public_ip:$iroh_port\""
 fi
 
@@ -94,7 +99,7 @@ admin_ui = "/usr/share/banc/admin"
 trusted_proxies = [$proxies]
 
 [iroh]
-listen = "0.0.0.0:443"
+listen = "$iroh_listen"
 public_addrs = [$public_addrs]
 address_discovery = "$address_discovery"
 

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::direct::Way;
+use crate::direct::{Outside, Way};
 use crate::keys::{Fingerprint, PublicKey};
 use crate::machine::{Inventory, MachineRole, PersonRole};
 use crate::packages::WorkstationReport;
@@ -451,6 +451,19 @@ pub struct Ways {
     /// `None`: not connected.
     pub server: Option<Way>,
     pub peers: Vec<PeerWay>,
+    /// The tries for a direct path, while a link is relayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tries: Option<Tries>,
+    /// What the server knows of its own way out.
+    #[serde(default)]
+    pub server_outside: Outside,
+}
+
+/// The tries for a direct path since the last thing that gave hope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tries {
+    pub made: usize,
+    pub next_secs: u64,
 }
 
 /// An open link to another machine of the team.

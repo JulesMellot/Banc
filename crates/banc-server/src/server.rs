@@ -11,8 +11,8 @@ use banc_proto::direct::{self, Host};
 use banc_proto::enroll::ServerInfo;
 use banc_proto::keys::{PublicKey, SecretKey};
 use banc_proto::{control, packages as delivery};
-use iroh::endpoint::presets;
-use iroh::protocol::Router as IrohRouter;
+use iroh::endpoint::{presets, IncomingAddr};
+use iroh::protocol::{IncomingFilterOutcome, Router as IrohRouter};
 use iroh::{Endpoint, RelayUrl};
 use tokio::sync::watch;
 
@@ -155,7 +155,19 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
         async move { discovery.keep(&endpoint, &links, always).await }
     });
     state.depots.connect(&endpoint, own_relay);
+    let admitted = state.connections.discovery.clone();
     let mut protocols = IrohRouter::builder(endpoint)
+        .incoming_filter(Arc::new(move |incoming| {
+            let from = match incoming.remote_addr() {
+                IncomingAddr::Relay { endpoint_id, .. } => Some(endpoint_id),
+                _ => None,
+            };
+            if admitted.admits(from) {
+                IncomingFilterOutcome::Accept
+            } else {
+                IncomingFilterOutcome::Ignore
+            }
+        }))
         .accept(control::ALPN, ControlProtocol::new(state.clone()))
         .accept(delivery::ALPN, PackagesProtocol::new(state.clone()));
     if state.library.is_some() {
