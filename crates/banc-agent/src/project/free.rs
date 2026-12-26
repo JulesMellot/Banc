@@ -22,6 +22,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::Context;
 use banc_blobs::Hash;
 use banc_platform::volume::{is_present, open_file, remove_file, Seen};
+use banc_proto::folders::Layout;
 use banc_proto::local::{
     Content, PlacedFile, ReleaseCheck, Request, Response, Standing, DEPOT_WAIT, RELEASE_PAGE,
 };
@@ -249,7 +250,10 @@ pub async fn plan(
         });
         let page: Vec<Shown> = left.by_ref().take(RELEASE_PAGE).collect();
         let request = Request::CanRelease {
-            files: page.iter().map(check).collect(),
+            files: page
+                .iter()
+                .map(|file| check(project.layout, file))
+                .collect(),
             wait_ms: DEPOT_WAIT.as_millis() as u64,
         };
         let Response::Standings { standings } = ask(socket, &request).await? else {
@@ -270,13 +274,13 @@ pub async fn plan(
     Ok(plan)
 }
 
-fn check(file: &Shown) -> ReleaseCheck {
+fn check(layout: Layout, file: &Shown) -> ReleaseCheck {
     ReleaseCheck {
         content: Content {
             hash: file.hash,
             size: file.stamp.size,
         },
-        original: Class::of(&file.path) == Class::Original,
+        original: layout.class_of(&file.path) == Class::Original,
     }
 }
 
@@ -287,11 +291,11 @@ fn usage(here: &Scan, index: &Index) -> Vec<Usage> {
             let ours = here
                 .files
                 .iter()
-                .filter(|(path, _)| Class::of(path) == class);
+                .filter(|(path, _)| index.layout.class_of(path) == class);
             let team = index
                 .team
                 .iter()
-                .filter(|(path, remote)| !remote.retired && Class::of(path) == class);
+                .filter(|(path, remote)| !remote.retired && index.layout.class_of(path) == class);
             Usage {
                 class,
                 here_files: ours.clone().count(),
@@ -437,6 +441,7 @@ async fn free_one(
         size: seen.size,
         project: project.id,
         revision: team.version.revision,
+        layout: project.layout,
     };
     match ask(socket, &request).await {
         Ok(Response::Standings { mut standings }) if standings.len() == 1 => {

@@ -240,10 +240,13 @@ pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<Project>> {
     let mut after = 0;
     loop {
         let request = Request::Project {
-            request: project::Request::List { after },
+            request: project::Request::List {
+                after,
+                numbered: true,
+            },
         };
         let Response::Project {
-            reply: project::Reply::Projects { projects },
+            reply: project::Reply::Projects { projects, .. },
         } = ask(socket, &request).await?
         else {
             anyhow::bail!("no list of projects");

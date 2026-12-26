@@ -482,9 +482,9 @@ fn client_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 /// Runs as the user. One JSON object per line: the window reads them.
 async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Result<u32> {
     let result = match action {
-        args::ProjectAction::List => project::list(socket)
-            .await
-            .map(|projects| serde_json::json!({ "type": "projects", "projects": projects })),
+        args::ProjectAction::List => project::list_all(socket).await.map(|(projects, behind)| {
+            serde_json::json!({ "type": "projects", "projects": projects, "behind": behind })
+        }),
         args::ProjectAction::Templates => project::templates(socket)
             .await
             .map(|templates| serde_json::json!({ "type": "templates", "templates": templates })),
@@ -552,6 +552,12 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             project::importable::away(&volume, &name)
                 .map(|away| serde_json::json!({ "type": "rushes", "rushes": { "away": away } }))
         }
+        args::ProjectAction::RefileExports { name, volume } => {
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            refile_exports(socket, &name, &volume)
+                .await
+                .map(|moved| serde_json::json!({ "type": "refiled", "moved": moved }))
+        }
         args::ProjectAction::Importable { name, volume } => {
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
             importable(socket, &name, &volume)
@@ -611,6 +617,15 @@ fn read_input<T: serde::de::DeserializeOwned>() -> Result<T, project::ProjectErr
             code: "bad_request".to_owned(),
             message: format!("reading the list of files: {error:#}"),
         })
+}
+
+async fn refile_exports(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+) -> Result<Vec<project::refile::Moved>, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    project::refile::refile(socket, volume, &found).await
 }
 
 async fn free_project(

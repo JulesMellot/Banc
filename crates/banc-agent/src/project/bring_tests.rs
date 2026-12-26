@@ -25,6 +25,7 @@ impl Bench {
                 created_at: 0,
                 archived_at: None,
                 erased: false,
+                layout: Default::default(),
             },
         };
         fs::create_dir(bench.volume()).unwrap();
@@ -238,6 +239,40 @@ fn everything_goes_to_its_place_and_the_sources_are_left_as_they_were() {
     let stamp = Stamp::of(&bench.here("Graphics/logo.png")).unwrap();
     let copied = ingest::copied(&bench.here(""));
     assert_eq!(copied["Graphics/logo.png"], (stamp, Hash::of(b"logo")));
+}
+
+#[test]
+fn a_numbered_project_gets_its_own_folders() {
+    let mut bench = Bench::new();
+    bench.project.layout = Layout::Numbered;
+    bench.drop("Tournage/J2/CamB/PRIVATE/M4ROOT/CLIP/C0001.MP4", b"one");
+    bench.drop("Musiques/theme.wav", b"music");
+    bench.drop("ambiance.wav", b"sound");
+    bench.drop("logo.png", b"logo");
+    let sources = ["Tournage", "Musiques", "ambiance.wav", "logo.png"];
+    let plan = bench.plan(&bench.wish(&sources)).unwrap();
+    let sounds = |group: &&Shown| group.kind == Kind::Sound;
+    // The person sees that a name decided.
+    assert!(plan.groups.iter().filter(sounds).any(|group| group.by_name));
+    assert!(plan
+        .groups
+        .iter()
+        .all(|group| sounds(&group) || !group.by_name));
+    assert!(
+        bench
+            .copy(bench.decided(&sources, |_| {}))
+            .unwrap()
+            .complete
+    );
+    assert_eq!(
+        bench.all(),
+        [
+            "01_RUSHES/D02/CAM_B/CARD_01/PRIVATE/M4ROOT/CLIP/C0001.MP4",
+            "02_AUDIO/MUSIC/theme.wav",
+            "02_AUDIO/ambiance.wav",
+            "03_GRAPHICS/logo.png",
+        ]
+    );
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //!
 //! What a copy is worth is not decided here: see [`crate::safety::rules`].
 
+use banc_proto::folders::Layout;
 use banc_proto::project::Class;
 use serde::Serialize;
 
@@ -51,8 +52,8 @@ pub enum Use {
 }
 
 impl Use {
-    pub fn of(path: &str) -> Self {
-        match Class::of(path) {
+    pub fn of(layout: Layout, path: &str) -> Self {
+        match layout.class_of(path) {
             Class::Original => Self::Original,
             Class::Media => Self::Media,
             Class::Export => Self::Export,
@@ -107,10 +108,10 @@ mod tests {
     #[test]
     fn what_matters_most_names_a_content() {
         let uses = [
-            Use::of("Rushes/a.mov"),
-            Use::of("Audio/a.wav"),
-            Use::of("Exports/a.mov"),
-            Use::of("Rushes/Proxy/a.mov"),
+            Use::of(Layout::Classic, "Rushes/a.mov"),
+            Use::of(Layout::Classic, "Audio/a.wav"),
+            Use::of(Layout::Classic, "Exports/a.mov"),
+            Use::of(Layout::Classic, "Rushes/Proxy/a.mov"),
             Use::Version,
             Use::Past,
         ];

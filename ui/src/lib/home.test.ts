@@ -231,6 +231,11 @@ describe('a machine', () => {
     ]);
   });
 
+  it('says that its Banc is too old for the new projects', () => {
+    const old = machine(1, { numbered_folders: false });
+    expect(keys(old, undefined, undefined, null)).toEqual(['machine.old_folders']);
+  });
+
   it('says that someone else in the library has a newer Resolve', () => {
     const older = machine(1, {
       older_resolve: {

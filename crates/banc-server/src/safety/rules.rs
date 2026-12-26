@@ -6,6 +6,7 @@
 //! disk is plugged in, and a depot read the file again in the last months.
 //! The others are not nothing, but nobody can promise them.
 
+use banc_proto::folders::Layout;
 use banc_proto::machine::Storage;
 use banc_proto::project::Class;
 use serde::Serialize;
@@ -30,8 +31,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn of(path: &str) -> Self {
-        match Class::of(path) {
+    pub fn of(layout: Layout, path: &str) -> Self {
+        match layout.class_of(path) {
             Class::Original => Self::Original,
             Class::Proxy => Self::Proxy,
             Class::Media | Class::Export => Self::Work,

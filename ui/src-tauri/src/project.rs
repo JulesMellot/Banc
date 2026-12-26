@@ -21,10 +21,19 @@ use crate::preferences::session_with;
 
 /// Progress of the synchronization, for the page.
 const PROGRESS: &str = "banc-sync";
+/// Instead of one field of the answer: all of it.
+const WHOLE: &str = "";
 
 #[tauri::command]
 pub async fn project_list() -> CommandResult<Value> {
-    run("project", vec!["list".to_owned()], "projects", |_| {}).await
+    run("project", vec!["list".to_owned()], WHOLE, |_| {}).await
+}
+
+/// Puts the exports of a folder like `Export` where the exports go.
+#[tauri::command]
+pub async fn project_refile(name: String) -> CommandResult<Value> {
+    let args = ["refile-exports", "--", &name].map(str::to_owned);
+    run("project", args.to_vec(), "moved", |_| {}).await
 }
 
 #[derive(Default, Serialize)]
@@ -343,6 +352,8 @@ fn read(output: impl BufRead, wanted: &str, progress: impl Fn(Value)) -> Command
         }
         if line["type"] == "progress" {
             progress(line);
+        } else if wanted == WHOLE {
+            return Ok(line);
         } else if let Some(answer) = line.get_mut(wanted) {
             return Ok(answer.take());
         }
@@ -369,6 +380,9 @@ mod tests {
         assert_eq!(report["published"], 2);
         assert_eq!(seen.borrow().len(), 1);
         assert_eq!(seen.borrow()[0]["progress"]["total"], 2);
+        let list = br#"{"type":"projects","projects":[],"behind":[{"user":"A"}]}"#;
+        let whole = read(&list[..], WHOLE, |_| {}).unwrap();
+        assert_eq!(whole["behind"][0]["user"], "A");
     }
 
     #[test]

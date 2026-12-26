@@ -217,6 +217,9 @@ fn group_lines(group: &Shown) -> Vec<String> {
         Some(Guess::Folder) => lines.push("a guess: the name of the folder".to_owned()),
         None => {}
     }
+    if group.by_name {
+        lines.push("a guess: music, voices or effects, by the names of the folders".to_owned());
+    }
     if let Some(code) = &group.error {
         lines.push(format!("NOT COPIED: {}", text::error(code, "")));
         return lines;

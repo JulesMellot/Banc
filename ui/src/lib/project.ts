@@ -1,6 +1,7 @@
 // What a project shows at first sight: decisions only, no component.
 import type { Apart, FileClass, Message, Presence, SyncReport, SyncState } from './agent';
 import type { Project } from './api';
+import { isSound } from './folders';
 import type { MessageKey } from './i18n';
 import { fileSize } from './manifest';
 import { whenText } from './when';
@@ -58,7 +59,7 @@ function trackOf(group: MediaGroup): TrackName | null {
     case 'original':
       return group.class;
     case 'media':
-      return group.folder.split('/')[0]?.toLowerCase() === 'audio' ? 'sound' : 'image';
+      return isSound(group.folder) ? 'sound' : 'image';
     default:
       // The exports have their own tab.
       return null;

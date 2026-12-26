@@ -27,7 +27,7 @@ pub struct Started {
     pub source: PathBuf,
     pub day: u16,
     pub camera: String,
-    /// In the project: `Rushes/D03/CamA/Carte01`.
+    /// In the project: `01_RUSHES/D03/CAM_A/CARD_01`.
     pub folder: String,
     pub files: usize,
     pub bytes: u64,

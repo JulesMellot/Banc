@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use banc_proto::folders::Layout;
 use banc_proto::news::{fitting, Event, News, NEWS_KEPT};
 use banc_proto::project::Class;
 use banc_proto::render::{Failure, Job, State};
@@ -14,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use tokio::sync::watch;
 
 use crate::state::AppState;
-use crate::store::{MachineRow, Result};
+use crate::store::{parse, MachineRow, Result};
 use crate::webhook;
 
 /// Older news are forgotten, in seconds: 30 days.
@@ -277,16 +278,19 @@ pub(crate) fn rushes_arrived(
     blob: i64,
 ) -> Result<()> {
     let mut query = db.prepare_cached(
-        "SELECT DISTINCT f.project_id, r.machine_id, f.path FROM project_files f
+        "SELECT DISTINCT f.project_id, r.machine_id, f.path, p.layout FROM project_files f
+         JOIN projects p ON p.id = f.project_id
          JOIN project_file_revisions r ON r.file_id = f.id AND r.revision = f.revision
          WHERE f.blob_id = ?1 AND f.retired_at IS NULL",
     )?;
     let rows = query.query_map([blob], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+        let layout: Layout = parse(row, 3)?;
+        let class = layout.class_of(&row.get::<_, String>(2)?);
+        Ok((row.get(0)?, row.get(1)?, class))
     })?;
-    let rows: Vec<(i64, i64, String)> = rows.collect::<rusqlite::Result<_>>()?;
-    for (project, machine, path) in rows {
-        if Class::of(&path) == Class::Original && !waits(db, depot, project, machine)? {
+    let rows: Vec<(i64, i64, Class)> = rows.collect::<rusqlite::Result<_>>()?;
+    for (project, machine, class) in rows {
+        if class == Class::Original && !waits(db, depot, project, machine)? {
             state
                 .connections
                 .news
@@ -301,16 +305,18 @@ pub(crate) fn rushes_arrived(
 /// way is answered at the first row.
 fn waits(db: &Connection, depot: i64, project: i64, machine: i64) -> Result<bool> {
     let mut query = db.prepare_cached(
-        "SELECT f.path FROM project_files f
+        "SELECT f.path, p.layout FROM project_files f
+         JOIN projects p ON p.id = f.project_id
          JOIN project_file_revisions r ON r.file_id = f.id AND r.revision = f.revision
          WHERE f.project_id = ?1 AND r.machine_id = ?2 AND f.retired_at IS NULL
-         AND f.path_key LIKE 'rushes/%' AND NOT EXISTS
+         AND f.path_key LIKE '%rush%/%' AND NOT EXISTS
          (SELECT 1 FROM blob_locations l WHERE l.blob_id = f.blob_id AND l.machine_id = ?3)
          ORDER BY f.change DESC",
     )?;
     let mut rows = query.query(params![project, machine, depot])?;
     while let Some(row) = rows.next()? {
-        if Class::of(&row.get::<_, String>(0)?) == Class::Original {
+        let layout: Layout = parse(row, 1)?;
+        if layout.class_of(&row.get::<_, String>(0)?) == Class::Original {
             return Ok(true);
         }
     }

@@ -8,7 +8,7 @@ import type {
   PackageState,
   Safety,
 } from './api';
-import { activeMachines, attention, share, verdict } from './overview';
+import { activeMachines, attention, behindOf, share, verdict } from './overview';
 
 function machine(id: number, name: string, revoked = false): Machine {
   return {
@@ -126,6 +126,24 @@ describe('attention', () => {
       true,
     );
     expect(items.map((item) => item.kind)).toEqual(['refused', 'resolve_mismatch']);
+  });
+
+  it('names the workstations too old for the numbered folders', () => {
+    const old = { ...machine(1, 'A'), numbered_folders: false };
+    const machines: Machine[] = [
+      old,
+      { ...machine(2, 'B'), numbered_folders: true },
+      // An older server says nothing, and a NAS needs no folders.
+      machine(3, 'C'),
+      { ...old, id: 4, name: 'NAS', role: 'depot' },
+      { ...old, id: 5, name: 'new', last_seen_at: null },
+      { ...old, id: 6, name: 'gone', revoked_at: 1 },
+    ];
+    expect(behindOf(machines)).toEqual([{ user: 'Camille', machine: 'A' }]);
+    const items = (hasNumbered: boolean) =>
+      attention(machines, [], view(3), true, null, undefined, null, hasNumbered);
+    expect(items(false)).toEqual([]);
+    expect(items(true)).toEqual([{ kind: 'old_folders', severity: 'warn', machine: 'A' }]);
   });
 
   it('warns about the backups, but asks for the admin key alone', () => {

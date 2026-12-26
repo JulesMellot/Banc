@@ -2,7 +2,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import type { Commands } from '../lib/agent';
+  import { behindText, type Commands } from '../lib/agent';
   import type { ProjectTemplate } from '../lib/api';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
@@ -26,6 +26,7 @@
   let creating = $state(false);
   let error = $state('');
 
+  const late = $derived(behindText(projects.behind, 'new'));
   const first = $derived(projects.list !== null && projects.active.length === 0);
 
   onMount(async () => {
@@ -76,6 +77,7 @@
         </select>
       </label>
     {/if}
+    {#if late}<p class="warn">{t(late.key, late.values)}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
     <div>
       <button

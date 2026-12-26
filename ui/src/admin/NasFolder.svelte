@@ -3,7 +3,17 @@
   import { onMount, untrack } from 'svelte';
 
   import type { Depot, DepotEntry } from '../lib/api';
-  import { isFlat, lack, orderOf, sorted, split, stateLine, type Line } from '../lib/depot';
+  import {
+    isFlat,
+    lack,
+    nearExports,
+    orderOf,
+    sorted,
+    split,
+    stateLine,
+    type Line,
+  } from '../lib/depot';
+  import { foldersOf } from '../lib/folders';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import { hrefOf, type NasRoute, type Sort } from '../lib/routes';
@@ -27,6 +37,8 @@
   const order = $derived(orderOf(route));
   const folder = $derived(split(route.folder ?? ''));
   const page = $derived(listing.page);
+  const of = $derived(team.projects.find((one) => one.id === route.project));
+  const near = $derived(flat || !page ? null : nearExports(of, route.folder ?? '', page.entries));
   const project = $derived(
     page?.project?.name ??
       team.projects.find((one) => one.id === route.project)?.title ??
@@ -221,6 +233,10 @@
     </a>
   {/if}
 </div>
+
+{#if near !== null && of}
+  <p class="warn wide">{t('nas.near_exports', { near, folder: foldersOf(of).exports })}</p>
+{/if}
 
 {#if page && page.entries.length > 0}
   <table class="lines">

@@ -59,6 +59,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
         Command::Who => project::who(options),
         Command::Projects => project::list(options),
         Command::New { name } => project::create(options, &name),
+        Command::RefileExports { name } => project::refile_exports(options, &name),
         Command::Sync {
             name,
             originals,

@@ -263,7 +263,7 @@ The first page of the web admin answers this question (`banc_server::safety`, an
 
 | Content | Safe with |
 |---|---|
-| Rush (`Rushes/`) | Two machines |
+| Rush (`01_RUSHES/`) | Two machines |
 | Other media, exports, versions | The depot, or two machines |
 | Proxy | Nothing: it is made again from its original |
 

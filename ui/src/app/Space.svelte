@@ -1,7 +1,6 @@
 <!-- The space a project takes here, given back on a click, file by file proven. -->
 <script lang="ts">
   import {
-    classOf,
     keptGroups,
     totalSize,
     type Commands,
@@ -11,6 +10,7 @@
     type KeptFile,
     type SyncProgress,
   } from '../lib/agent';
+  import { classOf, type Layout } from '../lib/folders';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
@@ -19,6 +19,7 @@
   let {
     banc,
     project,
+    layout,
     now,
     old,
     progress,
@@ -28,6 +29,7 @@
   }: {
     banc: Commands;
     project: string;
+    layout: Layout;
     now: number;
     /** Not opened here for a long time: its space is offered, never taken. */
     old: boolean;
@@ -44,7 +46,7 @@
   /** Resolve needs the proxies and the media: they are left out at first. */
   let chosen = $state<Record<FileClass, boolean>>(choices());
 
-  const files = $derived((plan?.files ?? []).filter((file) => chosen[classOf(file.path)]));
+  const files = $derived((plan?.files ?? []).filter((file) => chosen[classOf(layout, file.path)]));
 
   function choices(): Record<FileClass, boolean> {
     return { original: true, export: true, proxy: false, media: false };
@@ -119,7 +121,7 @@
       <table>
         <tbody>
           {#each plan.usage as usage (usage.class)}
-            {@const free = plan.files.filter((file) => classOf(file.path) === usage.class)}
+            {@const free = plan.files.filter((file) => classOf(layout, file.path) === usage.class)}
             {#if usage.team_files > 0 || usage.here_files > 0}
               <tr>
                 <td><strong>{t(`free.class.${usage.class}`)}</strong></td>

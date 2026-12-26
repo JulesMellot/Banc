@@ -154,7 +154,7 @@ S'il est vraiment perdu, révoquez-le, puis installez-en un nouveau. Laissez les
 
 ## Mettre à jour
 
-- _Les postes_ : chaque personne clique sur **Installer la mise à jour**. La page de chaque machine, dans **Équipe**, montre sa version.
+- _Les postes_ : chaque personne clique sur **Installer la mise à jour**. La page de chaque machine, dans **Équipe**, montre sa version. Un poste trop ancien ne voit pas les nouveaux projets : l'accueil le nomme.
 - _Le serveur et le NAS_ ne se mettent pas à jour seuls : [serveur](../../packaging/server/README.md#updating), [NAS](../../packaging/depot/README.md#updating). Mettez-les à jour ensemble, avant les postes. La version du serveur est en bas du menu, avec sa date dans **Réglages**. L'**Accueil** le dit quand un poste est plus récent que lui.
 
 ## En cas de problème

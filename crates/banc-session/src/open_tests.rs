@@ -177,6 +177,7 @@ impl Fake {
             created_at: 0,
             archived_at: None,
             erased: false,
+            layout: Default::default(),
         }
     }
 

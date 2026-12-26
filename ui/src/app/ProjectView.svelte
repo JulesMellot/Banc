@@ -7,7 +7,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { onMount, untrack } from 'svelte';
 
-  import type { Commands } from '../lib/agent';
+  import { behindText, type Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
   import { t } from '../lib/i18n';
   import { isAllAtNas, standing, whoIsIn } from '../lib/project';
@@ -74,6 +74,9 @@
       .filter((one) => one !== null)
       .map((one) => t(one.key, one.values))
       .join(' '),
+  );
+  const late = $derived(
+    archived || project.layout !== 'numbered' ? null : behindText(projects.behind, 'this'),
   );
   const opening = $derived(projects.isDoing('open', project));
 
@@ -174,6 +177,7 @@
       />
     </div>
   {/if}
+  {#if late}<p class="warn">{t(late.key, late.values)}</p>{/if}
   <ProjectNews {projects} {project} {media} {resolveOpen} {seen} {onSeen} />
   {#if here && !archived}
     <ExistingNote {banc} {project} {shown} disabled={projects.busy} onSee={onExisting} />
@@ -213,6 +217,7 @@
           {banc}
           {projects}
           {project}
+          {mayRetire}
           {resolveOpen}
           shown={shown && tab === one}
           {onRenders}

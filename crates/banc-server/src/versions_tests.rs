@@ -71,6 +71,7 @@ fn numbers_belong_to_a_project() {
         Request::Create {
             name,
             template: None,
+            layout: Default::default(),
         },
     ) else {
         panic!("project expected");

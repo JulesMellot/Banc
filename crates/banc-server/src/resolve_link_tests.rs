@@ -101,6 +101,7 @@ fn what_cannot_be_recorded() {
     let create = Request::Create {
         name: "Clip".to_owned(),
         template: None,
+        layout: Default::default(),
     };
     let Reply::Created { project } = team.ask(PAUL, create) else {
         panic!("project expected");
@@ -147,7 +148,14 @@ fn a_project_keeps_the_settings_it_was_created_with() {
     };
     let mut create = |template| {
         let name = "Clip".to_owned();
-        team.ask(PAUL, Request::Create { name, template })
+        team.ask(
+            PAUL,
+            Request::Create {
+                name,
+                template,
+                layout: Default::default(),
+            },
+        )
     };
     assert_eq!(create(Some(99)), refused(Refusal::UnknownTemplate));
     let Reply::Created { project } = create(Some(templates[0].id)) else {

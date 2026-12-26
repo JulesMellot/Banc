@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use banc_agent::project::free::{Freed, Kept, Plan, Reason};
 use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
 use banc_agent::project::media::Media;
+use banc_agent::project::refile::Moved;
 use banc_agent::project::{IssueKind, Report};
 use banc_proto::collaborators::{Apart, OlderResolve};
 use banc_proto::local::{Request, Response, VolumeState};
-use banc_proto::project::{self, Class, Presence, Project, Reply};
+use banc_proto::project::{self, Behind, Class, Presence, Project, Reply};
 use serde_json::{json, Value};
 
 use crate::args::{Card, Options};
@@ -67,7 +68,48 @@ pub fn list(options: &Options) -> anyhow::Result<Exit> {
         return Ok(Exit::Failed);
     };
     if !options.json {
-        out::line(&project_table(&part(&answer, "projects")?))?;
+        let projects: Vec<Project> = part(&answer, "projects")?;
+        out::line(&project_table(&projects))?;
+        let behind: Vec<Behind> = part(&answer, "behind").unwrap_or_default();
+        for line in behind_lines(&projects, &behind) {
+            out::line(&line)?;
+        }
+    }
+    Ok(Exit::Good)
+}
+
+/// Who does not see the projects with the numbered folders.
+fn behind_lines(projects: &[Project], behind: &[Behind]) -> Vec<String> {
+    let mut hidden = projects.iter().filter(|one| !one.layout.is_classic());
+    if hidden.next().is_none() {
+        return Vec::new();
+    }
+    let line = |one: &Behind| {
+        format!(
+            "{} ({}) does not see the projects with numbered folders: update Banc there.",
+            one.user, one.machine
+        )
+    };
+    behind.iter().map(line).collect()
+}
+
+/// Only the list of the project changes, and a retired file can come back:
+/// there is nothing to agree to.
+pub fn refile_exports(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let call = agent(options, &["project", "refile-exports"])
+        .volume(options)
+        .args(&["--", name]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        let moved: Vec<Moved> = part(&answer, "moved")?;
+        if moved.is_empty() {
+            out::line("Every export is in its folder.")?;
+        }
+        for one in moved {
+            out::line(&format!("{} is now {}", one.from, one.to))?;
+        }
     }
     Ok(Exit::Good)
 }
@@ -636,6 +678,25 @@ mod tests {
             "changed": ["b.mov"], "changed_total": 1, "left_out": [], "left_out_total": 0
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn who_does_not_see_a_project_is_named() {
+        let project = |layout: &str| -> Project {
+            serde_json::from_value(json!({
+                "id": 1, "uid": "u", "name": "Film", "files": 0, "bytes": 0, "at_depot": 0,
+                "created_at": 0, "layout": layout
+            }))
+            .unwrap()
+        };
+        let behind = [Behind {
+            user: "Paul".to_owned(),
+            machine: "PC".to_owned(),
+        }];
+        assert!(behind_lines(&[project("classic")], &behind).is_empty());
+        let lines = behind_lines(&[project("classic"), project("numbered")], &behind);
+        assert!(lines[0].starts_with("Paul (PC) does not see"), "{lines:?}");
+        assert!(behind_lines(&[project("numbered")], &[]).is_empty());
     }
 
     /// The words that make someone erase a card.

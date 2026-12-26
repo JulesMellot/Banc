@@ -104,7 +104,7 @@ pub enum Listed {
     OtherProject,
 }
 
-/// A clip whose file is in a `Rushes` folder, of this project or not.
+/// A clip whose file is in a folder of rushes, of this project or not.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Rush {
     pub id: String,

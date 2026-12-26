@@ -8,7 +8,7 @@ export type Attention =
   | { kind: 'no_admin_key'; severity: Severity }
   | { kind: 'unpublished'; severity: Severity }
   | { kind: 'server_older'; severity: Severity; version: string; machine: string; newer: string }
-  | { kind: 'refused'; severity: Severity; machine: string }
+  | { kind: 'refused' | 'old_folders'; severity: Severity; machine: string }
   | { kind: 'resolve_mismatch'; severity: Severity; machine: string; version: string }
   | {
       kind: 'older_resolve';
@@ -78,6 +78,18 @@ export function activeMachines(machines: Machine[]): Machine[] {
   return machines.filter((machine) => machine.revoked_at === null);
 }
 
+/** The workstations whose Banc is too old for the projects with numbered
+ * folders. A NAS is told contents and no folders: it keeps them all the same.
+ * An older server says nothing of it, and a new machine has not spoken yet. */
+export function behindOf(machines: Machine[]): { user: string; machine: string }[] {
+  return activeMachines(machines)
+    .filter(isBehind)
+    .map((one) => ({ user: one.user_name, machine: one.name }));
+}
+
+export const isBehind = (machine: Machine): boolean =>
+  machine.role !== 'depot' && machine.numbered_folders === false && machine.last_seen_at !== null;
+
 /** `0.0.0` is a build without a number: nothing can be said of it. */
 function numbersOf(version: string): number[] | null {
   const found = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
@@ -119,6 +131,8 @@ export function attention(
   /** `null`: the server could not say. `undefined`: not known yet. */
   safety?: Safety | null,
   server: About | null = null,
+  /** Someone made a project with numbered folders. */
+  hasNumbered = false,
 ): Attention[] {
   const items: Attention[] = [];
   if (!hasAdminKey) {
@@ -142,6 +156,9 @@ export function attention(
   }
   const published = manifest?.published?.version ?? null;
   for (const machine of activeMachines(machines)) {
+    if (hasNumbered && isBehind(machine)) {
+      items.push({ kind: 'old_folders', severity: 'warn', machine: machine.name });
+    }
     const older = machine.older_resolve;
     if (older) {
       items.push({

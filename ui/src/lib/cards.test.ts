@@ -94,6 +94,10 @@ describe('may the card be formatted', () => {
 describe('the cards', () => {
   it('have the name of their folder', () => {
     expect(cardName(card()).values).toEqual({ camera: 'A', card: '02' });
+    expect(cardName(card({ folder: '01_RUSHES/D03/CAM_A/CARD_04' })).values).toEqual({
+      camera: 'A',
+      card: '04',
+    });
     expect(cardName(card({ folder: 'Rushes/D03/CamA' })).key).toBe('ingest.name_only');
   });
 

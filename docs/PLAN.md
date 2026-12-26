@@ -158,17 +158,17 @@ Confirmed by P1 (`docs/prototypes.md`):
 
 ### Folder tree, created and maintained by Banc
 
-Nobody creates a folder by hand.
+Nobody creates a folder by hand. New projects have these names since 2026-12-26 (lot 8.22). Those made before keep `Rushes`, `Audio`, `Graphics`, `Media` and `Exports` for good: see [the folders of a project](projects.md#the-folders-of-a-project).
 
 ```
 /Volumes/Banc/<project>/          (B:\<project>\ on Windows)
-  Rushes/D03/CamA/Carte01/A001.braw      class original (D03: shoot day 3)
-  Rushes/D03/CamA/Carte01/Proxy/A001.mov class proxy
-  Audio/                                 class media
-  Graphics/                              class media
-  Media/                                 class media (videos added outside ingest)
-  Exports/                               class export
-  .banc/                                 local metadata, never published
+  01_RUSHES/D03/CAM_A/CARD_01/A001.braw       class original (D03: shoot day 3)
+  01_RUSHES/D03/CAM_A/CARD_01/Proxy/A001.mov  class proxy
+  02_AUDIO/MUSIC, VOICE, SFX                  class media
+  03_GRAPHICS/                                class media
+  04_VIDEOS/                                  class media (videos added outside ingest)
+  05_EXPORTS/                                 class export
+  .banc/                                      local metadata, never published
 ```
 
 ### Settings enforced in every Resolve project
@@ -176,9 +176,9 @@ Nobody creates a folder by hand.
 Applied by script at creation, checked at every opening, restored if someone changes them:
 
 - proxies generated in `Proxy` subfolders next to the originals;
-- default render destination in `Exports/`;
+- default render destination in `05_EXPORTS/`;
 - render cache and gallery stills on the workstation's local disk, outside the Banc volume;
-- Fusion renders and "Render in Place" in `Media/`.
+- Fusion renders and "Render in Place" in `04_VIDEOS/`.
 
 ## 5. Files
 
@@ -307,7 +307,7 @@ Anything can be dropped at once on the project (lot 8.7): Banc sorts it into car
 
 Or one card, with the "Add rushes" button in Banc:
 
-1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `Rushes/D03/CamA/Carte01/`, one folder per card, whose number it chooses (decided 2026-12-24), keeping the card's original structure.
+1. Choice of source (card, disk, folder), shoot day and camera. Banc files them under `01_RUSHES/D03/CAM_A/CARD_01/`, one folder per card, whose number it chooses (decided 2026-12-24), keeping the card's original structure.
 2. Copy verified by hash. The card is never modified. A report is kept in `.banc/`.
 3. Originals sent to the depot.
 4. Clips imported into the open project by script, into bins by day, camera and card, without a click ([once for the whole team](ingest.md#once-for-the-whole-team)).
@@ -331,7 +331,7 @@ It catches any file that entered the project by another route, for example music
 
 1. **When.** Only while Resolve is open on a Banc project. New clips come with the one observation of Resolve a minute (decided 2026-12-23, instead of a trigger on the clip count and a pass every 5 minutes).
 2. **What.** The session helper reads the path of the clips added since the last pass (`GetClipProperty("File Path")`). It never walks the whole project again; it keeps an index of clips already seen.
-3. **Copy.** A clip outside the Banc volume is copied into the project: `Audio/` for sound, `Graphics/` for images, `Media/` for videos.
+3. **Copy.** A clip outside the Banc volume is copied into the project: `02_AUDIO/` for sound, `03_GRAPHICS/` for images, `04_VIDEOS/` for videos.
 4. **Replacement.** Banc points the clip at the copy (`MediaPoolItem.ReplaceClip`). The timeline does not move.
 5. **Publication** as class `media`, hence automatic distribution.
 
@@ -405,7 +405,7 @@ The database is not enough: with a project open in collaboration on two machines
 
 A render machine is a bonus. Everything works without one.
 
-- **Intercepted local render.** While Resolve is open, the session helper follows the render queue (`GetRenderJobList`, `GetRenderJobStatus`). When a render finishes, Banc publishes the file as class `export` with the timeline, author and date, and notifies the team. A render made outside `Exports/` is copied there. Renders in several files are listed, not copied (lot 6.1).
+- **Intercepted local render.** While Resolve is open, the session helper follows the render queue (`GetRenderJobList`, `GetRenderJobStatus`). When a render finishes, Banc publishes the file as class `export` with the timeline, author and date, and notifies the team. A render made outside `05_EXPORTS/` is copied there. Renders in several files are listed, not copied (lot 6.1).
 - **Deferred render.** "Render later" queues the render on the user's workstation. It starts at a chosen time, as soon as the workstation is idle: Resolve closed, and nobody at the keyboard for 5 minutes.
 - **Delegated render.** A workstation can declare itself available for other people's renders (at night, or when idle). Banc first fetches the timeline's originals there, then starts the render.
 - **Dedicated machine**, if there is one: same mechanism, always preferred.
@@ -472,7 +472,7 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 | Proxy generation | The API renders timelines, not clips: one temporary timeline, named `Banc proxy ...`, and one job per clip, DNxHR LB in `.mov`, format set in the project template. Only this job is started, by its identifier. | List the clips that failed; accept proxies made with any other tool, or by hand in Deliver, in `Proxy/`: the same button checks and links them |
 | Following a render that hides the library | The project known before the render, by its identifier. Reading only, and `StopRendering` for a render proven to be Banc's | Only "Resolve renders" is known: the uploads wait, the rest follows the end |
 | Render settings of the person | There is no `GetRenderSettings`. A job that is never started and a temporary preset hold them; they are loaded again before our render starts, and compared by adding a second job | No other proxy on this version of Resolve until a person says so |
-| Following renders | Percentage, error field and a file that no longer changes, never the translated status. A queue that does not answer proves nothing | The user drops the file in `Exports/` |
+| Following renders | Percentage, error field and a file that no longer changes, never the translated status. A queue that does not answer proves nothing | The user drops the file in `05_EXPORTS/` |
 | Comments of an export in the timeline | `AddMarker` with custom data; a still placed by `AppendToTimeline` on a track made by `AddTrack`, read back; `SetTrackEnable` off in the renders of Banc | Markers only, with the address of the drawing. Without a way to turn the track off, the pictures are taken out of the temporary project |
 | Starting Resolve for a render | Normal start in an open user session, no `-nogui` | The job returns to the queue |
 | Rendering a version | Imported under a name that nobody else has, rendered, deleted. Found again by its name and identifier | A project that is not surely ours stays in the library, and the render fails |
@@ -570,7 +570,7 @@ Acceptance:
 
 Acceptance:
 - A project created and filled on a Mac opens on Windows and Linux with its proxies linked.
-- Music dragged from Downloads into the timeline ends up in `Audio/`, published, with no change in the timeline.
+- Music dragged from Downloads into the timeline ends up in `02_AUDIO/`, published, with no change in the timeline.
 - A project of the local database never appears in Banc.
 
 ### Phase 5. Collaboration
@@ -588,13 +588,13 @@ Acceptance:
 
 ### Phase 6. Rendering
 
-- Intercepted local render and publication in `Exports/`.
+- Intercepted local render and publication in `05_EXPORTS/`.
 - Deferred render.
 - Render delegated to a volunteer workstation or a dedicated machine.
 - Notifications.
 
 Acceptance:
-- A render started by hand in Resolve appears in `Exports/` for its author and in the project list for the others.
+- A render started by hand in Resolve appears in `05_EXPORTS/` for its author and in the project list for the others.
 - A deferred render starts at the scheduled time.
 - A machine missing a required plugin does not receive the render.
 

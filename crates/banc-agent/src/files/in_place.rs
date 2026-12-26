@@ -47,8 +47,9 @@ impl Files {
                 size,
                 project,
                 revision,
+                layout,
             } => self
-                .release(&file, size, project, revision)
+                .release(&file, size, project, (revision, layout))
                 .await
                 .map(|standing| Response::Standings {
                     standings: vec![standing],

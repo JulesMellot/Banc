@@ -19,6 +19,7 @@ use banc_platform::paths::ResolveDirs;
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
 use banc_proto::detect::{DetectEntry, DetectRule};
+use banc_proto::folders::Layout;
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{
@@ -1344,12 +1345,20 @@ mod command;
 mod consolidate;
 #[path = "agent/existing.rs"]
 mod existing;
+#[path = "agent/folders.rs"]
+mod folders;
 #[path = "agent/free.rs"]
 mod free;
 #[path = "agent/media.rs"]
 mod media;
 #[path = "agent/renders.rs"]
 mod renders;
+
+fn make_classic(server: &Server) {
+    let db = server.running.state.db();
+    db.execute("UPDATE projects SET layout = 'classic'", [])
+        .unwrap();
+}
 
 /// Two workstations with a volume each, and the depot.
 struct Studio {
@@ -1381,9 +1390,13 @@ impl Studio {
             std::fs::create_dir(dir.path().join(name).join("volume")).unwrap();
             agents.push(agent);
         }
-        let project = project::create(&agents[0].socket, "Film", None)
+        let mut project = project::create(&agents[0].socket, "Film", None)
             .await
             .unwrap();
+        assert_eq!(project.layout, Layout::Numbered);
+        // As an older Banc made it: `folders.rs` has the tests of the others.
+        make_classic(&server);
+        project.layout = Layout::Classic;
         Self {
             server,
             dir,

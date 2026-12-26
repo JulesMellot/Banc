@@ -6,7 +6,7 @@ A person is told once, by a notification of their system, when a render ended, w
 
 | Event | On which workstation | On the webhook |
 |---|---|---|
-| Render made in Resolve, published in `Exports/` | The one that rendered it | Yes |
+| Render made in Resolve, published in `05_EXPORTS/` | The one that rendered it | Yes |
 | Render of the queue, done or failed, with what is missing | The one that asked | Yes |
 | Render cancelled by a person | Nobody | No |
 | Render cancelled because its project was archived | The one that asked | Yes |

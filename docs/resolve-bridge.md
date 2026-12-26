@@ -213,7 +213,7 @@ Six commands, in `rushes.py` and `banc_resolve::rushes`. [Adding rushes](ingest.
 | Command | What it does |
 |---|---|
 | `import_rushes` | Adds verified entries to the bins of their folders, several folders in a call: a card with its subfolders in one bin, or each folder in its own. Stops after `seconds` and says that there is `more`. Puts the bin and the selected clip of the person back. With `quiet`, answers `Selecting` and does nothing while several clips are selected. Says what became of each file: in the Media Pool, refused, not read, or left `apart` because the rest of its entry was imported before. `later` names the bins that Resolve does not make or fill |
-| `rushes` | Reads the clips of `Rushes/`: path, frames, frame rate, size, proxy, LUT |
+| `rushes` | Reads the clips of the folder of the rushes, in [any layout](projects.md#the-folders-of-a-project): path, frames, frame rate, size, proxy, LUT |
 | `start_proxy` | Makes the temporary bin and timeline, adds the job, puts the settings back, starts the job |
 | `follow_proxy` | Percentage and error of one job, by its identifier |
 | `sweep_proxy` | Removes what carries a tag: jobs, timeline, bin, preset. Stops a render only with `stop`, and only if no job but ours can be running |

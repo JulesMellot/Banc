@@ -45,6 +45,8 @@ pub(crate) struct Wanted<'a> {
     /// The team changes its version of Resolve: a render would keep people
     /// waiting, or upgrade the shared library with nobody there.
     pub held: bool,
+    /// The project has the numbered folders.
+    pub numbered: bool,
 }
 
 /// A machine, as the server knows it at this moment.
@@ -60,12 +62,18 @@ pub(crate) struct Candidate {
     pub rendering: bool,
     pub resolve: Option<String>,
     pub report: Option<WorkstationReport>,
+    /// Its Banc knows the numbered folders.
+    pub numbered: bool,
 }
 
 /// Why this machine cannot take the job, `None` if it can.
 pub(crate) fn obstacle(wanted: &Wanted<'_>, machine: &Candidate) -> Option<Obstacle> {
     if !machine.connected {
         return Some(Obstacle::Offline);
+    }
+    // Too old to see the project at all.
+    if wanted.numbered && !machine.numbered {
+        return Some(Obstacle::Silent);
     }
     if wanted.held {
         return Some(Obstacle::Switchover);

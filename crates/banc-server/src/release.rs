@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
+use banc_proto::folders::Layout;
 use banc_proto::hash::Hash;
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
@@ -17,7 +18,7 @@ use banc_proto::services::{Holder, Reply, MAX_ADDRS, MAX_HOLDERS};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::projects::current;
-use crate::store::{MachineRow, Result};
+use crate::store::{parse, MachineRow, Result};
 
 /// Longest name of a machine shown to a person, so that a page of them fits
 /// in a control frame.
@@ -160,10 +161,14 @@ pub(crate) fn release(
 /// Whether a rush anywhere has this content: the path given by the machine
 /// is not enough to say that a content matters less.
 fn is_original(db: &Connection, blob: i64) -> Result<bool> {
-    let mut query = db.prepare("SELECT path FROM project_files WHERE blob_id = ?1")?;
-    let paths = query.query_map([blob], |row| row.get::<_, String>(0))?;
+    let mut query = db.prepare(
+        "SELECT f.path, p.layout FROM project_files f JOIN projects p ON p.id = f.project_id
+         WHERE f.blob_id = ?1",
+    )?;
+    let paths = query.query_map([blob], |row| Ok((row.get::<_, String>(0)?, parse(row, 1)?)))?;
     for path in paths {
-        if Class::of(&path?) == Class::Original {
+        let (path, layout): (_, Layout) = path?;
+        if layout.class_of(&path) == Class::Original {
             return Ok(true);
         }
     }

@@ -1,6 +1,7 @@
 // What the pages of the NAS say, and in which order.
 import type {
   Depot,
+  DepotEntry,
   DepotExpected,
   DepotPage,
   DepotProject,
@@ -9,6 +10,7 @@ import type {
   DepotTotals,
   DepotUse,
 } from './api';
+import { isNearExports, type Layout } from './folders';
 import { t, type MessageKey } from './i18n';
 import { fileSize } from './manifest';
 import type { NasRoute, Sort } from './routes';
@@ -17,6 +19,24 @@ import { whenText } from './when';
 export interface Line {
   text: string;
   tone: '' | 'muted' | 'warn' | 'bad';
+}
+
+/** The folder of this page, or in it, that looks like the one of the exports
+ * and is not: its files cannot be shared. */
+export function nearExports(
+  project: { layout?: Layout } | undefined,
+  folder: string,
+  entries: DepotEntry[],
+): string | null {
+  if (project === undefined) {
+    return null;
+  }
+  const layout = project.layout ?? 'classic';
+  const seen =
+    folder === ''
+      ? entries.flatMap((entry) => (entry.kind === 'folder' ? [entry.name] : []))
+      : [folder.split('/')[0] ?? ''];
+  return seen.find((name) => isNearExports(layout, name)) ?? null;
 }
 
 /** The NAS of the address, or the first one. `null`: not in the team any more. */

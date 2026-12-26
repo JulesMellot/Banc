@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use banc_platform::fs::rename_new;
+use banc_proto::folders::Layout;
 use banc_proto::local::VolumeState;
 use banc_proto::project::{self, valid_name, valid_path, LOCAL_DIR, PROXIES};
 use banc_proto::services::PAGE;
@@ -29,6 +30,7 @@ use banc_resolve::rushes::{
 use serde::{Deserialize, Serialize};
 
 use crate::consolidation::{inside, read_json, write_json};
+use crate::folders;
 use crate::originals::run_listed;
 use crate::presence::team_library;
 use crate::versions::{self, is_synchronized, linked, reason};
@@ -352,10 +354,10 @@ fn unsuited(path: &str, clip: &Rush, original: &Path) -> Option<&'static str> {
 }
 
 /// A picture that moves, in the rushes of this project, without a proxy.
-fn wants_proxy(path: &str, clip: &Rush) -> bool {
+fn wants_proxy(layout: Layout, path: &str, clip: &Rush) -> bool {
     let extension = path.rsplit_once('.').map(|(_, end)| end.to_lowercase());
     let is_still = extension.is_some_and(|end| STILLS.contains(&&*end)) && !path.contains('[');
-    project::Class::of(path) == project::Class::Original
+    layout.class_of(path) == project::Class::Original
         && !clip.proxy
         && clip
             .size
@@ -372,10 +374,12 @@ fn sort_out(
     away: &[String],
     format: ProxyFormat,
 ) -> Work {
+    let layout = folders::layout(&volume.join(name));
     let mut work = Work::default();
     let mut files: BTreeMap<String, Vec<&Rush>> = BTreeMap::new();
     for clip in clips {
-        if let Some(path) = inside(&clip.path, volume, name).filter(|path| wants_proxy(path, clip))
+        if let Some(path) =
+            inside(&clip.path, volume, name).filter(|path| wants_proxy(layout, path, clip))
         {
             files.entry(path).or_default().push(clip);
         }

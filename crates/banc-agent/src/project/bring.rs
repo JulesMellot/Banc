@@ -15,6 +15,7 @@ use std::time::SystemTime;
 
 use anyhow::Context;
 use banc_blobs::Hash;
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::Project;
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +102,10 @@ pub struct Shown {
     pub names: Vec<String>,
     /// Why Banc thinks that these are rushes. `None` if it is sure.
     pub guess: Option<Guess>,
+    /// Some sounds go with the music, the voices or the effects because of
+    /// the names of their folders.
+    #[serde(default)]
+    pub by_name: bool,
     pub day_from: DayFrom,
     pub camera_known: bool,
     pub may_go: Vec<Goes>,
@@ -307,6 +312,7 @@ struct Sorted {
     drops: Drops,
     groups: Vec<(Group, Choice)>,
     mark: Hash,
+    layout: Layout,
 }
 
 impl Sorted {
@@ -342,6 +348,7 @@ impl Sorted {
             groups: groups.into_iter().zip(choices).collect(),
             drops,
             mark,
+            layout: project.layout,
         })
     }
 
@@ -366,12 +373,12 @@ impl Sorted {
     fn assets<'a>(
         &'a self,
         group: &'a Group,
-        folder: &'a str,
+        folder: Folder,
     ) -> impl Iterator<Item = Result<Asset, String>> + 'a {
         group.files.iter().map(move |(number, path)| {
             let drop = &self.drops.dropped[*number];
             let from = inside(&drop.root, path);
-            match target(drop, path, folder) {
+            match target(self.layout, drop, path, folder) {
                 Some(target) => Ok(Asset {
                     from,
                     stamp: drop.files[path],
@@ -401,6 +408,7 @@ impl Sorted {
                 .map(|(_, path)| path.rsplit('/').next().unwrap_or(path).to_owned())
                 .collect(),
             guess: group.guess,
+            by_name: false,
             day_from: group.day_from,
             camera_known: group.camera_known,
             may_go: group.kind.may_go().to_vec(),
@@ -441,6 +449,11 @@ impl Sorted {
                     Err(error) => shown.error = Some(error.code),
                 }
             } else if let Some(folder) = choice.goes.folder() {
+                shown.by_name = group.files.iter().any(|(number, path)| {
+                    let drop = &self.drops.dropped[*number];
+                    let place = sort::folder_for(self.layout, drop, path, folder);
+                    place != self.layout.folder(folder)
+                });
                 let mut folders = BTreeSet::new();
                 for asset in self.assets(group, folder) {
                     let asset = match asset {

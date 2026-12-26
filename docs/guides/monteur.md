@@ -78,6 +78,22 @@ Vos sous-dossiers sont gardés, dans le projet comme dans les chutiers. Banc ne 
 
 Des rushes en vrac ne sont pas une carte entière : Banc écrit **Copié, et sur le NAS**, jamais que vous pouvez formater.
 
+### Les dossiers d'un projet
+
+| Dossier | Ce qu'on y trouve |
+|---|---|
+| `01_RUSHES` | Les rushes, par jour, par caméra et par carte |
+| `02_AUDIO` | Les sons. `MUSIC` pour les musiques, `VOICE` pour les voix, `SFX` pour les bruitages |
+| `03_GRAPHICS` | Les images |
+| `04_VIDEOS` | Les autres vidéos : stock, archives |
+| `05_EXPORTS` | Les exports |
+
+Banc les crée tous, et Resolve a les mêmes chutiers. Un son va dans `MUSIC`, `VOICE` ou `SFX` si le nom de son dossier le dit, par exemple « Musiques ». Sinon, il reste dans `02_AUDIO`.
+
+- _Les projets plus anciens_ gardent leurs dossiers : `Rushes`, `Audio`, `Graphics`, `Media` et `Exports`.
+- _Un collègue ne voit pas un nouveau projet ?_ Son Banc est trop ancien : le vôtre donne le nom de son poste. Il doit installer la mise à jour.
+- _Des fichiers à côté du dossier des exports_, dans `Export` par exemple, ne comptent pas comme des exports. Sous **Exports**, cliquez sur **Ranger dans « Exports »**.
+
 ## Ajouter les rushes d'une carte
 
 Déposez la carte comme les autres fichiers, ou passez par ce chemin, plus court pour une seule carte.
@@ -93,7 +109,7 @@ Déposez la carte comme les autres fichiers, ou passez par ce chemin, plus court
 
 Il faut pour cela que le NAS de l'équipe soit allumé. Tant qu'il n'a pas tout reçu, Banc écrit **Ne formatez pas, le NAS n'a pas encore tout**. Regardez toujours la fenêtre avant de formater, même après une notification, et lisez la liste des fichiers cachés que Banc n'a pas copiés. Cliquez sur le nom d'une carte pour voir où elle est rangée.
 
-Chaque carte a son dossier : `Carte01`, puis `Carte02` pour la suivante de la même caméra. Banc choisit le numéro et vous le montre avant la copie. Il ne remplace jamais un fichier. Si vous remettez une carte déjà copiée, il la reconnaît et ne copie que ce qui manque.
+Chaque carte a son dossier : `CARD_01`, puis `CARD_02` pour la suivante de la même caméra. Banc choisit le numéro et vous le montre avant la copie. Il ne remplace jamais un fichier. Si vous remettez une carte déjà copiée, il la reconnaît et ne copie que ce qui manque.
 
 ## Retrouver les fichiers dans Resolve
 
@@ -111,10 +127,10 @@ _Tant que Resolve est ouvert_, Banc met à jour tous les projets présents sur v
 
 | Vous ajoutez | Les autres le reçoivent |
 |---|---|
-| Un son, une image, une vidéo dans `Audio`, `Graphics` ou `Media` | Tout seul. Vous pouvez le modifier : les anciennes versions restent |
+| Un son, une image, une vidéo dans `02_AUDIO`, `03_GRAPHICS` ou `04_VIDEOS` | Tout seul. Vous pouvez le modifier : les anciennes versions restent |
 | Un proxy | Tout seul. Il ne change plus une fois envoyé |
 | Un rush | Sur demande. Il ne change plus une fois envoyé |
-| Un rendu fait dans Resolve | Banc le copie dans `Exports` et le publie. Les autres le récupèrent sur demande |
+| Un rendu fait dans Resolve | Banc le copie dans `05_EXPORTS` et le publie. Les autres le récupèrent sur demande |
 | Un fichier importé d'ailleurs, comme Téléchargements | Banc le copie dans le projet, puis fait pointer le plan vers la copie. Au-delà d'une certaine taille (5 Go d'habitude), il demande d'abord |
 
 - _Banc laisse de côté_ les fichiers cachés, les raccourcis, les suites d'images importées d'ailleurs et les rendus en plusieurs fichiers. Il le dit sous **Fichiers importés d'ailleurs** et **Exports** : copiez-les vous-même dans le dossier du projet.

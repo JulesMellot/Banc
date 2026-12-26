@@ -108,6 +108,7 @@
     <Space
       {banc}
       project={project.name}
+      layout={project.layout ?? 'classic'}
       now={projects.now}
       old={!archived && isOld(projects.space, project.name, projects.now)}
       progress={projects.isDoing('free', project) ? projects.progress : null}

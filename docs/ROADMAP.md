@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.20 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.20, 8.22 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -97,6 +97,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.18 | The files of a project already in Resolve | 4.8, 8.7 | L | server, agent, session, `banc-resolve`, `ui` |
 | 8.19 | Direct links, with no open port | 3.3, 5.2, 8.13 | L | link, agent, server, `ui`, packaging |
 | 8.20 | The video of a link straight from the NAS | 8.13, 8.19 | L | agent (depot), server, `ui`, packaging |
+| 8.22 | Numbered folders | 8.7, 8.18 | M | proto, server, agent, session, scripts, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -538,6 +539,13 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Left out**: IPv6, and a depot reached through TCP. The setting is for all the links, not for each.
 - **By hand**: session 7, from step 6. An iPhone above all: no simulated browser stands for it.
 
+### 8.22 Numbered folders
+
+- **Built**: a new project has [numbered folders](projects.md#the-folders-of-a-project), `01_RUSHES/D01/CAM_A/CARD_01` to `05_EXPORTS`, and the same bins in Resolve. Dropped sounds go to `MUSIC`, `VOICE` or `SFX` when the name of a folder says so. Exports that went to `Export/` in an older project are pointed out, and moved on a click.
+- **Decided** (2026-12-26): English names only. New projects only: the folders of an existing one never change. [An older Banc never sees such a project](projects.md#a-banc-that-does-not-know-the-numbered-folders): the server holds it back, and the others are told which workstation to update.
+- **Left out**: moving a project from one layout to the other. The paths that Resolve keeps would all break.
+- **By hand**: sessions 1 and 3: the folders of a new project, and the order of the bins in Resolve.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -596,6 +604,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.18 The files of a project already in Resolve
 - [x] 8.19 Direct links, with no open port
 - [x] 8.20 The video of a link straight from the NAS
+- [x] 8.22 Numbered folders
 
 ## 7. What only a person can do
 
@@ -617,7 +626,7 @@ Before you start:
 | 1 | Server, first admin and admin key: steps 1 and 2 of [`phase1-checklist.md`](phase1-checklist.md). Turn the shared library on. | The key has the same fingerprint in the window and in the web admin. |
 | 2 | Install Banc on the Mac and on the PC as an editor would, from the link of an invitation: steps 3 to 7 of the same list. Once with a standard account on the Mac. Then type `banc doctor` in a new terminal of each. | No terminal is needed to install. `banc` is found, and the only problems are Resolve and the software still to install. Note the exact words of the warnings of macOS and Windows: the guide relies on them. |
 | 3 | Install the depot with [its guide](../packaging/depot/README.md). Publish a file, then replace the container. `banc status` in the terminal of the container shows where it stands. | The web admin still shows one depot, online. |
-| 4 | Create a project from the window and synchronize it on both machines. | The Banc volume appears, on the disk you chose. A file put in `Audio` on one arrives on the other, by itself with Resolve open, or with `banc sync <project>` on each. |
+| 4 | Create a project from the window and synchronize it on both machines. | The Banc volume appears, on the disk you chose. The folders are numbered, from `01_RUSHES` to `05_EXPORTS`. A file put in `02_AUDIO` on one arrives on the other, by itself with Resolve open, or with `banc sync <project>` on each. |
 | 5 | On a Linux workstation, if you have one (Rocky with Resolve, or KDE or Ubuntu): install the package by a double click, open Banc from the menu, click an invitation link. Agree to an update with Resolve open, then close it. | After the next login the icon is there with its menu, on GNOME with the extension. The update waits for Resolve to close. |
 
 #### Session 2: packages (one hour)
@@ -645,7 +654,7 @@ Before you start:
 | | Do | Expected |
 |---|---|---|
 | 1 | Copy a real card with the depot off, close the window, then turn the depot on. | **Ne formatez pas, le NAS n'a pas encore tout** first. Then one notification, and **Vous pouvez la formater**. `banc cards <project>` never says SAFE before. |
-| 2 | Copy a second card of the same day and camera. Unplug it in the middle, plug it back, then press **Reprendre la copie**. Then add the first card again. | The window shows `Carte02` before the copy, and it goes on there. The first card goes back to `Carte01`, and no file is copied twice. |
+| 2 | Copy a second card of the same day and camera. Unplug it in the middle, plug it back, then press **Reprendre la copie**. Then add the first card again. | The window shows `CARD_02` before the copy, and it goes on there. The first card goes back to `CARD_01`, and no file is copied twice. |
 | 3 | On a copy of a project with two jobs waiting in Deliver: import the card, make the proxies, stop in the middle, start again. Another time, quit Resolve during a render, then press **Retirer maintenant**. | The two jobs, the render settings and the target folder are as before. No `Banc proxy` is left. The other machine edits from the proxies. |
 | 4 | On the PC, with only the proxies, open a timeline made on the Mac, with a nested timeline, a compound clip and an image sequence. Fetch its originals. Unplug the network in the middle, then press **Reprendre**. | The size matches, only these originals arrive, and the compound clip is named. |
 | 5 | On a copy of a project, import files from Downloads and the Desktop, and edit with them. | The clips point to the copies in the project, and no timeline changed. |

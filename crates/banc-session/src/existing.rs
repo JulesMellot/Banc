@@ -16,6 +16,7 @@ use std::process::{Command, Stdio};
 
 use banc_proto::existing::{Copied, End, Kind, Match, Place as Fate, Plan, Progress, Source, Why};
 use banc_proto::existing::{Request, Wanted};
+use banc_proto::folders::Folder;
 use banc_proto::hash::Hash;
 use banc_proto::project::LOCAL_DIR;
 use banc_resolve::bridge::{
@@ -276,6 +277,9 @@ pub struct Shown {
 pub struct Places {
     pub kind: Kind,
     pub files: usize,
+    /// Of the project. None for the proxies, which go beside their originals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<&'static str>,
 }
 
 /// A clip, or its file, with a key of the interface text.
@@ -739,6 +743,7 @@ fn show(scene: &Scene, media: &Media, memory: &Memory, plan: Plan) -> Shown {
         .iter()
         .map(|file| (file.path.as_str(), &file.place))
         .collect();
+    let layout = crate::folders::layout(&scene.folder());
     let mut places: BTreeMap<&'static str, Places> = BTreeMap::new();
     let mut left = Vec::new();
     let mut files = 0;
@@ -752,16 +757,17 @@ fn show(scene: &Scene, media: &Media, memory: &Memory, plan: Plan) -> Shown {
         ));
         match &file.place {
             Fate::Copy { to, .. } => {
-                let key = match to {
-                    Kind::Rushes => "1",
-                    Kind::Video => "2",
-                    Kind::Audio => "3",
-                    Kind::Graphics => "4",
-                    Kind::Proxy => "5",
+                let (key, folder) = match to {
+                    Kind::Rushes => ("1", Some(Folder::Rushes)),
+                    Kind::Video => ("2", Some(Folder::Media)),
+                    Kind::Audio => ("3", Some(Folder::Audio)),
+                    Kind::Graphics => ("4", Some(Folder::Graphics)),
+                    Kind::Proxy => ("5", None),
                 };
                 let place = places.entry(key).or_insert(Places {
                     kind: *to,
                     files: 0,
+                    folder: folder.map(|folder| layout.folder(folder)),
                 });
                 place.files += 1;
             }

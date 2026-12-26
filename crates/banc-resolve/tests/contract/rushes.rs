@@ -883,6 +883,13 @@ fn the_clips_that_use_rushes(case: &mut dyn Case) {
         root.bins[0].add_clip("c2", "A002.mov", graded.to_str());
         root.bins[0].add_clip("c3", "theme.wav", Some("/music/theme.wav"));
         root.bins[0].add_clip("c4", "Montage", None);
+        // Of a project with numbered folders, seen from another system.
+        root.add_clip(
+            "c5",
+            "A003.mov",
+            Some(r"B:\Pub\01_RUSHES\D01\CAM_A\CARD_01\A003.mov"),
+        );
+        root.add_clip("c6", "crush.mov", Some("/Volumes/Banc/Film/crush/a.mov"));
         root.bins[0].clips[0].proxy = Some("/p.mov".to_owned());
     });
     let before = case.world();
@@ -900,7 +907,8 @@ fn the_clips_that_use_rushes(case: &mut dyn Case) {
         size: Some((3840, 2160)),
         lut: false,
     };
-    assert_eq!(clips.len(), 2);
+    let ids: Vec<_> = clips.iter().map(|clip| &*clip.id).collect();
+    assert_eq!(ids, ["c1", "c2", "c5"]);
     assert_eq!(clips[0], first);
     assert_eq!((clips[1].proxy, clips[1].lut), (true, true));
     assert_eq!(clips[1].size, None);

@@ -1,4 +1,4 @@
-//! Which files of a disk go to `Rushes/`, and with which others: a camera
+//! Which files of a disk go to the rushes, and with which others: a camera
 //! card is copied whole, a loose clip with the small files that describe it,
 //! an image sequence with all its images.
 
@@ -9,6 +9,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+use banc_proto::folders::Folder;
 
 use super::super::consolidate::{folder_for, Skip, CAMERA};
 use super::super::is_clutter;
@@ -113,7 +115,7 @@ impl Disk {
             let end = extension(Path::new(name));
             DESCRIPTIONS.contains(&&*end)
                 || CAMERA.contains(&&*end)
-                || folder_for(Path::new(name)) == Ok("Media")
+                || folder_for(Path::new(name)) == Ok(Folder::Media)
         };
         self.entries(folder).is_some_and(|entries| {
             entries.iter().all(|(name, is_folder)| {

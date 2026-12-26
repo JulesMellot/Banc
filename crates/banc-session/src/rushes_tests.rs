@@ -368,22 +368,22 @@ fn only_moving_pictures_of_the_rushes_get_a_proxy() {
         lut: false,
     };
     let mov = "Rushes/D03/A2/A001.mov";
-    assert!(wants_proxy(mov, &clip(mov)));
+    assert!(wants_proxy(Layout::Classic, mov, &clip(mov)));
     let sound = Rush {
         size: None,
         ..clip(mov)
     };
-    assert!(!wants_proxy(mov, &sound));
+    assert!(!wants_proxy(Layout::Classic, mov, &sound));
     let done = Rush {
         proxy: true,
         ..clip(mov)
     };
-    assert!(!wants_proxy(mov, &done));
+    assert!(!wants_proxy(Layout::Classic, mov, &done));
     for path in ["Audio/a.mov", "Rushes/D03/A2/a.JPG"] {
-        assert!(!wants_proxy(path, &clip(path)), "{path}");
+        assert!(!wants_proxy(Layout::Classic, path, &clip(path)), "{path}");
     }
     let sequence = "Rushes/D03/A2/a_[001-100].dpx";
-    assert!(wants_proxy(sequence, &clip(sequence)));
+    assert!(wants_proxy(Layout::Classic, sequence, &clip(sequence)));
 }
 
 #[test]

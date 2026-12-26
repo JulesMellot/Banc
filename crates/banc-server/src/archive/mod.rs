@@ -30,9 +30,9 @@ pub(crate) struct Context<'a> {
     pub connected: &'a dyn Fn(&PublicKey) -> bool,
 }
 
-/// Why this request is refused, if the project is archived or erased.
-pub(crate) fn refusal(db: &Connection, request: &Request) -> Result<Option<Refusal>> {
-    let (project, writes) = match request {
+/// The project that a request is about, and whether it changes something in it.
+pub(crate) fn target(request: &Request) -> Option<(i64, bool)> {
+    match request {
         Request::Commit { project, .. }
         | Request::Restore { project, .. }
         | Request::Retire { project, .. }
@@ -41,19 +41,26 @@ pub(crate) fn refusal(db: &Connection, request: &Request) -> Result<Option<Refus
         | Request::OpenInResolve { project }
         | Request::ImportTurn { project, .. }
         | Request::InResolve { project, .. }
-        | Request::LinkResolve { project, .. } => (*project, true),
+        | Request::LinkResolve { project, .. } => Some((*project, true)),
         Request::Files { project, .. }
         | Request::NotInResolve { project, .. }
         | Request::Reviews { project, .. }
         | Request::ReviewComments { project, .. }
         | Request::Browse { project, .. }
         | Request::History { project, .. }
-        | Request::Versions { project, .. } => (*project, false),
+        | Request::Versions { project, .. } => Some((*project, false)),
         Request::List { .. }
         | Request::Create { .. }
         | Request::Templates
         | Request::Present { .. }
-        | Request::Presence => return Ok(None),
+        | Request::Presence => None,
+    }
+}
+
+/// Why this request is refused, if the project is archived or erased.
+pub(crate) fn refusal(db: &Connection, request: &Request) -> Result<Option<Refusal>> {
+    let Some((project, writes)) = target(request) else {
+        return Ok(None);
     };
     Ok(match state(db, project)? {
         Some(State::Erased) => Some(Refusal::Erased),
