@@ -553,3 +553,7 @@ Not measured: a real line between the depot and the VPS, and the processor of a 
 | 1 s | 4 | 1.2 s | 4.2 s |
 
 This is only what Banc itself costs: starting Python, sorting the files, reading the bins again. The simulated Resolve reads no media, so nothing here says how long a real one takes. The second line shows that a call stops soon after its time, and that the calls add nothing twice. The time per file on a real Resolve comes from the check `import_beside` of the self-test.
+
+## Lot 8.23, a rush left to the NAS on purpose, 2026-12-26
+
+The first page reads one more column of each content. The query of the files alone, through Python's SQLite on a local SSD, with 300,000 files whose contents are in no order, in the memory of the system: 0.75 to 0.81 s before, 0.90 to 0.95 s after. The whole look was not measured again with `safety_bench`.

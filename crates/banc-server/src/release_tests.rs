@@ -1,7 +1,7 @@
 use banc_proto::project::Request;
 
 use super::*;
-use crate::projects::tests::{key, Team};
+use crate::projects::tests::{key, Team, NOW};
 use crate::store::active_machine;
 
 const RUSH: &str = "Rushes/D01/CamA/A001.mov";
@@ -30,6 +30,7 @@ fn ask_revision(
         revision,
         hash: &Hash::of(content),
         witnesses: &witnesses,
+        now: NOW,
     };
     release(&mut team.db, &machine, &asked).unwrap()
 }
@@ -73,6 +74,51 @@ fn a_depot_is_enough_and_nothing_else_is() {
         assert!(ask(&mut team, LEA, path, b"x", &[DEPOT]), "{path}");
         assert_eq!(located(&team, b"x"), [DEPOT]);
     }
+}
+
+fn offloaded(team: &Team, content: &[u8]) -> Option<i64> {
+    let sql = "SELECT offloaded_at FROM blobs WHERE hash = ?1";
+    let hash = Hash::of(content).to_string();
+    team.db.query_row(sql, [hash], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn the_last_workstation_to_give_a_file_up_leaves_it_to_the_depot_on_purpose() {
+    let mut team = team(RUSH, &[LEA, DEPOT]);
+    assert!(!ask(&mut team, PAUL, RUSH, b"x", &[LEA]));
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), None, "Léa still has it");
+    assert!(ask(&mut team, LEA, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), Some(NOW));
+
+    // Paul has it again: how that copy ends is another story.
+    team.announce(PAUL, b"x");
+    taken_back(&team.db, &Hash::of(b"x")).unwrap();
+    assert_eq!(offloaded(&team, b"x"), None);
+    let withdraw = "DELETE FROM blob_locations WHERE machine_id = ?1";
+    team.db.execute(withdraw, [PAUL]).unwrap();
+    // He asks although the server knows that he lost it already.
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), None);
+}
+
+#[test]
+fn a_revoked_workstation_does_not_hold_the_choice_back() {
+    let mut team = team(RUSH, &[LEA, DEPOT]);
+    let revoke = "UPDATE machines SET revoked_at = 1 WHERE id = ?1";
+    team.db.execute(revoke, [LEA]).unwrap();
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), Some(NOW));
+}
+
+#[test]
+fn a_workstation_lost_after_the_release_of_another_is_not_a_choice() {
+    let mut team = team(RUSH, &[LEA, DEPOT]);
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    let withdraw = "DELETE FROM blob_locations WHERE machine_id = ?1";
+    team.db.execute(withdraw, [LEA]).unwrap();
+    assert_eq!(located(&team, b"x"), [DEPOT]);
+    assert_eq!(offloaded(&team, b"x"), None);
 }
 
 #[test]

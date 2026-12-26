@@ -196,6 +196,7 @@ function copies(
     copies: [0, 5, 5, 0] as [number, number, number, number],
     alone: 0,
     alone_originals: 0,
+    offloaded: 0,
     unsure: 0,
     damaged: 0,
     missing: 0,
@@ -207,6 +208,7 @@ function copies(
     storage: null,
     low: false,
     alone: 0,
+    offloaded: 0,
     ...state,
   }));
   return { total, projects: [], files: [], next: null, machines };
@@ -242,6 +244,12 @@ describe('verdict', () => {
       expect(about(null, { alert }).answer).toBe('yes');
     }
     expect(verdict(attention([], [], null, false, null, copies())).answer).toBe('yes');
+  });
+
+  it('is not changed by the rushes left to the NAS on purpose', () => {
+    expect(about(copies({ offloaded: 40 }))).toEqual({ answer: 'no', why: [], others: [] });
+    const both = about(copies({ offloaded: 40, alone: 1, alone_originals: 1 }));
+    expect(both.why).toEqual([{ kind: 'rush_alone', severity: 'bad', count: 1 }]);
   });
 
   it('tells a full or unplugged disk without calling it a loss', () => {

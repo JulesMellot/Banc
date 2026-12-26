@@ -83,6 +83,10 @@ pub struct Copy {
 #[serde(rename_all = "snake_case")]
 pub enum Standing {
     Safe,
+    /// A rush that only a depot has, because the workstations gave theirs up
+    /// through [`crate::release`]. Losing that depot would lose it, and the
+    /// team knows.
+    Offloaded,
     /// Enough copies were announced, but not enough of them count today.
     Unsure,
     /// One machine holds it, and losing that machine would lose it.
@@ -94,8 +98,10 @@ pub enum Standing {
 }
 
 /// An original needs two machines. For the rest the depot alone is enough:
-/// this is what freeing space leaves (section 5 of the plan).
-pub fn standing(kind: Kind, copies: &[Copy], damaged: bool) -> Standing {
+/// this is what freeing space leaves (section 5 of the plan). `offloaded`: the
+/// last workstation that had it gave it up on purpose. It only excuses an
+/// original whose one copy is a good one, on a depot.
+pub fn standing(kind: Kind, copies: &[Copy], damaged: bool, offloaded: bool) -> Standing {
     let enough = |counted: bool| {
         let mut found = copies.iter().filter(|copy| copy.counts || !counted);
         let depot = kind != Kind::Original && found.clone().any(|copy| copy.depot);
@@ -106,7 +112,12 @@ pub fn standing(kind: Kind, copies: &[Copy], damaged: bool) -> Standing {
     } else if enough(false) {
         Standing::Unsure
     } else if !copies.is_empty() {
-        Standing::Alone
+        let promised = copies.iter().all(|copy| copy.depot && copy.counts);
+        if offloaded && promised && !damaged {
+            Standing::Offloaded
+        } else {
+            Standing::Alone
+        }
     } else if damaged {
         Standing::Damaged
     } else {
@@ -122,6 +133,7 @@ pub fn rank(kind: Kind, standing: Standing) -> Option<u8> {
         Standing::Damaged => 2,
         Standing::Alone => 4,
         Standing::Unsure => 6,
+        Standing::Offloaded => 8,
     };
     Some(first + u8::from(kind != Kind::Original))
 }
@@ -155,9 +167,17 @@ mod tests {
             (vec![desk, other], Safe, Safe),
             (vec![desk, depot], Safe, Safe),
         ] {
-            assert_eq!(standing(Kind::Original, &copies, false), rush, "{copies:?}");
-            assert_eq!(standing(Kind::Work, &copies, false), work, "{copies:?}");
-            assert_eq!(standing(Kind::Proxy, &copies, false), Safe);
+            assert_eq!(
+                standing(Kind::Original, &copies, false, false),
+                rush,
+                "{copies:?}"
+            );
+            assert_eq!(
+                standing(Kind::Work, &copies, false, false),
+                work,
+                "{copies:?}"
+            );
+            assert_eq!(standing(Kind::Proxy, &copies, false, false), Safe);
         }
     }
 
@@ -166,18 +186,59 @@ mod tests {
         let (gone, lost_depot) = (copy(1, false, false), copy(3, true, false));
         let desk = copy(2, false, true);
         for kind in [Kind::Original, Kind::Work] {
-            assert_eq!(standing(kind, &[gone, desk], false), Standing::Unsure);
-            assert_eq!(standing(kind, &[gone, lost_depot], false), Standing::Unsure);
-            assert_eq!(standing(kind, &[gone], false), Standing::Alone);
+            assert_eq!(
+                standing(kind, &[gone, desk], false, false),
+                Standing::Unsure
+            );
+            assert_eq!(
+                standing(kind, &[gone, lost_depot], false, false),
+                Standing::Unsure
+            );
+            assert_eq!(standing(kind, &[gone], false, false), Standing::Alone);
             // A damaged copy is not one, and says where to look.
-            assert_eq!(standing(kind, &[], true), Standing::Damaged);
-            assert_eq!(standing(kind, &[desk], true), Standing::Alone);
+            assert_eq!(standing(kind, &[], true, false), Standing::Damaged);
+            assert_eq!(standing(kind, &[desk], true, false), Standing::Alone);
         }
         assert_eq!(
-            standing(Kind::Original, &[lost_depot], false),
+            standing(Kind::Original, &[lost_depot], false, false),
             Standing::Alone
         );
-        assert_eq!(standing(Kind::Work, &[lost_depot], false), Standing::Unsure);
+        assert_eq!(
+            standing(Kind::Work, &[lost_depot], false, false),
+            Standing::Unsure
+        );
+    }
+
+    #[test]
+    fn only_a_good_copy_on_a_depot_is_there_by_choice() {
+        use Standing::{Alone, Damaged, Missing, Offloaded, Safe, Unsure};
+        let (desk, depot, second) = (
+            copy(1, false, true),
+            copy(3, true, true),
+            copy(4, true, true),
+        );
+        let silent = copy(3, true, false);
+        for (copies, damaged, expected) in [
+            (&[depot][..], false, Offloaded),
+            // Silent, unplugged or not read for months.
+            (&[silent], false, Alone),
+            // Another depot found its copy damaged.
+            (&[depot], true, Alone),
+            (&[], true, Damaged),
+            (&[], false, Missing),
+            (&[desk], false, Alone),
+            (&[second, silent], false, Unsure),
+            (&[second, depot], false, Safe),
+            (&[desk, depot], false, Safe),
+        ] {
+            let found = standing(Kind::Original, copies, damaged, true);
+            assert_eq!(found, expected, "{copies:?} {damaged}");
+        }
+        // Nothing to excuse.
+        assert_eq!(standing(Kind::Original, &[depot], false, false), Alone);
+        assert_eq!(standing(Kind::Work, &[depot], false, true), Safe);
+        assert_eq!(standing(Kind::Work, &[desk], false, true), Alone);
+        assert_eq!(standing(Kind::Work, &[silent], false, true), Unsure);
     }
 
     #[test]
@@ -225,6 +286,7 @@ mod tests {
             Standing::Damaged,
             Standing::Alone,
             Standing::Unsure,
+            Standing::Offloaded,
         ] {
             for kind in [Kind::Original, Kind::Work] {
                 ranks.push(rank(kind, standing).unwrap());

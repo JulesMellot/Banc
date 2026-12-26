@@ -367,7 +367,20 @@ async fn two_workstations_leave_at_the_same_time() {
     for (_, content) in ALL {
         assert_eq!(studio.located(content).len(), 1, "the depot");
     }
+    let rush = |studio: &Studio| {
+        let state = &studio.server.running.state;
+        let look = banc_server::safety::look(&state.db(), state.now(), None);
+        let total = look.unwrap().total;
+        (total.alone, total.offloaded)
+    };
+    assert_eq!(rush(&studio), (0, 1), "on the depot alone, on purpose");
     assert_eq!(studio.keep(1, Keep::Everything).await.received, 4);
+    assert_eq!(rush(&studio), (0, 0));
+    // Lost in another way: nobody chose that.
+    let sql = "DELETE FROM blob_locations WHERE machine_id <>
+               (SELECT id FROM machines WHERE role = 'depot')";
+    studio.server.running.state.db().execute(sql, []).unwrap();
+    assert_eq!(rush(&studio), (1, 0));
     for (path, content) in ALL {
         assert_eq!(studio.read(1, path), content, "{path}");
     }

@@ -48,12 +48,13 @@ const NAMED: usize = 4;
 const USED: &str = "
     SELECT blob_id, project_id, path, NULL,
            (SELECT size FROM blobs WHERE id = blob_id),
-           (SELECT layout FROM projects WHERE id = project_id)
+           (SELECT layout FROM projects WHERE id = project_id),
+           (SELECT offloaded_at IS NOT NULL FROM blobs WHERE id = blob_id)
     FROM project_files INDEXED BY project_files_blob
     WHERE retired_at IS NULL
     UNION ALL
     SELECT blob_id, project_id, NULL, number,
-           (SELECT size FROM blobs WHERE id = blob_id), 'classic'
+           (SELECT size FROM blobs WHERE id = blob_id), 'classic', 0
     FROM project_versions INDEXED BY project_versions_blob
     ORDER BY blob_id";
 const HELD: &str = "
@@ -77,6 +78,8 @@ pub struct Counts {
     pub alone: u32,
     /// Of these, the rushes.
     pub alone_originals: u32,
+    /// Rushes that only a depot has, on purpose. Not in `alone`.
+    pub offloaded: u32,
     pub unsure: u32,
     pub damaged: u32,
     pub missing: u32,
@@ -90,6 +93,7 @@ impl Counts {
         self.copies[counted.min(3)] += 1;
         match standing {
             Standing::Safe => {}
+            Standing::Offloaded => self.offloaded += 1,
             Standing::Unsure => self.unsure += 1,
             Standing::Alone => {
                 self.alone += 1;
@@ -143,7 +147,7 @@ impl std::str::FromStr for Position {
     }
 }
 
-/// A file that is not safe.
+/// A file that is not safe, or that only a depot has on purpose.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Exposed {
     #[serde(skip)]
@@ -180,6 +184,8 @@ pub struct Machine {
     pub low: bool,
     /// Files that would go with it.
     pub alone: u32,
+    /// The rushes that would go too, and are only there on purpose.
+    pub offloaded: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -197,6 +203,7 @@ pub struct Safety {
 struct Known {
     witness: Witness,
     alone: u32,
+    offloaded: u32,
 }
 
 /// The machines of the team. A revoked one holds nothing for it any more.
@@ -227,6 +234,8 @@ struct Place {
     path: Option<String>,
     version: Option<u32>,
     layout: Layout,
+    /// Of the content. Always `false` for a version, which is never a rush.
+    offloaded: bool,
 }
 
 impl Place {
@@ -238,6 +247,7 @@ impl Place {
             version: row.get(3)?,
             size: row.get::<_, i64>(4)?.unsigned_abs(),
             layout: parse(row, 5)?,
+            offloaded: row.get(6)?,
         })
     }
 
@@ -247,6 +257,37 @@ impl Place {
     }
 }
 
+/// How one content stands, as [`look`] would say. `None`: no project uses it
+/// now.
+pub(crate) fn standing_of(db: &Connection, blob: i64, copies: &[Copy]) -> Result<Option<Standing>> {
+    let version: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM project_versions WHERE blob_id = ?1)",
+        [blob],
+        |row| row.get(0),
+    )?;
+    let mut query = db.prepare(
+        "SELECT f.path, p.layout FROM project_files f JOIN projects p ON p.id = f.project_id
+         WHERE f.blob_id = ?1 AND f.retired_at IS NULL",
+    )?;
+    let mut kind = version.then_some(Kind::Work);
+    let mut paths = query.query([blob])?;
+    while let Some(row) = paths.next()? {
+        kind = kind.max(Some(Kind::of(parse(row, 1)?, &row.get::<_, String>(0)?)));
+    }
+    let Some(kind) = kind else {
+        return Ok(None);
+    };
+    let (damaged, offloaded) = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM damaged_copies d JOIN machines m ON m.id = d.machine_id
+                        WHERE d.blob_id = b.id AND m.revoked_at IS NULL),
+                b.offloaded_at IS NOT NULL
+         FROM blobs b WHERE b.id = ?1",
+        [blob],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(Some(rules::standing(kind, copies, damaged, offloaded)))
+}
+
 /// Reads everything. `after`: the last file of the previous page.
 pub fn look(db: &Connection, now: i64, after: Option<Position>) -> Result<Safety> {
     // Both lists as they are at the same moment.
@@ -254,7 +295,14 @@ pub fn look(db: &Connection, now: i64, after: Option<Position>) -> Result<Safety
     let restored = crate::backup::restored(&db)?;
     let mut team: HashMap<i64, Known> = witnesses(&db)?
         .into_iter()
-        .map(|(id, witness)| (id, Known { witness, alone: 0 }))
+        .map(|(id, witness)| {
+            let known = Known {
+                witness,
+                alone: 0,
+                offloaded: 0,
+            };
+            (id, known)
+        })
         .collect();
     let damaged: HashSet<i64> = db
         .prepare("SELECT blob_id, machine_id FROM damaged_copies")?
@@ -323,7 +371,10 @@ pub fn look(db: &Connection, now: i64, after: Option<Position>) -> Result<Safety
             location = locations.next()?;
         }
 
-        let standing = rules::standing(kind, &copies, damaged.contains(&place.blob));
+        let standing = {
+            let damaged = damaged.contains(&place.blob);
+            rules::standing(kind, &copies, damaged, place.offloaded)
+        };
         let counted = copies.iter().filter(|copy| copy.counts).count();
         total.add(kind, standing, counted);
         for project in &seen_in {
@@ -331,9 +382,11 @@ pub fn look(db: &Connection, now: i64, after: Option<Position>) -> Result<Safety
                 project.counts.add(kind, standing, counted);
             }
         }
-        if let (Standing::Alone, Some(copy)) = (standing, copies.first()) {
-            if let Some(known) = team.get_mut(&copy.machine) {
-                known.alone += 1;
+        if let Some(known) = copies.first().and_then(|copy| team.get_mut(&copy.machine)) {
+            match standing {
+                Standing::Alone => known.alone += 1,
+                Standing::Offloaded => known.offloaded += 1,
+                _ => {}
             }
         }
         let Some(rank) = rules::rank(kind, standing) else {
@@ -374,12 +427,13 @@ pub fn look(db: &Connection, now: i64, after: Option<Position>) -> Result<Safety
     });
     let mut machines: Vec<Machine> = team
         .into_iter()
-        .map(|(id, Known { witness, alone })| Machine {
+        .map(|(id, known)| Machine {
             id,
-            silent: rules::is_silent(&witness, now, restored),
-            storage: witness.storage,
-            low: witness.storage.is_some_and(|storage| storage.is_low()),
-            alone,
+            silent: rules::is_silent(&known.witness, now, restored),
+            storage: known.witness.storage,
+            low: known.witness.storage.is_some_and(|one| one.is_low()),
+            alone: known.alone,
+            offloaded: known.offloaded,
         })
         .collect();
     machines.sort_by_key(|machine| machine.id);

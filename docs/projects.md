@@ -745,7 +745,7 @@ Only a choice made by a person frees files, by the setting above or by `banc fre
 4. Resolve does not have the project open here. The answer comes from [the observation](#several-people-in-one-project) already made once a minute, never from a new call. Resolve open and no answer: refused.
 5. No other synchronization, no copy of a card and no other freeing runs in this project. They share one lock.
 
-**The depot alone is enough**, also for a rush (decided 2026-12-26). It may then hold the only copy: the window says so before, and counts those files after (`alone`). The rule about formatting a card did not change: once its files left the last workstation, the card has one copy and is not "safe" any more (`freed`).
+**The depot alone is enough**, also for a rush (decided 2026-12-26). It may then hold the only copy: the window says so before, and counts those files after (`alone`). The rule about formatting a card did not change: once its files left the last workstation, the card has one copy and is not "safe" any more (`freed`). The server writes down that the last workstation gave the file up on purpose, so the web admin [tells it without an alert](server.md#can-something-be-lost-today).
 
 **Two workstations at the same moment.** The server withdraws a workstation from the locations of the content in one transaction, and only if a depot that just proved it still counts: not revoked, not said to have lost it. Both succeed, and the depot remains. The server only answers. It never asks a workstation to delete.
 

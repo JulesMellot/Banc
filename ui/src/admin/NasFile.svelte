@@ -7,7 +7,7 @@
 
   import Row from '../app/Row.svelte';
   import { api, HISTORY_PAGE, type Depot, type DepotDetail, type FileRevision } from '../lib/api';
-  import { fileQuery, split, stateSays } from '../lib/depot';
+  import { fileQuery, onlyCopy, split, stateSays } from '../lib/depot';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import type { NasRoute } from '../lib/routes';
@@ -35,6 +35,8 @@
     route.file === undefined ? t('safety.version', { number: route.version ?? 0 }) : place.name,
   );
   const says = $derived(detail && stateSays(detail.state, depot, team.now));
+
+  const only = $derived(detail && onlyCopy(detail, depot));
 
   async function read() {
     await team.attempt(async () => {
@@ -80,6 +82,7 @@
 {:else}
   <Row title={t('nas.state')}>
     <span class={says.tone}>{says.text}</span>
+    {#if only}<span class={only.tone}>{only.text}</span>{/if}
     {#if detail.damaged && detail.state !== 'damaged'}
       <span class="warn">{t('nas.says.replaced')}</span>
     {/if}

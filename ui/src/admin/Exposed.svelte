@@ -1,4 +1,7 @@
-<!-- The files that a single failure would lose, and the copies of each project. -->
+<!--
+  The files that a single failure would lose, those left to the NAS on purpose, and the
+  copies of each project.
+-->
 <script lang="ts">
   import type { CopyCounts, ExposedFile } from '../lib/api';
   import { t, type MessageKey } from '../lib/i18n';
@@ -15,6 +18,9 @@
   let busy = $state(false);
 
   const safety = $derived(team.safety);
+  const exposed = $derived(safety?.files.filter((file) => file.standing !== 'offloaded') ?? []);
+  // The server gives them last.
+  const chosen = $derived(safety?.files.filter((file) => file.standing === 'offloaded') ?? []);
   const used = $derived(safety?.projects.filter((project) => project.files > 0) ?? []);
 
   function machine(id: number, key: 'safety.held_by' | 'safety.machine_seen'): string {
@@ -35,7 +41,7 @@
     if (file.machines.length === 0) {
       return t('safety.nobody');
     }
-    if (file.standing === 'alone') {
+    if (file.standing === 'alone' || file.standing === 'offloaded') {
       return machine(file.machines[0]!, 'safety.held_by');
     }
     const names = file.machines.map((id) => machine(id, 'safety.machine_seen'));
@@ -55,6 +61,9 @@
   const copies = (counts: CopyCounts, level: (typeof LEVELS)[number]) =>
     `${t(`safety.copies.${level}`)} : ${counts.copies[level]}`;
 
+  const toneOf = (file: ExposedFile) =>
+    file.standing === 'offloaded' ? 'muted' : file.standing === 'unsure' ? 'warn' : 'bad';
+
   async function more() {
     busy = true;
     await team.moreFiles();
@@ -62,9 +71,41 @@
   }
 </script>
 
+{#snippet list(files: ExposedFile[])}
+  <table class="lines">
+    <thead>
+      <tr>
+        <th>{t('media.files')}</th>
+        <th>{t('safety.where')}</th>
+        <th class="n">{t('media.size')}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each files as file, index (index)}
+        <tr>
+          <td class="file">
+            <strong>{file.path ?? t('safety.version', { number: file.version ?? 0 })}</strong>
+            <br /><small>
+              {safety?.projects.find((project) => project.id === file.project)?.name}
+              {#if file.original}· {t('safety.rush')}{/if}
+            </small>
+          </td>
+          <td>
+            <span class={toneOf(file)}>
+              {t(`safety.standing.${file.standing}`)}
+            </span>
+            <br /><small>{holders(file)}</small>
+          </td>
+          <td class="n muted">{fileSize(file.size)}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/snippet}
+
 <Head
   title={t('safety.files')}
-  intro={safety && safety.files.length > 0 ? t('safety.files_help') : undefined}
+  intro={exposed.length > 0 ? t('safety.files_help') : undefined}
   back={{ page: 'home', text: t('nav.home') }}
 />
 
@@ -73,43 +114,22 @@
 {:else if safety === null}
   <p role="alert">{t('attention.safety_unknown')}</p>
 {:else}
-  {#if safety.files.length === 0}
+  {#if exposed.length === 0}
     <p class="muted">{t('safety.none')}</p>
   {:else}
-    <table class="lines">
-      <thead>
-        <tr>
-          <th>{t('media.files')}</th>
-          <th>{t('safety.where')}</th>
-          <th class="n">{t('media.size')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each safety.files as file, index (index)}
-          <tr>
-            <td class="file">
-              <strong>{file.path ?? t('safety.version', { number: file.version ?? 0 })}</strong>
-              <br /><small>
-                {safety.projects.find((project) => project.id === file.project)?.name}
-                {#if file.original}· {t('safety.rush')}{/if}
-              </small>
-            </td>
-            <td>
-              <span class={file.standing === 'unsure' ? 'warn' : 'bad'}>
-                {t(`safety.standing.${file.standing}`)}
-              </span>
-              <br /><small>{holders(file)}</small>
-            </td>
-            <td class="n muted">{fileSize(file.size)}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-    {#if safety.next}
-      <p class="actions after">
-        <button onclick={more} disabled={busy} aria-busy={busy}>{t('safety.more')}</button>
-      </p>
+    {@render list(exposed)}
+  {/if}
+  {#if safety.total.offloaded > 0}
+    <h2 class="part">{t('safety.offloaded')}</h2>
+    <p class="muted wide">{t('safety.offloaded_help', { n: safety.total.offloaded })}</p>
+    {#if chosen.length > 0}
+      {@render list(chosen)}
     {/if}
+  {/if}
+  {#if safety.next}
+    <p class="actions after">
+      <button onclick={more} disabled={busy} aria-busy={busy}>{t('safety.more')}</button>
+    </p>
   {/if}
 
   {#if used.length > 0}
@@ -158,6 +178,9 @@
                 {:else}
                   <span class="muted">{t('safety.project_ok')}</span>
                 {/each}
+                {#if project.offloaded > 0}
+                  <br /><small>{t('safety.project_offloaded', { n: project.offloaded })}</small>
+                {/if}
               </td>
             </tr>
           {/each}

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::rules::{State, Use};
 use super::{ProjectName, View};
-use crate::safety::rules::counts;
+use crate::safety::rules::{counts, Copy, Standing};
+use crate::safety::standing_of;
 use crate::store::{parse, Result};
 
 /// A path of the project, or the number of one of its versions.
@@ -40,6 +41,16 @@ pub struct Holder {
     pub counts: bool,
 }
 
+impl Holder {
+    fn copy(&self) -> Copy {
+        Copy {
+            machine: self.id,
+            depot: self.role == MachineRole::Depot,
+            counts: self.counts,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Detail {
     pub project: ProjectName,
@@ -58,6 +69,9 @@ pub struct Detail {
     pub timeline: Option<String>,
     pub retired: bool,
     pub state: State,
+    /// How the file stands in the team, as on the first page. `None`: no
+    /// project uses it now.
+    pub standing: Option<Standing>,
     /// When the depot read it whole for the last time.
     pub checked_at: Option<i64>,
     /// The depot found its copy damaged, and still lacks a good one.
@@ -115,6 +129,8 @@ pub fn look(view: &View<'_>, asked: &Asked) -> Result<Option<Detail>> {
             });
         }
     }
+    let copies: Vec<_> = detail.holders.iter().map(Holder::copy).collect();
+    detail.standing = standing_of(view.db, blob, &copies)?;
     detail.state = view.state(blob, here)?;
     detail.damaged = here.is_none() && view.damaged.contains(&blob);
     Ok(Some(detail))
@@ -147,6 +163,7 @@ fn file(view: &View<'_>, project: ProjectName, path: &str) -> Result<Option<Row>
                     timeline: row.get(6)?,
                     retired: row.get(7)?,
                     state: State::Missing,
+                    standing: None,
                     checked_at: None,
                     damaged: false,
                     holders: Vec::new(),
@@ -180,6 +197,7 @@ fn version(view: &View<'_>, project: ProjectName, number: u32) -> Result<Option<
                 timeline: None,
                 retired: false,
                 state: State::Missing,
+                standing: None,
                 checked_at: None,
                 damaged: false,
                 holders: Vec::new(),
