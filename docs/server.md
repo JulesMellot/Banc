@@ -405,6 +405,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/password` | yes | Changes the password: the current one, the new one, and a code when the second factor is on |
 | `POST /api/v1/admin/logout` | yes | Ends the session |
 | `GET /api/v1/admin/me` | yes | Current admin |
+| `GET /api/v1/admin/server` | yes | The build that answers: version, commit and its date. The last two are `null` for a build made by hand |
 | `GET /api/v1/admin/cache` | yes | Space, quota and files of the cache, bytes received this month by each way, and what the server sent |
 | `GET /api/v1/admin/safety?after=` | yes | Copies per project, files that are not safe, 50 at a time and worst first (`next` gives `after`), disks of the machines. See [above](#can-something-be-lost-today) |
 | `GET /api/v1/admin/depots` | yes | The depots: connected, last seen, disk. See [what a depot holds](#what-a-depot-holds) |

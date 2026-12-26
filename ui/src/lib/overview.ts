@@ -1,12 +1,13 @@
 // What the admin overview puts in front of the admin: what needs a hand, and how far each
 // machine is from the published manifest.
-import type { BackupStatus, Machine, MachinePackages, ManifestView, Safety } from './api';
+import type { About, BackupStatus, Machine, MachinePackages, ManifestView, Safety } from './api';
 
 export type Severity = 'bad' | 'warn';
 
 export type Attention =
   | { kind: 'no_admin_key'; severity: Severity }
   | { kind: 'unpublished'; severity: Severity }
+  | { kind: 'server_older'; severity: Severity; version: string; machine: string; newer: string }
   | { kind: 'refused'; severity: Severity; machine: string }
   | { kind: 'resolve_mismatch'; severity: Severity; machine: string; version: string }
   | {
@@ -77,6 +78,34 @@ export function activeMachines(machines: Machine[]): Machine[] {
   return machines.filter((machine) => machine.revoked_at === null);
 }
 
+/** `0.0.0` is a build without a number: nothing can be said of it. */
+function numbersOf(version: string): number[] | null {
+  const found = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  return found && version !== '0.0.0' ? found.slice(1).map(Number) : null;
+}
+
+/** Below zero: `a` is older. Zero when one of them cannot be read. */
+function compareVersions(a: string, b: string): number {
+  const [left, right] = [numbersOf(a), numbersOf(b)];
+  if (!left || !right) {
+    return 0;
+  }
+  return left.map((number, at) => number - (right[at] ?? 0)).find((gap) => gap !== 0) ?? 0;
+}
+
+/** The machine with the newest Banc, when the server has an older one. */
+function aheadOf(server: string, machines: Machine[]): Machine | null {
+  return activeMachines(machines)
+    .filter((machine) => compareVersions(server, machine.agent_version) < 0)
+    .reduce<Machine | null>(
+      (newest, machine) =>
+        newest && compareVersions(newest.agent_version, machine.agent_version) >= 0
+          ? newest
+          : machine,
+      null,
+    );
+}
+
 /**
  * Everything that needs the admin, worst first. A machine that is behind the published
  * manifest is only listed when nothing worse is said about it.
@@ -89,6 +118,7 @@ export function attention(
   backups: BackupStatus | null = null,
   /** `null`: the server could not say. `undefined`: not known yet. */
   safety?: Safety | null,
+  server: About | null = null,
 ): Attention[] {
   const items: Attention[] = [];
   if (!hasAdminKey) {
@@ -99,6 +129,16 @@ export function attention(
   }
   if (safety !== undefined) {
     items.push(...safetyAttention(safety, machines));
+  }
+  const ahead = server && aheadOf(server.version, machines);
+  if (server && ahead) {
+    items.push({
+      kind: 'server_older',
+      severity: 'warn',
+      version: server.version,
+      machine: ahead.name,
+      newer: ahead.agent_version,
+    });
   }
   const published = manifest?.published?.version ?? null;
   for (const machine of activeMachines(machines)) {

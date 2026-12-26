@@ -146,6 +146,11 @@
       <div class="account">
         <span class="who" title={admin.name}>{admin.name}</span>
         <button class="link" onclick={onLogout}>{t('admin.logout')}</button>
+        {#if team.about}
+          <a class="version" href={hrefOf({ page: 'settings' })}>
+            {t('nav.version', { version: team.about.version })}
+          </a>
+        {/if}
       </div>
     </div>
   </nav>
@@ -282,6 +287,13 @@
   .account .link:hover:not(:disabled) {
     color: var(--fg);
     text-decoration-color: currentColor;
+  }
+  .account .version {
+    display: block;
+    min-height: 0;
+    padding: 0;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .who {
     max-width: 100%;

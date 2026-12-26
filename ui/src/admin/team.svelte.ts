@@ -1,6 +1,7 @@
 import {
   api,
   ApiError,
+  type About,
   type AdminKey,
   type AdminProject,
   type BackupStatus,
@@ -37,6 +38,7 @@ const RECENT = 30;
 
 /** What the server knows of the team, for every page. */
 export class Team {
+  about = $state<About | null>(null);
   adminKey = $state<AdminKey | null>(null);
   machines = $state<Machine[]>([]);
   projects = $state<AdminProject[]>([]);
@@ -61,7 +63,15 @@ export class Team {
 
   readonly hasKey = $derived(Boolean(this.adminKey?.fingerprint));
   readonly items = $derived(
-    attention(this.machines, this.grid, this.manifest, this.hasKey, this.backups, this.safety),
+    attention(
+      this.machines,
+      this.grid,
+      this.manifest,
+      this.hasKey,
+      this.backups,
+      this.safety,
+      this.about,
+    ),
   );
   readonly verdict = $derived(verdict(this.items));
 
@@ -109,6 +119,7 @@ export class Team {
     this.#readAt = nowSeconds();
     const read = await this.attempt(async () => {
       [
+        this.about,
         this.adminKey,
         this.machines,
         this.projects,
@@ -121,6 +132,7 @@ export class Team {
         this.cache,
         this.traffic,
       ] = await Promise.all([
+        api.about(),
         api.adminKey(),
         api.machines(),
         api.projects(),

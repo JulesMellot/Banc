@@ -29,7 +29,7 @@ use crate::state::{AppState, Clock, SetupToken};
 use crate::tunnel::TunnelProtocol;
 use crate::{api, db, relay, renders, store, switchover, webhook};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = banc_proto::VERSION;
 /// File where the first-admin token is written, in `data_dir`.
 const SETUP_TOKEN_FILE: &str = "setup-token";
 

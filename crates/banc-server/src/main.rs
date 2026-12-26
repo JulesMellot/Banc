@@ -18,7 +18,7 @@ use banc_server::config::Config;
 use banc_server::{server, state};
 
 const NAME: &str = env!("CARGO_PKG_NAME");
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = banc_proto::VERSION;
 
 fn main() -> ExitCode {
     match run() {

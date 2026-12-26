@@ -560,6 +560,7 @@ async fn admin_api_needs_a_session() {
     let harness = Harness::start(false).await;
     for (method, path) in [
         (Method::GET, "/api/v1/admin/me"),
+        (Method::GET, "/api/v1/admin/server"),
         (Method::GET, "/api/v1/admin/machines"),
         (Method::GET, "/api/v1/admin/invites"),
         (Method::GET, "/api/v1/admin/admin-key"),
@@ -623,6 +624,13 @@ async fn admin_api_needs_a_session() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["name"], "jules");
+    let (status, _, json) = harness
+        .call(Method::GET, "/api/v1/admin/server", None, Some(&cookie))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["version"], banc_proto::VERSION);
+    // A build made by hand has no date, and says so.
+    assert!(json.as_object().unwrap().contains_key("built_at"));
 
     // The session expires after 12 hours.
     harness.advance(12 * 3600);
