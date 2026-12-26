@@ -140,6 +140,8 @@ trait Station {
         freed: bool,
         say: &mut dyn FnMut(State),
     ) -> Result<Synced, String>;
+    /// Whether a person chose to keep nothing of this project here.
+    fn is_offloaded(&self, name: &str) -> bool;
     /// `None` when the OS cannot tell.
     fn resolve_running(&mut self) -> Option<bool>;
     fn start_resolve(&mut self) -> io::Result<()>;
@@ -271,7 +273,14 @@ fn steps(
 ) -> Result<State, State> {
     gate(here)?;
     let project = here.find(name).map_err(|code| blocked_by("error", code))?;
+    // Nothing is fetched until the person comes back to it.
+    if here.is_offloaded(&project.name) {
+        return Err(blocked("project_offloaded"));
+    }
     let synced = synchronize(here, &project.name, freed == Missing::Fetch, say)?;
+    if here.is_offloaded(&project.name) {
+        return Err(blocked("project_offloaded"));
+    }
     if !synced.missing.is_empty() {
         return Err(State::Blocked {
             reason: "files_missing",
@@ -942,6 +951,17 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
     Err("internal".to_owned())
 }
 
+/// Reads the choice of [`project::Keep`] made here. The default is not
+/// written, and what cannot be read is no choice.
+fn keeps_nothing(volume: &Path, name: &str) -> bool {
+    let choice = volume.join(name).join(LOCAL_DIR).join(project::KEEP);
+    valid_name(name)
+        && fs::read(choice)
+            .ok()
+            .and_then(|json| serde_json::from_slice::<project::Choice>(&json).ok())
+            .is_some_and(|choice| choice.keep == project::Keep::Nothing)
+}
+
 impl Station for Here<'_> {
     fn status(&mut self) -> Option<AgentStatus> {
         match (self.ask)(&Request::Status) {
@@ -1014,6 +1034,11 @@ impl Station for Here<'_> {
         };
         let _ = child.wait();
         synced
+    }
+
+    fn is_offloaded(&self, name: &str) -> bool {
+        let volume = self.volume.as_deref();
+        keeps_nothing(volume.unwrap_or(banc_platform::volume::path()), name)
     }
 
     fn resolve_running(&mut self) -> Option<bool> {

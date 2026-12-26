@@ -29,6 +29,9 @@ pub const INDEX: &str = "index.json";
 /// In [`LOCAL_DIR`], a file whose date is the last time the project was seen
 /// open in Resolve here, to the day. The first synchronization creates it.
 pub const OPENED: &str = "opened";
+/// In [`LOCAL_DIR`], the [`Choice`] made for this project on this
+/// workstation. Without it, [`Keep::Proxies`].
+pub const KEEP: &str = "keep.json";
 /// In [`LOCAL_DIR`], the reports of the cards copied here, and the files
 /// being copied.
 pub const INGESTS: &str = "ingest";
@@ -117,6 +120,41 @@ impl Class {
     pub fn is_mutable(self) -> bool {
         self == Self::Media
     }
+}
+
+/// What a workstation keeps of a project. A person chooses it once, and Banc
+/// follows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Keep {
+    /// Also the rushes and the exports, those to come included.
+    Everything,
+    /// The automatic files: what editing takes.
+    #[default]
+    Proxies,
+    /// Nothing is fetched, and what is here goes once a depot proves that it
+    /// has it.
+    Nothing,
+}
+
+impl Keep {
+    /// Whether a file of this class comes by itself, and stays.
+    pub fn wants(self, class: Class) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Proxies => class.is_automatic(),
+            Self::Nothing => false,
+        }
+    }
+}
+
+/// The content of [`KEEP`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub keep: Keep,
+    /// Another one for each choice, even of the same thing: this tells one
+    /// that was already followed.
+    pub number: u64,
 }
 
 /// Whether a file or folder name exists as is on the three systems.
@@ -618,6 +656,17 @@ mod tests {
         assert!(Class::Proxy.is_automatic() && !Class::Proxy.is_mutable());
         assert!(!Class::Original.is_automatic() && !Class::Export.is_automatic());
         assert!(Class::Media.is_automatic() && Class::Media.is_mutable());
+    }
+
+    #[test]
+    fn a_setting_wants_some_classes() {
+        let wants = |keep: Keep| {
+            [Class::Original, Class::Export, Class::Proxy, Class::Media]
+                .map(|class| keep.wants(class))
+        };
+        assert_eq!(wants(Keep::Everything), [true; 4]);
+        assert_eq!(wants(Keep::default()), [false, false, true, true]);
+        assert_eq!(wants(Keep::Nothing), [false; 4]);
     }
 
     #[test]

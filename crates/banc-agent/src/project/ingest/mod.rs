@@ -30,6 +30,7 @@ use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
 use super::importable::Report;
+use super::keep::check_here;
 use super::{ask, check_open, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 use depot::Questions;
 use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
@@ -212,6 +213,7 @@ impl Asked {
             )
         })?;
         let root = folder_of(volume, &project.name)?;
+        check_here(&root)?;
         let source = order.source.canonicalize().map_err(unreadable)?;
         let inside = volume.canonicalize().context("reading the volume")?;
         if source.starts_with(&inside) || inside.starts_with(&source) {
@@ -912,6 +914,9 @@ pub enum State {
     Waiting,
     /// Two verified copies of every file: the card can be formatted.
     Safe,
+    /// Files were freed here since, and only the depot proved that it has
+    /// them: with the card, that makes two copies, and one without it.
+    Freed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1038,12 +1043,40 @@ fn team_hash(index: &Index, path: &str) -> Option<Hash> {
 fn is_unchanged(root: &Path, index: &Index, file: &Copied) -> bool {
     place(root, &file.path).is_ok_and(|path| match Stamp::of(&path) {
         Ok(stamp) => stamp == file.stamp,
-        // Freed on purpose, once other machines had proved it.
+        // Freed on purpose, once a depot had proved it.
         Err(error) => {
             error.kind() == io::ErrorKind::NotFound
-                && index.freed.get(&file.path).map(|freed| freed.hash) == Some(file.hash)
+                && index.freed.get(&file.path).map(|gone| gone.version.hash) == Some(file.hash)
         }
     })
+}
+
+/// Whether no workstation proved that it has this file, freed here.
+fn is_only_at_depot(root: &Path, index: &Index, file: &Copied) -> bool {
+    index.freed.get(&file.path).is_some_and(|gone| {
+        !gone.doubled && place(root, &file.path).is_ok_and(|path| !path.exists())
+    })
+}
+
+/// The files of the cards that nobody was told they can format yet. They
+/// stay here: the word needs two copies besides the card.
+pub(super) fn awaited(root: &Path) -> BTreeSet<String> {
+    let mut cards: Vec<Ingest> = Vec::new();
+    for ingest in journal::read_all(&folder_of_reports(root))
+        .into_iter()
+        .rev()
+    {
+        let started = &ingest.started;
+        if !started.existing
+            && !started.loose
+            && !ingest.told
+            && !cards.iter().any(|later| ingest.is_covered_by(later))
+        {
+            cards.push(ingest);
+        }
+    }
+    let files = cards.into_iter().flat_map(|card| card.files);
+    files.map(|file| file.path).collect()
 }
 
 /// Who reads an answer of [`check`], and what it changes. A card is told to
@@ -1120,7 +1153,11 @@ pub async fn check_within(
         // After the depot answered, which may have taken a while.
         let unchanged = |file: &Copied| is_unchanged(&root, &index, file);
         let running = running && newest.as_ref() == Some(&ingest.file);
-        let summary = judge(ingest, running, unchanged, published);
+        let mut summary = judge(ingest, running, unchanged, published);
+        let alone = |file: &Copied| is_only_at_depot(&root, &index, file);
+        if matches!(summary.state, State::Safe | State::Waiting) && ingest.files.iter().any(alone) {
+            summary.state = State::Freed;
+        }
         let mut wanted = telling != Telling::News;
         if telling != Telling::Nothing && summary.state == State::Safe && !ingest.told {
             // Written first: said once at most, whatever stops.

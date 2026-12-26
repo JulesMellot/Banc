@@ -11,7 +11,7 @@ const RUSH: &str = "Rushes/D01/CamA/A001.mov";
 const PROXY: &str = "Rushes/D01/CamA/Proxy/A001.mov";
 const MUSIC: &str = "Audio/a.wav";
 
-fn closed() -> Free {
+pub(super) fn closed() -> Free {
     Free {
         settle: Duration::ZERO,
         resolve: || Some(false),
@@ -20,7 +20,7 @@ fn closed() -> Free {
 
 impl Studio {
     /// Published by Paul, on the depot, and on Léa's workstation if asked.
-    async fn with(files: &[(&str, &[u8])], lea_too: bool) -> Self {
+    pub(super) async fn with(files: &[(&str, &[u8])], lea_too: bool) -> Self {
         let studio = Self::open().await;
         for (path, content) in files {
             studio.write(0, path, content);
@@ -34,7 +34,7 @@ impl Studio {
         studio
     }
 
-    async fn look(&self, who: usize) -> Plan {
+    pub(super) async fn look(&self, who: usize) -> Plan {
         let volume = self.volume(who);
         let socket = &self.agents[who].socket;
         free::plan(socket, &volume, &self.project, &closed(), |_| {})
@@ -42,7 +42,7 @@ impl Studio {
             .unwrap()
     }
 
-    async fn free_with(
+    pub(super) async fn free_with(
         &self,
         who: usize,
         files: &[Shown],
@@ -55,12 +55,12 @@ impl Studio {
             .map_err(|error| error.code)
     }
 
-    async fn free(&self, who: usize, files: &[Shown]) -> Freed {
+    pub(super) async fn free(&self, who: usize, files: &[Shown]) -> Freed {
         self.free_with(who, files, &closed()).await.unwrap()
     }
 
     /// As a list made earlier would name it.
-    fn shown(&self, who: usize, path: &str) -> Shown {
+    pub(super) fn shown(&self, who: usize, path: &str) -> Shown {
         let file = self.file(who, path);
         let metadata = file.metadata().unwrap();
         let content = std::fs::read(file).unwrap();
@@ -74,7 +74,7 @@ impl Studio {
     }
 
     /// Who counts for this content, by the number of the machine.
-    fn located(&self, content: &[u8]) -> Vec<i64> {
+    pub(super) fn located(&self, content: &[u8]) -> Vec<i64> {
         let db = self.server.running.state.db();
         let mut query = db
             .prepare(
@@ -135,58 +135,34 @@ async fn nothing_goes_without_a_live_proof_of_the_depot() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn an_original_needs_another_machine_that_answers() {
-    let mut studio = Studio::with(&[(RUSH, b"rush")], false).await;
-    studio.assert_stays(0, RUSH, Reason::OnlyCopy).await;
-
-    studio.sync(1, true).await;
-    assert_eq!(paths(&studio.look(0).await.files), [RUSH]);
+async fn the_depot_is_enough_and_a_workstation_is_not() {
+    let mut studio = Studio::with(&[(RUSH, b"rush")], true).await;
     let shown = studio.shown(0, RUSH);
-    // Deleted by hand at Léa's: the catalog still names her machine.
-    std::fs::remove_file(studio.file(1, RUSH)).unwrap();
-    assert_eq!(studio.located(b"rush").len(), 3);
     let freed = studio.free(0, std::slice::from_ref(&shown)).await;
-    assert_eq!(freed.kept[0].reason, Reason::OnlyCopy, "{freed:?}");
+    // Léa has just proved it too.
+    assert_eq!((freed.files, freed.alone), (1, 0), "{freed:?}");
+    let freed = studio.free(1, &[studio.shown(1, RUSH)]).await;
+    assert_eq!((freed.files, freed.alone), (1, 1), "the last copy");
+    assert_eq!(studio.located(b"rush").len(), 1);
 
+    studio.sync(0, true).await;
     studio.sync(1, true).await;
-    let depot = studio.agents.pop().unwrap();
-    studio.agents.pop().unwrap().stop().await;
-    studio.agents.push(depot);
-    let volume = studio.volume(0);
-    let socket = &studio.agents[0].socket;
-    let freed = free::free(
-        socket,
-        &volume,
-        &studio.project,
-        &[shown],
-        &closed(),
-        |_| {},
-    )
-    .await
-    .unwrap();
-    assert_eq!(freed.kept[0].reason, Reason::OtherSilent, "{freed:?}");
-    assert!(freed.kept[0].machine.is_some());
-    assert_eq!(studio.read(0, RUSH), b"rush");
+    assert_eq!(studio.located(b"rush").len(), 3);
+    studio.stop_depot().await;
+    studio.assert_stays(0, RUSH, Reason::DepotSilent).await;
     studio.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn two_workstations_at_once_leave_one_original() {
+async fn two_workstations_at_once_leave_the_copy_of_the_depot() {
     let studio = Studio::with(&[(RUSH, b"rush")], true).await;
-    let (paul, lea) = (studio.shown(0, RUSH), studio.shown(1, RUSH));
-    let lists = ([paul], [lea]);
+    let lists = ([studio.shown(0, RUSH)], [studio.shown(1, RUSH)]);
     let (paul, lea) = tokio::join!(studio.free(0, &lists.0), studio.free(1, &lists.1));
-    assert!(paul.files + lea.files <= 1, "{paul:?} {lea:?}");
-    let left = [0, 1].map(|who| studio.file(who, RUSH).exists());
-    assert_eq!(
-        left.iter().filter(|left| !**left).count(),
-        paul.files + lea.files
-    );
-    // Alone, the second one is refused too.
+    assert_eq!((paul.files, lea.files), (1, 1), "{paul:?} {lea:?}");
+    assert_eq!(studio.located(b"rush").len(), 1);
     for who in [0, 1] {
-        if studio.file(who, RUSH).exists() && left != [true, true] {
-            studio.assert_stays(who, RUSH, Reason::OnlyCopy).await;
-        }
+        assert_eq!(counts(&studio.sync(who, true).await), (0, 1, 0));
+        assert_eq!(studio.read(who, RUSH), b"rush");
     }
     studio.close().await;
 }
@@ -429,7 +405,7 @@ async fn a_cut_between_two_steps_loses_nothing() {
         revision: 1,
     };
     let answer = studio.agents[0].ask(&request).await;
-    let safe = vec![banc_proto::local::Standing::Safe];
+    let safe = vec![banc_proto::local::Standing::Safe { alone: true }];
     assert_eq!(answer, Response::Standings { standings: safe });
     assert_eq!(studio.located(b"music").len(), 1);
     assert_eq!(

@@ -205,7 +205,8 @@ pub const RELEASE_PAGE: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseCheck {
     pub content: Content,
-    /// An original needs another copy besides that of a depot.
+    /// Kept for older agents, which wanted another copy besides that of a
+    /// depot. The depot alone is enough now.
     pub original: bool,
 }
 
@@ -213,16 +214,17 @@ pub struct ReleaseCheck {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Standing {
-    /// Enough machines proved that they hold it.
-    Safe,
+    /// A depot proved that it holds it.
+    Safe {
+        /// No other machine proved that it has it, or none was asked: once
+        /// this copy is gone, that of the depot may be the only one.
+        #[serde(default)]
+        alone: bool,
+    },
     /// No depot has it.
     NoDepot,
     /// This depot should have it, and does not answer.
     DepotSilent { machine: String },
-    /// An original that no machine has besides one depot and this one.
-    OnlyCopy,
-    /// The other machine that should have this original does not answer.
-    OtherSilent { machine: String },
     /// The proofs were good, but the server refused: another machine gave up
     /// its copy, or the file changed for the team.
     Contested,

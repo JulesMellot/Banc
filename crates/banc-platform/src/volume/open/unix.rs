@@ -129,6 +129,12 @@ mod tests {
         symlink(private.join("a.wav"), volume.join("Film/a.wav")).unwrap();
         super::super::remove_file(&volume, "Film/a.wav", &file, seen).unwrap_err();
         assert!(private.join("a.wav").exists());
+        // Nor an empty folder at the other end of one.
+        fs::create_dir(private.join("Empty")).unwrap();
+        for path in ["Film/Audio/Empty", "Film/Audio"] {
+            super::super::remove_empty_folder(&volume, path).unwrap_err();
+        }
+        assert!(private.join("Empty").exists());
     }
 
     #[test]

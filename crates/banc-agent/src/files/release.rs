@@ -1,8 +1,8 @@
 //! Gives up a file of the volume that a person wants to delete.
 //!
-//! The service deletes nothing there. It says whether the other copies are
-//! enough, each one proved by the machine that holds it, and stops answering
-//! for this one. In doubt the answer is never [`Standing::Safe`].
+//! The service deletes nothing there. It says whether a depot has just proved
+//! that it holds the file, and stops answering for this copy. In doubt the
+//! answer is never [`Standing::Safe`].
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,7 +46,7 @@ impl Files {
                 let Some((at, file)) = left.next() else { break };
                 let (files, peers) = (self.clone(), peers.clone());
                 asked.spawn(async move {
-                    let (standing, _) = files.standing(&peers, &file).await;
+                    let (standing, _) = files.standing(&peers, &file, false).await;
                     (at, standing)
                 });
             }
@@ -59,9 +59,15 @@ impl Files {
         }
     }
 
-    /// The machines that proved they hold it come with [`Standing::Safe`].
-    async fn standing(&self, peers: &Peers, file: &ReleaseCheck) -> (Standing, Vec<PublicKey>) {
-        let ReleaseCheck { content, original } = file;
+    /// The machines that proved they hold it come with [`Standing::Safe`]:
+    /// a depot, and with `others`, a workstation too if one answers.
+    async fn standing(
+        &self,
+        peers: &Peers,
+        file: &ReleaseCheck,
+        others: bool,
+    ) -> (Standing, Vec<PublicKey>) {
+        let content = &file.content;
         let unknown = (Standing::Unknown, Vec::new());
         // No proof exists for an empty file, and it takes no space.
         if self.depot || content.size == 0 || content.size > MAX_SIZE {
@@ -81,60 +87,34 @@ impl Files {
                 return unknown;
             }
         };
-        let (depots, others): (Vec<_>, Vec<_>) = holders
-            .into_iter()
-            .partition(|holder| holder.role == MachineRole::Depot);
-        let needed = if *original { 2 } else { 1 };
-        let mut proved = Vec::new();
-        let silent = self
-            .collect(peers, content, depots, needed, &mut proved)
-            .await;
-        if proved.is_empty() {
-            let standing = match silent {
-                Some(machine) => Standing::DepotSilent { machine },
-                None => Standing::NoDepot,
-            };
-            return (standing, Vec::new());
-        }
-        let other = self
-            .collect(peers, content, others, needed, &mut proved)
-            .await;
-        if proved.len() >= needed {
-            return (Standing::Safe, proved);
-        }
-        let standing = match other.or(silent) {
-            Some(machine) => Standing::OtherSilent { machine },
-            None => Standing::OnlyCopy,
-        };
-        (standing, Vec::new())
-    }
-
-    /// Asks machines one after the other until `needed` have proved it.
-    /// Returns the first one that did not answer.
-    async fn collect(
-        &self,
-        peers: &Peers,
-        content: &Content,
-        holders: Vec<Holder>,
-        needed: usize,
-        proved: &mut Vec<PublicKey>,
-    ) -> Option<String> {
         let mut silent = None;
+        let mut witnesses = Vec::new();
+        // The depots come first.
         for holder in holders {
-            if proved.len() >= needed {
-                break;
-            }
-            let (key, name) = (holder.key, holder.name.clone());
-            if proved.contains(&key) {
+            let depot = holder.role == MachineRole::Depot;
+            if witnesses.is_empty() && !depot {
                 continue;
             }
+            let (key, name) = (holder.key, holder.name.clone());
             match self.word(peers, content, holder).await {
-                Word::Proved => proved.push(key),
+                Word::Proved => witnesses.push(key),
                 Word::Denied => {}
-                Word::Silent => silent = silent.or(Some(name)),
+                Word::Silent if depot => silent = silent.or(Some(name)),
+                Word::Silent => {}
+            }
+            if witnesses.len() > usize::from(others) {
+                break;
             }
         }
-        silent
+        if !witnesses.is_empty() {
+            let alone = witnesses.len() == 1;
+            return (Standing::Safe { alone }, witnesses);
+        }
+        let standing = match silent {
+            Some(machine) => Standing::DepotSilent { machine },
+            None => Standing::NoDepot,
+        };
+        (standing, Vec::new())
     }
 
     async fn word(&self, peers: &Peers, content: &Content, holder: Holder) -> Word {
@@ -161,7 +141,7 @@ impl Files {
         }
     }
 
-    /// Fresh proofs, then the record goes, then the server withdraws this
+    /// A fresh proof, then the record goes, then the server withdraws this
     /// copy, then the private copy goes. Cut after any of these, the file of
     /// the volume is still there, and the next synchronization announces it
     /// again. The caller deletes it only after [`Standing::Safe`].
@@ -177,8 +157,8 @@ impl Files {
             content: Content { hash, size },
             original: Class::of(&file.path) == Class::Original,
         };
-        let (standing, witnesses) = self.standing(&Peers::default(), &check).await;
-        if standing != Standing::Safe {
+        let (standing, witnesses) = self.standing(&Peers::default(), &check, true).await;
+        if !matches!(standing, Standing::Safe { .. }) {
             return Ok(standing);
         }
         // Nothing announces this content meanwhile.
@@ -203,7 +183,7 @@ impl Files {
         }
         self.store.drop_aside(aside)?;
         tracing::info!(name: "file_released", item = item_tag(hash.as_bytes()), size,
-            "{}/{} has enough copies elsewhere: given up, for a person to free some space", file.project, file.path);
-        Ok(Standing::Safe)
+            "{}/{} is on the depot: given up, to free some space", file.project, file.path);
+        Ok(standing)
     }
 }

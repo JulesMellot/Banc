@@ -15,6 +15,7 @@ use std::time::Duration;
 use banc_agent::install::{Fonts, Places};
 use banc_agent::project::{self, IssueKind, Options, Report};
 use banc_agent::{Config, InventorySource, ResolveOpen};
+use banc_platform::fs::Space;
 use banc_platform::paths::ResolveDirs;
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
@@ -1346,6 +1347,8 @@ mod consolidate;
 mod existing;
 #[path = "agent/free.rs"]
 mod free;
+#[path = "agent/keep.rs"]
+mod keep;
 #[path = "agent/media.rs"]
 mod media;
 #[path = "agent/renders.rs"]
@@ -1415,6 +1418,13 @@ impl Studio {
             originals,
             settle: Duration::from_millis(20),
             quiet: Duration::from_millis(20),
+            offload: free::closed(),
+            disk: |_| {
+                Ok(Space {
+                    available: 1 << 50,
+                    total: 1 << 50,
+                })
+            },
             ..Options::default()
         };
         let socket = &self.agents[who].socket;
