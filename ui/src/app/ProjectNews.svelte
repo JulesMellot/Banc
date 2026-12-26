@@ -1,9 +1,11 @@
 <!-- What goes on in a project and what went wrong, under its name. -->
 <script lang="ts">
-  import { openBlock, openNotes, openProgress } from '../lib/agent';
+  import { openBlock, openNotes, openProgress, progressValues } from '../lib/agent';
   import type { Project } from '../lib/api';
   import { reasonText } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { sizeWith } from '../lib/keep';
+  import { fileSize } from '../lib/manifest';
   import { syncOffer, type Media } from '../lib/project';
   import { whenText } from '../lib/when';
   import type { Projects } from './projects.svelte';
@@ -39,7 +41,7 @@
       : undefined,
   );
 
-  const sync = () => projects.withDisk(project, () => void projects.sync(project, false));
+  const sync = () => projects.withDisk(project, () => void projects.sync(project));
   const forget = () => delete projects.opened[project.id];
 </script>
 
@@ -73,7 +75,15 @@
     <div class="note" role="alert">
       <p>{t(why.key, why.values)}</p>
       <div class="actions">
-        {#if result.reason === 'files_freed'}
+        {#if result.reason === 'project_offloaded'}
+          {#each ['proxies', 'everything'] as const as keep (keep)}
+            <button onclick={() => projects.comeBack(project, keep)} disabled={projects.busy}>
+              {media === null
+                ? t(`keep.back.${keep}`)
+                : t(`keep.back_size.${keep}`, { size: fileSize(sizeWith(media, keep)) })}
+            </button>
+          {/each}
+        {:else if result.reason === 'files_freed'}
           <button onclick={() => projects.open(project, false, 'fetch')} disabled={projects.busy}>
             {t('open.fetch_freed')}
           </button>
@@ -95,7 +105,9 @@
 
   {#if syncing}
     <p>
-      {projects.progress ? t('projects.progress', { ...projects.progress }) : t('projects.syncing')}
+      {projects.progress
+        ? t('projects.progress', progressValues(projects.progress))
+        : t('projects.syncing')}
     </p>
   {:else if elsewhere}
     <p class="muted">

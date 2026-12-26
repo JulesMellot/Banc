@@ -10,7 +10,9 @@ use std::time::SystemTime;
 
 use banc_proto::collaborators::OlderResolve;
 use banc_proto::local::{Request, Response};
-use banc_proto::project::{valid_name, Presence, Reply, LAST_SYNC, LOCAL_DIR, OPENED};
+use banc_proto::project::{
+    valid_name, Choice, Keep, Presence, Reply, KEEP, LAST_SYNC, LOCAL_DIR, OPENED,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::Emitter;
@@ -67,15 +69,10 @@ pub async fn project_create(name: String, template: Option<i64>) -> CommandResul
 pub async fn project_sync(
     app: tauri::AppHandle,
     name: String,
-    originals: bool,
 ) -> CommandResult<Value> {
     // The person is in front of it: a conflict is shown there at once.
-    let mut args = vec!["sync".to_owned(), "--by-hand".to_owned()];
-    if originals {
-        args.push("--originals".to_owned());
-    }
-    args.extend(["--".to_owned(), name]);
-    run("project", args, "report", move |mut line| {
+    let args = ["sync", "--by-hand", "--", &name].map(str::to_owned);
+    run("project", args.to_vec(), "report", move |mut line| {
         let _ = app.emit(PROGRESS, line["progress"].take());
     })
     .await
@@ -179,36 +176,23 @@ pub async fn project_fetch(
     .await
 }
 
-/// The files that could be deleted here to free some space, and why the others
-/// cannot. Only looks.
+/// Chooses what this workstation keeps of a project, then frees and fetches
+/// what that takes. The agent asks a depot for each file it deletes.
 #[tauri::command]
-pub async fn project_free_look(app: tauri::AppHandle, name: String) -> CommandResult<Value> {
-    let args = ["free", "--look", "--", &name].map(str::to_owned);
-    run("project", args.to_vec(), "plan", move |mut line| {
-        let _ = app.emit(PROGRESS, line["progress"].take());
-    })
-    .await
-}
-
-/// Deletes on this workstation the files of the list that was shown. The
-/// agent checks each one again, just before.
-#[tauri::command]
-pub async fn project_free(
+pub async fn project_keep(
     app: tauri::AppHandle,
     name: String,
-    files: Vec<Value>,
+    keep: Keep,
 ) -> CommandResult<Value> {
-    let args = ["free", "--", &name].map(str::to_owned);
-    let list = Value::from(files).to_string();
-    run_with(
-        "project",
-        args.to_vec(),
-        Some(list),
-        "freed",
-        move |mut line| {
-            let _ = app.emit(PROGRESS, line["progress"].take());
-        },
-    )
+    let what = match keep {
+        Keep::Everything => "everything",
+        Keep::Proxies => "proxies",
+        Keep::Nothing => "nothing",
+    };
+    let args = ["keep", "--", &name, what].map(str::to_owned);
+    run("project", args.to_vec(), "report", move |mut line| {
+        let _ = app.emit(PROGRESS, line["progress"].take());
+    })
     .await
 }
 
@@ -268,10 +252,19 @@ fn states(volume: &Path, names: Vec<String>) -> Map<String, Value> {
         .filter(|name| valid_name(name))
         .filter_map(|name| {
             let file = volume.join(&name).join(LOCAL_DIR).join(LAST_SYNC);
-            let state = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+            let mut state: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+            if let (Some(state), Some(choice)) = (state.as_object_mut(), choice(volume, &name)) {
+                state.insert("keep".to_owned(), serde_json::json!(choice.keep));
+            }
             Some((name, state))
         })
         .collect()
+}
+
+/// What someone chose to keep here of a project, if they did.
+fn choice(volume: &Path, name: &str) -> Option<Choice> {
+    let file = volume.join(name).join(LOCAL_DIR).join(KEEP);
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
 /// Runs `banc-agent <subcommand> ...` and returns the `wanted` field of its
@@ -379,6 +372,8 @@ mod tests {
         std::fs::write(private.join(LAST_SYNC), br#"{"at":5}"#).unwrap();
         std::fs::write(private.join(OPENED), b"1").unwrap();
         let names = ["Film", "Clip", "../Film"].map(str::to_owned);
+        assert_eq!(states(&volume, names.to_vec())["Film"]["keep"], Value::Null);
+        std::fs::write(private.join(KEEP), br#"{"keep":"nothing","number":1}"#).unwrap();
         let found = states(&volume, names.to_vec());
         let disk = space(&volume, names.to_vec()).unwrap();
         assert!(disk.total >= disk.available && disk.total > 0);
@@ -386,6 +381,7 @@ mod tests {
         std::fs::remove_dir_all(&volume).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found["Film"]["at"], 5);
+        assert_eq!(found["Film"]["keep"], "nothing");
         assert!(space(&volume, Vec::new()).is_none());
     }
 

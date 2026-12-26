@@ -243,6 +243,9 @@ export function standing(
   if (state.at === null) {
     return null;
   }
+  if (state.keep === 'nothing') {
+    return { key: 'projects.offloaded' };
+  }
   const left = media === null ? null : waiting(media, state.report);
   const settled =
     now - state.at < RECENT && state.failed === null && left?.send === 0 && left.receive === 0;
@@ -281,6 +284,10 @@ export function syncOffer(
   const issues = state.report?.issues ?? [];
   if (issues.some((issue) => issue.kind === 'failed')) {
     return { why: { key: 'projects.offer.issues' }, action: 'projects.sync_retry' };
+  }
+  if (state.report?.offload?.waiting) {
+    // Files wait for the NAS, and are named with the choice.
+    return { why: null, action: 'projects.sync_retry' };
   }
   if (resolveOpen) {
     const quiet = state.at !== null && now - state.at > ASLEEP_AFTER;

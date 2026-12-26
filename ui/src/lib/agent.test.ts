@@ -12,7 +12,6 @@ import {
   libraryOffered,
   needsPerson,
   nextLibraryStep,
-  classOf,
   isLow,
   isOld,
   keptGroups,
@@ -87,7 +86,8 @@ describe('commands', () => {
       calls.push([command, args]);
       return undefined as T;
     });
-    await client.syncProject('Film', true);
+    await client.syncProject('Film');
+    await client.keepProject('Film', 'nothing');
     await client.projectStates(['Film']);
     await client.createProject('Film', 3);
     await client.openProject('Film', true);
@@ -99,7 +99,8 @@ describe('commands', () => {
     await client.addReview('Film', 't1', { export: 3, start: 'timeline' });
     await client.removeReview('Film', 't1');
     expect(calls).toEqual([
-      ['project_sync', { name: 'Film', originals: true }],
+      ['project_sync', { name: 'Film' }],
+      ['project_keep', { name: 'Film', keep: 'nothing' }],
       ['project_states', { names: ['Film'] }],
       ['project_create', { name: 'Film', template: 3 }],
       ['project_open', { name: 'Film', closeProject: true, freed: null }],
@@ -574,15 +575,6 @@ describe('several people in a project', () => {
 });
 
 describe('freeing space', () => {
-  it('sorts the files as the agent does', () => {
-    expect(classOf('Rushes/D01/CamA/A001.mov')).toBe('original');
-    expect(classOf('rushes/D01/CamA/proxy/A001.mov')).toBe('proxy');
-    expect(classOf('Rushes/Proxy.mov')).toBe('original');
-    expect(classOf('Exports/v1.mov')).toBe('export');
-    expect(classOf('Audio/a.wav')).toBe('media');
-    expect(classOf('a.wav')).toBe('media');
-  });
-
   it('says why files stay and which machine to switch on', () => {
     const kept = (path: string, reason: string, machine: string | null = null) => ({
       path,
@@ -591,14 +583,14 @@ describe('freeing space', () => {
       machine,
     });
     const groups = keptGroups([
-      kept('a', 'other_silent', 'Station de Léa'),
-      kept('b', 'other_silent', 'Rendu'),
-      kept('c', 'other_silent', 'Station de Léa'),
+      kept('a', 'depot_silent', 'Station de Léa'),
+      kept('b', 'depot_silent', 'Rendu'),
+      kept('c', 'depot_silent', 'Station de Léa'),
       kept('d', 'invented_later'),
     ]);
     expect(groups.map((one) => [one.key, one.values?.n, one.values?.machine])).toEqual([
-      ['free.kept.other_silent', 2, 'Station de Léa'],
-      ['free.kept.other_silent', 1, 'Rendu'],
+      ['free.kept.depot_silent', 2, 'Station de Léa'],
+      ['free.kept.depot_silent', 1, 'Rendu'],
       ['free.kept.unknown', 1, ''],
     ]);
   });
@@ -612,11 +604,12 @@ describe('freeing space', () => {
       'link',
       'no_depot',
       'depot_silent',
-      'only_copy',
-      'other_silent',
       'contested',
       'unknown',
       'in_use',
+      'copying',
+      'card',
+      'empty',
       'failed',
     ]) {
       expect(hasMessage(`free.kept.${reason}`), reason).toBe(true);
