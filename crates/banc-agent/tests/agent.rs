@@ -65,6 +65,10 @@ mod switchover;
 const NOW: i64 = 1_800_000_000;
 
 async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
+    try_run_server(config, clock).await.unwrap()
+}
+
+async fn try_run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> anyhow::Result<Running> {
     // The last tasks of a stopped server release its UDP port a little later.
     // A real server is a new process.
     let port = config.iroh.listen;
@@ -74,7 +78,15 @@ async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
     .await;
     let clock = clock.clone();
     let clock = Arc::new(move || clock.load(Ordering::Relaxed));
-    server::start(config, clock).await.unwrap()
+    server::start(config, clock).await
+}
+
+fn is_port_taken(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+    })
 }
 
 struct Server {
@@ -163,21 +175,30 @@ impl Server {
     /// API and the relay, and no direct iroh address given to the agents.
     async fn start_relay_only() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let text = format!(
-            "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
-             [http]\nlisten = \"127.0.0.1:{port}\"\n\
-             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
-             [relay]\nlisten = \"127.0.0.1:0\"\n",
-            dir.path().join("data").display()
-        );
-        let config = ServerConfig::parse(&text, dir.path()).unwrap();
         let clock = Arc::new(AtomicI64::new(NOW));
-        let running = run_server(&config, &clock).await;
+        let mut tries = 0;
+        let (config, running) = loop {
+            // The public address holds the port, so it is chosen first. Another
+            // test may take it before the server does.
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let text = format!(
+                "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
+                 [http]\nlisten = \"127.0.0.1:{port}\"\n\
+                 [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
+                 [relay]\nlisten = \"127.0.0.1:0\"\n",
+                dir.path().join("data").display()
+            );
+            let config = ServerConfig::parse(&text, dir.path()).unwrap();
+            match try_run_server(&config, &clock).await {
+                Ok(running) => break (config, running),
+                Err(error) if is_port_taken(&error) && tries < 10 => tries += 1,
+                Err(error) => panic!("{error:#}"),
+            }
+        };
         let admin_key = SecretKey::generate();
         {
             let mut db = running.state.db();
