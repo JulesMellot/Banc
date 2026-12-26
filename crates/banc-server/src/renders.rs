@@ -123,6 +123,10 @@ pub(crate) async fn watch(state: Arc<AppState>) {
             steady: Instant::now(),
         };
         let mut db = state.db();
+        // The comments of a review wait for a time of their own.
+        if let Err(error) = crate::review::told::tell(&mut db, now.date) {
+            tracing::error!(name: "database_failed", "telling the comments of a review: {error:#}");
+        }
         let looked = tick(&mut db, &state.renders, now);
         let looked =
             looked.and_then(|waiting| crate::news::announce(&state, &db).map(|()| waiting));

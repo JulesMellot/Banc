@@ -1,5 +1,5 @@
 //! What people are told without looking: a render that ended, a file that two
-//! people changed, a card that can be formatted.
+//! people changed, a card that can be formatted, an export that was commented on.
 //!
 //! The server keeps the news of each workstation, which asks for them after
 //! the last one it saw. The same events go to the webhook of the team, if it
@@ -59,6 +59,15 @@ pub enum Event {
         camera: String,
         source: String,
         files: usize,
+    },
+    /// People with the link of an export commented on it.
+    Comments {
+        project: String,
+        /// The name of its folder, for a workstation to know if it has it.
+        folder: String,
+        /// The title of the link.
+        link: String,
+        count: usize,
     },
     /// From a newer server.
     #[serde(other)]
@@ -157,6 +166,7 @@ impl Event {
             Self::RenderFailed { .. } => "notice.render_failed",
             Self::Conflict { .. } => "notice.conflict",
             Self::CardSafe { .. } => "notice.card_safe",
+            Self::Comments { .. } => "notice.comments",
             Self::Unknown => return None,
         })
     }
@@ -214,6 +224,19 @@ impl Event {
                     ("camera", &clean(camera)),
                     ("source", &clean(source)),
                     ("files", &files.to_string()),
+                ],
+            ),
+            Self::Comments {
+                project,
+                link,
+                count,
+                ..
+            } => fill(
+                &pattern,
+                &[
+                    ("project", &clean(project)),
+                    ("link", &clean(link)),
+                    ("count", &count.to_string()),
                 ],
             ),
             Self::Unknown => return None,
@@ -278,6 +301,10 @@ pub const KEYS: &[&str] = &[
     "notice.card_safe.text",
     "notice.card_safe.one",
     "notice.card_safe.many",
+    "notice.comments",
+    "notice.comments.text",
+    "notice.comments.one",
+    "notice.comments.many",
     "queue.failed",
 ];
 
@@ -295,6 +322,7 @@ mod tests {
             "notice.render_failed" => "Failed",
             "notice.render_failed.text" => "{timeline}: {reason}",
             "notice.render_failed.one" => "1 failure",
+            "notice.comments.text" => "{link} of {project}: {count}",
             "notice.conflict" => "Conflict",
             "notice.conflict.text" => "{file} of {project}: {user}, {other}",
             "queue.failed" => "It failed.",
@@ -389,6 +417,13 @@ mod tests {
             other: "Paul".to_owned(),
         };
         assert_eq!(text(&conflict), "logo.png of Film: Léa, Paul");
+        let comments = Event::Comments {
+            project: "Film".to_owned(),
+            folder: "Film".to_owned(),
+            link: "Pub\u{202e}".to_owned(),
+            count: 20,
+        };
+        assert_eq!(text(&comments), "Pub  of Film: 20");
     }
 
     #[test]

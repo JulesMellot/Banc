@@ -1,6 +1,6 @@
 //! What happened while nobody looked, told once by a notification of the
 //! system: a render that ended, a file that two people changed, a card that
-//! can be formatted.
+//! can be formatted, an export that was commented on.
 //!
 //! Nothing here looks for news by itself. The server calls this workstation,
 //! the service repeats the call ([`Request::NextNews`]), and this asks what it
@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::consolidation::{read_json, write_json};
 use crate::sync::{ask, Conflicts};
+use crate::versions::is_synchronized;
 
 /// `notifications.json`, for this user of this workstation.
 const FILE: &str = "notifications.json";
@@ -211,9 +212,21 @@ async fn read_news(settings: &Settings, teller: &Teller) -> anyhow::Result<()> {
         if let Event::Conflict { path, .. } = &one.event {
             settings.conflicts.add(vec![path.clone()]);
         }
-        teller.tell(one.event);
+        if concerns(&settings.volume, &one.event) {
+            teller.tell(one.event);
+        }
     }
     Ok(())
+}
+
+/// The server only knows that some content of the project is here, which
+/// another project may have too. With its disk unplugged, nothing says that
+/// the project is not here.
+fn concerns(volume: &Path, event: &Event) -> bool {
+    let Event::Comments { folder, .. } = event else {
+        return true;
+    };
+    valid_name(folder) && (!is_present(volume) || is_synchronized(&volume.join(folder)))
 }
 
 /// The project as people know it, instead of its folder. The folder will do
@@ -418,6 +431,27 @@ mod tests {
         };
         tokio::join!(gather(&settings, events), later);
         assert_eq!(*said.lock().unwrap(), [40, 1]);
+    }
+
+    #[test]
+    fn the_comments_of_a_project_that_is_not_here_are_not_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let volume = dir.path().join("volume");
+        let comments = |folder: &str| Event::Comments {
+            project: "Film".to_owned(),
+            folder: folder.to_owned(),
+            link: "Pub".to_owned(),
+            count: 2,
+        };
+        // Its disk is unplugged: nobody knows.
+        assert!(concerns(&volume, &comments("Film")));
+        fs::create_dir_all(volume.join("Film/.banc")).unwrap();
+        assert!(!concerns(&volume, &comments("Film")));
+        fs::write(volume.join("Film/.banc/index.json"), "{}").unwrap();
+        assert!(concerns(&volume, &comments("Film")));
+        assert!(!concerns(&volume, &comments("Pub")));
+        assert!(!concerns(&volume, &comments("../Film")));
+        assert!(concerns(&volume, &done("Cut")));
     }
 
     #[test]

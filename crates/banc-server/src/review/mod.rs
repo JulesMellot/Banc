@@ -12,6 +12,7 @@
 //! - [`stream`]: these parts on their way to a browser, with a bound on what
 //!   waits in memory. Nothing is written on the disk;
 //! - [`comments`]: what is said of a version, and drawn on its pictures;
+//! - [`told`]: when the team hears of it;
 //! - [`page`]: the page, with a policy that lets nothing else in.
 //!
 //! The depot learns nothing new: it asks the server who may read a file, as
@@ -25,6 +26,7 @@ pub(crate) mod page;
 mod session;
 mod source;
 mod stream;
+pub(crate) mod told;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};

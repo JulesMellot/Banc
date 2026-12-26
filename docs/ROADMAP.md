@@ -504,7 +504,7 @@ Four faults found with 0.20.1 on a Mac and a PC.
 
 - **Built**: from the web admin, a [link](server.md#links-to-watch-an-export) that plays an export in a browser, with or without a password, for a number of days, cut at once. An export is shared from its project, or from its page of the NAS. The page has a player by frames and time codes, keys, and says in words what it cannot play. The video goes from the depot to the browser by verified parts, and nothing of it stays on the server.
 - **Comments** tied to a frame, with marks on the bar, answers, "done" for the team, and drawings on the picture (freehand, arrow, rectangle), [kept as strokes](server.md#links-to-watch-an-export). What is new shows in the list of the links.
-- **Left out**: a notification for a new comment, since the news of Banc go to a workstation and none is concerned yet (8.17); a count of what the links sent, an English page, and removing an ended link from the list.
+- **Left out**: a count of what the links sent, an English page, and removing an ended link from the list.
 - **By hand**: drawing with a finger and with a pen; the page on a real iPhone and a real Android phone, in Safari and Firefox, with an export of Resolve in H.264 and one in HEVC. A real NAS at home, with its real line.
 
 ### 8.17 Comments and drawings in the timeline
@@ -519,7 +519,7 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Consolidation**: it compares the timelines before and after, so it must know this track.
 - **Collaboration**: someone else may hold the timeline locked. Say so, and do not force.
 - **To confirm on a real Resolve**, with checks in `bridge-check`: adding a track, naming it, placing a still at a frame with a chosen length, turning a track off. **Fallback**: markers only, with the address of the drawing in their note: `/review/#team-<link>/<comment>` opens the page on it, for an admin who is signed in.
-- **Also here**: a notification when a comment arrives, for the workstations that have the project and for the webhook.
+- **Already built**: a [notification](notifications.md) when comments arrive, for the workstations that have the project and for the webhook, one for all that a person writes in a row.
 
 ### 8.18 The files of a project already in Resolve
 
