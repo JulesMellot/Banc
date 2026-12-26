@@ -191,7 +191,7 @@ Applied by script at creation, checked at every opening, restored if someone cha
 | `media` | sound, graphics, added videos | automatic | yes, with revisions |
 | `export` | renders | automatic for the author, on demand for the others | no |
 
-- **Automatic**: as soon as a file is published, the server notifies the workstations that have the project open. They fetch it right away. A workstation that opens the project later fetches the files on opening.
+- **Automatic**: as soon as a file is published, the server notifies the workstations that have the project. They fetch it right away, even with Resolve closed (decided 2026-12-26). A workstation that opens the project later fetches the files on opening.
 - **On demand**: the file is available to everyone but only downloaded on request. Main button: "Fetch the originals for this timeline", which only takes the rushes used by the current timeline.
 - The person role can change the rule. Example: a colorist automatically receives the originals of the timelines they open.
 - One choice per project and per workstation changes this (decided 2026-12-26): **Tout** also brings the rushes and exports by themselves, **Proxys seulement** is the table above and the default, **Rien** keeps nothing here and fetches nothing. Going down frees, with the proofs below.
@@ -258,6 +258,7 @@ A file in these classes must never change. If its content differs from the publi
 
 - A person offloads a project in one click, and comes back when they want. Banc only frees what the depot proves, file by file, and names what stays.
 - A project not opened for 30 days is offered for it.
+- An archived project leaves the workstations by itself, with the same proofs, if the admin key signed that permission once. Otherwise each window offers a click.
 - Banc never fills the disk: it stops before, and says so.
 - An alert warns when a workstation's Banc volume drops below 10% free space.
 - The window shows, per project, the space used on this workstation against the total, with "free up space" per project and per class.
@@ -424,9 +425,11 @@ A render machine is a bonus. Everything works without one.
 
 | Workstation state | Banc activity |
 |---|---|
-| Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. The server also says which projects changed: the agent only notes it. Nothing else. |
+| Resolve closed, nothing requested | One connection to the server and a heartbeat every 5 minutes. The server also says which projects changed: the agent only notes it on a workstation without a project. Nothing else. |
 | Resolve closed, and the server has a database | The same, plus a check every 10 seconds whether Resolve has started, to open the PostgreSQL tunnel. Never on a depot. |
-| Resolve closed, and a project is on the workstation | The same, plus a check every 30 seconds by the session helper whether Resolve has started, to synchronize. |
+| Resolve closed, and a project is on the workstation | The same, plus a check every 30 seconds by the session helper whether Resolve has started, to synchronize. No other polling: the helper waits for the news that the service gets. |
+| Resolve closed, and the server says that a project changed, or the connection to it came back | One synchronization, tried again a few times for some minutes if something could not come, then back to rest. |
+| Files that this workstation does not keep wait for the depot, or for Resolve to close | One try after a minute, then less and less often, up to every 30 minutes, until they went. |
 | Wrong version of Resolve, and an installer in the manifest | One download, behind the packages. Then a check every 10 seconds whether Resolve is closed, only once a person clicked, until it is. |
 | Another workstation requests a file | Sends the file within the rate limits, then back to rest. |
 | Transfer in progress | The transfer, then back to rest. |

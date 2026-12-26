@@ -112,7 +112,9 @@ Archiver met un projet terminé de côté. Rien n'est supprimé : sous **Projets
 
 1. Fermez le projet dans Resolve sur tous les postes.
 2. Dans **Projets**, ouvrez le projet et cliquez sur **Archiver…** Banc dit ce qui manque encore au NAS.
-3. Cliquez sur **Archiver le projet**. Sur chaque poste, le projet propose alors de **Libérer cette place**.
+3. Cliquez sur **Archiver le projet**. Banc dit avant ce que feront les postes.
+
+_Par défaut_, chaque poste garde les fichiers et propose de **Libérer cette place**. _Pour que tous le fassent seuls_, ouvrez **Logiciels**, puis **Projets archivés sur les postes** sous **Plus d'options**, cochez **Libérer les postes tout seul quand un projet est archivé**, enregistrez et publiez. Un poste supprime alors ses fichiers une fois le projet fermé dans Resolve, et un poste éteint le fait à son retour. Avant chaque suppression, le NAS prouve qu'il a le fichier. _Il devient souvent la seule copie_ : un second NAS protège mieux. Un projet rouvert ne revient sur un poste que si quelqu'un l'y demande.
 
 > [!CAUTION]
 > Supprimer le contenu est définitif. Il n'y a ni corbeille, ni délai.

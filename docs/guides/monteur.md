@@ -107,7 +107,7 @@ Vous n'avez rien à importer. Quand le projet est ouvert dans Resolve, Banc rang
 
 ## Ce qui est envoyé à l'équipe, et quand
 
-_Tant que Resolve est ouvert_, Banc met à jour tous les projets présents sur votre poste au moins toutes les 5 minutes, puis une dernière fois quand Resolve se ferme. Resolve fermé, rien ne part tout seul : quand des fichiers attendent, le projet le dit et propose **Mettre à jour maintenant**.
+_Tant que Resolve est ouvert_, Banc met à jour tous les projets présents sur votre poste au moins toutes les 5 minutes, puis quand Resolve se ferme. _Resolve fermé_, ce que les autres envoient arrive quand même. Ce que vous ajoutez à la main dans le dossier attend la prochaine mise à jour : le projet le dit et propose **Mettre à jour maintenant**.
 
 | Vous ajoutez | Les autres le reçoivent |
 |---|---|
@@ -147,6 +147,7 @@ Sous le nom de chaque projet, **Sur ce poste** dit ce que Banc garde ici. Le cho
 - _Attention_ : le NAS peut devenir la seule copie de ces fichiers.
 - _Pour revenir_, choisissez **Tout** ou **Proxys seulement**, ou cliquez sur **Ouvrir dans Resolve** : Banc demande quoi récupérer. Le projet dans Resolve n'a pas bougé.
 - _Une carte pas encore à l'abri_ garde ses fichiers ici. Une fois ses fichiers supprimés de ce poste, Banc ne dit plus **Vous pouvez la formater**, puisqu'il n'y a plus deux copies.
+- _Un projet archivé_ peut quitter votre poste tout seul, si l'administrateur l'a choisi. Sinon, le projet propose de **Libérer cette place**.
 - _Ne faites pas ce ménage à la main_ : Banc ne vérifierait rien.
 
 ## Un fichier en deux versions
