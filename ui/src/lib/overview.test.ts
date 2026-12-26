@@ -247,3 +247,31 @@ describe('share', () => {
     expect(share(1, 3)).toBe('33 %');
   });
 });
+
+describe('a server older than the workstations', () => {
+  const at = (id: number, name: string, version: string, revoked = false): Machine => ({
+    ...machine(id, name, revoked),
+    agent_version: version,
+  });
+  const said = (version: string, machines: Machine[]) =>
+    attention(machines, [], null, true, null, undefined, {
+      version,
+      revision: null,
+      built_at: null,
+    });
+
+  it('names the machine with the newest version, by numbers and not by letters', () => {
+    const items = said('0.9.0', [at(1, 'A', '0.9.1'), at(2, 'B', '0.22.0'), at(3, 'C', '0.8.0')]);
+    expect(items).toEqual([
+      { kind: 'server_older', severity: 'warn', version: '0.9.0', machine: 'B', newer: '0.22.0' },
+    ]);
+    expect(verdict(items).answer).toBe('no');
+  });
+
+  it('says nothing when it is not older, or when nobody can tell', () => {
+    expect(said('0.22.0', [at(1, 'A', '0.22.0'), at(2, 'B', '0.21.1')])).toEqual([]);
+    expect(said('0.22.0', [at(1, 'A', '0.23.0', true)])).toEqual([]);
+    expect(said('0.0.0', [at(1, 'A', '0.22.0')])).toEqual([]);
+    expect(said('0.22.0', [at(1, 'A', 'unknown')])).toEqual([]);
+  });
+});

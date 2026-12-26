@@ -25,6 +25,10 @@ COPY migrations/ migrations/
 # The words of the notifications.
 COPY ui/src/lib/i18n/ ui/src/lib/i18n/
 ARG BANC_REVISION
+# The number and the date that the web admin shows. Also for the depot, which
+# is built from this stage.
+ARG BANC_VERSION
+ARG BANC_BUILT_AT
 # Optional: fewer jobs on a small machine.
 ARG CARGO_BUILD_JOBS
 RUN cargo build --release --locked -p banc-server --bin banc-server \

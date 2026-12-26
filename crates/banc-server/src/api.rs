@@ -52,6 +52,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/admin/setup", post(setup))
         .route("/api/v1/admin/logout", post(logout))
         .route("/api/v1/admin/me", get(me))
+        .route("/api/v1/admin/server", get(about))
         .route(
             "/api/v1/admin/admin-key",
             get(get_admin_key).put(put_admin_key),
@@ -511,6 +512,25 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> AppRe
 
 async fn me(AdminSession(admin): AdminSession) -> Json<store::Admin> {
     Json(admin)
+}
+
+/// Which build answers, for the admin to see whether a redeployment worked.
+/// Two builds may share a version: the next one is only numbered once the
+/// previous one is released.
+#[derive(Serialize)]
+struct About {
+    version: &'static str,
+    revision: Option<&'static str>,
+    /// Date of its commit.
+    built_at: Option<i64>,
+}
+
+async fn about(_admin: AdminSession) -> Json<About> {
+    Json(About {
+        version: banc_proto::VERSION,
+        revision: crate::diagnostics::server_revision(),
+        built_at: option_env!("BANC_BUILT_AT").and_then(|at| at.parse().ok()),
+    })
 }
 
 // ---------------------------------------------------------------- admin key

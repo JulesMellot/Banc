@@ -140,7 +140,7 @@ fn lasting(secs: u64) -> String {
 /// Of this machine and the other one, as this machine sees them.
 pub fn reason(why: Why) -> &'static str {
     match why {
-        Why::Off => "direct links are off on the server",
+        Why::Off => "direct links are off on the server, or its Banc is too old",
         Why::BlockedHere => "UDP does not leave the network of this machine",
         Why::ChangingHere => "the router here changes its port for each destination",
         Why::BlockedThere => "UDP does not leave the network of the other side",

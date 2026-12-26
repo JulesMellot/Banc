@@ -231,3 +231,7 @@ ssh root@<server> docker exec -i banc-postgres-backup-1 banc-postgres-restore - 
 ## Updating
 
 Redeploy the service on your platform, or run `docker compose pull && docker compose up -d` on a plain VPS.
+
+The version is at the bottom of the menu of the web admin. **Réglages** adds the date and the commit, since two images in a row may have the same number. The home page says when a workstation has a newer version than the server.
+
+An image is ready about 15 minutes after a merge into `main`. A platform that redeploys by itself at each change of the repository therefore takes the previous one: turn that off (**Auto Deploy** on Coolify) and redeploy by hand.

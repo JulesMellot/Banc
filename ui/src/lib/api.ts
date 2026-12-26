@@ -17,6 +17,13 @@ export interface Info {
   setup_required: boolean;
 }
 
+/** The build of the server that answers. */
+export interface About {
+  version: string;
+  revision: string | null;
+  built_at: number | null;
+}
+
 export interface Admin {
   id: number;
   name: string;
@@ -880,6 +887,7 @@ export function client(
       request<RecoveryCodes>('POST', '/api/v1/admin/totp/recovery-codes', { password, code }),
     logout: () => request<void>('POST', '/api/v1/admin/logout'),
     me: () => request<Admin>('GET', '/api/v1/admin/me'),
+    about: () => request<About>('GET', '/api/v1/admin/server'),
     adminKey: () => request<AdminKey>('GET', '/api/v1/admin/admin-key'),
     interfaceError: (issue: { rejection: boolean; line: number; column: number }) =>
       request<void>('POST', '/api/v1/admin/diagnostics', issue),

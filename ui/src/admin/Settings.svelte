@@ -30,6 +30,19 @@
 
 <Head title={t('nav.settings')} />
 
+{#if team.about}
+  <Row title={t('settings.server')}>
+    {t('nav.version', { version: team.about.version })}
+    {#if team.about.built_at !== null}
+      <span class="muted">
+        {t('settings.server_built', { when: whenText(team.about.built_at, team.now) })}
+      </span>
+    {/if}
+    {#if team.about.revision}
+      <code translate="no">{team.about.revision.slice(0, 7)}</code>
+    {/if}
+  </Row>
+{/if}
 <Row title={t('nav.backups')}>
   {#if team.backups?.alert}
     <span class={team.backups.alert === 'never' ? 'warn' : 'bad'}>
