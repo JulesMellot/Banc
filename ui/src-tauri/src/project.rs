@@ -66,10 +66,7 @@ pub async fn project_create(name: String, template: Option<i64>) -> CommandResul
 }
 
 #[tauri::command]
-pub async fn project_sync(
-    app: tauri::AppHandle,
-    name: String,
-) -> CommandResult<Value> {
+pub async fn project_sync(app: tauri::AppHandle, name: String) -> CommandResult<Value> {
     // The person is in front of it: a conflict is shown there at once.
     let args = ["sync", "--by-hand", "--", &name].map(str::to_owned);
     run("project", args.to_vec(), "report", move |mut line| {
@@ -179,11 +176,7 @@ pub async fn project_fetch(
 /// Chooses what this workstation keeps of a project, then frees and fetches
 /// what that takes. The agent asks a depot for each file it deletes.
 #[tauri::command]
-pub async fn project_keep(
-    app: tauri::AppHandle,
-    name: String,
-    keep: Keep,
-) -> CommandResult<Value> {
+pub async fn project_keep(app: tauri::AppHandle, name: String, keep: Keep) -> CommandResult<Value> {
     let what = match keep {
         Keep::Everything => "everything",
         Keep::Proxies => "proxies",
