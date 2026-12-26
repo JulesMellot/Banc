@@ -24,6 +24,7 @@ import zlib
 import bridge
 import media
 import renders
+import review
 import rushes
 
 PREFIX = "Banc bridge-check "
@@ -990,6 +991,54 @@ def check_render_command(bench):
     return verdict(facts, *facts)
 
 
+def check_review(bench):
+    """Puts a drawing and a marker in a timeline as Banc does, turns the track
+    off, then takes everything away."""
+    still = bench.import_file(bench.path("media", "still.png"))
+    timeline = bench.timeline("Banc review check", still)
+    picture = bench.path("Graphics", bridge.REVIEW_TRACK, "comment-1-1920x1080.png")
+    write_image(picture)
+    session = BenchSession(bench)
+    before = review.others_of(timeline)
+    start, length, custom = 5, 7, "banc-review:1:0a"
+    request = {
+        "bins": ["Graphics", bridge.REVIEW_TRACK],
+        "pictures": [{"path": picture, "start": start, "length": length}],
+        "markers": [
+            {
+                "frame": start,
+                "color": "Red",
+                "name": "Banc",
+                "note": "one\n\ntwo",
+                "custom": custom,
+                "instead": None,
+            }
+        ],
+    }
+    added = review.add_to(session, timeline, request)
+    facts = {"state": added["state"]}
+    if added["state"] != "added":
+        return DIFFERS, facts
+    facts["picture"], facts["marker"] = added["pictures"] == [True], added["markers"] == [True]
+    ours = [track for track in review.tracks_of(timeline) if track.pictures]
+    # Recorded: the length that Resolve gives to a still that asked for this one.
+    spans = [review.span_of(timeline, item) for track in ours for item in track.pictures]
+    facts["asked"], facts["got"] = [start, start + length], [list(span) for span in spans]
+    facts["track_named"] = [track.named for track in ours] == [True]
+    marker = review.markers_of(timeline).get(start) or {}
+    # Banc tells by the text whether a person changed a marker.
+    facts["text_unchanged"] = marker.get("note") == "one\n\ntwo" and marker.get("color") == "Red"
+    facts["shows"] = bridge.review_shown(bench.project) is not None
+    facts["others_unchanged"] = review.others_of(timeline) == before
+    facts["hidden"] = review.hide(session, [timeline])
+    facts["track_turned_off"] = bridge.review_shown(bench.project) is None
+    removed = review.remove_from(session, timeline, request)
+    facts["removed"] = removed == {"state": "removed", "kept": 0, "left": 0}
+    facts["as_before"] = review.others_of(timeline) == before
+    needed = ("picture", "marker", "track_named", "text_unchanged", "shows", "others_unchanged")
+    return verdict(facts, *needed, "hidden", "track_turned_off", "removed", "as_before")
+
+
 def check_existing_media(bench):
     """What brings a project into Banc: the whole Media Pool, files compared, clips
     that follow their copy with a proxy, or without the file they had."""
@@ -1279,6 +1328,7 @@ CHECKS = (
     ("import_beside", check_import_beside),
     ("proxy_command", check_proxy_command),
     ("render_command", check_render_command),
+    ("review", check_review),
     ("existing_media", check_existing_media),
     ("drp_version", check_drp_version),
     ("current_database", check_current_database),

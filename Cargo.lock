@@ -514,6 +514,7 @@ dependencies = [
  "banc-platform",
  "banc-proto",
  "banc-resolve",
+ "flate2",
  "lexopt",
  "serde",
  "serde_json",

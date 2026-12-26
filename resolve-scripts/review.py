@@ -301,8 +301,10 @@ def add(resolve, request):
     """Adds pictures and markers to the timeline that was looked at."""
     session = rushes.Session(resolve, request)
     state, timeline = enter(session, request)
-    if state is not None:
-        return {"state": state}
+    return add_to(session, timeline, request) if state is None else {"state": state}
+
+
+def add_to(session, timeline, request):
     before = others_of(timeline)
     place = rushes.Place(session)
     work = Pictures(session, timeline, request["bins"])
@@ -353,8 +355,10 @@ def remove(resolve, request):
     """Takes away what Banc added to this timeline, and nothing else."""
     session = rushes.Session(resolve, request)
     state, timeline = enter(session, request)
-    if state is not None:
-        return {"state": state}
+    return remove_from(session, timeline, request) if state is None else {"state": state}
+
+
+def remove_from(session, timeline, request):
     before = others_of(timeline)
     marks = [custom_of(one) for one in markers_of(timeline).values()]
     for custom in filter(None, marks):

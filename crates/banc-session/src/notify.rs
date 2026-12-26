@@ -234,7 +234,10 @@ fn concerns(volume: &Path, event: &Event) -> bool {
 /// the admin deleted: the depot no longer has it.
 async fn with_title(socket: &Path, mut event: Event) -> Option<Event> {
     let is_card = matches!(event, Event::CardSafe { .. });
-    let (Event::RenderDone { project, .. } | Event::CardSafe { project, .. }) = &mut event else {
+    let (Event::RenderDone { project, .. }
+    | Event::ReviewShown { project, .. }
+    | Event::CardSafe { project, .. }) = &mut event
+    else {
         return Some(event);
     };
     let mut after = 0;

@@ -2020,6 +2020,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "import_beside",
             "proxy_command",
             "render_command",
+            "review",
             "existing_media",
             "during_render",
         ] {

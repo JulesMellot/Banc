@@ -69,6 +69,9 @@ pub enum Event {
         link: String,
         count: usize,
     },
+    /// A person renders a timeline in which the drawings of a review show.
+    /// Only said by the workstation that renders.
+    ReviewShown { project: String, timeline: String },
     /// From a newer server.
     #[serde(other)]
     Unknown,
@@ -167,6 +170,7 @@ impl Event {
             Self::Conflict { .. } => "notice.conflict",
             Self::CardSafe { .. } => "notice.card_safe",
             Self::Comments { .. } => "notice.comments",
+            Self::ReviewShown { .. } => "notice.review_shown",
             Self::Unknown => return None,
         })
     }
@@ -176,10 +180,12 @@ impl Event {
         let key = self.key()?;
         let pattern = words(&format!("{key}.text"));
         let text = match self {
-            Self::RenderDone { project, timeline } => fill(
-                &pattern,
-                &[("project", &clean(project)), ("timeline", &clean(timeline))],
-            ),
+            Self::RenderDone { project, timeline } | Self::ReviewShown { project, timeline } => {
+                fill(
+                    &pattern,
+                    &[("project", &clean(project)), ("timeline", &clean(timeline))],
+                )
+            }
             Self::RenderFailed {
                 project,
                 timeline,
@@ -305,6 +311,10 @@ pub const KEYS: &[&str] = &[
     "notice.comments.text",
     "notice.comments.one",
     "notice.comments.many",
+    "notice.review_shown",
+    "notice.review_shown.text",
+    "notice.review_shown.one",
+    "notice.review_shown.many",
     "queue.failed",
 ];
 

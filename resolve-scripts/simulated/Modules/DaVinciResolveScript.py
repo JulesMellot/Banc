@@ -439,7 +439,8 @@ class Timeline(Remote):
     def GetMarkers(self):
         return {float(place): dict(one) for place, one in self.montage["markers"].items()}
 
-    def AddMarker(self, frame, color, name, note, duration, custom=""):
+    def AddMarker(self, frame, *mark):
+        color, name, note, duration, custom = (*mark, "")[:5]
         markers = self.keep()["markers"]
         if WORLD["review_fault"] == "no_marker" or str(frame) in markers:
             return False

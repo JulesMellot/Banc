@@ -5,6 +5,7 @@
   import Exports from '../lib/Exports.svelte';
   import { t } from '../lib/i18n';
   import AskRender from './AskRender.svelte';
+  import Comments from './Comments.svelte';
   import type { Projects } from './projects.svelte';
 
   let {
@@ -39,3 +40,12 @@
   now={projects.now}
   {shown}
 />
+{#if !archived && projects.isHere(project)}
+  <Comments
+    {banc}
+    project={project.name}
+    now={projects.now}
+    {resolveOpen}
+    disabled={projects.busy}
+  />
+{/if}

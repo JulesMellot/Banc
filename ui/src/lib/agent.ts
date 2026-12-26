@@ -17,6 +17,7 @@ import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
 import type { PeerWay, Way } from './link';
 import { fileSize } from './manifest';
+import type { TimelineAnswer, TimelineChoice } from './timeline';
 import { whenText } from './when';
 
 export type ConnectionState = 'connecting' | 'connected' | 'revoked';
@@ -1221,6 +1222,13 @@ export function commands(call: Invoke = invoke) {
       run<SyncReport>('project_sync', { name, originals }),
     handOver: () => run<HandOverReport>('project_hand_over'),
     originals: (name: string) => run<OriginalsAnswer>('project_originals', { name }),
+    /** The comments of an export, for the open timeline. Only looks. */
+    timelineReview: (name: string, choice: TimelineChoice) =>
+      run<TimelineAnswer>('timeline_review', { name, ...choice }),
+    addReview: (name: string, timeline: string, choice: TimelineChoice) =>
+      run<TimelineAnswer>('timeline_review_add', { name, timeline, ...choice }),
+    removeReview: (name: string, timeline: string) =>
+      run<TimelineAnswer>('timeline_review_remove', { name, timeline }),
     consolidation: (name: string) => run<ConsolidationAnswer>('consolidation', { name }),
     answerConsolidation: (name: string, source: string, agreed: boolean) =>
       run<ConsolidationAnswer>('consolidation_answer', { name, source, agreed }),

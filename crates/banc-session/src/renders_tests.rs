@@ -250,6 +250,60 @@ fn a_published_render_is_told_once() {
 }
 
 #[test]
+fn drawings_that_show_in_a_render_are_told_once() {
+    use banc_resolve::fake::{Montage, Timeline, VideoTrack};
+    use banc_resolve::review::TRACK;
+
+    let mut fake = Fake::new();
+    let (teller, mut told) = crate::notify::channel();
+    let telling = || Follower {
+        wait: Duration::ZERO,
+        ..Follower::telling(teller.clone())
+    };
+    let project = &mut fake.bridge.world.projects[0];
+    project.timelines.push(Timeline {
+        id: "t1".to_owned(),
+        name: "Montage j1".to_owned(),
+        items: Vec::new(),
+    });
+    project.current_timeline = Some("t1".to_owned());
+    let track = VideoTrack {
+        name: TRACK.to_owned(),
+        enabled: true,
+    };
+    let montage = Montage {
+        tracks: vec![track],
+        ..Montage::default()
+    };
+    project.montages.insert("t1".to_owned(), montage);
+    let mut follower = telling();
+    // Nothing started yet, then another timeline.
+    fake.job("j1", "film.mov", 0);
+    fake.job("j2", "autre.mov", 50);
+    fake.minute(&mut follower);
+    assert!(told.try_recv().is_err());
+    fake.job("j1", "film.mov", 10);
+    fake.minute(&mut follower);
+    let expected = Event::ReviewShown {
+        project: "Film".to_owned(),
+        timeline: "Montage j1".to_owned(),
+    };
+    assert_eq!(told.try_recv().ok(), Some(expected));
+    fake.job("j1", "film.mov", 60);
+    fake.minute(&mut follower);
+    // The session helper starts again.
+    fake.minute(&mut telling());
+    assert!(told.try_recv().is_err());
+    // With the track off, another render says nothing.
+    let montages = &mut fake.bridge.world.projects[0].montages;
+    montages.get_mut("t1").unwrap().tracks[0].enabled = false;
+    fake.job("j3", "encore.mov", 10);
+    fake.queue().last_mut().unwrap().timeline = "Montage j1".to_owned();
+    fake.minute(&mut follower);
+    assert!(told.try_recv().is_err());
+}
+
+#[test]
 fn a_render_between_two_looks_is_seen_by_its_new_file() {
     let mut fake = Fake::new();
     let mut follower = fake.follower();

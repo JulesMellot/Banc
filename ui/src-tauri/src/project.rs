@@ -107,6 +107,56 @@ pub async fn project_originals(name: String) -> CommandResult<Value> {
     session_with(vec!["originals".to_owned(), "--".to_owned(), name]).await
 }
 
+/// The comments of an export, by its number, and where it begins if its file
+/// does not say.
+fn review(export: Option<i64>, start: Option<String>) -> Vec<String> {
+    let mut args = vec!["review".to_owned()];
+    if let Some(export) = export {
+        args.push(format!("--export={export}"));
+    }
+    // In one word: what a person typed is never an option.
+    if let Some(start) = start {
+        args.push(format!("--start={start}"));
+    }
+    args
+}
+
+/// What people said of an export, for the timeline open in Resolve. Only
+/// looks.
+#[tauri::command]
+pub async fn timeline_review(
+    name: String,
+    export: Option<i64>,
+    start: Option<String>,
+) -> CommandResult<Value> {
+    let mut args = review(export, start);
+    args.extend(["--".to_owned(), name]);
+    session_with(args).await
+}
+
+/// Adds it to the timeline that was shown, and to no other.
+#[tauri::command]
+pub async fn timeline_review_add(
+    name: String,
+    timeline: String,
+    export: Option<i64>,
+    start: Option<String>,
+) -> CommandResult<Value> {
+    let mut args = review(export, start);
+    args.extend(["--add".to_owned(), format!("--timeline={timeline}")]);
+    args.extend(["--".to_owned(), name]);
+    session_with(args).await
+}
+
+/// Takes away what Banc added to this timeline.
+#[tauri::command]
+pub async fn timeline_review_remove(name: String, timeline: String) -> CommandResult<Value> {
+    let mut args = review(None, None);
+    args.extend(["--remove".to_owned(), format!("--timeline={timeline}")]);
+    args.extend(["--".to_owned(), name]);
+    session_with(args).await
+}
+
 /// Synchronizes, and fetches these files of the project: those that were
 /// shown, whatever the timeline became. The agent checks them again.
 #[tauri::command]

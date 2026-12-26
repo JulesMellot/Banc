@@ -95,6 +95,9 @@ describe('commands', () => {
     await client.fileHistory(7, 'logo.png', 4);
     await client.retireFile(7, 'logo.png', 4, true);
     await client.restoreFile('Film', 'logo.png', 2, 4);
+    await client.timelineReview('Film', { export: null, start: null });
+    await client.addReview('Film', 't1', { export: 3, start: 'timeline' });
+    await client.removeReview('Film', 't1');
     expect(calls).toEqual([
       ['project_sync', { name: 'Film', originals: true }],
       ['project_states', { names: ['Film'] }],
@@ -104,6 +107,9 @@ describe('commands', () => {
       ['project_history', { project: 7, path: 'logo.png', before: 4 }],
       ['project_retire', { project: 7, path: 'logo.png', revision: 4, retired: true }],
       ['project_restore', { name: 'Film', path: 'logo.png', revision: 2, base: 4 }],
+      ['timeline_review', { name: 'Film', export: null, start: null }],
+      ['timeline_review_add', { name: 'Film', timeline: 't1', export: 3, start: 'timeline' }],
+      ['timeline_review_remove', { name: 'Film', timeline: 't1' }],
     ]);
   });
 

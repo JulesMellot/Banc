@@ -10,6 +10,7 @@ use std::path::Path;
 
 use banc_blobs::Hash;
 use banc_proto::project::{self, Class, Project, Reply};
+use banc_proto::review::is_picture;
 use serde::{Deserialize, Serialize};
 
 use super::consolidate::{AUDIO, CAMERA, GRAPHICS, VIDEO};
@@ -84,7 +85,10 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
     let here = scan(&root)?.files;
     let verified = ingest::copied(&root);
     let team = index.team.iter().filter(|(path, remote)| {
-        !remote.retired && !matches!(Class::of(path), Class::Export | Class::Proxy)
+        !remote.retired
+            && !matches!(Class::of(path), Class::Export | Class::Proxy)
+            // They come with their timeline, and only there.
+            && !is_picture(path)
     });
     let candidates = team.map(|(path, remote)| {
         let known = index.here.get(path).map(|k| (k.stamp, k.version.hash));

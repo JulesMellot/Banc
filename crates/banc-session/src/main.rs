@@ -39,6 +39,7 @@ use banc_session::notify;
 use banc_session::originals;
 use banc_session::presence;
 use banc_session::renders;
+use banc_session::review;
 use banc_session::rushes;
 use banc_session::sync::{self, Conflicts};
 use banc_session::versions::{self, Workstation};
@@ -88,6 +89,10 @@ enum Task {
     },
     Renders {
         name: String,
+    },
+    Review {
+        name: String,
+        step: review::Step,
     },
     Rushes {
         name: String,
@@ -160,6 +165,11 @@ fn run() -> anyhow::Result<ExitCode> {
             (options, Some(Task::Preferences { confirm }))
         }
         args::Command::Renders { options, name } => (options, Some(Task::Renders { name })),
+        args::Command::Review {
+            options,
+            name,
+            step,
+        } => (options, Some(Task::Review { name, step })),
         args::Command::Rushes {
             options,
             name,
@@ -227,6 +237,10 @@ fn run() -> anyhow::Result<ExitCode> {
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
             let renders = renders::list(&volume, &name);
             return print(&format!("{}\n", serde_json::to_string(&renders)?));
+        }
+        Some(Task::Review { name, step }) => {
+            comments(name, step, rx, socket, options.volume)?;
+            return Ok(ExitCode::SUCCESS);
         }
         Some(Task::Rushes { name, step }) => {
             rushes(name, step, rx, socket, options.volume)?;
@@ -487,6 +501,38 @@ fn versions(
         }
         let mut station = Workstation::new(socket.clone(), agent_program(), bridge);
         tokio::task::spawn_blocking(move || versions::answer(&mut station, &volume, &name, step))
+            .await
+    })?;
+    let answer = serde_json::to_string(&answer)?;
+    writeln!(std::io::stdout(), "{answer}")?;
+    report(&runtime, events, socket);
+    Ok(())
+}
+
+/// `banc-session review`: prints how it ended, as one line of JSON.
+fn comments(
+    name: String,
+    step: review::Step,
+    events: capture::Receiver,
+    socket: PathBuf,
+    volume: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let own = volume.is_none();
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let bridge = Box::new(ScriptBridge::new()?);
+    let answer = runtime.block_on(async {
+        if own {
+            let status = agent_status(&socket).await;
+            if let Some(answer) = status.and_then(|s| review::unplugged(s.volume.state)) {
+                return Ok(answer);
+            }
+        }
+        let mut station = Workstation::new(socket.clone(), agent_program(), bridge);
+        tokio::task::spawn_blocking(move || review::answer(&mut station, &volume, &name, step))
             .await
     })?;
     let answer = serde_json::to_string(&answer)?;

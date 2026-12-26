@@ -16,6 +16,7 @@ mod out;
 mod project;
 mod report;
 mod resolve;
+mod review;
 mod service;
 mod status;
 mod text;
@@ -76,6 +77,12 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
             close,
         } => existing::import(options, &name, &step, search.as_deref(), close),
         Command::Versions { name, step } => resolve::versions(options, &name, &step),
+        Command::Review {
+            name,
+            what,
+            export,
+            start,
+        } => review::run(options, &name, what, export, start.as_deref()),
         Command::BridgeCheck => resolve::bridge_check(options),
         Command::Enroll { invite, name } => service::enroll(options, invite, name),
         Command::Update => update::run(options),
