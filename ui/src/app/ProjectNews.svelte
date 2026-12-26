@@ -2,6 +2,7 @@
 <script lang="ts">
   import { openBlock, openNotes, openProgress, progressValues } from '../lib/agent';
   import type { Project } from '../lib/api';
+  import { foldersOf } from '../lib/folders';
   import { reasonText } from '../lib/format';
   import { t } from '../lib/i18n';
   import { sizeWith } from '../lib/keep';
@@ -50,7 +51,7 @@
     {@const step = openProgress(projects.opening)}
     <p>{t(step.key, step.values)}</p>
   {:else if result?.state === 'opened'}
-    {@const notes = openNotes(result, project.name)}
+    {@const notes = openNotes(result, project)}
     {#if notes.length === 0 && result.refused.length === 0}
       <p class="ok">{t('open.done')}</p>
     {:else}
@@ -62,7 +63,7 @@
             <p>{t('open.refused')}</p>
             <ul>
               {#each result.refused as setting (setting)}
-                <li>{t(`open.setting.${setting}`)}</li>
+                <li>{t(`open.setting.${setting}`, { folder: foldersOf(project).exports })}</li>
               {/each}
             </ul>
           </div>

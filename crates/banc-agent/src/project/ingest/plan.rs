@@ -7,38 +7,14 @@ use std::io;
 use std::path::Path;
 
 use banc_blobs::Hash;
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::{valid_path, Class};
 use serde::{Deserialize, Serialize};
 
 use super::super::{is_clutter, Stamp};
 
-/// The folder of a card in the one of its camera, before its number.
-const CARD: &str = "Carte";
-/// What a person names `Carte20261224` is not a number of ours.
-const LAST_CARD: u32 = 999;
 /// Of a clip. Cards have small files in common: indexes, settings.
 const CLIP: u64 = 1024 * 1024;
-
-/// The folder of a camera, where its cards go: `Rushes/D03/CamA`, or `None`
-/// for a day or a camera that cannot be. Older versions of Banc copied the
-/// cards right into it.
-///
-/// Capitals only: two spellings of a camera would be one folder on macOS and
-/// Windows, and two on Linux.
-pub fn folder(day: u16, camera: &str) -> Option<String> {
-    let valid = (1..=999).contains(&day)
-        && (1..=8).contains(&camera.len())
-        && camera.bytes().all(|c| c.is_ascii_alphanumeric());
-    valid.then(|| format!("Rushes/D{day:02}/Cam{}", camera.to_ascii_uppercase()))
-}
-
-/// The shooting day of a path of the project.
-pub fn day_of(path: &str) -> Option<u16> {
-    let name = below(path, "Rushes")?.split('/').next()?;
-    let digits = name.strip_prefix(['D', 'd'])?;
-    let day = digits.parse().ok()?;
-    (digits.bytes().all(|c| c.is_ascii_digit()) && (1..=999).contains(&day)).then_some(day)
-}
 
 /// A path in `folder`, without it. The case does not count.
 fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
@@ -47,45 +23,35 @@ fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
     start.eq_ignore_ascii_case(folder).then_some(rest)
 }
 
-fn card_number(name: &str) -> Option<u32> {
-    let digits = name.get(CARD.len()..)?;
-    let ours = name.get(..CARD.len())?.eq_ignore_ascii_case(CARD)
-        && digits.bytes().all(|c| c.is_ascii_digit());
-    let number = digits.parse().ok().filter(|_| ours)?;
-    (1..=LAST_CARD).contains(&number).then_some(number)
-}
-
-/// The folder of a new card: `Rushes/D03/CamA/Carte02`. `used` is every path
+/// The folder of a new card: `01_RUSHES/D03/CAM_A/CARD_02`. `used` is every path
 /// known, of files and of folders. A number is never given twice, not even
 /// one that was skipped: its files may be on their way from another
 /// workstation. `None` after the last one.
-pub fn next_card<'a>(camera: &str, used: impl IntoIterator<Item = &'a str>) -> Option<String> {
+pub fn next_card<'a>(
+    layout: Layout,
+    camera: &str,
+    used: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
     let numbers = used
         .into_iter()
-        .filter_map(|path| card_number(below(path, camera)?.split('/').next()?));
+        .filter_map(|path| layout.card_number(below(path, camera)?.split('/').next()?));
     let next = numbers.max().unwrap_or(0) + 1;
-    (next <= LAST_CARD).then(|| format!("{camera}/{CARD}{next:02}"))
+    Some(format!("{camera}/{}", layout.card(next)?))
 }
 
 /// The folder of the card that a file belongs to, and its path in it. A file
 /// right under the camera was copied by an older version of Banc.
-pub fn card_of<'a>(camera: &str, path: &'a str) -> Option<(&'a str, &'a str)> {
+pub fn card_of<'a>(layout: Layout, camera: &str, path: &'a str) -> Option<(&'a str, &'a str)> {
     if !path.starts_with(camera) {
         return None;
     }
     let inside = below(path, camera)?;
     match inside.split_once('/') {
-        Some((name, file)) if card_number(name).is_some() => {
+        Some((name, file)) if layout.card_number(name).is_some() => {
             Some((&path[..camera.len() + 1 + name.len()], file))
         }
         _ => Some((&path[..camera.len()], inside)),
     }
-}
-
-/// The bins of a card in the Media Pool of Resolve, from its folder: `D03`,
-/// `CamA`, `Carte01`. The only place that names them.
-pub fn bins(folder: &str) -> Vec<String> {
-    folder.split('/').skip(1).map(str::to_owned).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,7 +295,7 @@ impl Held {
         let foreign = self
             .files
             .keys()
-            .any(|path| !card.files.contains_key(path) && Class::of(&rush(path)) != Class::Proxy);
+            .any(|path| !card.files.contains_key(path) && class_of_rush(path) != Class::Proxy);
         if foreign {
             return self.shared && self.same_list;
         }
@@ -337,9 +303,10 @@ impl Held {
     }
 }
 
-/// [`Class::of`] reads a path of the project.
-fn rush(path: &str) -> String {
-    format!("Rushes/{path}")
+/// Of a path in a card. The same in every layout.
+fn class_of_rush(path: &str) -> Class {
+    let layout = Layout::default();
+    layout.class_of(&format!("{}/{path}", layout.folder(Folder::Rushes)))
 }
 
 /// Whether a disk with this much space takes the copy, and what comes with
@@ -365,25 +332,6 @@ mod tests {
         }
         let card = Card::read(dir.path(), FOLDER).unwrap();
         (dir, card)
-    }
-
-    #[test]
-    fn a_day_and_a_camera_make_a_folder() {
-        assert_eq!(folder(3, "a").as_deref(), Some(FOLDER));
-        assert_eq!(
-            folder(120, "Drone").as_deref(),
-            Some("Rushes/D120/CamDRONE")
-        );
-        for (day, camera) in [
-            (0, "A"),
-            (1000, "A"),
-            (1, ""),
-            (1, "../B"),
-            (1, "É"),
-            (1, "a b"),
-        ] {
-            assert_eq!(folder(day, camera), None, "{day} {camera}");
-        }
     }
 
     #[test]
@@ -435,7 +383,7 @@ mod tests {
 
     #[test]
     fn each_card_gets_the_next_number() {
-        let next = |used: &[&str]| next_card(FOLDER, used.iter().copied());
+        let next = |used: &[&str]| next_card(Layout::Classic, FOLDER, used.iter().copied());
         assert_eq!(next(&[]).as_deref(), Some("Rushes/D03/CamA/Carte01"));
         for (used, number) in [
             // Copied by an older version of Banc.
@@ -474,19 +422,6 @@ mod tests {
     }
 
     #[test]
-    fn the_day_of_a_rush() {
-        for (path, day) in [
-            ("Rushes/D03/CamA/Carte01/a.mov", Some(3)),
-            ("rushes/d120", Some(120)),
-            ("Rushes/Divers/a.mov", None),
-            ("Rushes/D+3/a.mov", None),
-            ("Audio/D03/a.wav", None),
-        ] {
-            assert_eq!(day_of(path), day, "{path}");
-        }
-    }
-
-    #[test]
     fn a_file_belongs_to_its_card_or_to_the_camera() {
         for (path, expected) in [
             (
@@ -499,10 +434,29 @@ mod tests {
             // Another folder where the case counts.
             ("rushes/D03/CamA/Carte02/a.mov", None),
         ] {
-            assert_eq!(card_of(FOLDER, path), expected, "{path}");
+            assert_eq!(card_of(Layout::Classic, FOLDER, path), expected, "{path}");
         }
-        let bins = bins("Rushes/D03/CamA/Carte02");
-        assert_eq!(bins, ["D03", "CamA", "Carte02"]);
+    }
+
+    #[test]
+    fn the_cards_of_the_numbered_folders() {
+        let camera = "01_RUSHES/D03/CAM_A";
+        let next = |used: &[&str]| next_card(Layout::Numbered, camera, used.iter().copied());
+        assert_eq!(next(&[]).unwrap(), "01_RUSHES/D03/CAM_A/CARD_01");
+        // Not one of ours: a card copied by hand has its own name.
+        assert_eq!(
+            next(&["01_RUSHES/D03/CAM_A/Carte07/a"]).unwrap(),
+            "01_RUSHES/D03/CAM_A/CARD_01"
+        );
+        assert_eq!(
+            next(&["01_rushes/D03/cam_a/card_02/a"]).unwrap(),
+            "01_RUSHES/D03/CAM_A/CARD_03"
+        );
+        let path = "01_RUSHES/D03/CAM_A/CARD_02/CLIP/a.mov";
+        assert_eq!(
+            card_of(Layout::Numbered, camera, path),
+            Some(("01_RUSHES/D03/CAM_A/CARD_02", "CLIP/a.mov"))
+        );
     }
 
     #[test]

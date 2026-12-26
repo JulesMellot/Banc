@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::template::{
     AcesOutput, ColorManagement, FrameRate, Scaling, Space, Template, ToneMapping,
 };
@@ -218,11 +219,14 @@ pub fn of_template(template: &Template) -> Vec<Setting> {
 
 /// The folders of section 4 of the plan, for any project. `local` is on this
 /// workstation's own disk, `project` on the Banc volume.
-pub fn folders(project: &Path, local: &LocalFolders) -> Vec<Setting> {
+pub fn folders(project: &Path, layout: Layout, local: &LocalFolders) -> Vec<Setting> {
     vec![
         Setting::folder(Key::CacheFolder, &local.cache),
         Setting::folder(Key::StillsFolder, &local.stills),
-        Setting::folder(Key::RenderFolder, &project.join("Exports")),
+        Setting::folder(
+            Key::RenderFolder,
+            &project.join(layout.folder(Folder::Exports)),
+        ),
     ]
 }
 

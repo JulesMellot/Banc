@@ -45,6 +45,8 @@ Projects
   add <project> --resume       go on with a copy that was cut; --forget gives
                                it up
   cards <project>              which cards can be formatted
+  refile-exports <project>     put in the folder of the exports those that were
+                               rendered into one named almost like it
   keep <project> <what>        what this machine keeps of it, which Banc then
                                follows by itself: `everything`, `proxies`
                                (proxies, sounds and images, as at first), or
@@ -183,6 +185,9 @@ pub enum Command {
     Cards {
         name: String,
     },
+    RefileExports {
+        name: String,
+    },
     Keep {
         name: String,
         keep: Keep,
@@ -233,7 +238,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 21] = [
+const COMMANDS: [(&str, &[&str]); 22] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -253,6 +258,7 @@ const COMMANDS: [(&str, &[&str]); 21] = [
         ],
     ),
     ("cards", &["volume"]),
+    ("refile-exports", &["volume"]),
     ("keep", &["volume", "yes"]),
     ("free", &["volume", "yes"]),
     (
@@ -286,7 +292,11 @@ fn set(text: &str) -> Option<(usize, Choice)> {
             let choice = Choice {
                 goes: Goes::Rushes,
                 day: day.strip_prefix('d').unwrap_or(day).parse().ok()?,
-                camera: camera.strip_prefix("cam").unwrap_or(camera).to_uppercase(),
+                camera: camera
+                    .strip_prefix("cam")
+                    .unwrap_or(camera)
+                    .trim_start_matches('_')
+                    .to_uppercase(),
             };
             let is_whole = !choice.camera.is_empty();
             return is_whole.then_some((number, choice));
@@ -464,6 +474,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
         "cards" => Command::Cards {
             name: needs(project)?,
         },
+        "refile-exports" => Command::RefileExports {
+            name: needs(project)?,
+        },
         "keep" => Command::Keep {
             name: needs(project)?,
             keep: match needs("`everything`, `proxies` or `nothing`")?.as_str() {
@@ -629,6 +642,16 @@ mod tests {
                 dir: None
             })
         );
+    }
+
+    #[test]
+    fn exports_put_back_in_their_folder() {
+        let name = "Film".to_owned();
+        assert_eq!(
+            command(&["refile-exports", "Film"]),
+            Ok(Command::RefileExports { name })
+        );
+        assert!(command(&["refile-exports"]).is_err());
     }
 
     #[test]

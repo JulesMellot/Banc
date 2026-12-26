@@ -145,6 +145,9 @@ pub enum Request {
         /// The project's number, and the current revision of the path.
         project: i64,
         revision: u32,
+        /// Of the project: whether the file is an original follows from it.
+        #[serde(default)]
+        layout: crate::folders::Layout,
     },
     /// Resolve renders: this workstation sends no file to the others for
     /// this long, [`BUSY_LIMIT`] at most. Said again as long as it lasts, so

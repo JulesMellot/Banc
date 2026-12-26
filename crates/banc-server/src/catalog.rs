@@ -294,11 +294,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 crate::switchover::seen_open(state, &db, id, version)?;
             }
             let rush = match &request {
-                project::Request::Commit { path, hash, .. }
-                    if project::Class::of(path) == project::Class::Original =>
-                {
-                    Some(*hash)
-                }
+                project::Request::Commit {
+                    project,
+                    path,
+                    hash,
+                    ..
+                } => crate::projects::layout(&db, *project)?
+                    .filter(|layout| layout.class_of(path) == project::Class::Original)
+                    .map(|_| *hash),
                 _ => None,
             };
             let before = position(&db)?;

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::ensure;
 use banc_proto::diagnostics::item_tag;
+use banc_proto::folders::Layout;
 use banc_proto::keys::PublicKey;
 use banc_proto::local::{Content, PlacedFile, ReleaseCheck, Standing, DEPOT_WAIT, RELEASE_PAGE};
 use banc_proto::machine::MachineRole;
@@ -150,12 +151,12 @@ impl Files {
         file: &PlacedFile,
         size: u64,
         project: i64,
-        revision: u32,
+        (revision, layout): (u32, Layout),
     ) -> anyhow::Result<Standing> {
         let hash = file.hash;
         let check = ReleaseCheck {
             content: Content { hash, size },
-            original: Class::of(&file.path) == Class::Original,
+            original: layout.class_of(&file.path) == Class::Original,
         };
         let (standing, witnesses) = self.standing(&Peers::default(), &check, true).await;
         if !matches!(standing, Standing::Safe { .. }) {

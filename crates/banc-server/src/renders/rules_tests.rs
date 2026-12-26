@@ -48,6 +48,7 @@ fn wanted() -> Wanted<'static> {
         resolve: Some("21.1"),
         manifest: MANIFEST,
         held: false,
+        numbered: false,
     }
 }
 
@@ -81,6 +82,7 @@ fn machine(id: i64) -> Candidate {
             packages: vec![package(true, PackageState::Installed)],
             ..WorkstationReport::default()
         }),
+        numbered: true,
     }
 }
 
@@ -221,4 +223,16 @@ fn without_a_required_version_the_one_of_the_asker_counts() {
     // Before the first manifest there is no report to wait for.
     let alone = with(2, |m| m.report = None);
     assert_eq!(obstacle(&without(0, Some("21.1")), &alone), None);
+}
+
+#[test]
+fn a_banc_that_does_not_see_the_project_takes_no_job_of_it() {
+    let older = with(2, |machine| machine.numbered = false);
+    let job = Wanted {
+        numbered: true,
+        ..wanted()
+    };
+    assert_eq!(obstacle(&job, &older), Some(Obstacle::Silent));
+    assert_eq!(obstacle(&wanted(), &older), None);
+    assert_eq!(obstacle(&job, &machine(2)), None);
 }

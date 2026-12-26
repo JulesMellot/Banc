@@ -12,8 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use banc_platform::fs::Space;
+use banc_proto::folders::Layout;
 use banc_proto::local::{Request, Response};
-use banc_proto::project::{valid_name, Choice, Class, Keep, Project, FOLDERS, KEEP, LOCAL_DIR};
+use banc_proto::project::{valid_name, Choice, Class, Keep, Project, KEEP, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
 use super::free::{Kept, Reason};
@@ -130,11 +131,12 @@ impl Index {
             return;
         };
         self.followed = choice.number;
+        let layout = self.layout;
         self.freed
-            .retain(|path, _| !choice.keep.wants(Class::of(path)));
+            .retain(|path, _| !choice.keep.wants(layout.class_of(path)));
         self.asked.clear();
         self.to_free = here
-            .filter(|path| !choice.keep.wants(Class::of(path)))
+            .filter(|path| !choice.keep.wants(layout.class_of(path)))
             .cloned()
             .collect();
     }
@@ -143,7 +145,7 @@ impl Index {
     /// everything that lands goes in the end. Otherwise only what was here
     /// when the choice was made: a rush copied or asked for since then stays.
     pub(super) fn frees(&self, keep: Keep, path: &str, now: i64) -> bool {
-        if keep.wants(Class::of(path)) {
+        if keep.wants(self.layout.class_of(path)) {
             return false;
         }
         if keep != Keep::Nothing {
@@ -181,26 +183,29 @@ pub(super) fn has_room(class: Class, size: u64, on_the_way: u64, disk: Space) ->
 /// that held them, and with nothing kept, those that Banc makes in every
 /// project.
 pub(super) fn folders_to_look_at<'a>(
+    layout: Layout,
     keep: Keep,
     freed: impl Iterator<Item = &'a String>,
 ) -> Vec<String> {
-    let mut folders = BTreeSet::new();
-    for path in freed {
-        let mut at = path.as_str();
-        while let Some((folder, _)) = at.rsplit_once('/') {
-            folders.insert(folder.to_owned());
-            at = folder;
-        }
-    }
-    let made = |folder: &String| FOLDERS.contains(&folder.as_str());
+    let mut folders: BTreeSet<_> = freed.flat_map(|path| above(path)).collect();
+    let made = layout.created().iter();
+    // `02_AUDIO` is only made for those that it holds.
+    let made: BTreeSet<_> = made
+        .flat_map(|folder| std::iter::once(*folder).chain(above(folder)))
+        .collect();
     if keep == Keep::Nothing {
-        folders.extend(FOLDERS.map(str::to_owned));
+        folders.extend(made);
     } else {
-        folders.retain(|folder| !made(folder));
+        folders.retain(|folder| !made.contains(folder));
     }
-    let mut folders: Vec<_> = folders.into_iter().collect();
+    let mut folders: Vec<_> = folders.into_iter().map(str::to_owned).collect();
     folders.sort_by_key(|folder| std::cmp::Reverse(folder.matches('/').count()));
     folders
+}
+
+/// The folders that hold this one, up to the project.
+fn above(path: &str) -> impl Iterator<Item = &str> {
+    path.rmatch_indices('/').map(|(at, _)| &path[..at])
 }
 
 // ---------------------------------------------------------------- the report
@@ -266,6 +271,13 @@ mod tests {
     const PROXY: &str = "Rushes/D01/CamA/Proxy/A001.mov";
     const MUSIC: &str = "Audio/a.wav";
     const EXPORT: &str = "Exports/v1.mov";
+    /// The same four, in a project with the numbered folders.
+    const NUMBERED: [&str; 4] = [
+        "01_RUSHES/D01/CAM_A/CARD_01/A001.mov",
+        "01_RUSHES/D01/CAM_A/CARD_01/Proxy/A001.mov",
+        "02_AUDIO/MUSIC/a.wav",
+        "05_EXPORTS/v1.mov",
+    ];
     const ALL: [Keep; 3] = [Keep::Everything, Keep::Proxies, Keep::Nothing];
 
     fn index(freed: &[&str]) -> Index {
@@ -291,14 +303,18 @@ mod tests {
 
     #[test]
     fn what_comes_by_itself() {
-        let comes = |keep, freed| {
-            [RUSH, PROXY, MUSIC, EXPORT].map(|path| fetches(keep, Class::of(path), false, freed))
-        };
-        assert_eq!(comes(Keep::Everything, false), [true; 4]);
-        assert_eq!(comes(Keep::Proxies, false), [false, true, true, false]);
-        assert_eq!(comes(Keep::Nothing, false), [false; 4]);
+        let classic = (Layout::Classic, [RUSH, PROXY, MUSIC, EXPORT]);
+        for (layout, paths) in [classic, (Layout::Numbered, NUMBERED)] {
+            let comes =
+                |keep, freed| paths.map(|path| fetches(keep, layout.class_of(path), false, freed));
+            assert_eq!(comes(Keep::Everything, false), [true; 4]);
+            assert_eq!(comes(Keep::Proxies, false), [false, true, true, false]);
+            assert_eq!(comes(Keep::Nothing, false), [false; 4]);
+            for keep in ALL {
+                assert_eq!(comes(keep, true), [false; 4], "freed by hand");
+            }
+        }
         for keep in ALL {
-            assert_eq!(comes(keep, true), [false; 4], "freed by hand");
             for class in [Class::Original, Class::Media] {
                 assert!(fetches(keep, class, true, true), "someone asks");
             }
@@ -307,8 +323,19 @@ mod tests {
 
     #[test]
     fn a_choice_is_followed_once() {
-        let here = names(&[RUSH, PROXY, MUSIC, EXPORT]);
-        let mut index = index(&[RUSH, PROXY]);
+        let later = "Rushes/D02/CamA/A001.mov";
+        follows_once(Layout::Classic, [RUSH, PROXY, MUSIC, EXPORT], later);
+        let later = "01_RUSHES/D02/CAM_A/CARD_01/A001.mov";
+        follows_once(Layout::Numbered, NUMBERED, later);
+    }
+
+    fn follows_once(layout: Layout, paths: [&str; 4], later: &str) {
+        let [rush, proxy, music, export] = paths;
+        let here = names(&paths);
+        let mut index = Index {
+            layout,
+            ..index(&[rush, proxy])
+        };
         let choose = |index: &mut Index, keep, number| {
             index.follow(Some(Choice { keep, number }), here.iter());
         };
@@ -317,28 +344,27 @@ mod tests {
 
         choose(&mut index, Keep::Proxies, 1);
         let freed: Vec<_> = index.freed.keys().map(String::as_str).collect();
-        assert_eq!(freed, [RUSH], "the proxy comes back");
-        assert!(index.frees(Keep::Proxies, RUSH, 0) && index.frees(Keep::Proxies, EXPORT, 0));
-        assert!(!index.frees(Keep::Proxies, PROXY, 0) && !index.frees(Keep::Proxies, MUSIC, 0));
+        assert_eq!(freed, [rush], "the proxy comes back");
+        assert!(index.frees(Keep::Proxies, rush, 0) && index.frees(Keep::Proxies, export, 0));
+        assert!(!index.frees(Keep::Proxies, proxy, 0) && !index.frees(Keep::Proxies, music, 0));
         // A card copied since then.
-        let later = "Rushes/D02/CamA/A001.mov";
         assert!(!index.frees(Keep::Proxies, later, 0));
 
         // Freed, then asked for again: the same choice does not take it.
         index.to_free.clear();
         choose(&mut index, Keep::Proxies, 1);
-        assert!(!index.frees(Keep::Proxies, RUSH, 0));
+        assert!(!index.frees(Keep::Proxies, rush, 0));
         // Made again, it does.
         choose(&mut index, Keep::Proxies, 2);
-        assert!(index.frees(Keep::Proxies, RUSH, 0));
+        assert!(index.frees(Keep::Proxies, rush, 0));
 
         choose(&mut index, Keep::Everything, 3);
         assert!(index.freed.is_empty() && index.to_free.is_empty());
-        for path in [RUSH, PROXY, MUSIC, EXPORT] {
+        for path in [rush, proxy, music, export] {
             assert!(!index.frees(Keep::Everything, path, 0));
         }
         choose(&mut index, Keep::Nothing, 4);
-        for path in [RUSH, PROXY, MUSIC, EXPORT, later] {
+        for path in [rush, proxy, music, export, later] {
             assert!(index.frees(Keep::Nothing, path, 0), "{path}");
         }
     }
@@ -377,15 +403,44 @@ mod tests {
 
     #[test]
     fn only_the_folders_of_freed_files_are_looked_at() {
-        let freed = names(&[RUSH, "Rushes/D01/CamA/Proxy/A002.mov", EXPORT]);
+        let look = |layout, keep, freed: &[&str]| {
+            let freed = names(freed);
+            folders_to_look_at(layout, keep, freed.iter())
+        };
+        let freed = [RUSH, "Rushes/D01/CamA/Proxy/A002.mov", EXPORT];
         assert_eq!(
-            folders_to_look_at(Keep::Proxies, freed.iter()),
+            look(Layout::Classic, Keep::Proxies, &freed),
             ["Rushes/D01/CamA/Proxy", "Rushes/D01/CamA", "Rushes/D01"]
         );
-        let folders = folders_to_look_at(Keep::Nothing, freed.iter());
-        assert_eq!(folders.len(), 3 + FOLDERS.len());
+        let folders = look(Layout::Classic, Keep::Nothing, &freed);
+        assert_eq!(folders.len(), 3 + Layout::Classic.created().len());
         assert_eq!(folders[0], "Rushes/D01/CamA/Proxy", "the deepest first");
         assert!(!folders.contains(&"Audio/mine".to_owned()));
+    }
+
+    #[test]
+    fn the_numbered_folders_go_only_with_nothing_kept() {
+        let mine = "02_AUDIO/MUSIC/Mine/a.wav";
+        let look = |keep| {
+            let freed = names(&[NUMBERED[0], mine, NUMBERED[3]]);
+            folders_to_look_at(Layout::Numbered, keep, freed.iter())
+        };
+        let own = [
+            "01_RUSHES/D01/CAM_A/CARD_01",
+            "01_RUSHES/D01/CAM_A",
+            "02_AUDIO/MUSIC/Mine",
+            "01_RUSHES/D01",
+        ];
+        assert_eq!(look(Keep::Proxies), own);
+        let folders = look(Keep::Nothing);
+        let at = |folder: &str| folders.iter().position(|one| one == folder);
+        for folder in Layout::Numbered.created().iter().chain(&own) {
+            assert!(at(folder).is_some(), "{folder}");
+        }
+        assert_eq!(folders.len(), 4 + 7 + 1, "and 02_AUDIO itself");
+        for sounds in ["MUSIC", "VOICE", "SFX"] {
+            assert!(at(&format!("02_AUDIO/{sounds}")) < at("02_AUDIO"));
+        }
     }
 
     #[test]

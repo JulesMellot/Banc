@@ -1,12 +1,14 @@
 <!-- One project: where it stands, what an admin can do, and its files. -->
 <script lang="ts">
   import Row from '../app/Row.svelte';
+  import { behindText } from '../lib/agent';
   import { api, type FileSummary } from '../lib/api';
   import Exports from '../lib/Exports.svelte';
   import Files, { type FileSource } from '../lib/Files.svelte';
   import { copiesOf } from '../lib/home';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { behindOf } from '../lib/overview';
   import { hrefOf } from '../lib/routes';
   import { nextTab } from '../lib/tabs';
   import { dayText } from '../lib/when';
@@ -29,6 +31,9 @@
   const project = $derived(team.projects.find((one) => one.id === id));
   const title = $derived(project?.title ?? project?.name ?? '');
   const archived = $derived(project?.archived_at != null);
+  const late = $derived(
+    archived || project?.layout !== 'numbered' ? null : behindText(behindOf(team.machines), 'this'),
+  );
   const copies = $derived(copiesOf(team.safety?.projects.find((one) => one.id === id)));
 
   const source: FileSource = {
@@ -203,6 +208,8 @@
     {/if}
   </div>
 
+  {#if late}<p class="warn wide">{t(late.key, late.values)}</p>{/if}
+
   {#if !project.erased}
     <div
       class="tabs"
@@ -229,7 +236,12 @@
       {#if tab === 'files'}
         <Files {source} now={team.now} />
       {:else if tab === 'exports'}
-        <Exports files={source.files} now={team.now} action={archived ? undefined : share} />
+        <Exports
+          files={source.files}
+          layout={project.layout ?? 'classic'}
+          now={team.now}
+          action={archived ? undefined : share}
+        />
       {:else}
         <Links {team} project={id} bind:sharing />
       {/if}

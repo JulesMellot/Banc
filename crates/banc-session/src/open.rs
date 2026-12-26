@@ -830,7 +830,7 @@ fn set_up(
         })
         .ok()?;
     let setup = Setup {
-        always: settings::folders(folder, &local),
+        always: settings::folders(folder, project.layout, &local),
         ..setup
     };
     let settled = here.bridge().set_up(&setup);
@@ -973,8 +973,11 @@ impl Station for Here<'_> {
     fn find(&mut self, name: &str) -> Result<Project, String> {
         let mut after = 0;
         loop {
-            let Reply::Projects { projects } = self.server(project::Request::List { after })?
-            else {
+            let request = project::Request::List {
+                after,
+                numbered: true,
+            };
+            let Reply::Projects { projects, .. } = self.server(request)? else {
                 return Err("bad_request".to_owned());
             };
             // Also ends on a server that would repeat itself.

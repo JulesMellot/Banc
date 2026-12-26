@@ -75,19 +75,15 @@ impl Stroke {
     }
 }
 
-/// Where the pictures of the drawings are in a project, so that every
-/// workstation gets them as it gets any other picture. Only Banc writes
-/// there: such a file is never imported, consolidated nor taken for a source.
-/// `bridge.py` has the same.
-pub const PICTURES: &str = "Graphics/Banc review";
-
 /// The picture of a comment, for a timeline of this size. The same strokes
 /// always give the same file, whoever makes it.
 pub fn picture_name(comment: i64, width: u32, height: u32) -> String {
     format!("comment-{comment}-{width}x{height}.png")
 }
 
-/// Whether Banc made this file of a project from a drawing.
+/// Whether Banc made this file of a project from a drawing, in the folder of
+/// [`crate::folders::Layout::review_pictures`]. Only Banc writes there: such a
+/// file is never imported, consolidated nor taken for a source.
 pub fn is_picture(path: &str) -> bool {
     let Some((folder, name)) = path.rsplit_once('/') else {
         return false;
@@ -98,7 +94,7 @@ pub fn is_picture(path: &str) -> bool {
         .and_then(|name| name.split_once('-'))
         .and_then(|(comment, size)| Some((comment, size.split_once('x')?)));
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    folder.eq_ignore_ascii_case(PICTURES)
+    crate::folders::is_review_pictures(folder)
         && numbers.is_some_and(|(comment, (width, height))| {
             [comment, width, height].into_iter().all(is_number)
         })
@@ -175,6 +171,7 @@ pub fn page<T: Serialize>(mut all: Vec<T>) -> (Vec<T>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folders::Layout;
 
     fn read(json: &str) -> Option<Drawing> {
         let drawing: Drawing = serde_json::from_str(json).ok()?;
@@ -232,9 +229,12 @@ mod tests {
 
     #[test]
     fn a_picture_is_known_by_its_whole_path() {
-        let path = format!("{PICTURES}/{}", picture_name(12, 1920, 1080));
-        assert!(crate::project::valid_path(&path));
-        assert!(is_picture(&path) && is_picture(&path.to_lowercase()));
+        for layout in [Layout::Classic, Layout::Numbered] {
+            let folder = layout.review_pictures();
+            let path = format!("{folder}/{}", picture_name(12, 1920, 1080));
+            assert!(crate::project::valid_path(&path));
+            assert!(is_picture(&path) && is_picture(&path.to_lowercase()));
+        }
         for other in [
             "comment-12-1920x1080.png",
             "Graphics/comment-12-1920x1080.png",

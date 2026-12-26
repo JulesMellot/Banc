@@ -22,12 +22,13 @@ use banc_platform::fs::Space;
 use banc_platform::local;
 use banc_platform::volume::{is_present, remove_empty_folder};
 use banc_proto::control::{read_frame, write_frame};
+use banc_proto::folders::{Layout, LAYOUT};
 use banc_proto::local::{
     CacheFill, Creation, Holding, PlacedFile, Registration, Request, Response, HELD_PAGE,
     RELEASE_PAGE,
 };
 use banc_proto::project::{
-    self, valid_name, valid_path, Choice, Class, Keep, Project, Refusal, Reply, FOLDERS, INDEX,
+    self, valid_name, valid_path, Behind, Choice, Class, Keep, Project, Refusal, Reply, INDEX,
     LAST_SYNC, LOCAL_DIR, OPENED,
 };
 use banc_proto::template::NamedTemplate;
@@ -46,6 +47,7 @@ pub mod ingest;
 pub mod keep;
 pub mod media;
 pub mod originals;
+pub mod refile;
 mod renders;
 pub mod sort;
 
@@ -147,21 +149,34 @@ async fn ask_server(socket: &Path, request: project::Request) -> Result<Reply> {
 
 /// The team's projects, by name.
 pub async fn list(socket: &Path) -> Result<Vec<Project>> {
+    Ok(list_all(socket).await?.0)
+}
+
+/// The same, and the workstations that do not see all of them until their
+/// Banc is updated.
+pub async fn list_all(socket: &Path) -> Result<(Vec<Project>, Vec<Behind>)> {
     let mut projects: Vec<Project> = Vec::new();
-    loop {
+    let late = loop {
         let after = projects.last().map_or(0, |project| project.id);
-        let request = project::Request::List { after };
-        let Reply::Projects { projects: page } = ask_server(socket, request).await? else {
+        let request = project::Request::List {
+            after,
+            numbered: true,
+        };
+        let Reply::Projects {
+            projects: page,
+            behind,
+        } = ask_server(socket, request).await?
+        else {
             return Err(ProjectError::unexpected());
         };
         // Also ends on a server that would repeat itself.
         if page.first().is_none_or(|project| project.id <= after) {
-            break;
+            break behind;
         }
         projects.extend(page);
-    }
+    };
     projects.sort_by_key(|project| project.name.to_lowercase());
-    Ok(projects)
+    Ok((projects, late))
 }
 
 /// The project with this name, whatever its case.
@@ -185,9 +200,15 @@ fn check_open(project: &Project) -> Result<()> {
     Ok(())
 }
 
+/// With the numbered folders, unless the server is older than them: the
+/// project it answers with says which ones it has.
 pub async fn create(socket: &Path, name: &str, template: Option<i64>) -> Result<Project> {
     let name = name.to_owned();
-    let request = project::Request::Create { name, template };
+    let request = project::Request::Create {
+        name,
+        template,
+        layout: Layout::Numbered,
+    };
     match ask_server(socket, request).await? {
         Reply::Created { project } => Ok(project),
         _ => Err(ProjectError::unexpected()),
@@ -439,6 +460,9 @@ struct Index {
     /// Unix time.
     #[serde(default)]
     asked: BTreeMap<String, i64>,
+    /// Of the project, for good: what the server says, at each run.
+    #[serde(default, skip_serializing_if = "Layout::is_classic")]
+    layout: Layout,
 }
 
 impl Index {
@@ -476,6 +500,7 @@ impl Index {
                 index.change
             },
             format: INDEX_FORMAT,
+            layout: project.layout,
             ..index
         })
     }
@@ -633,8 +658,8 @@ impl Options {
         }
     }
 
-    fn quiet(&self, path: &str) -> Duration {
-        match Class::of(path) {
+    fn quiet(&self, class: Class) -> Duration {
+        match class {
             Class::Media => self.settle,
             Class::Original | Class::Proxy => self.quiet.max(self.settle),
             // The session helper looks at the render queue every minute: it
@@ -794,6 +819,10 @@ pub async fn sync(
     let opened = private.join(OPENED);
     if !opened.exists() {
         let _ = fs::write(opened, b"1");
+    }
+    // The session helper does not ask the server, and reads the names from it.
+    if !project.layout.is_classic() {
+        fs::write(private.join(LAYOUT), project.layout.as_str()).context("noting the folders")?;
     }
     // What an interrupted synchronization left. The lock is held.
     let work = private.join("tmp");
@@ -1105,13 +1134,14 @@ impl Run<'_> {
             }
             // Nothing is read before a first proof: with the depot off, this
             // ends at once.
-            let (safe, kept) = match free::prove(self.socket, page.clone()).await {
-                Ok(answer) => answer,
-                Err(_) => {
-                    let unknown = |file: free::Shown| file.kept(free::Reason::Unknown, None);
-                    (Vec::new(), page.into_iter().map(unknown).collect())
-                }
-            };
+            let (safe, kept) =
+                match free::prove(self.socket, self.project.layout, page.clone()).await {
+                    Ok(answer) => answer,
+                    Err(_) => {
+                        let unknown = |file: free::Shown| file.kept(free::Reason::Unknown, None);
+                        (Vec::new(), page.into_iter().map(unknown).collect())
+                    }
+                };
             let mut index = std::mem::take(&mut self.index);
             let chosen_since = || self.chosen_since().is_some();
             let say = |at: usize, path: &str| {
@@ -1148,7 +1178,8 @@ impl Run<'_> {
     /// Deletes the folders that nothing is left in. Someone's own folder,
     /// or one with anything else, stays.
     fn tidy(&self, keep: Keep) {
-        for folder in keep::folders_to_look_at(keep, self.index.freed.keys()) {
+        let layout = self.index.layout;
+        for folder in keep::folders_to_look_at(layout, keep, self.index.freed.keys()) {
             let path = format!("{}/{folder}", self.project.name);
             if let Err(error) = remove_empty_folder(self.volume, &path) {
                 if error.kind() != io::ErrorKind::NotFound {
@@ -1175,7 +1206,7 @@ impl Run<'_> {
         self.refresh().await?;
         let keep = self.keep();
         if keep != Keep::Nothing {
-            for folder in FOLDERS {
+            for folder in self.index.layout.created() {
                 fs::create_dir_all(self.root.join(folder))
                     .context("creating the project folders")?;
             }
@@ -1213,7 +1244,7 @@ impl Run<'_> {
             let here = files.get(&path);
             let team = self.index.team.get(&path).copied();
             let known = self.index.here.get(&path).map(|known| known.version);
-            let class = Class::of(&path);
+            let class = self.index.layout.class_of(&path);
             let content = here.map(|file| file.hash);
             let asked = self.options.originals
                 || self.options.listed.contains(&path)
@@ -1387,7 +1418,7 @@ impl Run<'_> {
                 .iter()
                 .filter(|(path, stamp)| {
                     let before = before.get(*path).copied();
-                    let quiet = self.options.quiet(path);
+                    let quiet = self.options.quiet(self.index.layout.class_of(path));
                     unknown(path, stamp)
                         && !is_copied(path, stamp)
                         && !is_settled(before, **stamp, stamp.age(), quiet)
@@ -1570,7 +1601,7 @@ impl Run<'_> {
                 if let Some(known) = self.index.here.get_mut(path) {
                     known.stamp.modified = None;
                 }
-                let (kind, detail) = if Class::of(path).is_mutable() {
+                let (kind, detail) = if self.index.layout.class_of(path).is_mutable() {
                     (IssueKind::Busy, "changed while being read")
                 } else {
                     (IssueKind::Damaged, "differs from the published content")
@@ -1600,7 +1631,7 @@ impl Run<'_> {
                 // Copied from a card and verified, then another content under
                 // the same size and date.
                 let same = Stamp::of(&place(&self.root, path)?).ok() == Some(file.stamp);
-                if same && !Class::of(path).is_mutable() {
+                if same && !self.index.layout.class_of(path).is_mutable() {
                     self.issue(path, IssueKind::Damaged, "differs from what was copied");
                 } else {
                     self.issue(path, IssueKind::Busy, "changed while being read");
@@ -1617,7 +1648,7 @@ impl Run<'_> {
             path: path.to_owned(),
             hash: file.hash,
             base,
-            timeline: consolidate::timeline_of(&self.root, path, file.hash),
+            timeline: consolidate::timeline_of(&self.root, self.index.layout, path, file.hash),
             by_hand: self.options.by_hand,
             in_resolve: self.in_resolve.contains(&(path.to_owned(), file.hash)),
         };
@@ -1672,8 +1703,11 @@ impl Run<'_> {
     async fn receive(&mut self, wanted: Wanted, step: &mut impl FnMut(&str)) -> Result<()> {
         // What editing needs first, in case the disk cannot take it all.
         let mut wanted: Vec<_> = wanted.into_iter().collect();
+        let layout = self.index.layout;
         let on_demand = |paths: &[(String, Option<Stamp>)]| {
-            !paths.iter().any(|(path, _)| Class::of(path).is_automatic())
+            !paths
+                .iter()
+                .any(|(path, _)| layout.class_of(path).is_automatic())
         };
         wanted.sort_by_cached_key(|(_, paths)| {
             let first = paths.first().map(|(path, _)| path.clone());
@@ -2020,10 +2054,18 @@ mod tests {
             ("Rushes/D01/A.mov", 1),
             ("Rushes/D01/Proxy/A.mov", 1),
         ] {
-            assert_eq!(automatic.quiet(path), QUIET * times, "{path}");
-            assert_eq!(Options::default().quiet(path), SETTLE, "{path}");
+            assert_eq!(
+                automatic.quiet(Layout::Classic.class_of(path)),
+                QUIET * times,
+                "{path}"
+            );
+            assert_eq!(
+                Options::default().quiet(Layout::Classic.class_of(path)),
+                SETTLE,
+                "{path}"
+            );
         }
-        assert_eq!(automatic.quiet("Audio/a.wav"), SETTLE);
+        assert_eq!(automatic.quiet(Class::Media), SETTLE);
     }
 
     #[test]

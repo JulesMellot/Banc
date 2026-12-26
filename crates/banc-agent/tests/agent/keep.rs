@@ -79,6 +79,73 @@ impl Studio {
     }
 }
 
+/// The same rules in a project with the numbered folders. The server alone
+/// says which ones it has: the file for the session helper is lost, then wrong.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_numbered_project_goes_from_all_to_nothing_and_back() {
+    const RUSH: &str = "01_RUSHES/D01/CAM_A/CARD_01/A001.mov";
+    const LATER: &str = "01_RUSHES/D02/CAM_A/CARD_01/A002.mov";
+    const EXPORT: &str = "05_EXPORTS/v1.mov";
+    const STAY: [&str; 3] = [
+        "01_RUSHES/D01/CAM_A/CARD_01/Proxy/A001.mov",
+        "02_AUDIO/MUSIC/theme.wav",
+        "02_AUDIO/VOICE/lea.wav",
+    ];
+    let mut studio = Studio::open_numbered().await;
+    for path in STAY.into_iter().chain([RUSH, EXPORT]) {
+        studio.write(0, path, path.as_bytes());
+    }
+    studio.sync(0, false).await;
+    studio.wait_depot(5).await;
+    let there = |studio: &Studio, path: &str| studio.file(0, path).exists();
+
+    let folders = studio.file(0, ".banc/layout");
+    std::fs::remove_file(&folders).unwrap();
+    let report = studio.keep(0, Keep::Proxies).await;
+    assert_eq!(offload(&report).files, 2, "{report:?}");
+    assert_eq!(offload(&report).kept_files, 0);
+    assert!(STAY.iter().all(|path| there(&studio, path)));
+    assert!(!there(&studio, RUSH) && !there(&studio, EXPORT));
+    assert!(there(&studio, "05_EXPORTS"), "Banc makes it");
+    // Copied since the choice.
+    studio.write(0, LATER, b"later");
+    let report = studio.sync(0, false).await;
+    assert_eq!((report.published, report.received), (1, 0));
+    assert!(there(&studio, LATER));
+    studio.wait_depot(6).await;
+
+    // Without a proof, nothing goes.
+    studio.stop_depot().await;
+    std::fs::write(&folders, b"classic").unwrap();
+    let report = studio.keep(0, Keep::Nothing).await;
+    assert_eq!(
+        (offload(&report).files, offload(&report).kept_files),
+        (0, 4)
+    );
+    assert!(offload(&report).waiting);
+    assert!(STAY.iter().all(|path| there(&studio, path)) && there(&studio, LATER));
+    let agent = Agent::start(&studio.depot());
+    agent.wait_connection(Connection::Connected).await;
+    studio.agents.push(agent);
+    studio.wait_depot(6).await;
+    std::fs::write(&folders, b"classic").unwrap();
+    let report = studio.sync(0, false).await;
+    assert_eq!(offload(&report).files, 4, "{report:?}");
+    assert_eq!(studio.left(0), [".banc"], "02_AUDIO and its folders too");
+
+    let report = studio.keep(0, Keep::Proxies).await;
+    assert_eq!(report.received, 3);
+    for folder in Layout::Numbered.created() {
+        assert!(studio.file(0, folder).is_dir(), "{folder}");
+    }
+    assert!(!there(&studio, "Rushes") && !there(&studio, RUSH));
+    assert_eq!(studio.keep(0, Keep::Everything).await.received, 3);
+    for path in STAY.into_iter().chain([RUSH, EXPORT]) {
+        assert_eq!(studio.read(0, path), path.as_bytes());
+    }
+    studio.close().await;
+}
+
 fn offload(report: &Report) -> &Offload {
     report.offload.as_ref().expect("something to free")
 }
@@ -266,6 +333,7 @@ async fn a_cut_loses_nothing_and_the_next_run_ends_the_work() {
             size: content.len() as u64,
             project: studio.project.id,
             revision: 1,
+            layout: studio.project.layout,
         };
         let answer = studio.agents[0].ask(&release).await;
         assert!(matches!(answer, Response::Standings { .. }), "{answer:?}");

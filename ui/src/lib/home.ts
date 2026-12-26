@@ -14,7 +14,7 @@ import type {
 } from './api';
 import { failureText } from './failure';
 import type { MessageKey } from './i18n';
-import { activeMachines, type Attention, type Verdict } from './overview';
+import { activeMachines, isBehind, type Attention, type Verdict } from './overview';
 import type { Route } from './routes';
 import { whenText } from './when';
 
@@ -276,6 +276,9 @@ export function troubles(
       other: machine.older_resolve.newer_machine,
       newer: machine.older_resolve.newer_version,
     });
+  }
+  if (isBehind(machine)) {
+    say('warn', 'machine.old_folders');
   }
   if (count('failed') > 0) {
     say('bad', 'machine.failed', { n: count('failed') });

@@ -188,7 +188,8 @@ impl Fake {
     }
 
     fn pictures(&self) -> Vec<String> {
-        let folder = self.dir.path().join("Film").join(PICTURES);
+        let folder = self.dir.path().join("Film");
+        let folder = folder.join(folders::layout(&folder).review_pictures());
         let entries = fs::read_dir(folder).into_iter().flatten().flatten();
         let mut names: Vec<_> = entries
             .map(|entry| entry.file_name().into_string().unwrap())
@@ -236,13 +237,31 @@ fn first_it_only_looks() {
 }
 
 #[test]
+fn the_drawings_of_a_numbered_project_go_with_its_graphics() {
+    let mut fake = Fake::new();
+    let folder = fake.dir.path().join("Film");
+    fs::write(folder.join(".banc/layout"), "numbered").unwrap();
+    assert_eq!(
+        bins(folders::layout(&folder)),
+        ["03_GRAPHICS", "Banc review"]
+    );
+    assert_eq!(fake.add(), added(3, 2, 0));
+    assert!(folder.join("03_GRAPHICS/Banc review").is_dir());
+    assert!(!folder.join("Graphics").exists());
+    let before = fake.pictures();
+    assert_eq!(before.len(), 2);
+    // A second time finds them again by their path.
+    assert!(fake.look().drawings_on);
+}
+
+#[test]
 fn twice_adds_nothing_twice_and_all_goes_away_again() {
     let mut fake = Fake::new();
     let before = fake.bridge.world.clone();
     assert_eq!(fake.add(), added(3, 2, 0));
     let names = ["comment-11-192x108.png", "comment-12-192x108.png"];
     assert_eq!(fake.pictures(), names);
-    assert!(is_picture(&format!("{PICTURES}/{}", names[0])));
+    assert!(is_picture(&format!("Graphics/Banc review/{}", names[0])));
     let there = fake.bridge.world.clone();
     let found = fake.look();
     assert!(found.drawings_on);

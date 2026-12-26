@@ -11,11 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::valid_path;
 use serde::{Deserialize, Serialize};
 
 use super::consolidate::{clean, AUDIO, CAMERA, CAMERA_FOLDERS, GRAPHICS, VIDEO};
-use super::ingest::plan::folder;
 use super::originals::same;
 use super::Stamp;
 
@@ -97,11 +97,11 @@ pub enum Goes {
 impl Goes {
     /// The folder of the project. The rushes have theirs from
     /// [`super::ingest`].
-    pub fn folder(self) -> Option<&'static str> {
+    pub fn folder(self) -> Option<Folder> {
         match self {
-            Self::Audio => Some("Audio"),
-            Self::Graphics => Some("Graphics"),
-            Self::Media => Some("Media"),
+            Self::Audio => Some(Folder::Audio),
+            Self::Graphics => Some(Folder::Graphics),
+            Self::Media => Some(Folder::Media),
             Self::Rushes | Self::Nowhere => None,
         }
     }
@@ -720,7 +720,8 @@ fn propose(dropped: &[Dropped], days: &Days, groups: &mut [Group]) {
         let day = names(drop, &group.root).find_map(day_in);
         dates.push(date);
         // Such a folder must exist.
-        if let Some(camera) = camera.filter(|camera| folder(1, camera).is_some()) {
+        if let Some(camera) = camera.filter(|camera| Layout::default().camera(1, camera).is_some())
+        {
             group.camera = camera;
             group.camera_known = true;
         }
@@ -769,16 +770,40 @@ fn clean_name(name: &str) -> String {
     cleaned.strip_suffix(END).unwrap_or(&cleaned).to_owned()
 }
 
-/// The place in the project of a file that is no rush: `Audio/Musiques/Jazz/
-/// theme.wav`. The folders of the person are kept, the one they dropped
-/// included, unless it is the one it goes to. `None` if the path is too long.
-pub fn target(drop: &Dropped, path: &str, folder: &str) -> Option<String> {
-    let (inside, file) = split(path);
+/// The folders that a person has around a file, the one they dropped
+/// included, from the top.
+fn own_folders<'a>(drop: &'a Dropped, path: &'a str) -> impl Iterator<Item = &'a str> {
     let own = drop.name.as_deref().filter(|_| !drop.is_disk);
-    let folders = own.into_iter().chain(inside.split('/'));
+    let folders = own.into_iter().chain(split(path).0.split('/'));
+    folders.filter(|name| !name.is_empty())
+}
+
+/// The folder of the project that these files go to. A sound goes with the
+/// music, the voices or the effects when a folder of the person says so:
+/// that is a guess, and the plan says it.
+pub(super) fn folder_for<'a>(
+    layout: Layout,
+    drop: &'a Dropped,
+    path: &'a str,
+    folder: Folder,
+) -> &'static str {
+    if folder == Folder::Audio {
+        layout.sounds(own_folders(drop, path))
+    } else {
+        layout.folder(folder)
+    }
+}
+
+/// The place in the project of a file that is no rush: `Audio/Musiques/Jazz/
+/// theme.wav`, or `02_AUDIO/MUSIC/Jazz/theme.wav`. The folders of the person
+/// are kept, unless they only say again where it goes. `None` if the path is
+/// too long.
+pub fn target(layout: Layout, drop: &Dropped, path: &str, folder: Folder) -> Option<String> {
+    let file = split(path).1;
+    let folder = folder_for(layout, drop, path, folder);
     let mut target = folder.to_owned();
-    for (depth, name) in folders.filter(|name| !name.is_empty()).enumerate() {
-        if depth > 1 || same(name) != same(folder) {
+    for (depth, name) in own_folders(drop, path).enumerate() {
+        if depth > 1 || !layout.says_again(&same(name), folder) {
             target = format!("{target}/{}", clean_name(name));
         }
     }

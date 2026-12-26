@@ -329,6 +329,7 @@ async fn a_service_that_cannot_ask_never_says_safe() {
         },
         size: 5,
         project: studio.project.id,
+        layout: studio.project.layout,
         // Not the current one.
         revision: 9,
     };
@@ -402,6 +403,7 @@ async fn a_cut_between_two_steps_loses_nothing() {
         },
         size: 5,
         project: studio.project.id,
+        layout: studio.project.layout,
         revision: 1,
     };
     let answer = studio.agents[0].ask(&request).await;

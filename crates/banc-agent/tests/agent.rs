@@ -20,6 +20,7 @@ use banc_platform::paths::ResolveDirs;
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
 use banc_proto::detect::{DetectEntry, DetectRule};
+use banc_proto::folders::Layout;
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{
@@ -65,6 +66,10 @@ mod switchover;
 const NOW: i64 = 1_800_000_000;
 
 async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
+    try_run_server(config, clock).await.unwrap()
+}
+
+async fn try_run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> anyhow::Result<Running> {
     // The last tasks of a stopped server release its UDP port a little later.
     // A real server is a new process.
     let port = config.iroh.listen;
@@ -74,7 +79,15 @@ async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
     .await;
     let clock = clock.clone();
     let clock = Arc::new(move || clock.load(Ordering::Relaxed));
-    server::start(config, clock).await.unwrap()
+    server::start(config, clock).await
+}
+
+fn is_port_taken(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+    })
 }
 
 struct Server {
@@ -163,21 +176,30 @@ impl Server {
     /// API and the relay, and no direct iroh address given to the agents.
     async fn start_relay_only() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let text = format!(
-            "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
-             [http]\nlisten = \"127.0.0.1:{port}\"\n\
-             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
-             [relay]\nlisten = \"127.0.0.1:0\"\n",
-            dir.path().join("data").display()
-        );
-        let config = ServerConfig::parse(&text, dir.path()).unwrap();
         let clock = Arc::new(AtomicI64::new(NOW));
-        let running = run_server(&config, &clock).await;
+        let mut tries = 0;
+        let (config, running) = loop {
+            // The public address holds the port, so it is chosen first. Another
+            // test may take it before the server does.
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let text = format!(
+                "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
+                 [http]\nlisten = \"127.0.0.1:{port}\"\n\
+                 [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
+                 [relay]\nlisten = \"127.0.0.1:0\"\n",
+                dir.path().join("data").display()
+            );
+            let config = ServerConfig::parse(&text, dir.path()).unwrap();
+            match try_run_server(&config, &clock).await {
+                Ok(running) => break (config, running),
+                Err(error) if is_port_taken(&error) && tries < 10 => tries += 1,
+                Err(error) => panic!("{error:#}"),
+            }
+        };
         let admin_key = SecretKey::generate();
         {
             let mut db = running.state.db();
@@ -1345,6 +1367,8 @@ mod command;
 mod consolidate;
 #[path = "agent/existing.rs"]
 mod existing;
+#[path = "agent/folders.rs"]
+mod folders;
 #[path = "agent/free.rs"]
 mod free;
 #[path = "agent/keep.rs"]
@@ -1353,6 +1377,12 @@ mod keep;
 mod media;
 #[path = "agent/renders.rs"]
 mod renders;
+
+fn make_classic(server: &Server) {
+    let db = server.running.state.db();
+    db.execute("UPDATE projects SET layout = 'classic'", [])
+        .unwrap();
+}
 
 /// Two workstations with a volume each, and the depot.
 struct Studio {
@@ -1384,9 +1414,13 @@ impl Studio {
             std::fs::create_dir(dir.path().join(name).join("volume")).unwrap();
             agents.push(agent);
         }
-        let project = project::create(&agents[0].socket, "Film", None)
+        let mut project = project::create(&agents[0].socket, "Film", None)
             .await
             .unwrap();
+        assert_eq!(project.layout, Layout::Numbered);
+        // As an older Banc made it: `folders.rs` has the tests of the others.
+        make_classic(&server);
+        project.layout = Layout::Classic;
         Self {
             server,
             dir,

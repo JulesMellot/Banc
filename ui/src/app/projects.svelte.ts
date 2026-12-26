@@ -2,6 +2,7 @@
 // each one stands here, and the work in progress.
 import {
   asksForDisk,
+  type Behind,
   type Commands,
   type ConsolidationAnswer,
   type DiskList,
@@ -29,6 +30,8 @@ export class Projects {
   readonly banc: Commands;
 
   list = $state<Project[] | null>(null);
+  /** The workstations that do not see the projects with numbered folders. */
+  behind = $state<Behind[]>([]);
   error = $state('');
   states = $state<Record<string, SyncState>>({});
   present = $state<Presence[]>([]);
@@ -84,7 +87,9 @@ export class Projects {
 
   load = async (): Promise<void> => {
     try {
-      this.list = await this.banc.projects();
+      const { projects, behind } = await this.banc.projects();
+      this.list = projects;
+      this.behind = behind;
       this.error = '';
     } catch (e) {
       this.error = errorMessage(e);

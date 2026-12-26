@@ -3,6 +3,7 @@
 
 import type { OlderResolve } from './agent';
 import type { Agreement, ArchiveStanding } from './archive';
+import { classOf, type Layout } from './folders';
 import type { Way } from './link';
 
 export type Os = 'macos' | 'windows' | 'linux';
@@ -241,6 +242,8 @@ export interface Machine {
   enrolled_at: number;
   last_seen_at: number | null;
   agent_version: string;
+  /** Whether its Banc knows the projects with numbered folders. */
+  numbered_folders?: boolean;
   os_version: string | null;
   hostname: string | null;
   resolve: { edition: 'studio' | 'free' | null; version: string } | null;
@@ -490,6 +493,8 @@ export interface Project {
   created_at: number;
   /** Put away by an admin: read only. Older servers never say it. */
   archived_at?: number | null;
+  /** Absent: the first names. */
+  layout?: Layout;
   /** Its content was deleted for good. */
   erased?: boolean;
 }
@@ -521,8 +526,8 @@ export interface FileSummary {
 }
 
 /** The class of a file follows from its folder. */
-export const exportsOf = (files: FileSummary[]): FileSummary[] =>
-  files.filter((file) => file.path.startsWith('Exports/'));
+export const exportsOf = (files: FileSummary[], layout: Layout): FileSummary[] =>
+  files.filter((file) => classOf(layout, file.path) === 'export');
 
 export interface FileRevision {
   revision: number;

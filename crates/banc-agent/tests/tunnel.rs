@@ -487,6 +487,23 @@ async fn two_workstations_reach_the_library_until_one_is_revoked() {
     server.stop().await;
 }
 
+/// Like a Resolve whose first port was taken: on the next free one of its
+/// window. The system also gives these ports to outgoing connections, those of
+/// the other tests for example.
+async fn listen_as_resolve(first_port: u16) -> TcpListener {
+    let ports = banc_proto::collaborators::window(first_port);
+    for _ in 0..100 {
+        for port in ports.clone().skip(1) {
+            match TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => return listener,
+                Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse),
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no free port in {ports:?}");
+}
+
 /// Resolve's own ports, which this test alone uses on a machine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_resolves_of_two_workstations_reach_each_other() {
@@ -504,9 +521,8 @@ async fn the_resolves_of_two_workstations_reach_each_other() {
     let machines = store::list_machines(&server.running.state.db()).unwrap();
     let before = usize::from(is_pushed(machines[0].os));
     let port = first_port(machines[1].os, before).unwrap();
-    // On its second port: the first one was taken.
-    let resolve = TcpListener::bind(("127.0.0.1", port + 1)).await.unwrap();
-    let theirs = SocketAddr::from((addresses[1], port + 1));
+    let resolve = listen_as_resolve(port).await;
+    let theirs = SocketAddr::from((addresses[1], resolve.local_addr().unwrap().port()));
 
     // Nothing for the colleagues while Resolve is closed.
     lea.wait_tunnel(TunnelState::WaitingForResolve).await;

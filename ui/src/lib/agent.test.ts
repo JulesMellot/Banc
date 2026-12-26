@@ -17,6 +17,7 @@ import {
   keptGroups,
   openBlock,
   linkWarnings,
+  behindText,
   openNotes,
   openProgress,
   notReceived,
@@ -45,7 +46,7 @@ import {
   silence,
   UPDATE_MS,
 } from './agent';
-import { hasMessage } from './i18n';
+import { hasMessage, t } from './i18n';
 
 describe('commands', () => {
   it('passes the arguments with the names the Rust side expects', async () => {
@@ -528,11 +529,12 @@ describe('opening in Resolve', () => {
       unchecked: false,
       duplicate: null,
     };
-    expect(openNotes(opened, 'Film')).toEqual([]);
+    expect(openNotes(opened, { name: 'Film' })).toEqual([]);
     const notes = openNotes(
       { ...opened, name: 'Film v2', created: true, unchecked: true, duplicate: 'Film (3f2a9c1b)' },
-      'Film',
+      { name: 'Film', layout: 'numbered' },
     );
+    expect(notes[3]?.values).toEqual({ folder: '04_VIDEOS' });
     expect(notes.map((note) => note.key)).toEqual([
       'open.duplicate',
       'open.other_name',
@@ -540,12 +542,24 @@ describe('opening in Resolve', () => {
       'open.by_hand',
       'open.collaboration',
     ]);
-    const again = openNotes({ ...opened, restored: 4 }, 'Film');
+    const again = openNotes({ ...opened, restored: 4 }, { name: 'Film' });
     expect(again).toEqual([{ key: 'open.restored', values: { number: 4 } }]);
     const kept = (...folders: ('cache' | 'stills')[]) =>
-      openNotes({ ...opened, kept: folders }, 'Film').map((note) => note.key);
+      openNotes({ ...opened, kept: folders }, { name: 'Film' }).map((note) => note.key);
     expect(kept('stills')).toEqual(['open.kept_stills']);
     expect(kept('cache', 'stills')).toEqual(['open.kept_cache']);
+  });
+
+  it('names the workstations that do not see a project', () => {
+    expect(behindText([], 'new')).toBeNull();
+    const one = behindText([{ user: 'Camille', machine: 'MAC' }], 'new')!;
+    expect(t(one.key, one.values)).toContain('MAC (Camille) a une version');
+    const two = [
+      { user: 'Camille', machine: 'MAC' },
+      { user: '', machine: 'PC' },
+    ];
+    const both = behindText(two, 'this')!;
+    expect(t(both.key, both.values)).toMatch(/^MAC \(Camille\), PC ont .* ces postes\.$/);
   });
 });
 

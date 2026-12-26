@@ -13,6 +13,7 @@ import type {
   WorkstationReport,
 } from './api';
 import type { ExistingAnswer, ExistingStep } from './existing';
+import { foldersOf } from './folders';
 import type { Keep } from './keep';
 import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
@@ -321,7 +322,7 @@ export function openBlock(result: Extract<OpenResult, { state: 'blocked' }>): Me
 /** What to tell once the project is open. */
 export function openNotes(
   result: Extract<OpenResult, { state: 'opened' }>,
-  project: string,
+  project: Pick<Project, 'name' | 'layout'>,
 ): Message[] {
   const notes: Message[] = [];
   if (result.duplicate !== null) {
@@ -330,14 +331,14 @@ export function openNotes(
   if (result.restored != null) {
     notes.push({ key: 'open.restored', values: { number: result.restored } });
   }
-  if (result.name !== project) {
+  if (result.name !== project.name) {
     notes.push({ key: 'open.other_name', values: { name: result.name } });
   }
   if (result.unchecked) {
     notes.push({ key: 'open.unchecked' });
   }
   if (result.created) {
-    notes.push({ key: 'open.by_hand' });
+    notes.push({ key: 'open.by_hand', values: { folder: foldersOf(project).media } });
     notes.push({ key: 'open.collaboration' });
   }
   if (result.kept?.includes('cache')) {
@@ -346,6 +347,30 @@ export function openNotes(
     notes.push({ key: 'open.kept_stills' });
   }
   return notes;
+}
+
+/** A workstation whose Banc does not know the numbered folders. The server
+ * does not show it the projects that have them. */
+export interface Behind {
+  user: string;
+  machine: string;
+}
+
+export interface ProjectList {
+  projects: Project[];
+  behind: Behind[];
+}
+
+/** Who will not see a new project, or does not see this one. */
+export function behindText(behind: Behind[], what: 'new' | 'this'): Message | null {
+  if (behind.length === 0) {
+    return null;
+  }
+  const names = behind.map(({ user, machine }) => (user ? `${machine} (${user})` : machine));
+  return {
+    key: `projects.behind_${what}`,
+    values: { n: behind.length, machines: names.join(', ') },
+  };
 }
 
 /** Why a workstation cannot have a project open with others: its Banc is too
@@ -568,6 +593,9 @@ export interface DropGroup {
   names: string[];
   /** Why Banc thinks that these are rushes. */
   guess: 'format' | 'piece' | 'files' | 'folder' | null;
+  /** The names of the folders say music, voices or effects. An older agent
+   * never says it. */
+  by_name?: boolean;
   day_from: 'name' | 'project' | 'dates' | 'nothing';
   camera_known: boolean;
   may_go: DropGoes[];
@@ -1199,7 +1227,10 @@ export function commands(call: Invoke = invoke) {
       run<Erasable>('erase_prepare', { server, project }),
     eraseConfirm: (typed: string) => run<void>('erase_confirm', { typed }),
     eraseCancel: () => run<void>('erase_cancel'),
-    projects: () => run<Project[]>('project_list'),
+    projects: () => run<ProjectList>('project_list'),
+    /** Puts the exports of `Export/` in the folder of the exports. */
+    refileExports: (name: string) =>
+      run<{ from: string; to: string }[]>('project_refile', { name }),
     projectPresence: () => run<People>('project_presence'),
     projectTemplates: () => run<ProjectTemplate[]>('project_templates'),
     createProject: (name: string, template: number | null) =>

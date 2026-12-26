@@ -36,7 +36,8 @@ export interface ExistingPlan {
   bytes: number;
   available: number;
   fits: boolean;
-  places: { kind: Place; files: number }[];
+  /** `folder`: absent for the proxies, which go beside their originals. */
+  places: { kind: Place; files: number; folder?: string }[];
   cards: Source[];
   videos: Source[];
   missing: MissingFile[];

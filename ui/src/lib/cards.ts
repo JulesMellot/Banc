@@ -1,11 +1,12 @@
 // The cards of a camera: one plain answer each, may it be formatted or not.
 import type { Ingest, IngestProgress, Message } from './agent';
+import { cardNumber } from './folders';
 import { reasonText } from './format';
 import type { MessageKey } from './i18n';
 
 export function cardName(card: Pick<Ingest, 'camera' | 'folder'>): Message {
-  const number = /\/Carte(\d+)$/.exec(card.folder)?.[1];
-  return number === undefined
+  const number = cardNumber(card.folder);
+  return number === null
     ? { key: 'ingest.name_only', values: { camera: card.camera } }
     : { key: 'ingest.name', values: { camera: card.camera, card: number } };
 }

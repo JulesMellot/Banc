@@ -315,22 +315,23 @@ fn assets_of_several_drops_go_together_by_type() {
 #[test]
 fn the_folders_of_a_person_are_kept() {
     let assets = dropped("Musiques", &[]);
-    let of = |drop: &Dropped, path: &str, folder| target(drop, path, folder);
-    let audio = |path: &str| of(&assets, path, "Audio").unwrap();
+    let of =
+        |drop: &Dropped, path: &str, folder: Folder| target(Layout::Classic, drop, path, folder);
+    let audio = |path: &str| of(&assets, path, Folder::Audio).unwrap();
     assert_eq!(audio("a.wav"), "Audio/Musiques/a.wav");
     assert_eq!(audio("Jazz/a.wav"), "Audio/Musiques/Jazz/a.wav");
     // Already sorted by someone.
     assert_eq!(
-        of(&dropped("audio", &[]), "a/b.wav", "Audio").unwrap(),
+        of(&dropped("audio", &[]), "a/b.wav", Folder::Audio).unwrap(),
         "Audio/a/b.wav"
     );
     assert_eq!(
-        of(&dropped("Pack", &[]), "Audio/b.wav", "Audio").unwrap(),
+        of(&dropped("Pack", &[]), "Audio/b.wav", Folder::Audio).unwrap(),
         "Audio/Pack/b.wav"
     );
     // By itself, or from the top of a disk.
     assert_eq!(
-        of(&dropped("", &[]), "b.wav", "Audio").unwrap(),
+        of(&dropped("", &[]), "b.wav", Folder::Audio).unwrap(),
         "Audio/b.wav"
     );
     let disk = Dropped {
@@ -338,7 +339,7 @@ fn the_folders_of_a_person_are_kept() {
         ..dropped("SANDISK", &[])
     };
     assert_eq!(
-        of(&disk, "Jazz/b.wav", "Audio").unwrap(),
+        of(&disk, "Jazz/b.wav", Folder::Audio).unwrap(),
         "Audio/Jazz/b.wav"
     );
     // Names that a system refuses, and accents written in two pieces.
@@ -352,11 +353,39 @@ fn the_folders_of_a_person_are_kept() {
     );
     assert_eq!(audio("e\u{301}te\u{301}/a.wav"), "Audio/Musiques/été/a.wav");
     assert_eq!(
-        of(&assets, "LISEZMOI", "Media").unwrap(),
+        of(&assets, "LISEZMOI", Folder::Media).unwrap(),
         "Media/Musiques/LISEZMOI"
     );
     let deep = vec!["d".repeat(120); 5].join("/");
-    assert_eq!(of(&assets, &format!("{deep}/a.wav"), "Audio"), None);
+    assert_eq!(of(&assets, &format!("{deep}/a.wav"), Folder::Audio), None);
+}
+
+/// Only a name puts a sound with the music, the voices or the effects.
+#[test]
+fn sounds_go_by_the_names_of_their_folders() {
+    for (drop, path, expected) in [
+        ("Musiques", "a.wav", "02_AUDIO/MUSIC/a.wav"),
+        ("Musiques", "Jazz/a.wav", "02_AUDIO/MUSIC/Jazz/a.wav"),
+        ("Pack", "SFX/portes/a.wav", "02_AUDIO/SFX/Pack/portes/a.wav"),
+        ("Voix off", "a.wav", "02_AUDIO/VOICE/Voix off/a.wav"),
+        ("02_AUDIO", "a.wav", "02_AUDIO/a.wav"),
+        ("Audio", "Ambiances/a.wav", "02_AUDIO/Ambiances/a.wav"),
+        // Two answers are none.
+        ("Musiques", "Voix/a.wav", "02_AUDIO/Musiques/Voix/a.wav"),
+        // The name of a file proves nothing.
+        ("", "musique.wav", "02_AUDIO/musique.wav"),
+    ] {
+        let drop = dropped(drop, &[]);
+        let found = target(Layout::Numbered, &drop, path, Folder::Audio);
+        assert_eq!(found.as_deref(), Some(expected));
+    }
+    let logos = target(
+        Layout::Numbered,
+        &dropped("Logos", &[]),
+        "a.png",
+        Folder::Graphics,
+    );
+    assert_eq!(logos.as_deref(), Some("03_GRAPHICS/Logos/a.png"));
 }
 
 #[test]

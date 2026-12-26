@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use banc_blobs::Hash;
+use banc_proto::folders::Layout;
 use banc_proto::project::{self, Class, Project, Reply};
 use banc_proto::review::is_picture;
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,7 @@ const DIGITS: usize = 4;
 /// A folder of the project that goes into one bin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
-    /// `Rushes/D03/CamA/Carte01`. Empty for the project itself.
+    /// `01_RUSHES/D03/CAM_A/CARD_01`. Empty for the project itself.
     pub folder: String,
     pub bins: Vec<String>,
     /// A card: what is below goes into the same bin.
@@ -86,7 +87,7 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
     let verified = ingest::copied(&root);
     let team = index.team.iter().filter(|(path, remote)| {
         !remote.retired
-            && !matches!(Class::of(path), Class::Export | Class::Proxy)
+            && !matches!(project.layout.class_of(path), Class::Export | Class::Proxy)
             // They come with their timeline, and only there.
             && !is_picture(path)
     });
@@ -106,6 +107,7 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
     Ok(sort(
         &candidates.collect(),
         &ingest::reported(&root, &index),
+        project.layout,
     ))
 }
 
@@ -114,10 +116,11 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
 pub fn away(volume: &Path, name: &str) -> Result<Vec<String>> {
     let root = folder_of(volume, name)?;
     let index = Index::load(&root.join(project::LOCAL_DIR).join(project::INDEX))?;
-    let team = index.unwrap_or_default().team.into_iter();
+    let Index { team, layout, .. } = index.unwrap_or_default();
+    let team = team.into_iter();
     let away = team.filter(|(path, remote)| {
         !remote.retired
-            && Class::of(path) == Class::Proxy
+            && layout.class_of(path) == Class::Proxy
             && place(&root, path).is_ok_and(|path| !path.exists())
     });
     Ok(away.map(|(path, _)| path).collect())
@@ -159,35 +162,20 @@ fn is_of_a_camera(name: &str) -> bool {
 }
 
 /// The folder that a file is imported with, and whether it is a card.
-fn unit_of(path: &str) -> (&str, bool) {
+fn unit_of(layout: Layout, path: &str) -> (&str, bool) {
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let up_to = |names: usize| {
         let end = folder.match_indices('/').nth(names - 1);
         end.map_or(folder, |(at, _)| &folder[..at])
     };
     let names: Vec<_> = folder.split('/').collect();
-    let is_camera = |name: &str| {
-        let start = name.get(..3);
-        name.len() > 3 && start.is_some_and(|start| start.eq_ignore_ascii_case("cam"))
-    };
-    if plan::day_of(path).is_some() && names.get(2).is_some_and(|name| is_camera(name)) {
-        let card = plan::card_of(up_to(3), path);
+    if layout.day_of(path).is_some() && names.get(2).is_some_and(|name| layout.is_camera(name)) {
+        let card = plan::card_of(layout, up_to(3), path);
         return (card.map_or(folder, |(card, _)| card), true);
     }
     match names.iter().skip(1).position(|name| is_of_a_camera(name)) {
         Some(at) => (up_to(at + 1), true),
         None => (folder, false),
-    }
-}
-
-fn bins_of(folder: &str) -> Vec<String> {
-    match folder.split_once('/') {
-        Some((first, _)) if first.eq_ignore_ascii_case("Rushes") => plan::bins(folder),
-        _ => folder
-            .split('/')
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .collect(),
     }
 }
 
@@ -201,10 +189,17 @@ fn sequence_of(path: &str) -> Option<(&str, String)> {
     (name.len() - before.len() >= DIGITS).then(|| (before, extension.to_lowercase()))
 }
 
-fn sort(files: &BTreeMap<&str, Candidate>, reports: &BTreeMap<String, Report>) -> Importable {
+fn sort(
+    files: &BTreeMap<&str, Candidate>,
+    reports: &BTreeMap<String, Report>,
+    layout: Layout,
+) -> Importable {
     let mut units: BTreeMap<(&str, bool), BTreeMap<&str, Candidate>> = BTreeMap::new();
     for (path, file) in files {
-        units.entry(unit_of(path)).or_default().insert(path, *file);
+        units
+            .entry(unit_of(layout, path))
+            .or_default()
+            .insert(path, *file);
     }
     let mut found = Importable::default();
     for ((folder, deep), mut files) in units {
@@ -219,7 +214,9 @@ fn sort(files: &BTreeMap<&str, Candidate>, reports: &BTreeMap<String, Report>) -
             report != Some(Report::Whole) && file.fresh.is_some_and(|age| age < SETTLED)
         };
         // Fetched only when a person asks: nothing to wait for here.
-        let on_demand = files.keys().all(|path| Class::of(path) == Class::Original);
+        let on_demand = files
+            .keys()
+            .all(|path| layout.class_of(path) == Class::Original);
         if on_demand && files.iter().any(is_missing) {
             found.elsewhere.push(folder.to_owned());
         }
@@ -249,7 +246,7 @@ fn sort(files: &BTreeMap<&str, Candidate>, reports: &BTreeMap<String, Report>) -
         if !fresh.is_empty() {
             found.units.push(Unit {
                 folder: folder.to_owned(),
-                bins: bins_of(folder),
+                bins: layout.bins(folder),
                 deep,
                 files: files.into_keys().map(str::to_owned).collect(),
                 fresh,
@@ -281,7 +278,11 @@ mod tests {
     };
 
     fn of(files: &[(&str, Candidate)]) -> Importable {
-        sort(&files.iter().copied().collect(), &BTreeMap::new())
+        sort(
+            &files.iter().copied().collect(),
+            &BTreeMap::new(),
+            Layout::Classic,
+        )
     }
 
     fn unit(folder: &str, bins: &[&str], deep: bool, files: &[&str]) -> Unit {
@@ -326,7 +327,7 @@ mod tests {
             ("Media/Été/a.mov", "Media/Été", false),
             ("DCIM/a.mov", "DCIM", false),
         ] {
-            assert_eq!(unit_of(path), (folder, deep), "{path}");
+            assert_eq!(unit_of(Layout::Classic, path), (folder, deep), "{path}");
         }
     }
 
@@ -357,6 +358,30 @@ mod tests {
         ];
         assert_eq!(found.units, expected);
         assert!(!found.waiting && found.elsewhere.is_empty());
+    }
+
+    #[test]
+    fn the_bins_of_a_numbered_project_have_its_names() {
+        for (path, folder, deep) in [
+            (
+                "01_RUSHES/D03/CAM_A/CARD_01/CLIP/a.mov",
+                "01_RUSHES/D03/CAM_A/CARD_01",
+                true,
+            ),
+            ("01_RUSHES/D03/SON/a.wav", "01_RUSHES/D03/SON", false),
+            ("02_AUDIO/MUSIC/a.wav", "02_AUDIO/MUSIC", false),
+        ] {
+            assert_eq!(unit_of(Layout::Numbered, path), (folder, deep), "{path}");
+        }
+        let files = [
+            "01_RUSHES/D03/CAM_A/CARD_01/a.mov",
+            "02_AUDIO/MUSIC/a.wav",
+            "05_EXPORTS/v1.mov",
+        ];
+        let files = files.map(|path| (path, HERE)).into();
+        let found = sort(&files, &BTreeMap::new(), Layout::Numbered);
+        let bins: Vec<_> = found.units.iter().map(|unit| unit.bins.join("/")).collect();
+        assert_eq!(bins[..2], ["01_RUSHES/D03/CAM_A/CARD_01", "02_AUDIO/MUSIC"]);
     }
 
     #[test]
@@ -420,9 +445,9 @@ mod tests {
         let files = BTreeMap::from([(path.as_str(), NEW)]);
         let with = |report| {
             let reports = BTreeMap::from([(card.to_owned(), report)]);
-            sort(&files, &reports)
+            sort(&files, &reports, Layout::Classic)
         };
-        let found = sort(&files, &BTreeMap::new());
+        let found = sort(&files, &BTreeMap::new(), Layout::Classic);
         assert!(found.units.is_empty() && found.waiting);
         // Copied here: nothing else will come.
         assert_eq!(with(Report::Whole).units.len(), 1);

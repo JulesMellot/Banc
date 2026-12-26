@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::collaborators::OlderResolve;
+use crate::folders::Layout;
 use crate::hash::Hash;
 use crate::review::{Comment, Reviewed};
 use crate::template::{NamedTemplate, Template};
@@ -17,8 +18,6 @@ use crate::template::{NamedTemplate, Template};
 pub const MAX_PATH: usize = 512;
 /// Longest project name or path segment, in bytes.
 pub const MAX_NAME: usize = 200;
-/// The folders Banc creates in every project (section 4 of the plan).
-pub const FOLDERS: [&str; 5] = ["Rushes", "Audio", "Graphics", "Media", "Exports"];
 /// Local metadata of a project, never published.
 pub const LOCAL_DIR: &str = ".banc";
 /// In [`LOCAL_DIR`], how the last synchronization went, for the window.
@@ -71,11 +70,14 @@ pub const PRESENCE_KEPT: Duration = Duration::from_secs(180);
 /// How long a machine may add files to a Media Pool without asking again.
 /// Longer than one call to Resolve may last.
 pub const IMPORT_TURN: Duration = Duration::from_secs(10 * 60);
+/// Most workstations named in [`Reply::Projects::behind`].
+pub const MAX_BEHIND: usize = 16;
 /// Most workstations in a [`Reply::Presence`].
 pub const MAX_PRESENT: usize = 64;
 
 /// How a file is distributed and whether it may change (section 5 of the
-/// plan). It follows from the path, so that nobody has to choose it.
+/// plan). It follows from the path, so that nobody has to choose it: see
+/// [`Layout::class_of`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {
@@ -90,26 +92,6 @@ pub enum Class {
 }
 
 impl Class {
-    pub fn of(path: &str) -> Self {
-        let mut folders = path.split('/');
-        let file = folders.next_back();
-        debug_assert!(file.is_some());
-        let Some(first) = folders.next() else {
-            return Self::Media;
-        };
-        if first.eq_ignore_ascii_case("Rushes") {
-            if folders.any(|folder| folder.eq_ignore_ascii_case("Proxy")) {
-                Self::Proxy
-            } else {
-                Self::Original
-            }
-        } else if first.eq_ignore_ascii_case("Exports") {
-            Self::Export
-        } else {
-            Self::Media
-        }
-    }
-
     /// Fetched by every workstation, without anyone asking.
     pub fn is_automatic(self) -> bool {
         matches!(self, Self::Proxy | Self::Media)
@@ -314,6 +296,18 @@ pub struct Project {
     /// Its content was deleted: only its name is left.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub erased: bool,
+    /// The names of its folders, for good. An older server only has the
+    /// first ones.
+    #[serde(default, skip_serializing_if = "Layout::is_classic")]
+    pub layout: Layout,
+}
+
+/// A workstation whose Banc does not know [`Layout::Numbered`]: the server
+/// does not show it the projects that have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Behind {
+    pub user: String,
+    pub machine: String,
 }
 
 /// The current state of a path.
@@ -370,14 +364,23 @@ pub struct FileRevision {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     /// The projects after this identifier, one page.
+    ///
+    /// Without `numbered`, those of [`Layout::Numbered`] are left out. Each
+    /// program says it for itself: one that is older than the service it goes
+    /// through says nothing, and an older service forgets it on the way.
     List {
         after: i64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        numbered: bool,
     },
     Create {
         name: String,
         /// Its settings are copied: the template may change later.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         template: Option<i64>,
+        /// An older server does not read it, and makes a classic project.
+        #[serde(default, skip_serializing_if = "Layout::is_classic")]
+        layout: Layout,
     },
     /// The files changed after this position, one page.
     Files {
@@ -564,6 +567,10 @@ pub enum Refusal {
 pub enum Reply {
     Projects {
         projects: Vec<Project>,
+        /// Who has to update before they see the projects of
+        /// [`Layout::Numbered`]. Only for a program that asked for these.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        behind: Vec<Behind>,
     },
     Created {
         project: Project,
@@ -640,22 +647,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn class_follows_from_the_path() {
-        for (path, class) in [
-            ("Rushes/D03/CamA/A001.braw", Class::Original),
-            ("Rushes/D03/CamA/Proxy/A001.mov", Class::Proxy),
-            ("Rushes/D03/Proxy", Class::Original),
-            ("rushes/D03/proxy/A001.mov", Class::Proxy),
-            ("Audio/music.wav", Class::Media),
-            ("Audio/Proxy/music.wav", Class::Media),
-            ("notes.txt", Class::Media),
-            ("Exports/v1.mov", Class::Export),
-        ] {
-            assert_eq!(Class::of(path), class, "{path}");
+    fn who_does_not_know_the_numbered_folders_does_not_ask_for_them() {
+        let old: Request = serde_json::from_str(r#"{"type":"list","after":3}"#).unwrap();
+        assert_eq!(
+            old,
+            Request::List {
+                after: 3,
+                numbered: false
+            }
+        );
+        // An older service reads the request, and passes on what it knows.
+        #[derive(Serialize, Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum OldRequest {
+            List { after: i64 },
         }
-        assert!(Class::Proxy.is_automatic() && !Class::Proxy.is_mutable());
-        assert!(!Class::Original.is_automatic() && !Class::Export.is_automatic());
-        assert!(Class::Media.is_automatic() && Class::Media.is_mutable());
+        let asked = Request::List {
+            after: 3,
+            numbered: true,
+        };
+        let json = serde_json::to_string(&asked).unwrap();
+        let passed_on: OldRequest = serde_json::from_str(&json).unwrap();
+        let json = serde_json::to_string(&passed_on).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), old);
+    }
+
+    #[test]
+    fn an_older_server_only_has_classic_projects() {
+        let json =
+            r#"{"id":1,"uid":"a","name":"Film","files":0,"bytes":0,"at_depot":0,"created_at":1}"#;
+        let project: Project = serde_json::from_str(json).unwrap();
+        assert_eq!(project.layout, Layout::Classic);
+        assert_eq!(serde_json::to_string(&project).unwrap(), json);
+        // A later layout is an error, never taken for one of these.
+        let later = json.replace("}", r#","layout":"other"}"#);
+        assert!(serde_json::from_str::<Project>(&later).is_err());
     }
 
     #[test]
@@ -744,11 +770,17 @@ mod tests {
             created_at: i64::MAX,
             archived_at: Some(i64::MAX),
             erased: true,
+            layout: Layout::Numbered,
+        };
+        let name = "🎬".repeat(crate::enroll::MAX_NAME_LEN);
+        let behind = Behind {
+            user: name.clone(),
+            machine: name.clone(),
         };
         let projects = Reply::Projects {
             projects: vec![project; crate::services::PAGE],
+            behind: vec![behind; MAX_BEHIND],
         };
-        let name = "🎬".repeat(crate::enroll::MAX_NAME_LEN);
         let presence = Reply::Presence {
             present: vec![
                 Presence {
@@ -843,6 +875,7 @@ mod tests {
         let create = Request::Create {
             name: "Film".to_owned(),
             template: None,
+            layout: Layout::Numbered,
         };
         let json = serde_json::to_string(&create).unwrap();
         let OldRequest::Create { name } = serde_json::from_str(&json).unwrap();

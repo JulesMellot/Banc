@@ -24,6 +24,9 @@ SETTLE_SECONDS = 2
 UNMANAGED = "davinciYRGB"
 # Left by cameras beside the clips, and made by programs: not rushes.
 SKIPPED_FOLDERS = ("proxy", "sub", "thmbnl")
+# A folder of rushes in a plain path, in any layout of a project.
+# `banc_proto::folders::may_hold_rushes` says the same.
+RUSHES = re.compile(r"(?:^|/)[0-9]*[ _-]*rush(?:e?s)?/")
 SEQUENCE = re.compile(r"^(.*)\[(\d+)-(\d+)\]([^/]*)$")
 NUMBERED = re.compile(r"^(.*?)(\d+)([^\d/]*)$")
 # Numbered images that Banc gives to Resolve as one clip (`runs_of_images`).
@@ -507,7 +510,7 @@ def describe_clip(clip):
 
 
 def list_rushes(resolve, request):
-    """The clips whose file is in a `Rushes` folder. Changes nothing."""
+    """The clips whose file is in a folder of rushes. Changes nothing."""
     session = Session(resolve, request)
     elsewhere = session.enter()
     if elsewhere is not None:
@@ -515,7 +518,7 @@ def list_rushes(resolve, request):
     clips = [
         describe_clip(clip)
         for clip in bridge.pool_clips(session.project)
-        if "/rushes/" in plain(bridge.clip_path(clip) or "")
+        if RUSHES.search(plain(bridge.clip_path(clip) or ""))
     ]
     elsewhere = session.elsewhere()
     return {"state": elsewhere} if elsewhere else {"state": "clips", "clips": clips}

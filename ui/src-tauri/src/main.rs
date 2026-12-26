@@ -129,6 +129,7 @@ fn main() {
             render_queue::render_cancel,
             render_queue::render_consent,
             project::project_list,
+            project::project_refile,
             project::project_presence,
             project::project_templates,
             project::project_create,

@@ -175,7 +175,7 @@ pub enum ProjectAction {
     Consolidate {
         name: String,
         volume: Option<PathBuf>,
-        /// The files are finished renders: they go to `Exports/`.
+        /// The files are finished renders: they go to the folder of the exports.
         exports: bool,
     },
     /// The files come on standard input.
@@ -186,6 +186,11 @@ pub enum ProjectAction {
         look: bool,
     },
     Rushes {
+        name: String,
+        volume: Option<PathBuf>,
+    },
+    /// Puts in the folder of the exports those that are in one like it.
+    RefileExports {
         name: String,
         volume: Option<PathBuf>,
     },
@@ -514,6 +519,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         }),
         (Some("project"), [action, name]) if action == "rushes" => Ok(Command::Project {
             action: ProjectAction::Rushes {
+                name: name.clone(),
+                volume,
+            },
+            socket,
+        }),
+        (Some("project"), [action, name]) if action == "refile-exports" => Ok(Command::Project {
+            action: ProjectAction::RefileExports {
                 name: name.clone(),
                 volume,
             },

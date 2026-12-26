@@ -19,13 +19,14 @@ use std::sync::Arc;
 use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use banc_proto::folders::Layout;
 use banc_proto::machine::{Inventory, Storage};
 use rusqlite::{Connection, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{blocking, AdminSession, AppResult};
 use crate::state::AppState;
-use crate::store::Result;
+use crate::store::{parse, Result};
 use crate::traffic;
 use rules::{Copy, Kind, Standing, Witness};
 
@@ -46,12 +47,13 @@ const NAMED: usize = 4;
 /// temporary file, and the server's container has no folder for one.
 const USED: &str = "
     SELECT blob_id, project_id, path, NULL,
-           (SELECT size FROM blobs WHERE id = blob_id)
+           (SELECT size FROM blobs WHERE id = blob_id),
+           (SELECT layout FROM projects WHERE id = project_id)
     FROM project_files INDEXED BY project_files_blob
     WHERE retired_at IS NULL
     UNION ALL
     SELECT blob_id, project_id, NULL, number,
-           (SELECT size FROM blobs WHERE id = blob_id)
+           (SELECT size FROM blobs WHERE id = blob_id), 'classic'
     FROM project_versions INDEXED BY project_versions_blob
     ORDER BY blob_id";
 const HELD: &str = "
@@ -224,6 +226,7 @@ struct Place {
     project: i64,
     path: Option<String>,
     version: Option<u32>,
+    layout: Layout,
 }
 
 impl Place {
@@ -234,11 +237,13 @@ impl Place {
             path: row.get(2)?,
             version: row.get(3)?,
             size: row.get::<_, i64>(4)?.unsigned_abs(),
+            layout: parse(row, 5)?,
         })
     }
 
     fn kind(&self) -> Kind {
-        self.path.as_deref().map_or(Kind::Work, Kind::of)
+        let path = self.path.as_deref();
+        path.map_or(Kind::Work, |path| Kind::of(self.layout, path))
     }
 }
 

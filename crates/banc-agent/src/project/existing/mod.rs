@@ -19,6 +19,7 @@ use anyhow::Context;
 use banc_proto::existing::{
     Copied, End, Kind, Place, Plan, Planned, Progress, Request, Source, Wanted, Why,
 };
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::{valid_path, Project, INDEX, LOCAL_DIR};
 
 use super::consolidate::{self, consolidate, folder_for, has_copy, Delay, Item, Outcome, Skip};
@@ -29,7 +30,7 @@ use super::{check_open, folder_of, sync, Index, Issue, IssueKind, ProjectError, 
 use rushes::{Disk, Group, Groups};
 
 /// Nobody remembers the day nor the camera: they get a place of their own,
-/// `Rushes/D01/CamREPRISE`, one folder per card or folder of the disk.
+/// `Rushes/D01/CamREPRISE` or `01_RUSHES/D01/CAM_REPRISE`, one folder per card or folder of the disk.
 const DAY: u16 = 1;
 const CAMERA: &str = "REPRISE";
 /// Copied before the progress is said and the copies are published.
@@ -174,7 +175,7 @@ impl Survey {
             return Way::Rush(path);
         }
         let mut group = images.or_else(|| self.disk.group_of(&path));
-        if group.is_none() && folder_for(&path) == Ok("Media") {
+        if group.is_none() && folder_for(&path) == Ok(Folder::Media) {
             let folder = path.parent().unwrap_or(&path).to_owned();
             let name = folder.to_string_lossy();
             let are_rushes = match &request.rushes {
@@ -190,15 +191,15 @@ impl Survey {
             if path.starts_with(in_banc) || in_banc.starts_with(&group.root) {
                 return left(Why::OtherProject);
             }
-            let Some(group) = self.without_problem(group, &path) else {
+            let Some(group) = self.without_problem(project.layout, group, &path) else {
                 return left(Why::BadName);
             };
             self.groups.add(group);
             return Way::Rush(path);
         }
         let kind = match folder_for(&path) {
-            Ok("Audio") => Kind::Audio,
-            Ok("Graphics") => Kind::Graphics,
+            Ok(Folder::Audio) => Kind::Audio,
+            Ok(Folder::Graphics) => Kind::Graphics,
             Ok(_) => Kind::Video,
             Err(Skip::UnknownType) => return left(Why::UnknownType),
             Err(_) => return left(Why::NotAFile),
@@ -212,23 +213,25 @@ impl Survey {
 
     /// The names of a card must exist on the three systems. If one does not,
     /// the clip goes alone. `None` if it is the one.
-    fn without_problem(&mut self, group: Group, path: &Path) -> Option<Group> {
+    fn without_problem(&mut self, layout: Layout, group: Group, path: &Path) -> Option<Group> {
         if !self.refused.contains(&group.root) {
-            if has_good_names(&group) {
+            if has_good_names(layout, &group) {
                 return Some(group);
             }
             if group.only.is_none() {
                 self.refused.insert(group.root);
             }
         }
-        self.disk.loose(path).filter(has_good_names)
+        self.disk
+            .loose(path)
+            .filter(|group| has_good_names(layout, group))
     }
 }
 
-fn has_good_names(group: &Group) -> bool {
-    let folder = ingest::plan::folder(DAY, CAMERA).unwrap_or_default();
+fn has_good_names(layout: Layout, group: &Group) -> bool {
+    let camera = layout.camera(DAY, CAMERA).unwrap_or_default();
     // As long as the folder of a card can be.
-    let folder = format!("{folder}/Carte999");
+    let folder = format!("{camera}/{}", layout.card(999).unwrap_or_default());
     match &group.only {
         Some(only) => only
             .iter()
@@ -260,8 +263,8 @@ struct Part {
     folder: Option<String>,
 }
 
-fn parts(root: &Path, groups: &Groups) -> Result<Vec<Part>> {
-    let folder = ingest::plan::folder(DAY, CAMERA).unwrap_or_default();
+fn parts(layout: Layout, root: &Path, groups: &Groups) -> Result<Vec<Part>> {
+    let folder = layout.camera(DAY, CAMERA).unwrap_or_default();
     let part = |(source, only): (&PathBuf, Option<&BTreeSet<String>>)| {
         let order = order(source.clone(), only.cloned());
         let card = order.read(source, &folder).map_err(|error| {
@@ -289,7 +292,7 @@ fn parts(root: &Path, groups: &Groups) -> Result<Vec<Part>> {
 pub fn plan(volume: &Path, project: &Project, request: &Request) -> Result<Plan> {
     let root = folder_of(volume, &project.name)?;
     let survey = Survey::new(volume, project, request);
-    let parts = parts(&root, &survey.groups)?;
+    let parts = parts(project.layout, &root, &survey.groups)?;
     let mut plan = Plan::default();
     for part in &parts {
         if part.folder.is_none() {
@@ -522,7 +525,7 @@ pub async fn copy(
 struct Cards<'a> {
     root: &'a Path,
     groups: &'a Groups,
-    folders: BTreeMap<PathBuf, Folder>,
+    folders: BTreeMap<PathBuf, Landed>,
     index: Index,
 }
 
@@ -544,8 +547,8 @@ impl Cards<'_> {
             return left(Why::NotPublished);
         };
         let folder = match self.folders.get(source) {
-            Some(Folder::Whole(folder)) => folder,
-            Some(Folder::Cut(reason)) => return left(*reason),
+            Some(Landed::Whole(folder)) => folder,
+            Some(Landed::Cut(reason)) => return left(*reason),
             None => return left(Why::NotPublished),
         };
         let mut target = format!("{folder}/{relative}");
@@ -583,18 +586,18 @@ impl Cards<'_> {
 }
 
 /// What the copy of a group left.
-enum Folder {
+enum Landed {
     Whole(String),
     Cut(Why),
 }
 
 impl<F: FnMut(Progress)> Work<'_, F> {
-    async fn cards(&mut self, root: &Path, groups: &Groups) -> Result<BTreeMap<PathBuf, Folder>> {
+    async fn cards(&mut self, root: &Path, groups: &Groups) -> Result<BTreeMap<PathBuf, Landed>> {
         let mut folders = BTreeMap::new();
         let mut copied = false;
-        for part in parts(root, groups)? {
+        for part in parts(self.project.layout, root, groups)? {
             if let Some(folder) = part.folder {
-                folders.insert(part.order.source, Folder::Whole(folder));
+                folders.insert(part.order.source, Landed::Whole(folder));
                 // Copied, but maybe not published before the cut.
                 copied = true;
                 continue;
@@ -616,13 +619,13 @@ impl<F: FnMut(Progress)> Work<'_, F> {
                 ingest::Outcome::Copied => {
                     copied = true;
                     match ingest::already(root, &part.card) {
-                        Some((folder, _, true)) => Folder::Whole(folder),
+                        Some((folder, _, true)) => Landed::Whole(folder),
                         // Changed or removed since.
-                        _ => Folder::Cut(Why::Busy),
+                        _ => Landed::Cut(Why::Busy),
                     }
                 }
-                ingest::Outcome::Stopped => Folder::Cut(Why::Unreadable),
-                ingest::Outcome::Refused(_) => Folder::Cut(Why::BadName),
+                ingest::Outcome::Stopped => Landed::Cut(Why::Unreadable),
+                ingest::Outcome::Refused(_) => Landed::Cut(Why::BadName),
             };
             folders.insert(part.order.source, folder);
         }

@@ -73,7 +73,7 @@ fn count(here: &Scan, index: &Index, keep: Keep) -> Media {
     };
     let mut groups: BTreeMap<(String, &str), Group> = BTreeMap::new();
     for (path, remote) in index.team.iter().filter(|(_, remote)| !remote.retired) {
-        let class = Class::of(path);
+        let class = index.layout.class_of(path);
         // Another size of a file that never changes is not this file.
         let is_here = here
             .files
@@ -98,7 +98,8 @@ fn count(here: &Scan, index: &Index, keep: Keep) -> Media {
     media.groups = groups.into_values().collect();
     for (path, stamp) in &here.files {
         let known = index.here.get(path);
-        let changed = Class::of(path).is_mutable() && known.is_none_or(|k| k.stamp != *stamp);
+        let changed =
+            index.layout.class_of(path).is_mutable() && known.is_none_or(|k| k.stamp != *stamp);
         match index.team.get(path) {
             Some(remote) if remote.retired || !changed => {}
             _ => media.to_send.add(stamp.size),
@@ -110,10 +111,11 @@ fn count(here: &Scan, index: &Index, keep: Keep) -> Media {
             .here
             .get(path)
             .is_some_and(|known| known.version.hash == remote.version.hash);
+        let class = index.layout.class_of(path);
         let freed = index.freed.contains_key(path);
-        let awaited = fetches(keep, Class::of(path), false, freed)
+        let awaited = fetches(keep, class, false, freed)
             && !remote.retired
-            && !(there && (current || !Class::of(path).is_mutable()));
+            && !(there && (current || !class.is_mutable()));
         if awaited {
             media.to_receive.add(remote.size);
         }

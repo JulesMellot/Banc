@@ -195,7 +195,8 @@ CREATE TABLE machines (
     -- Last inventory received, as JSON.
     last_report TEXT,
     revoked_at INTEGER
-);
+, numbered_folders INTEGER NOT NULL DEFAULT 0
+    CHECK (numbered_folders IN (0, 1)));
 
 CREATE TABLE manifest_draft (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -295,7 +296,8 @@ CREATE TABLE projects (
     created_at INTEGER NOT NULL,
     -- Position of the last change, the cursor of the machines.
     last_change INTEGER NOT NULL DEFAULT 0
-, template TEXT, title TEXT, title_key TEXT, archived_at INTEGER, final_version INTEGER, erased_at INTEGER, opened_at INTEGER, matched_version INTEGER, matched_at INTEGER);
+, template TEXT, title TEXT, title_key TEXT, archived_at INTEGER, final_version INTEGER, erased_at INTEGER, opened_at INTEGER, matched_version INTEGER, matched_at INTEGER, layout TEXT NOT NULL DEFAULT 'classic'
+    CHECK (layout IN ('classic', 'numbered')));
 
 CREATE UNIQUE INDEX projects_title ON projects (title_key);
 

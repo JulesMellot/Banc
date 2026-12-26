@@ -11,18 +11,20 @@ use serde::Serialize;
 
 use super::rules::{self, State, Use};
 use super::View;
-use crate::store::Result;
+use crate::store::{parse, Result};
 
 /// The places that use a content. A revision says nothing of its path: it only
 /// counts for a content that no current file has.
 pub(super) const USED: &str = "
-    SELECT blob_id, project_id, path, retired_at IS NULL, 0
+    SELECT blob_id, project_id, path, retired_at IS NULL, 0,
+           (SELECT layout FROM projects WHERE id = project_id)
     FROM project_files INDEXED BY project_files_blob
     UNION ALL
-    SELECT blob_id, (SELECT project_id FROM project_files WHERE id = file_id), NULL, 0, 0
+    SELECT blob_id, (SELECT project_id FROM project_files WHERE id = file_id), NULL, 0, 0,
+           'classic'
     FROM project_file_revisions INDEXED BY project_file_revisions_blob
     UNION ALL
-    SELECT blob_id, project_id, NULL, 1, 1
+    SELECT blob_id, project_id, NULL, 1, 1, 'classic'
     FROM project_versions INDEXED BY project_versions_blob
     ORDER BY blob_id";
 /// Every content, and when this depot last spoke of its copy.
@@ -115,7 +117,7 @@ impl Place {
             project: row.get(1)?,
             used: match path {
                 _ if row.get(4)? => Use::Version,
-                Some(path) if current => Use::of(&path),
+                Some(path) if current => Use::of(parse(row, 5)?, &path),
                 _ => Use::Past,
             },
             current,

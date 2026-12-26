@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::rules::{State, Use};
 use super::{ProjectName, View};
 use crate::safety::rules::counts;
-use crate::store::Result;
+use crate::store::{parse, Result};
 
 /// A path of the project, or the number of one of its versions.
 #[derive(Debug, Clone, Deserialize)]
@@ -123,8 +123,9 @@ pub fn look(view: &View<'_>, asked: &Asked) -> Result<Option<Detail>> {
 fn file(view: &View<'_>, project: ProjectName, path: &str) -> Result<Option<Row>> {
     let id = project.id;
     let sql = "SELECT f.blob_id, f.path, b.size, r.published_at, coalesce(m.user_name, ''),
-                      coalesce(m.name, ''), r.timeline, f.retired_at IS NOT NULL
-               FROM project_files f JOIN blobs b ON b.id = f.blob_id
+                      coalesce(m.name, ''), r.timeline, f.retired_at IS NOT NULL, p.layout
+               FROM project_files f JOIN projects p ON p.id = f.project_id
+               JOIN blobs b ON b.id = f.blob_id
                JOIN project_file_revisions r ON r.file_id = f.id AND r.revision = f.revision
                LEFT JOIN machines m ON m.id = r.machine_id
                WHERE f.project_id = ?1 AND f.path_key = ?2";
@@ -135,7 +136,7 @@ fn file(view: &View<'_>, project: ProjectName, path: &str) -> Result<Option<Row>
             Ok(Row {
                 blob: row.get(0)?,
                 detail: Detail {
-                    used: Use::of(&path),
+                    used: Use::of(parse(row, 8)?, &path),
                     path: Some(path),
                     version: None,
                     comment: None,

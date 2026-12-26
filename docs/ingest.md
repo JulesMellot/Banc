@@ -4,7 +4,7 @@ Copies a camera card, a disk or a folder into a project, checks the copy, and sa
 
 ## Using it
 
-In the window, under **Médias** in the project: **Copier une carte**, then the folder, the shoot day and the camera, then **Copier et vérifier**. Each card has its own folder, `Rushes/D03/CamA/Carte01/`, then `Carte02`, with the folders of the card in it. Banc chooses the number and shows the folder before the copy. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Vous pouvez la formater" beside the card.
+In the window, under **Médias** in the project: **Copier une carte**, then the folder, the shoot day and the camera, then **Copier et vérifier**. Each card has its own folder, `01_RUSHES/D03/CAM_A/CARD_01/`, then `CARD_02`, with the folders of the card in it. Banc chooses the number and shows the folder before the copy. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Vous pouvez la formater" beside the card.
 
 The same from a terminal, as the editor. Each command prints JSON, one object per line.
 
@@ -35,14 +35,15 @@ banc add "Film" --resume                        # after a cut
 
 | Group | Goes to | |
 |---|---|---|
-| Card | `Rushes/D03/CamA/Carte01` | The folders of a camera at its top, at any depth of the drop, and nothing foreign in it |
+| Card | `01_RUSHES/D03/CAM_A/CARD_01` | The folders of a camera at its top, at any depth of the drop, and nothing foreign in it |
 | Loose rushes | the same | A guess, with its reason: camera format, piece of a card, names of a camera, name of the folder |
-| Sound, images | `Audio/`, `Graphics/` | |
-| Other videos | `Media/` | The window says to change it if they are rushes |
+| Sound, images | `02_AUDIO/`, `03_GRAPHICS/` | `MUSIC`, `VOICE` or `SFX` when the name of a folder says it |
+| Other videos | `04_VIDEOS/` | The window says to change it if they are rushes |
 | Unknown | nowhere | Until the person says where |
 
 - **The day** comes from the name of a folder, else from cards of the same date already copied here, else from the order of the dates. A night until the early morning counts with the day before. **The camera** comes from a name, else it is the next letter. What no reliable name gives is marked to be checked, and each can be corrected. Each correction asks for the plan again.
-- **Subfolders are kept, with the name of the dropped folder**: `Musiques/Jazz/a.wav` goes to `Audio/Musiques/Jazz/a.wav`. People find their files by their folders, and flattening would bring two `01.wav` together. The name is not repeated when it is the one of the target (`Audio/`), nor taken from the top of a disk. A name that one system refuses is cleaned.
+- **Subfolders are kept, with the name of the dropped folder**: `Tournage/Jazz/a.wav` goes to `02_AUDIO/Tournage/Jazz/a.wav`. People find their files by their folders, and flattening would bring two `01.wav` together. The name is not repeated when it says the target again (`Audio`, or `Musiques` in `02_AUDIO/MUSIC/`), nor taken from the top of a disk. A name that one system refuses is cleaned.
+- **Music, voices, effects**: only the whole word in the name of a folder decides (`Musiques`, `Voix off`, `SFX`), never the name of a file. Two different answers, or none, leave the sound at the top of `02_AUDIO/`. The window says that it follows from a name. Classic projects have no such folders.
 - **Left out, and named**: hidden files, links, what cannot be read, what is in the Banc volume or around it, paths too long. What macOS and Windows leave (`.DS_Store`, `._*`) is ignored.
 - A group that has a problem is not copied, and says why. The others are.
 
@@ -56,7 +57,7 @@ The plan carries a mark of the files listed. If one changed since, nothing is co
 
 ## The folder of a card
 
-The rules are pure functions in `banc_agent::project::ingest::plan`, which is also the only place that names `D03`, `CamA` and `Carte01`.
+The rules are pure functions in `banc_agent::project::ingest::plan`. The names come from [the layout of the project](projects.md#the-folders-of-a-project).
 
 **The number.** One more than the highest number ever used for this day and camera, so a number is never used again. Banc looks at the server's list, retired files included, at the folders of this workstation, even empty, and at the reports of the copies started here. It asks the server for the list each time: this workstation may never have synchronized the project. Two digits at least, 999 at most.
 
@@ -70,11 +71,11 @@ The rules are pure functions in `banc_agent::project::ingest::plan`, which is al
 
 What the window shows before the copy is a quick guess: it compares both ends of 16 files at most. The copy has the last word, and the report names the folder.
 
-**Projects of before.** Older versions of Banc put the cards right under `CamA/`. Nothing is moved or renamed there. Such a card copied again, or cut, goes on there, and the next one goes to `Carte01`. An older version on another workstation receives the new folders like any other path. Its own copies still go under `CamA/`.
+**Cards of before.** In a [classic project](projects.md#the-folders-of-a-project), older versions of Banc put the cards right under `CamA/`. Nothing is moved or renamed there. Such a card copied again, or cut, goes on there, and the next one goes to `Carte01`. An older version on another workstation receives the new folders like any other path. Its own copies still go under `CamA/`.
 
 ### Two workstations at the same moment
 
-Two people who copy two cards of one camera at the same time may both get `Carte02`: each only sees the other's files once they are published. Nothing is lost or replaced:
+Two people who copy two cards of one camera at the same time may both get `CARD_02`: each only sees the other's files once they are published. Nothing is lost or replaced:
 
 - **Names in common, other contents**: the server keeps the first one published and refuses the other, which stays on its workstation. The card of the second person is not announced as safe. At the next synchronization, the window says that another workstation used this folder, and "Reprendre la copie" copies the card to a new one. The files refused stay in the first folder of this workstation, listed as different at each synchronization, until a person removes them. That card is not imported into Resolve from there.
 - **No name in common**: both cards are published whole in one folder, and each is announced as safe on its own proofs. The folder mixes two cards, and Banc does not say it.
@@ -85,7 +86,7 @@ Only a number reserved on the server would prevent this. It does not exist.
 
 The copy does not start if one of these is found. The first three are listed with their files.
 
-- a name that one of the three systems refuses, or a path too long once in the project: 512 bytes, `Rushes/D03/CamA/Carte01/` included;
+- a name that one of the three systems refuses, or a path too long once in the project: 512 bytes, `01_RUSHES/D03/CAM_A/CARD_01/` included;
 - two names that differ only by their case;
 - in the folder of this same card, a file that has not the size of the card's any more;
 - a source inside the Banc volume, or that contains it;
@@ -176,7 +177,7 @@ Nobody has to ask. The session helper looks at the open project after each [obse
 - **Which files**: every file of the project that is on this workstation, the same as the one of the team, whoever added it. `banc_agent::project::importable` decides, and only reads. Exports, `Proxy/`, `.banc/`, versions, [the drawings of a review](projects.md#comments-of-an-export-in-the-timeline) and the side files of cameras stay out.
 - **Held back**, and looked at again later: a card copied right now, not whole, or whose copy has a problem; a card or a sequence of which a media file is missing here, or that changed less than 5 minutes ago. A clip that comes later is better than a wrong one.
 - **An original that is only elsewhere** gives nothing here, even if its proxy is here: Resolve would make a clip of the proxy itself. The window names the folder. A workstation that has the originals adds the clips when it opens the project, and this one then sees them with their proxies.
-- **Bins**: `D03`, `CamA`, then `Carte01` for a card, the folders of the project for the rest. A card right under `CamA/`, copied by an older version, goes to the bin of the camera. `banc_agent::project::ingest::plan::bins` is the only place that names those of a card.
+- **Bins**: [the folders of the project](projects.md#the-folders-of-a-project), down to the one of the card. In a classic project, those of a card start at the day, and a card right under `CamA/`, copied by an older version, goes to the bin of the camera.
 - **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip is one entry, and Banc groups [the images of a sequence](#image-sequences). An entry comes in only if every file of it is here and new to the team.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone, and a bin that exists is used.
 
@@ -274,7 +275,7 @@ If the render settings do not come back as they were, Banc says so and renders n
 
 ## A project begun without Banc
 
-[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `Rushes/D01/CamREPRISE/`. Their reports are marked `loose`, even for a whole card, and `existing`: they are not in the list of the cards, no notification tells about them, and [the import](#the-import) leaves them alone, because their clips are in the project already.
+[Bringing one in](projects.md#a-project-begun-without-banc) copies its cards with the same code, in `01_RUSHES/D01/CAM_REPRISE/`. Their reports are marked `loose`, even for a whole card, and `existing`: they are not in the list of the cards, no notification tells about them, and [the import](#the-import) leaves them alone, because their clips are in the project already.
 
 ## Limits
 

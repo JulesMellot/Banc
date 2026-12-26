@@ -130,7 +130,13 @@ fn an_archived_project_can_be_read_and_nothing_else() {
     let (files, latest) = team.files(0);
     assert_eq!(files, before.0);
     assert!(latest > before.1);
-    let Reply::Projects { projects } = team.ask(LEA, Request::List { after: 0 }) else {
+    let Reply::Projects { projects, .. } = team.ask(
+        LEA,
+        Request::List {
+            after: 0,
+            numbered: true,
+        },
+    ) else {
         panic!("projects expected");
     };
     assert_eq!(projects[0].archived_at, Some(NOW));

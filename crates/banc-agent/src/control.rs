@@ -257,6 +257,7 @@ async fn session(
     let hello = AgentMessage::Hello {
         agent_version: banc_proto::VERSION.to_owned(),
         inventory: inventory.clone(),
+        numbered_folders: true,
     };
     let opened = async {
         let (mut send, recv) = connection.open_bi().await?;

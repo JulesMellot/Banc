@@ -258,9 +258,10 @@ fn hello_and_reports_update_the_machine() {
         }),
         storage: None,
     };
-    record_hello(&mut conn, id, "0.1.1", &inventory, NOW + 5).unwrap();
+    record_hello(&mut conn, id, ("0.1.1", true), &inventory, NOW + 5).unwrap();
     let row = active_machine(&conn, &key(1)).unwrap().unwrap();
     assert_eq!(row.agent_version, "0.1.1");
+    assert!(row.numbered_folders);
     assert_eq!(row.last_seen_at, Some(NOW + 5));
     assert_eq!(row.hostname.as_deref(), Some("station-3.local"));
     assert_eq!(row.resolve, inventory.resolve);

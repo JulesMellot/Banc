@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Depot, DepotExpected, DepotProject, DepotSpace } from './api';
+import type { Depot, DepotEntry, DepotExpected, DepotProject, DepotSpace } from './api';
 import {
   absences,
   absentCount,
@@ -14,6 +14,7 @@ import {
   joined,
   lack,
   memory,
+  nearExports,
   orderOf,
   owned,
   slices,
@@ -54,6 +55,30 @@ const project = (id: number, bytes: DepotProject['bytes']): DepotProject => ({
   name: `P${id}`,
   archived: false,
   bytes,
+});
+
+describe('a folder next to the one of the exports', () => {
+  const folder = (name: string): DepotEntry => ({
+    ...expected(),
+    kind: 'folder',
+    name,
+    bytes: 1,
+    absent: 0,
+    changed_at: 0,
+  });
+
+  it('is told at the top of the project and inside', () => {
+    const top = [folder('Exports'), folder('Export')];
+    expect(nearExports({}, '', top)).toBe('Export');
+    expect(nearExports({}, '', [folder('Exports')])).toBeNull();
+    expect(nearExports({}, 'Export/client', [])).toBe('Export');
+    expect(nearExports({}, 'Media', top)).toBeNull();
+  });
+
+  it('is the one of the exports with numbered folders', () => {
+    expect(nearExports({ layout: 'numbered' }, '', [folder('Export')])).toBeNull();
+    expect(nearExports(undefined, '', [folder('Export')])).toBeNull();
+  });
 });
 
 describe('a NAS that is off', () => {

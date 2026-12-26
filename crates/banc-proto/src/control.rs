@@ -34,6 +34,10 @@ pub enum AgentMessage {
     Hello {
         agent_version: String,
         inventory: Inventory,
+        /// It knows [`crate::folders::Layout::Numbered`]. An older agent says
+        /// nothing, and the server keeps such projects from it.
+        #[serde(default)]
+        numbered_folders: bool,
     },
     Heartbeat,
     /// The inventory changed (Resolve installed or updated, for example).
@@ -204,6 +208,7 @@ mod tests {
             AgentMessage::Hello {
                 agent_version: "0.1.0".to_owned(),
                 inventory: Inventory::default(),
+                numbered_folders: true,
             },
             AgentMessage::Heartbeat,
         ];
@@ -218,6 +223,21 @@ mod tests {
         }
         let end: Option<AgentMessage> = read_frame(&mut reader).await.unwrap();
         assert_eq!(end, None);
+    }
+
+    #[test]
+    fn an_older_agent_does_not_know_the_numbered_folders() {
+        let hello = r#"{"type":"hello","agent_version":"0.1.0","inventory":INVENTORY}"#.replace(
+            "INVENTORY",
+            &serde_json::to_string(&Inventory::default()).unwrap(),
+        );
+        let AgentMessage::Hello {
+            numbered_folders, ..
+        } = serde_json::from_str(&hello).unwrap()
+        else {
+            panic!("not a hello");
+        };
+        assert!(!numbered_folders);
     }
 
     #[test]

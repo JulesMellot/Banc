@@ -168,7 +168,10 @@ describe('client', () => {
       change: 1,
     });
     const files = [file('Exports/film.mov'), file('Media/Exports/film.mov')];
-    expect(exportsOf(files)).toEqual([files[0]]);
+    expect(exportsOf(files, 'classic')).toEqual([files[0]]);
+    const numbered = [file('05_EXPORTS/film.mov'), file('04_VIDEOS/Export/film.mov')];
+    expect(exportsOf(numbered, 'numbered')).toEqual([numbered[0]]);
+    expect(exportsOf(numbered, 'classic')).toEqual([]);
   });
 
   it('reports a server that does not answer', async () => {

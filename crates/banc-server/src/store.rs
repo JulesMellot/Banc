@@ -707,11 +707,13 @@ pub struct MachineRow {
     pub hostname: Option<String>,
     pub resolve: Option<ResolveInstall>,
     pub revoked_at: Option<i64>,
+    /// Its Banc knows [`banc_proto::folders::Layout::Numbered`].
+    pub numbered_folders: bool,
 }
 
 const MACHINE_COLUMNS: &str = "id, name, public_key, os, arch, role, user_name, person_role,
     enrolled_at, last_seen_at, agent_version, os_version, hostname, resolve_edition,
-    resolve_version, revoked_at";
+    resolve_version, revoked_at, numbered_folders";
 
 fn machine_row(row: &Row<'_>) -> rusqlite::Result<MachineRow> {
     let key: Vec<u8> = row.get(2)?;
@@ -737,6 +739,7 @@ fn machine_row(row: &Row<'_>) -> rusqlite::Result<MachineRow> {
         hostname: row.get(12)?,
         resolve,
         revoked_at: row.get(15)?,
+        numbered_folders: row.get(16)?,
     })
 }
 
@@ -763,19 +766,20 @@ pub fn active_machine(conn: &Connection, key: &PublicKey) -> Result<Option<Machi
         .optional()?)
 }
 
-/// The agent connected: records its version and inventory. Logs an event
+/// The agent connected: records its version, what it knows and its inventory. Logs an event
 /// when the Resolve version changes.
 pub fn record_hello(
     conn: &mut Connection,
     machine_id: i64,
-    agent_version: &str,
+    (agent_version, numbered_folders): (&str, bool),
     inventory: &Inventory,
     now: i64,
 ) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute(
-        "UPDATE machines SET agent_version = ?2, last_seen_at = ?3 WHERE id = ?1",
-        params![machine_id, agent_version, now],
+        "UPDATE machines SET agent_version = ?2, last_seen_at = ?3, numbered_folders = ?4
+         WHERE id = ?1",
+        params![machine_id, agent_version, now, numbered_folders],
     )?;
     record_inventory(&tx, machine_id, inventory, now)?;
     tx.commit()?;
