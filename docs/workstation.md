@@ -394,7 +394,7 @@ Banc's programs in a terminal: `banc status` on any machine that has Banc, witho
 | 2 | The command is not written correctly |
 | 3 | Nothing was done, because nobody agreed |
 
-`free`, `update`, `import` and `bridge-check` say what they will do, then ask. `add` shows [where each file goes](ingest.md#dropping-anything), then asks. So do the first `sync` or `ingest` of a machine with several disks, because the volume stays on the disk it gets. Without a terminal they do nothing, unless `--yes` is there.
+`free`, `update`, `import`, `review --add`, `review --remove` and `bridge-check` say what they will do, then ask. `add` shows [where each file goes](ingest.md#dropping-anything), then asks. So do the first `sync` or `ingest` of a machine with several disks, because the volume stays on the disk it gets. Without a terminal they do nothing, unless `--yes` is there.
 
 ### How it gets there
 
@@ -424,7 +424,7 @@ ssh lea@pc-lea banc sync Film
 - **macOS** gives a command sent this way a short `PATH`, without `/usr/local/bin`: write the whole path. In a session (`ssh lea@mac-lea`, then `banc`), it is found.
 - **Windows**: the SSH server keeps the `Path` of its own start. If it was running before Banc was installed, restart it once (`Restart-Service sshd`).
 - **`sudo`** has its own list of folders on some systems, Rocky among them: `sudo /usr/local/bin/banc logs`.
-- **What talks to Resolve needs the session of a person**, with a screen: `open`, `bridge-check`, `versions --publish` and `versions --restore`. From SSH, Resolve does not start or is not reached. Use a terminal on the machine itself, or its remote desktop. The others work from anywhere.
+- **What talks to Resolve needs the session of a person**, with a screen: `open`, `bridge-check`, `review`, `versions --publish` and `versions --restore`. From SSH, Resolve does not start or is not reached. Use a terminal on the machine itself, or its remote desktop. The others work from anywhere.
 - `banc doctor` warns about the icon for a user who has no session open. That is normal over SSH.
 - **On a NAS**, the container has it too: `docker compose exec depot banc status` in the folder of the project.
 

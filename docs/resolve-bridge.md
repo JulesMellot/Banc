@@ -24,6 +24,9 @@ pub trait Bridge: Send {
     fn follow_proxy(&mut self, order: &FollowProxy) -> Result<Following, BridgeError>;
     fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError>;
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
+    fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError>;
+    fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError>;
+    fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError>;
 }
 ```
 
@@ -38,6 +41,7 @@ pub trait Bridge: Send {
 | `clips`, `more_clips` | clips not in the index given: identifier, name, path | `Watch::clips` |
 | `timeline` | items of the current timeline: track, start, end, source range, clip, path | `Watch::timeline` |
 | `renders` | whether Resolve renders, the identifiers of the queue, and for the jobs not known to be over: timeline, file, percentage, whether there is an error, duration | `Watch::renders` |
+| `review_shown` | the current timeline, if a track shows [drawings of a review](#comments-of-a-review) | `Watch::renders` |
 
 `renders` is absent if this Resolve does not tell, or in a form that Banc does not know. It is never to be taken for an empty queue. The status text is translated, so the bridge does not pass it on.
 
@@ -245,7 +249,23 @@ Four commands, in `renders.py` and `banc_resolve::renders`, for [the render queu
 
 `render_command` in the self-test tries the preset, the job and the single file, and tells whether this Resolve has `Quit`. Without it, Resolve stays open.
 
+**Drawings of a review** never show: once the timeline is found, `start_render` turns their track off, the nested timelines included. If Resolve does not do it, nothing is rendered.
+
 **The minute of presence.** No call waits for a render, so the background observation goes between two calls. The calls that change something stop by themselves after 60 seconds where they can, and are cut after 3 minutes at most: the time that a presence lasts.
+
+### Comments of a review
+
+Three commands, in `review.py` and `banc_resolve::review`, for [the comments of an export](projects.md#comments-of-an-export-in-the-timeline). They work on the open timeline only.
+
+| Command | What it does |
+|---|---|
+| `look_at_review` | The start, length, rate and size of the timeline, its markers, and the pictures and tracks of Banc. Changes nothing |
+| `add_review` | Pictures first, then markers, 20 and 100 per call at most. Each one is read back. Compares everything else before and after |
+| `remove_review` | Takes away the markers, pictures and empty tracks of Banc, then the clips that no timeline uses, and their bin if it is empty |
+
+**What is Banc's.** A marker, by its custom data `banc-review:<comment>:<digest>`. A picture, by the path of its file (`bridge.review_picture`). A track, when it holds such a picture and either has the name `Banc review` or holds nothing else: never by its name alone. Do not recognize them another way.
+
+**The place of a picture is read back.** Neither the frame nor the length that Resolve gives to a still is confirmed. A picture that is not where it was asked is taken away, and the marker carries the address instead. The self-test records the length (`asked`, `got`).
 
 ### Errors
 
@@ -257,7 +277,7 @@ Four commands, in `renders.py` and `banc_resolve::renders`, for [the render queu
 | `Rendering` | Resolve renders, and nothing was changed | [see above](#while-resolve-renders) |
 | `DialogOpen` | Resolve seems to wait for an answer to a dialog | [see above](#while-a-dialog-waits) |
 | `Refused` | Resolve said no, returned nothing, or changed project or database during the call | the return value |
-| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources`, `replace` and the commands of the rushes, except `follow_proxy` |
+| `TimedOut` | the script was stopped | the time limit, waiting for its turn included: one minute, three for `open`, `export`, `import`, `sources`, `replace`, the commands of a review and those of the rushes, except `follow_proxy` |
 | `Failed` | a bug or a damaged installation | anything else |
 
 Resolve gives the same silence when scripting is off, while it starts, while [only its project manager is open](resolve-behavior.md#no-connection-at-all), after the computer slept, and in the free edition. The interface should speak only when `ScriptingDisabled` lasts, and first ask to open a project, then to look at the setting. If Banc still has to turn the setting on, it says that instead (`settings_pending`). Banc turns it on by itself: see [Resolve's preferences](resolve-preferences.md). No error relies on a text that Resolve translates.
