@@ -342,7 +342,7 @@ export interface ManifestDraft {
   resolve_next?: NextResolve;
   packages: Package[];
   /** Left out when nobody set any. */
-  limits?: { consolidation_ask_above_gb?: number | null };
+  limits?: { consolidation_ask_above_gb?: number | null; free_archived?: boolean };
 }
 
 export interface Manifest extends ManifestDraft {

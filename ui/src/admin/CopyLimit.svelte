@@ -19,7 +19,7 @@
     await editing.save(() =>
       team.saveDraft((draft) => ({
         ...draft,
-        limits: { consolidation_ask_above_gb: above ?? null },
+        limits: { ...draft.limits, consolidation_ask_above_gb: above ?? null },
       })),
     );
   }

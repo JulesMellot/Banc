@@ -2292,17 +2292,25 @@ async fn a_conflict_without_a_command_is_announced() {
     studio.close_with([paul, lea]).await;
 }
 
+/// Resolve stays closed everywhere. The notice of the server is enough, and
+/// without one nothing is looked at.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn nothing_arrives_while_resolve_is_closed() {
+async fn files_arrive_while_resolve_is_closed() {
     let (studio, paul, lea) = two_helpers().await;
     studio.write(0, "Audio/away.wav", b"away");
     studio.sync(0, false).await;
-    // Longer than a notice takes when Resolve is open.
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert!(!studio.file(1, "Audio/away.wav").exists());
-    lea.resolve(true);
-    eventually("the file of the absence", || {
+    eventually("the file of the notice", || {
         studio.has(1, "Audio/away.wav", b"away")
+    })
+    .await;
+    // At rest again: a file added by hand waits for the next occasion.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    studio.write(1, "Audio/quiet.wav", b"quiet");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(!studio.file(0, "Audio/quiet.wav").exists());
+    lea.resolve(true);
+    eventually("the file added at rest", || {
+        studio.has(0, "Audio/quiet.wav", b"quiet")
     })
     .await;
     studio.close_with([paul, lea]).await;

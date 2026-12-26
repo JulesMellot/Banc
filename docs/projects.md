@@ -49,20 +49,23 @@ The class follows from the path. The distribution is that of a workstation where
 
 ## Without anyone asking
 
-While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. The first synchronization is a click, on **Ouvrir dans Resolve** or **Récupérer sans ouvrir Resolve**. The window has no button to synchronize as long as this works. It offers one after a failure, when nothing came for 15 minutes with Resolve open, or when files wait and Resolve is closed (`syncOffer` in `ui/src/lib/project.ts`).
+The session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once: regularly while DaVinci Resolve is open, and on news of the others while it is closed. The first synchronization is a click, on **Ouvrir dans Resolve** or **Récupérer sans ouvrir Resolve**. The window has no button to synchronize as long as this works. It offers one after a failure, when nothing came for 15 minutes with Resolve open, or with Resolve closed, when files wait here to be sent or did not arrive (`syncOffer` in `ui/src/lib/project.ts`).
 
 | When | What |
 |---|---|
 | Resolve opens (seen within 30 seconds) | every project |
-| another workstation published in a project | that project, 3 seconds later, with everything that changed meanwhile |
-| every 5 minutes | every project: this is how a file added here is noticed |
-| Resolve closes (seen within 30 seconds) | every project, one last time |
+| another workstation published in a project, or an admin archived or reopened it, Resolve open or not | that project, 3 seconds later, with everything that changed meanwhile |
+| the workstation gets its connection to the server, Resolve open or not | every project, not more than once in 5 minutes while Resolve is closed |
+| every 5 minutes while Resolve is open | every project: this is how a file added here is noticed |
+| Resolve closes (seen within 30 seconds) | every project |
+| files that this workstation does not keep wait for the depot, or for Resolve to close | that project, after a minute, then less and less often, up to every 30 minutes, until they went |
 
+- **At rest with Resolve closed, nothing is polled.** The helper waits for an answer of the service, which waits for a notice of the server. A synchronization starts, then all is quiet again. A workstation without a project does not even wait.
 - **The helper decides, nobody commands it.** The server's notice is a project number. The helper runs `banc-agent project sync --automatic`, as the user, like the window does. The rules are pure functions in `banc_session::sync::plan`.
 - **Never twice at once.** A notice received during a run makes another run after it. If someone synchronizes by hand, the folder is locked and the helper comes back later. Two projects run side by side at most.
 - **Its own changes** are not announced to a workstation. A burst of publications gives the others one notice every 2 seconds at most.
 - **A file still being written waits.** A new or modified file is looked at twice, 2 seconds apart: same size, same date, and nothing written in the last 2 seconds. Without a person asking, a rush, a proxy or an export must be untouched for a minute, because once published it can never be corrected. The helper tries again after 15 seconds, then 30, up to 5 minutes. An export waits 3 minutes, so that the helper has time to read the render queue: a render that is not over, or was stopped, [is never published](#renders-made-in-resolve). Another program that writes nothing for that long can still be caught out.
-- **A file left waiting when Resolve closes** goes at the next opening, or by hand.
+- **With Resolve closed**, what could not go or come is tried 5 times in all, for some minutes, then waits for the next news, the next opening, or a click. A file added by hand with Resolve closed leaves with the next synchronization, whatever started it.
 - **Rushes and exports of the others** come by themselves with the choice [**Tout**](#what-a-workstation-keeps), and on request otherwise.
 
 `.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it. Both people also get a [notification](notifications.md), except whoever synchronizes from the window.
@@ -632,7 +635,15 @@ A workstation that was off may come back with files that nobody has. They are no
 
 ### Freeing the workstations
 
-The window of each workstation that has the project offers to [free it](#freeing-space), by the same code and with the same proofs. A person clicks. Only what the depot proves goes, and the depot then holds the archive alone: the window says so.
+The window of each workstation that has the project offers to [free it](#freeing-space), by the same code and with the same proofs. By default, a person clicks.
+
+**By itself, if the admin signed it.** In the web admin, **Logiciels**, then **Projets archivés sur les postes**, one box lets every workstation do it without a click. It is part of the signed manifest (`Limits::free_archived`), and takes effect once published from the window. **Archiver…** says which of the two will happen.
+
+- The next synchronization of an archived project chooses ["Rien"](#what-a-workstation-keeps) here, then follows it like any other choice: the same code, the same proofs, the same files that stay and are named. A project open in Resolve waits until it is closed. A workstation that was off does it when it comes back.
+- **Why the signed manifest.** The server says which project is archived, so it could empty the workstations on its own word. It may not, unless the admin key allowed that effect once. Even then a file only goes when a depot proves that it has it, and comes back with a click. An older agent ignores the new field, and keeps offering the click: nothing is misread, so a message of its own was not needed.
+- A project reopened stays away from the workstations that let it go, until someone there comes back to it.
+
+Only what the depot proves goes, and the depot then holds the archive alone: the web admin and the window say so.
 
 ### Reopening
 

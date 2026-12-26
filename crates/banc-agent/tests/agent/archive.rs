@@ -4,7 +4,8 @@ use banc_agent::project::free;
 use banc_agent::project::ingest;
 use banc_blobs::Hash;
 use banc_proto::erase::{self, Look, LookRequest, Order, SignedOrder};
-use banc_proto::project::{self as wire, Refusal};
+use banc_proto::manifest::Limits;
+use banc_proto::project::{self as wire, Keep, Refusal};
 use serde_json::{json, Value};
 
 use super::*;
@@ -357,6 +358,78 @@ async fn nothing_is_archived_before_the_depot_has_it() {
     };
     let reason = Refusal::Archived;
     assert_eq!(studio.ask_server(open).await, Reply::Refused { reason });
+    studio.close().await;
+}
+
+/// The server says that the project is archived. Only the admin key says that
+/// it may empty the workstations.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn an_archive_leaves_the_workstations_alone_only_if_it_was_signed() {
+    let mut studio = Studio::open().await;
+    studio.write(0, RUSH, b"a rush");
+    studio.write(0, MUSIC, b"music");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    studio.wait_depot(2).await;
+    studio.archive().await;
+    let options = Options {
+        offload: crate::free::closed(),
+        ..settings()
+    };
+    let kept = |who: usize| {
+        let volume = studio.volume(who);
+        project::keep::of(&volume, "Film")
+    };
+    let report = studio.try_sync(0, &options).await.unwrap();
+    assert_eq!((report.offload, kept(0)), (None, Keep::Proxies));
+    assert!(studio.file(0, RUSH).exists(), "a person has to click");
+
+    let manifest = Manifest {
+        version: 1,
+        resolve: None,
+        resolve_next: None,
+        packages: Vec::new(),
+        limits: Limits {
+            free_archived: true,
+            ..Limits::default()
+        },
+    };
+    // Signed by someone else, as a server could.
+    let forged = SignedManifest::sign(&SecretKey::generate(), &manifest).unwrap();
+    studio.server.send(1, &forged);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    studio.try_sync(0, &options).await.unwrap();
+    assert!(studio.file(0, RUSH).exists());
+
+    let manifest = Manifest {
+        version: 2,
+        ..manifest
+    };
+    let signed = SignedManifest::sign(&studio.server.admin_key, &manifest).unwrap();
+    studio.server.send(2, &signed);
+    for who in [0, 1] {
+        let agent = &studio.agents[who];
+        for _ in 0..200 {
+            let Response::Status(status) = agent.ask(&Request::Status).await else {
+                panic!("no status");
+            };
+            if status.packages.is_some_and(|report| report.frees_archived) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let report = studio.try_sync(who, &options).await.unwrap();
+        assert_eq!(report.offload.unwrap().files, 2 - who, "of {who}");
+        assert_eq!(kept(who), Keep::Nothing);
+        assert!(!studio.file(who, MUSIC).exists());
+    }
+
+    // Reopened, it stays away until someone comes back.
+    studio.reopen().await;
+    assert_eq!(studio.try_sync(0, &options).await.unwrap().received, 0);
+    project::keep::choose(&studio.volume(0), &studio.project, Keep::Everything).unwrap();
+    assert_eq!(studio.try_sync(0, &options).await.unwrap().received, 2);
+    assert_eq!(studio.read(0, RUSH), b"a rush");
     studio.close().await;
 }
 

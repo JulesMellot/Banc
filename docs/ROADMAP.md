@@ -1,6 +1,6 @@
 # Banc roadmap
 
-What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.20 and the new icon.
+What was built and what is left, cut into lots that can each be given to one AI session. 7.2 is left; the rest is now in the hands of a person, with the tests of [section 7](#7-what-only-a-person-can-do). Last updated on 2026-12-26, with lots 8.7 to 8.21 and the new icon.
 
 - [`PLAN.md`](PLAN.md) says what Banc must do. It wins on product behavior.
 - This file says what was built, in what order, what is left, and which tests to do by hand.
@@ -13,13 +13,13 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Joining a team, inventory, admin key | Done, with a link that helps to install Banc and one button that does the rest (8.9), a command that resets a forgotten admin password (#40), optional two-step sign-in and delays after failures (7.4) | Hand test on the three systems |
 | Signed manifest, package installation | Done, with rules that recognize what was installed without Banc (2.1), and the installer of Resolve, downloaded in advance and run on a click (2.2) | Hand test; the silent installation of Resolve never run on a real machine |
 | File transfer | Verified transfer, resume, depot replication, a depot image for a NAS (3.8); several sources at once, nearest first, uploads held to half of the line outside the local network (3.5), and paused during a render (6.1); an optional cache on the VPS until the depot has a file, and **Publier et éteindre** (3.9) | Admin setting for the limit |
-| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic while Resolve is open (#54), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
+| Shared projects | Folders, classes, revisions, conflicts, synchronization by hand and automatic (#54), also on a notice while Resolve is closed, one choice per workstation of what it keeps (8.21), one copy of each file (#47), numbered versions on the server (#45), templates and the link with Resolve's project (#58), versions made when a project closes and restored from the window (4.5), originals of the current timeline fetched on request (4.7), history of the files, restoring and retired files (3.7), freeing space once the other copies are proven (3.6), files imported from elsewhere copied, published and replaced in Resolve (4.6) | Freeing and consolidation never run on a real Mac or PC |
 | Adding rushes | Verified copy of a card, and the message that allows formatting it once the depot proved that it holds every file (#57); import into bins by day, camera and card, by itself and once for the whole team (8.18), and proxies rendered by Resolve, checked and linked (4.8); anything dropped on a project sorted, copied and imported (8.7) | Never run with a real card, nor on a Mac or a PC |
 | Banc volume | Coded for the three systems, on a disk chosen once in the window; an unplugged disk is missing, never empty (3.4) | Never run on a real Mac or PC; moving it to another disk |
 | Updates | Signed, with rollback; announced, then installed when a person agrees (#39); a `.deb` and an `.rpm` with the service, the window, the links and the tray icon, tried in containers on five systems (7.3) | Signed installers; Linux packages never run with Resolve nor on a real desktop |
 | Backups | The server's database, identity and shared library, encrypted for the admin key and kept by the depot every night, with an alert after 48 hours; a restore procedure run in containers; monthly check of the depot's files (7.1) | Never tried on a real NAS nor on Coolify or Dokploy |
 | Dashboard | The first page of the web admin says whether something can be lost today, why, and which files are in one place only; copies per project, space of the disks, transfers per month (8.1); what the NAS holds, folder by folder (8.15) | Never seen with the files of a real team |
-| Archiving | A finished project put away once the depot has everything, freed on each workstation on a click, reopened complete, from its last version if Resolve lost it; its content deleted for good by an order signed with the admin key (8.2) | Never run on a real Resolve nor a real NAS |
+| Archiving | A finished project put away once the depot has everything, freed on each workstation on a click, or by itself once the admin key allowed it, reopened complete, from its last version if Resolve lost it; its content deleted for good by an order signed with the admin key (8.2) | Never run on a real Resolve nor a real NAS |
 | Terminal | The command `banc` on every machine, brought by the installation and by the update: status, doctor, projects, cards, logs, and a report to send for help (8.5) | Tried for real on Linux only; the update to it on macOS and Windows runs in the full CI |
 | Window | Redesigned, like the web admin (8.4): one project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
 | Diagnostics | Team journal and JSON export | |
@@ -97,6 +97,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.18 | The files of a project already in Resolve | 4.8, 8.7 | L | server, agent, session, `banc-resolve`, `ui` |
 | 8.19 | Direct links, with no open port | 3.3, 5.2, 8.13 | L | link, agent, server, `ui`, packaging |
 | 8.20 | The video of a link straight from the NAS | 8.13, 8.19 | L | agent (depot), server, `ui`, packaging |
+| 8.21 | Offload a project, files that come by themselves | 3.2, 3.6, 8.2 | L | agent, session, `banc-proto`, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -543,9 +544,9 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Asked by the user** after the first weeks with two workstations: remove a project from a computer in two seconds and come back later, keep the proxies only, offload everywhere when a project is archived, and stop clicking in Banc to be up to date.
 - **Decided** (2026-12-26): one choice per project and per workstation, [**Tout**, **Proxys seulement** or **Rien**](projects.md#what-a-workstation-keeps). The live proof of a depot is enough to free a file, also a rush. The rule to format a card does not change. An archive frees the workstations by itself only with a permission signed by the admin key.
 - **First part, built**: the choice in the window and in `banc keep`, followed by each synchronization, cut or not. What the depot does not prove stays and is named. The disk is never filled. **Ouvrir dans Resolve** offers to come back.
-- **Second part**: the archive, and files that arrive while Resolve is closed.
+- **Second part, built**: [an archive](projects.md#freeing-the-workstations) empties every workstation once the admin signed it, and the web admin says which will happen. A notice of the server is enough to synchronize [with Resolve closed](projects.md#without-anyone-asking), with no polling.
 - **Watch**: the files of a card that was never told "safe" stay on the workstation.
-- **By hand**: session 4, steps 7 and 13.
+- **By hand**: session 4, steps 7, 13 and 14, and session 6, step 2.
 
 ## 6. Progress
 
@@ -605,7 +606,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.18 The files of a project already in Resolve
 - [x] 8.19 Direct links, with no open port
 - [x] 8.20 The video of a link straight from the NAS
-- [ ] 8.21 Offload a project, files that come by themselves
+- [x] 8.21 Offload a project, files that come by themselves
 
 ## 7. What only a person can do
 
@@ -667,6 +668,7 @@ Before you start:
 | 11 | Play a timeline, then select a clip, then several, while files come in. Hold a bin on the other machine. | Your bin and your clip are still selected. With several clips selected, nothing moves. Note any stutter. The held bin is filled later. |
 | 12 | Open a project with thousands of files and a few image sequences. Press **Arrêter**, quit Resolve, open it again, then press **Reprendre le rangement**. | Resolve freezes for some seconds at most: note how many, and the time per file. Nothing comes back before you press the button, and nothing is there twice. |
 | 13 | Choose **Tout** on a machine whose disk is too small for the project. | The window says so before. Banc stops before the disk is full, says how many files wait, and the proxies are there. |
+| 14 | Quit Resolve on both machines. Add a sound on one and press **Mettre à jour maintenant**. Look at the other a minute later, without opening anything. | The sound is there. Note the memory and the CPU of the session helper an hour later. |
 
 #### Session 4b: a project begun without Banc (half a day)
 
@@ -704,7 +706,7 @@ On a copy of a real project, with its files on an external disk or a network sha
 | | Do | Expected |
 |---|---|---|
 | 1 | Archive a project closed in Resolve, and free it on both machines. Delete it in Resolve, press **Supprimé dans Resolve ?**, reopen it, and open it on the machine that never had it. | Timelines and media are there, and the name and folders are right. |
-| 2 | Archive it again while one machine is off with a new file. | Once back on, that machine names the file. |
+| 2 | In **Logiciels**, allow the workstations to free archived projects, and publish. Archive the project again while one machine is off with a new file, and open in Resolve on none. | The page says what will happen. The machine that is on empties itself within some minutes. The other does it once back, keeps the new file and names it. |
 | 3 | Delete its content with the depot off, then turn the depot on. | The space comes back, and a file shared with another project is still there. |
 | 4 | Lose the server on purpose: rebuild it with [its guide](../packaging/server/README.md#restoring-a-lost-server), from the NAS and the recovery code. | The machines come back by themselves, and so does the shared library. |
 | 5 | Plan a change of version ten minutes ahead, with real installers, on machines that do not matter. Leave one Resolve open, and one machine off. | The page names the open Resolve, and nothing goes on until it quits. The machine that was off is held, then installs. Note what Resolve asks before it upgrades the library, how long it takes, and whether the page notices the end by itself. Run the self-test again. |

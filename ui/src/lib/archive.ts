@@ -1,6 +1,7 @@
 // What stands between a project and its archive, in words. The server decides
 // (`banc_server::archive::rules`): the page only says it.
 import type { Message } from './agent';
+import type { ManifestView } from './api';
 import { fileSize } from './manifest';
 
 /** Contents: how many, how big, and the names of the first ones. */
@@ -53,6 +54,13 @@ export function agreement(standing: ArchiveStanding, agreed: Agreed): Agreement 
 
 export interface Note extends Message {
   names: string[];
+}
+
+/** What happens on the workstations once it is archived. Only what was
+ * published counts: a draft is not signed. */
+export function offloadNote(view: ManifestView | null): Message {
+  const alone = view?.published?.manifest.limits?.free_archived ?? false;
+  return { key: alone ? 'archive.offload.alone' : 'archive.offload.by_hand' };
 }
 
 function group(key: 'waiting' | 'missing' | 'lost', content: ContentGroup): Note[] {

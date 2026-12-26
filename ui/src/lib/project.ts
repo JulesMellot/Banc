@@ -265,8 +265,9 @@ export interface SyncOffer {
 }
 
 /**
- * Synchronizations start by themselves while Resolve is open. Offered to a
- * person only when none will come soon, or when the last one left something.
+ * Synchronizations start by themselves, regularly while Resolve is open, and
+ * on news of the others otherwise. Offered to a person only when none will come
+ * soon, or when the last one left something.
  */
 export function syncOffer(
   state: SyncState | undefined,
@@ -301,7 +302,10 @@ export function syncOffer(
   if (media === null) {
     return null;
   }
-  const { send, receive } = waiting(media, state.report);
+  const found = waiting(media, state.report);
+  // Those of the others come by themselves, unless the notice was missed.
+  const receive = state.at !== null && now - state.at > ASLEEP_AFTER ? found.receive : 0;
+  const { send } = found;
   const action = 'projects.sync_now';
   if (send > 0 && receive > 0) {
     return { why: { key: 'projects.offer.both', values: { n: send, m: receive } }, action };

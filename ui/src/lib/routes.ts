@@ -16,6 +16,7 @@ const PLAIN = {
   switchover: '#/logiciels/changement-de-version',
   stored: '#/logiciels/fichiers',
   copies: '#/logiciels/copie-automatique',
+  offload: '#/logiciels/projets-archives',
   package_new: '#/logiciels/nouveau',
   settings: '#/reglages',
   backups: '#/reglages/sauvegardes',

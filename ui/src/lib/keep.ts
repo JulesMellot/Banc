@@ -65,6 +65,8 @@ export interface Followed {
   /** Among them, those that only the NAS has now. */
   alone: number;
   stays: Amount;
+  /** Some of them go later by themselves. */
+  waiting: boolean;
   /** The first ones of those that stay. */
   named: KeptFile[];
   /** Not fetched: the disk has no room for them. */
@@ -77,6 +79,7 @@ export function followed(report: SyncReport | null): Followed | null {
     freed: { files: offload?.files ?? 0, bytes: offload?.bytes ?? 0 },
     alone: offload?.alone ?? 0,
     stays: { files: offload?.kept_files ?? 0, bytes: offload?.kept_bytes ?? 0 },
+    waiting: offload?.waiting ?? false,
     named: offload?.kept ?? [],
     leftOut: { files: report?.left_out ?? 0, bytes: report?.left_out_bytes ?? 0 },
   };

@@ -127,16 +127,15 @@ pub enum Request {
     },
     /// The disks where the Banc volume can be created. None once it exists.
     Disks,
-    /// Whether this machine could delete these files and leave enough copies
-    /// elsewhere. Each copy is asked for a proof. [`RELEASE_PAGE`] files at
+    /// Whether this machine could delete these files: a depot is asked for
+    /// a proof that it holds each one. [`RELEASE_PAGE`] files at
     /// most. Only looks: [`Request::Release`] asks again.
     CanRelease {
         files: Vec<ReleaseCheck>,
         wait_ms: u64,
     },
-    /// The caller is about to delete this file of the volume. If other
-    /// machines prove at this moment that they hold enough copies, the
-    /// service stops serving it, drops any private copy of this content, and
+    /// The caller is about to delete this file of the volume. If a depot
+    /// proves at this moment that it holds the same content, the service stops serving it, drops any private copy of this content, and
     /// has the server withdraw it. It deletes nothing from the volume.
     /// Answered with one [`Standing`]: anything but [`Standing::Safe`] means
     /// that the file must stay.
