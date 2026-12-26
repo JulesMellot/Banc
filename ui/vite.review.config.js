@@ -41,5 +41,12 @@ export default defineConfig({
     // The policy of the page refuses what is written inside it.
     assetsInlineLimit: 0,
     modulePreload: false,
+    rollupOptions: {
+      input: { index: at('./src/review/index.html'), worker: at('./src/review/worker.ts') },
+      output: {
+        // A service worker keeps its address, and only rules what is under it.
+        entryFileNames: ({ name }) => (name === 'worker' ? 'worker.js' : 'assets/[name]-[hash].js'),
+      },
+    },
   },
 });

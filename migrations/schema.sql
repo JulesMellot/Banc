@@ -380,9 +380,15 @@ CREATE TABLE review_links (
     cut_at INTEGER,
     -- By someone outside of the team.
     watched_at INTEGER
-, seen_comment INTEGER NOT NULL DEFAULT 0, untold_since INTEGER);
+, seen_comment INTEGER NOT NULL DEFAULT 0, untold_since INTEGER, watched_direct INTEGER NOT NULL DEFAULT 0
+    CHECK (watched_direct IN (0, 1)));
 
 CREATE INDEX review_links_project ON review_links (project_id);
+
+CREATE TABLE review_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    direct INTEGER NOT NULL CHECK (direct IN (0, 1))
+);
 
 CREATE TABLE review_versions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

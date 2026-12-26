@@ -109,6 +109,15 @@ pub async fn start(config: &Config, clock: Clock) -> anyhow::Result<Running> {
     let hosts =
         direct::setting(&config.iroh.address_discovery).context("iroh.address_discovery")?;
     state.discovery_hosts = hosts.iter().map(Host::to_string).collect();
+    let hosts_for_browsers = direct::for_browsers(
+        &config.iroh.address_discovery,
+        &config.review.address_discovery,
+    );
+    state.browser_hosts = (hosts_for_browsers
+        .context("review.address_discovery")?
+        .iter())
+    .map(Host::to_string)
+    .collect();
     state.review = Review::new(&secret.to_bytes());
     let state = Arc::new(state);
     prepare_setup(&state, &config.data_dir)?;

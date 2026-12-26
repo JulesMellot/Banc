@@ -125,6 +125,15 @@ pub struct Version {
     pub drop_frame: bool,
 }
 
+impl Version {
+    /// What a browser takes when it plays, on average.
+    pub fn bytes_per_second(&self) -> u64 {
+        let frames = u128::from(self.frames) * u128::from(self.rate.1);
+        let rate = u128::from(self.size) * u128::from(self.rate.0) / frames.max(1);
+        u64::try_from(rate).unwrap_or(u64::MAX)
+    }
+}
+
 /// The versions of a link, the oldest first.
 pub fn versions(db: &Connection, link: i64) -> Result<Vec<Version>> {
     let mut query = db.prepare(
@@ -334,11 +343,14 @@ pub fn renew(
     Ok(changed > 0)
 }
 
-pub fn watched(db: &Connection, link: i64, now: i64) -> Result<()> {
+/// `direct`: straight from a depot, which is written at once. Every video
+/// begins through the server.
+pub fn watched(db: &Connection, link: i64, direct: bool, now: i64) -> Result<()> {
     db.execute(
-        "UPDATE review_links SET watched_at = ?2
-         WHERE id = ?1 AND (watched_at IS NULL OR watched_at <= ?2 - ?3)",
-        params![link, now, WATCHED_EVERY],
+        "UPDATE review_links SET watched_at = ?2, watched_direct = ?4
+         WHERE id = ?1 AND (watched_at IS NULL OR watched_at <= ?2 - ?3
+           OR (?4 AND NOT watched_direct))",
+        params![link, now, WATCHED_EVERY, direct],
     )?;
     Ok(())
 }
@@ -353,6 +365,8 @@ pub struct Listed {
     pub expires_at: i64,
     pub cut_at: Option<i64>,
     pub watched_at: Option<i64>,
+    /// That time, straight from a depot and not through the server.
+    pub watched_direct: bool,
     pub versions: Vec<ListedVersion>,
     pub comments: i64,
     /// Written by viewers since the team last opened the page.
@@ -368,7 +382,8 @@ pub struct ListedVersion {
 
 pub fn of_project(db: &Connection, project: i64) -> Result<Vec<Listed>> {
     let mut query = db.prepare(
-        "SELECT id, title, password_hash IS NOT NULL, created_at, expires_at, cut_at, watched_at
+        "SELECT id, title, password_hash IS NOT NULL, created_at, expires_at, cut_at, watched_at,
+                watched_direct
          FROM review_links WHERE project_id = ?1 ORDER BY id DESC",
     )?;
     let mut links = query
@@ -381,6 +396,7 @@ pub fn of_project(db: &Connection, project: i64) -> Result<Vec<Listed>> {
                 expires_at: row.get(4)?,
                 cut_at: row.get(5)?,
                 watched_at: row.get(6)?,
+                watched_direct: row.get(7)?,
                 versions: Vec::new(),
                 comments: 0,
                 unseen: 0,

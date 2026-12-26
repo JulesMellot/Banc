@@ -57,13 +57,13 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
     if !Path::new("/proc/self/stat").exists() {
         bail!("idle-bench reads /proc: the measurement only runs on Linux for now");
     }
-    let build = [
+    // Apart, and the programs last: an example turns on what the tests need,
+    // such as the videos of a depot, and a workstation has none of it.
+    let examples = [
         "build",
         "--release",
         "--locked",
         "-p",
-        "banc-agent",
-        "--bin",
         "banc-agent",
         "--example",
         "bench_server",
@@ -73,12 +73,22 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
         "banc-platform/tray",
         "--example",
         "tray_desktop",
+    ];
+    run(cargo(&examples).current_dir(root))?;
+    let programs = [
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "banc-agent",
+        "--bin",
+        "banc-agent",
         "-p",
         "banc-session",
         "--bin",
         "banc-session",
     ];
-    run(cargo(&build).current_dir(root))?;
+    run(cargo(&programs).current_dir(root))?;
     let ticks_per_second: u64 = output(tool("getconf").arg("CLK_TCK"))?
         .trim()
         .parse()

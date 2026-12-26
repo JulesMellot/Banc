@@ -97,6 +97,35 @@ pub fn setting(text: &str) -> Result<Vec<Host>, HostError> {
     names.into_iter().map(str::parse).collect()
 }
 
+/// Port of the services that tell a browser its address: STUN (RFC 8489), the
+/// only way that browsers know.
+pub const STUN_PORT: u16 = 3478;
+/// Two public services, of Cloudflare and of Nextcloud. They see an address
+/// and the time, and carry nothing.
+pub const DEFAULT_STUN: [&str; 2] = ["stun.cloudflare.com:3478", "stun.nextcloud.com:3478"];
+
+/// The services for the links between a browser and a depot, from the setting
+/// of the links between machines and from their own. Whoever turned the first
+/// one off gets none, and whoever chose other services than the public ones is
+/// not sent to them here.
+pub fn for_browsers(machines: &str, own: &str) -> Result<Vec<Host>, HostError> {
+    let (machines, own) = (machines.trim(), own.trim());
+    let names: Vec<&str> = match (machines, own) {
+        ("off", _) | (_, "off") => return Ok(Vec::new()),
+        ("", "") => DEFAULT_STUN.to_vec(),
+        (_, "") => return Ok(Vec::new()),
+        _ => own.split(',').map(str::trim).collect(),
+    };
+    if names.len() > MAX_HOSTS {
+        return Err(HostError::TooMany);
+    }
+    let named = |name: &str| match name.contains(':') {
+        true => name.parse(),
+        false => format!("{name}:{STUN_PORT}").parse(),
+    };
+    names.into_iter().map(named).collect()
+}
+
 /// What the server names, for a workstation: all of it or nothing.
 pub fn hosts(given: &[String]) -> Result<Vec<Host>, HostError> {
     if given.len() > MAX_HOSTS {
@@ -290,6 +319,25 @@ mod tests {
             setting("a.example,b.example,c.example,d.example,e.example"),
             Err(HostError::TooMany)
         );
+    }
+
+    #[test]
+    fn browsers_ask_nobody_that_the_admin_did_not_accept() {
+        let shown = |machines, own| {
+            let hosts = for_browsers(machines, own).unwrap();
+            hosts.iter().map(Host::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(shown("", " "), DEFAULT_STUN);
+        for (machines, own) in [("off", ""), ("off", "a.example"), ("", "off")] {
+            assert!(shown(machines, own).is_empty(), "{machines} {own}");
+        }
+        assert!(shown("relay.example.com", "").is_empty());
+        assert_eq!(
+            shown("relay.example.com", "a.example, b.example:3479"),
+            ["a.example:3478", "b.example:3479"]
+        );
+        assert_eq!(for_browsers("", "10.0.0.1"), Err(HostError::Host));
+        assert!(for_browsers("", "a.b,a.b,a.b,a.b,a.b").is_err());
     }
 
     #[test]

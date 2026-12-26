@@ -1,6 +1,8 @@
 <!-- Someone from outside of the team opens a link. One video, and nothing
      about the server nor the project it comes from. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import {
     drawingAt,
     threadsOf,
@@ -8,16 +10,21 @@
     type NewComment,
     type Thread,
   } from '../lib/comments';
+  import { Direct } from '../lib/direct';
   import type { Ink, Stroke, Tool } from '../lib/drawing';
+  import { feed, type Asked } from '../lib/feed';
+  import { hold } from '../lib/holding';
   import { t } from '../lib/i18n';
   import {
     canPlay,
     mayBeSilent,
     placeOf,
+    rateOf,
     troubleOf,
     type Shown,
     type Version,
   } from '../lib/player';
+  import { Route } from '../lib/route';
   import { Refused, videoOf, viewer, type Code } from '../lib/viewer';
   import Comments from './Comments.svelte';
   import Player from './Player.svelte';
@@ -30,6 +37,11 @@
   /** Before each new try at a video that stopped. Then a person decides: a
       depot that receives a large file can stay silent for some seconds. */
   const PAUSES = [500, 2000, 5000];
+  /** The service worker hears the page this often, and stays. */
+  const PRESENT = 10_000;
+  /** For a picture to come through it. Then the video is asked from the server,
+      without it. */
+  const UNSEEN = 8000;
 
   function storage(): Storage | null {
     try {
@@ -38,6 +50,9 @@
       return null;
     }
   }
+  /** From the first instant, beside the opening of the link: it takes as long
+      as that, and the video waits for both. */
+  const held = hold(navigator.serviceWorker, 'RTCPeerConnection' in window);
   const server = viewer((input, init) => fetch(input, init), storage());
   const place = placeOf(window.location.hash);
   const probe = document.createElement('video');
@@ -55,6 +70,11 @@
   let blind = $state<number[]>([]);
   let round = $state(0);
   let tries = 0;
+  /** The requests of the video do not come to this page. */
+  let plain = $state(true);
+  /** A picture came through the service worker: it works in this browser. */
+  let proven = false;
+  let route: Route | null = null;
 
   let player = $state<Player>();
   let paused = $state(true);
@@ -105,6 +125,57 @@
     if (!writing) begun = frame;
   });
 
+  // The video of this version: from the server, then straight from the depot.
+  const addresses = $derived((shown?.direct ?? []).join(' '));
+  const watched = $derived(trouble || !version ? 0 : version.number);
+  $effect(() => {
+    const one = shown?.versions.find((other) => other.number === watched);
+    if (plain || addresses === '' || !one) return;
+    const now = untrack(
+      () =>
+        new Route(
+          one.size,
+          rateOf(one),
+          () =>
+            new Direct(addresses.split(' '), (browser) => server.meet(view, one.number, browser)),
+        ),
+    );
+    route = now;
+    return () => {
+      now.close();
+      if (route === now) route = null;
+    };
+  });
+  $effect(() => {
+    if (plain) return;
+    const container = navigator.serviceWorker;
+    const answer = ({ data, ports: [port] }: MessageEvent<Asked>) => {
+      if (port) feed(data, port, new URL(data.url).pathname === source ? route : null);
+    };
+    container.addEventListener('message', answer);
+    const here = () => container.controller?.postMessage('here');
+    const timer = window.setInterval(here, PRESENT);
+    return () => {
+      container.removeEventListener('message', answer);
+      window.clearInterval(timer);
+    };
+  });
+  const source = $derived(videoOf(view, watched));
+
+  /** Straight from the server for good: this browser does not play it the other
+      way. */
+  function simplify() {
+    plain = true;
+    round += 1;
+  }
+  $effect(() => {
+    if (plain || watched === 0) return;
+    const timer = window.setTimeout(() => {
+      if (!proven && document.visibilityState === 'visible') simplify();
+    }, UNSEEN);
+    return () => window.clearTimeout(timer);
+  });
+
   function refuse(error: unknown) {
     const code = error instanceof Refused ? error.code : 'network';
     locked = ['password_required', 'review_bad_password', 'wait'].includes(code);
@@ -117,19 +188,28 @@
     busy = true;
     try {
       if (place.kind === 'team') {
-        shown = await server.look(place.view);
-        view = place.view;
+        await show(place.view, await server.look(place.view));
       } else {
-        ({ view, shown } = await server.open(place.token, secret));
+        const opened = await server.open(place.token, secret);
+        await show(opened.view, opened.shown);
       }
       refused = null;
       locked = false;
-      document.title = shown.title;
       await first();
     } catch (error) {
       refuse(error);
     }
     busy = false;
+  }
+
+  async function show(at: string, next: Shown) {
+    const direct = (next.direct ?? []).length > 0 && (await held);
+    // Not again for a page that already did without it.
+    plain = !direct || (shown !== null && plain);
+    if (!direct) void hold(navigator.serviceWorker, false);
+    view = at;
+    shown = next;
+    document.title = next.title;
   }
 
   /** The depot comes back, a version arrives, or the link is cut. */
@@ -228,6 +308,10 @@
       failed = true;
       return;
     }
+    if (!plain && (!proven || tries > 0)) {
+      simplify();
+      return;
+    }
     tries += 1;
     window.setTimeout(() => (round += 1), pause);
   }
@@ -284,7 +368,7 @@
       {:else}
         {#key `${version.number} ${round}`}
           <Player
-            source={videoOf(view, version.number)}
+            source={plain ? videoOf(view, version.number, true) : source}
             {version}
             bind:frame
             bind:paused
@@ -299,7 +383,10 @@
               field?.focus();
             }}
             onfailed={broken}
-            onshown={() => (tries = 0)}
+            onshown={() => {
+              tries = 0;
+              proven = true;
+            }}
             onblind={() => (blind = [...blind, version.number])}
           />
         {/key}

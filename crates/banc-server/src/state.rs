@@ -53,6 +53,9 @@ pub struct AppState {
     pub connections: Registry,
     /// Named in the welcome, see [`banc_proto::direct`].
     pub discovery_hosts: Vec<String>,
+    /// Told to a browser and to the depot of its video, for a direct link
+    /// between them. Empty: every video goes through the server.
+    pub browser_hosts: Vec<String>,
     /// Who has which project open in Resolve.
     pub present: Present,
     /// Who can reach whose Resolve.
@@ -127,6 +130,7 @@ impl AppState {
             setup: Mutex::new(None),
             connections: Registry::new(),
             discovery_hosts: Vec::new(),
+            browser_hosts: Vec::new(),
             present: Present::default(),
             collaborators: Collaborators::default(),
             renders: Board::default(),

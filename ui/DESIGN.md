@@ -183,6 +183,8 @@ has never heard of Banc. Nothing on it presents Banc.
 - On a computer the comments are beside the video, on a phone under it.
 - No black picture without a sentence: format not played, NAS that is off, link
   that ended. The sentence says what to do (`lib/player.ts`).
+- Nothing tells whether the video comes from the NAS or from the server. Only the
+  list of links says it, in the line that says when the link was watched.
 - One answer for a link that does not work, whatever the reason.
 - It only holds the texts that `lib/review-texts.ts` lists.
 - Check it at 1280 and 390 px, with a vertical video too.

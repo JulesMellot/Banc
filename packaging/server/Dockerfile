@@ -37,7 +37,8 @@ RUN cargo build --release --locked -p banc-server --bin banc-server \
 # Only built for the depot target.
 FROM server AS agent
 COPY resolve-scripts/ resolve-scripts/
-RUN cargo build --release --locked -p banc-agent --bin banc-agent --bin banc
+RUN cargo build --release --locked -p banc-agent --features viewers \
+    --bin banc-agent --bin banc
 
 FROM debian:trixie-slim AS depot
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"

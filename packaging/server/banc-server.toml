@@ -46,6 +46,14 @@ listen = "0.0.0.0:443"
 # asked, and links between two homes go through the relay.
 # address_discovery = "off"
 
+# The links to watch an export in a browser.
+[review]
+# The services that tell the browser and the depot their public address (STUN),
+# so that a video goes from one to the other and not through this server.
+# Empty: two public ones, or nobody when iroh.address_discovery is set. "off":
+# nobody is asked, and every video goes through this server.
+# address_discovery = "off"
+
 [relay]
 # The team's iroh relay, run inside the server process. Only enrolled
 # machines may use it.

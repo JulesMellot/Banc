@@ -5,7 +5,6 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use banc_blobs::transfer;
 use banc_proto::keys::PublicKey;
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
@@ -34,8 +33,14 @@ impl Depots {
         });
     }
 
-    /// `None`: it is not connected to the server, or does not answer.
-    pub async fn call(&self, state: &AppState, depot: PublicKey) -> Option<Connection> {
+    /// `None`: it is not connected to the server, does not answer, or is too
+    /// old for this protocol.
+    pub async fn call(
+        &self,
+        state: &AppState,
+        depot: PublicKey,
+        protocol: &[u8],
+    ) -> Option<Connection> {
         let network = self.0.get()?;
         // Not connected to the server: not called at all.
         let addresses = state.connections.addresses(&depot)?;
@@ -49,7 +54,7 @@ impl Depots {
         if let Some(relay) = &network.relay {
             addr = addr.with_relay_url(relay.clone());
         }
-        match timeout(ANSWER, network.endpoint.connect(addr, transfer::ALPN)).await {
+        match timeout(ANSWER, network.endpoint.connect(addr, protocol)).await {
             Ok(Ok(connection)) => Some(connection),
             Ok(Err(error)) => {
                 tracing::debug!("connecting to the depot: {error:#}");

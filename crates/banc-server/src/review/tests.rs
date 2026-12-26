@@ -1,6 +1,7 @@
 use super::comments::{
     add, counts, of_link, remove, seen, set_done, Added, Author, New, Reader, DRAWN, MOST,
 };
+use super::direct;
 use super::links::{self, *};
 use super::movie::Movie;
 use super::told;
@@ -118,9 +119,46 @@ fn a_watched_link_is_written_once_a_minute() {
     let seen = |team: &Team| of_project(&team.db, team.project).unwrap()[0].watched_at;
     assert_eq!(seen(&team), None);
     for (at, kept) in [(0, 0), (59, 0), (60, 60), (61, 60)] {
-        watched(&team.db, link, NOW + at).unwrap();
+        watched(&team.db, link, false, NOW + at).unwrap();
         assert_eq!(seen(&team), Some(NOW + kept));
     }
+    // A video that becomes direct says so at once, and stays so for a minute.
+    let direct = |team: &Team| of_project(&team.db, team.project).unwrap()[0].watched_direct;
+    assert!(!direct(&team));
+    for (at, way, kept, expected) in [
+        (62, true, 62, true),
+        (63, false, 62, true),
+        (64, true, 62, true),
+        (122, false, 122, false),
+    ] {
+        watched(&team.db, link, way, NOW + at).unwrap();
+        assert_eq!((seen(&team), direct(&team)), (Some(NOW + kept), expected));
+    }
+}
+
+#[test]
+fn a_video_is_direct_until_the_admin_says_otherwise() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    team.share(7);
+    assert!(direct::is_allowed(&team.db).unwrap());
+    for allowed in [false, false, true] {
+        direct::allow(&team.db, 1, allowed, NOW).unwrap();
+        assert_eq!(direct::is_allowed(&team.db).unwrap(), allowed);
+    }
+}
+
+#[test]
+fn the_rate_of_a_video_is_that_of_its_file() {
+    let mut team = Team::new();
+    team.publish(1, EXPORT, b"one", 0);
+    let link = team.share(7);
+    let mut version = versions(&team.db, link).unwrap().remove(0);
+    // 100 pictures at 25 per second.
+    version.size = 40_000_000;
+    assert_eq!(version.bytes_per_second(), 10_000_000);
+    version.frames = 0;
+    assert_eq!(version.bytes_per_second(), 1_000_000_000);
 }
 
 /// Retired: the link goes on, its content is still at the depot.

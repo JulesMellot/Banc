@@ -21,6 +21,7 @@ banc-platform = { path = "crates/banc-platform" }
 banc-proto = { path = "crates/banc-proto" }
 banc-resolve = { path = "crates/banc-resolve" }
 banc-tunnel = { path = "crates/banc-tunnel" }
+banc-viewers = { path = "crates/banc-viewers" }
 
 anyhow = "1.0.104"
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
@@ -73,6 +74,9 @@ rusqlite_migration = "2.7.0"
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# WebRTC without any task nor socket of its own: only its data channels, for
+# the browsers that watch an export straight from a depot.
+str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tao = { version = "0.38.0", default-features = false }
@@ -122,4 +126,39 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.blake3]
+opt-level = 3
+
+# What each packet of a direct video goes through, on a NAS (`viewers`). Of
+# these, the workstations only have AES.
+[profile.release.package.aes]
+opt-level = 3
+
+[profile.release.package.aes-gcm]
+opt-level = 3
+
+[profile.release.package.cipher]
+opt-level = 3
+
+[profile.release.package.crc]
+opt-level = 3
+
+[profile.release.package.ctr]
+opt-level = 3
+
+[profile.release.package.dimpl]
+opt-level = 3
+
+[profile.release.package.ghash]
+opt-level = 3
+
+[profile.release.package.polyval]
+opt-level = 3
+
+[profile.release.package.sctp-proto]
+opt-level = 3
+
+[profile.release.package.str0m]
+opt-level = 3
+
+[profile.release.package.universal-hash]
 opt-level = 3

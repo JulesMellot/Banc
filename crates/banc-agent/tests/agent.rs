@@ -91,6 +91,11 @@ impl Server {
 
     /// With more lines at the end of its configuration.
     async fn start_with(more: &str) -> Self {
+        Self::start_asking("off", more).await
+    }
+
+    /// With services that tell the machines their address.
+    async fn start_asking(discovery: &str, more: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         // The agent dials the address the server announces: pick the port
         // before starting.
@@ -102,7 +107,7 @@ impl Server {
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
              [http]\nlisten = \"127.0.0.1:0\"\n\
-             [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
+             [iroh]\naddress_discovery = \"{discovery}\"\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
              [relay]\nenabled = false\n{more}",
             dir.path().join("data").display()
         );

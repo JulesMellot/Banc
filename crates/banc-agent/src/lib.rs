@@ -598,6 +598,10 @@ async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<(Endpoint, 
     if enrolled.machine_role != MachineRole::Depot {
         protocols.push(banc_tunnel::peer::ALPN.to_vec());
     }
+    #[cfg(feature = "viewers")]
+    if enrolled.machine_role == MachineRole::Depot {
+        protocols.push(banc_proto::viewer::ALPN.to_vec());
+    }
     let endpoint = discovery
         .configure(Endpoint::builder(presets::Minimal))
         .secret_key(key)

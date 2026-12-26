@@ -377,7 +377,7 @@ impl Cache {
             let connection = match depots.get(&key) {
                 Some(known) => known.clone(),
                 None => {
-                    let called = state.depots.call(state, key).await;
+                    let called = state.depots.call(state, key, transfer::ALPN).await;
                     depots.insert(key, called.clone());
                     called
                 }

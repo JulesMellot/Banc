@@ -12,6 +12,8 @@ mod release;
 mod sources;
 mod traffic;
 mod uplink;
+#[cfg(feature = "viewers")]
+mod viewers;
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -88,21 +90,31 @@ pub(crate) struct Files {
     team: Enrolled,
     filler: cache::Filler,
     ledger: traffic::Ledger,
+    #[cfg(feature = "viewers")]
+    viewers: viewers::Viewers,
 }
 
-/// Accepts a connection. One for the files comes with its place among
-/// [`SERVED`], and is refused without one; the others are between Resolves.
-async fn welcome(
-    incoming: Incoming,
-    slots: &Arc<Semaphore>,
-) -> Option<(Connection, Option<OwnedSemaphorePermit>)> {
+/// What a connection is for.
+enum Visit {
+    /// The files, with its place among [`SERVED`].
+    Files(OwnedSemaphorePermit),
+    /// Between two Resolves.
+    Resolve,
+    /// Someone watches an export.
+    #[cfg(feature = "viewers")]
+    Viewer,
+}
+
+/// Accepts a connection. One for the files is refused without a place.
+async fn welcome(incoming: Incoming, slots: &Arc<Semaphore>) -> Option<(Connection, Visit)> {
     let mut accepting = incoming.accept().ok()?;
-    let slot = if accepting.alpn().await.ok()? == banc_tunnel::peer::ALPN {
-        None
-    } else {
-        Some(slots.clone().try_acquire_owned().ok()?)
+    let visit = match accepting.alpn().await.ok()?.as_slice() {
+        banc_tunnel::peer::ALPN => Visit::Resolve,
+        #[cfg(feature = "viewers")]
+        banc_proto::viewer::ALPN => Visit::Viewer,
+        _ => Visit::Files(slots.clone().try_acquire_owned().ok()?),
     };
-    Some((accepting.await.ok()?, slot))
+    Some((accepting.await.ok()?, visit))
 }
 
 impl Files {
@@ -143,6 +155,8 @@ impl Files {
             team: team.clone(),
             filler: cache::Filler::default(),
             ledger: traffic::Ledger::default(),
+            #[cfg(feature = "viewers")]
+            viewers: viewers::Viewers::default(),
         })
     }
 
@@ -171,10 +185,17 @@ impl Files {
                     }
                     let (files, slots) = (self.clone(), slots.clone());
                     uploads.spawn(async move {
-                        let Ok(Some((connection, slot))) = timeout(HANDSHAKE, welcome(incoming, &slots)).await else { return };
-                        let Some(_slot) = slot else {
-                            files.link.calls.take(connection);
-                            return;
+                        let Ok(Some((connection, visit))) = timeout(HANDSHAKE, welcome(incoming, &slots)).await else { return };
+                        let _slot = match visit {
+                            Visit::Files(slot) => slot,
+                            Visit::Resolve => return files.link.calls.take(connection),
+                            #[cfg(feature = "viewers")]
+                            Visit::Viewer => {
+                                if let Err(error) = files.show(&connection).await {
+                                    tracing::debug!("showing an export: {error:#}");
+                                }
+                                return;
+                            }
                         };
                         let mut permissions = files.link.permissions.subscribe();
                         tokio::select! {

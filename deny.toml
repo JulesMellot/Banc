@@ -60,6 +60,10 @@ skip = [
   { crate = "lru@0.18.5", reason = "iroh-dns (n0-dns-resolver)" },
   { crate = "simple-dns@0.12.0", reason = "iroh-dns (n0-dns-resolver)" },
   { crate = "synstructure@0.13.2", reason = "follows syn 2" },
+  { crate = "getrandom@0.3.4", reason = "str0m (sctp-proto, rand 0.9)" },
+  { crate = "nom@7.1.3", reason = "iroh-relay (tokio-rustls-acme), while dimpl of str0m has nom 8" },
+  { crate = "rand@0.9.5", reason = "str0m (sctp-proto)" },
+  { crate = "rand_core@0.9.5", reason = "str0m (sctp-proto, rand 0.9)" },
   { crate = "miniz_oxide@0.8.9", reason = "tray-icon (muda, png)" },
 ]
 # tao, the session helper's event loop, is only used on macOS and Windows,

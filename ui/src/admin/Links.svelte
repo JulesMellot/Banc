@@ -1,6 +1,6 @@
 <!-- The links of a project: who can watch which export, and until when. -->
 <script lang="ts">
-  import { api, type ReviewLink } from '../lib/api';
+  import { api, type ReviewLink, type ReviewWay } from '../lib/api';
   import { t } from '../lib/i18n';
   import { stateOf } from '../lib/links';
   import { dayText, whenText } from '../lib/when';
@@ -17,13 +17,14 @@
   const MONTH = 30;
 
   let links = $state<ReviewLink[] | null>(null);
+  let way = $state<ReviewWay | null>(null);
   let busy = $state(false);
   /** What has just been done: an address is shown once. */
   let done = $state<{ text: string; address?: string } | null>(null);
 
   async function read() {
     await team.attempt(async () => {
-      links = await api.reviews(project);
+      [links, way] = await Promise.all([api.reviews(project), api.reviewWay()]);
     });
   }
 
@@ -77,6 +78,7 @@
       {project}
       path={sharing}
       links={links ?? []}
+      direct={way !== null && way.allowed && way.possible}
       {made}
       cancel={() => (sharing = null)}
     />
@@ -117,7 +119,9 @@
             <p class="muted">
               {link.watched_at === null
                 ? t('links.never_watched')
-                : t('links.watched', { when: whenText(link.watched_at, team.now) })}
+                : `${t('links.watched', { when: whenText(link.watched_at, team.now) })}, ${t(
+                    link.watched_direct ? 'links.way_direct' : 'links.way_server',
+                  )}`}
               {#if link.comments > 0}
                 <br />{t('links.comments', { n: link.comments })}{#if link.unseen > 0},
                   <strong class="new">{t('links.unseen', { n: link.unseen })}</strong>{/if}
@@ -152,6 +156,25 @@
       {/each}
     </ul>
   {/if}
+  {#if way?.possible}
+    <div class="way">
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={way.allowed}
+          disabled={busy}
+          onchange={(event) => {
+            const allowed = event.currentTarget.checked;
+            void act(() => api.setReviewWay(allowed));
+          }}
+        />
+        {t('links.direct')}
+      </label>
+      <small>{t('links.direct_help')}</small>
+    </div>
+  {:else if way}
+    <p class="muted way">{t('links.direct_never')}</p>
+  {/if}
 {/if}
 
 <style>
@@ -167,6 +190,15 @@
   }
   strong {
     overflow-wrap: anywhere;
+  }
+  .way {
+    max-width: 640px;
+    margin-top: 26px;
+  }
+  .way small {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
   }
   .new {
     color: var(--accent);

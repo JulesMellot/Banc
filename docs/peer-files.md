@@ -91,6 +91,8 @@ An order has no expiry on the depot, because a depot may stay off for months. Th
 
 All of them write to the same partial file, so the memory does not depend on the size, and a stop resumes as before. The protocol did not change: older agents work on both sides.
 
+**A browser** is not a machine of the team, and never a source. The depot sends it an export in [another way](server.md#the-video-straight-from-the-nas), at 25 MiB/s at most for all of them.
+
 ## Upload limit
 
 What a workstation sends outside its local network is held to half of what its line can send, for the whole machine and not for each receiver, relayed or not. There is no limit on the local network. A depot has none: nobody works on it, and it serves the team.

@@ -17,12 +17,15 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use banc_blobs::Hash;
 use banc_proto::project::Class;
 use banc_proto::review::Drawing;
+use banc_proto::viewer::Side;
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
 
 use super::comments::{self, Author, Comment, Reader, Writer};
+use super::direct::{self, Refused, Watching};
 use super::links::{self, Added, Film, Link, Listed, NewLink, Version, LONGEST};
 use super::movie::{self, Movie, Unsuitable};
 use super::page::unseen;
@@ -49,6 +52,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/review/open", post(open))
         .route("/api/v1/review/{view}", get(look))
         .route("/api/v1/review/{view}/video/{number}", get(video))
+        .route("/api/v1/review/{view}/direct", post(meet))
         .route("/api/v1/review/{view}/comments/{id}/done", post(set_done))
         .route("/api/v1/review/{view}/comments/{id}/remove", post(remove))
         .layer(DefaultBodyLimit::max(LARGEST_REQUEST))
@@ -62,6 +66,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/admin/reviews", get(list).post(create))
         .route("/api/v1/admin/reviews/look", post(inspect))
+        .route("/api/v1/admin/reviews/direct", get(way).post(set_way))
         .route("/api/v1/admin/reviews/{id}/versions", post(add_version))
         .route("/api/v1/admin/reviews/{id}/prolong", post(prolong))
         .route("/api/v1/admin/reviews/{id}/renew", post(renew))
@@ -304,7 +309,7 @@ async fn renew(
         return Err(ApiError::not_found());
     }
     // Whoever watched had the old address.
-    state.review.streams.stop(id);
+    state.review.stop(id);
     tracing::info!(name: "review_link_renewed", admin = admin.id, number = id, "a review link has a new address");
     Ok(Json(Address { id, address }))
 }
@@ -313,6 +318,41 @@ async fn renew(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+#[derive(Serialize)]
+struct Way {
+    /// The admin lets a video go straight from the depot to a browser.
+    allowed: bool,
+    /// `false`: the configuration of the server names nobody to tell the
+    /// addresses.
+    possible: bool,
+}
+
+async fn way(State(state): State<Arc<AppState>>, _admin: AdminSession) -> AppResult<Json<Way>> {
+    Ok(Json(Way {
+        allowed: direct::is_allowed(&state.db())?,
+        possible: !state.browser_hosts.is_empty(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetWay {
+    allowed: bool,
+}
+
+async fn set_way(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Body(SetWay { allowed }): Body<SetWay>,
+) -> AppResult<StatusCode> {
+    direct::allow(&state.db(), admin.id, allowed, state.now())?;
+    if !allowed {
+        state.review.views.stop_all();
+    }
+    tracing::info!(name: "review_direct_changed", admin = admin.id, allowed, "the way of the videos changed");
+    Ok(StatusCode::NO_CONTENT)
+}
 
 async fn cut(
     State(state): State<Arc<AppState>>,
@@ -323,7 +363,7 @@ async fn cut(
     if !links::cut(&state.db(), admin.id, id, state.now())? {
         return Err(ApiError::not_found());
     }
-    state.review.streams.stop(id);
+    state.review.stop(id);
     tracing::info!(name: "review_link_cut", admin = admin.id, number = id, "a review link was cut");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -425,6 +465,9 @@ struct Entered {
     viewer: [u8; 16],
     /// The admin, when the team watches.
     admin: Option<store::Admin>,
+    /// The end of the session. The one of an admin is looked at again when
+    /// the browser asks for something.
+    until: i64,
 }
 
 /// Whoever asks for something under a view.
@@ -445,6 +488,7 @@ fn enter(state: &AppState, headers: &HeaderMap, view: &str) -> AppResult<Entered
             link: link.ok_or_else(gone)?,
             viewer,
             admin: Some(admin),
+            until: now + LIFETIME,
         });
     }
     let claim = cookie_token(headers, COOKIE)
@@ -461,6 +505,7 @@ fn enter(state: &AppState, headers: &HeaderMap, view: &str) -> AppResult<Entered
         link,
         viewer: claim.session.viewer,
         admin: None,
+        until: claim.session.expires_at,
     })
 }
 
@@ -480,6 +525,9 @@ struct Shown {
     expires_at: i64,
     team: bool,
     versions: Vec<ShownVersion>,
+    /// Who tells the browser its address, to get the video straight from
+    /// where it is kept. Empty: not here.
+    direct: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -510,7 +558,12 @@ async fn look(
             Ok(ShownVersion { version, state })
         })
         .collect::<AppResult<_>>()?;
+    let direct = match opens {
+        true => direct::services(&state, &state.db())?,
+        false => Vec::new(),
+    };
     Ok(Json(Shown {
+        direct,
         title: entered.link.title,
         expires_at: entered.link.expires_at,
         team: entered.admin.is_some(),
@@ -661,6 +714,56 @@ async fn remove(
     }
 }
 
+fn version(state: &AppState, link: i64, number: i64) -> AppResult<Version> {
+    links::versions(&state.db(), link)?
+        .into_iter()
+        .find(|version| version.number == number)
+        .ok_or_else(ApiError::not_found)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Meet {
+    version: i64,
+    browser: Side,
+}
+
+/// For the browser alone. The hash is what the page checks the video with:
+/// it does not believe the depot, nor the way there.
+#[derive(Serialize)]
+struct Met {
+    depot: Side,
+    hash: Hash,
+    size: u64,
+}
+
+/// A video straight from the depot: see [`direct`].
+async fn meet(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(view): Path<String>,
+    Body(asked): Body<Meet>,
+) -> AppResult<Json<Met>> {
+    let entered = enter_open(&state, &headers, &view)?;
+    let link = entered.link.id;
+    let version = version(&state, link, asked.version)?;
+    let (hash, size) = (version.hash, version.size);
+    let watching = Watching {
+        link,
+        viewer: entered.viewer,
+        counted: entered.admin.is_none(),
+        until: entered.until,
+        version,
+    };
+    match direct::meet(&state, watching, asked.browser).await {
+        Ok(depot) => Ok(Json(Met { depot, hash, size })),
+        Err(Refused::Busy) => Err(Failed::Busy.into()),
+        Err(Refused::Off | Refused::Unreachable) => {
+            Err(conflict("review_not_direct", "no direct way to the video"))
+        }
+    }
+}
+
 async fn video(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -668,10 +771,7 @@ async fn video(
 ) -> AppResult<Response> {
     let entered = enter_open(&state, &headers, &view)?;
     let link = entered.link.id;
-    let version = links::versions(&state.db(), link)?
-        .into_iter()
-        .find(|version| version.number == number)
-        .ok_or_else(ApiError::not_found)?;
+    let version = version(&state, link, number)?;
     // A version never changes. Its number says nothing of the file.
     let tag = format!("\"{}\"", version.id);
     let text = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
@@ -708,7 +808,8 @@ async fn video(
     };
     let body = stream::send(&state, link, entered.viewer, content, bytes).await?;
     if entered.admin.is_none() {
-        links::watched(&state.db(), link, state.now())?;
+        let direct = state.review.views.is_direct(link);
+        links::watched(&state.db(), link, direct, state.now())?;
     }
     Ok((status, answer, body).into_response())
 }

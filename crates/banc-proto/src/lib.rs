@@ -32,6 +32,7 @@ pub mod switchover;
 pub mod template;
 mod text;
 pub mod update;
+pub mod viewer;
 
 /// Version of the programs: the one given by the workflow that builds them,
 /// `0.0.0` for a development build.

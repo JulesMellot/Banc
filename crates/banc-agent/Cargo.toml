@@ -12,6 +12,12 @@ default-run = "banc-agent"
 [lints]
 workspace = true
 
+[features]
+# Shows an export straight to a browser. Only a depot does it, so only its
+# image is built with it (packaging/server/Dockerfile): the workstations do
+# not carry WebRTC.
+viewers = ["dep:banc-viewers"]
+
 [dependencies]
 banc-backup.workspace = true
 banc-blobs.workspace = true
@@ -22,6 +28,7 @@ banc-platform.workspace = true
 banc-proto.workspace = true
 banc-resolve.workspace = true
 banc-tunnel.workspace = true
+banc-viewers = { workspace = true, optional = true }
 blake3.workspace = true
 futures-util = { workspace = true, features = ["alloc"] }
 icu_normalizer.workspace = true
@@ -36,6 +43,8 @@ tracing.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+# The checks and the tests cover the feature.
+banc-agent = { path = ".", features = ["viewers"] }
 banc-server = { path = "../banc-server" }
 banc-session = { path = "../banc-session" }
 tokio = { workspace = true, features = ["rt-multi-thread", "io-util"] }
