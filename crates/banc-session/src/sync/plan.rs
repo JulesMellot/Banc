@@ -1,8 +1,9 @@
 //! When to synchronize which project: pure decisions, without a clock, a
 //! disk or a process.
 //!
-//! Nothing starts while Resolve is closed, except the last synchronization
-//! that its end calls for.
+//! While Resolve is closed, only news of the server starts something, and the
+//! end of Resolve. No round, and a few tries at most, except for the files
+//! that have to go and wait for the depot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -15,8 +16,12 @@ pub const GATHER: Duration = Duration::from_secs(3);
 /// hold up the other.
 const PARALLEL: usize = 2;
 const FIRST_RETRY: Duration = Duration::from_secs(15);
-/// Attempts to do the last synchronization once Resolve is closed.
+/// Attempts to do a synchronization while Resolve is closed.
 const LAST_TRIES: u32 = 5;
+/// Between two tries to free files that wait for the depot, or for Resolve to
+/// close: from the first to the last.
+const FIRST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_WAIT: Duration = Duration::from_secs(1800);
 
 /// The projects to look at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,10 +34,6 @@ impl Wanted {
     pub fn includes(&self, project: i64) -> bool {
         self.all || self.projects.contains(&project)
     }
-
-    fn is_empty(&self) -> bool {
-        !self.all && self.projects.is_empty()
-    }
 }
 
 /// How a synchronization ended.
@@ -42,6 +43,9 @@ pub enum Outcome {
     /// It went to its end, but left files for later: still being written,
     /// or without a source.
     Partial,
+    /// All that could be done now is done. Files that this workstation does
+    /// not keep wait for the depot to prove that it has them.
+    Waiting,
     /// It could not start or was cut: someone else is synchronizing this
     /// project, the agent or the server does not answer.
     Failed,
@@ -53,6 +57,8 @@ pub struct Plan {
     wanted: Wanted,
     due: Option<Instant>,
     round: Option<Instant>,
+    /// When every project was last looked at.
+    looked: Option<Instant>,
     /// Failed attempts to find out which projects are here.
     failed_looks: u32,
     /// Waiting for their turn. A project that also runs goes again after.
@@ -65,10 +71,16 @@ pub struct Plan {
 struct Retry {
     tries: u32,
     at: Option<Instant>,
+    /// After [`Outcome::Waiting`], tried again for as long as it takes.
+    waits: bool,
+}
+
+fn doubled(first: Duration, tries: u32, longest: Duration) -> Duration {
+    (first * 2u32.saturating_pow(tries.saturating_sub(1).min(8))).min(longest)
 }
 
 fn retry_after(tries: u32) -> Duration {
-    (FIRST_RETRY * 2u32.saturating_pow(tries.saturating_sub(1).min(8))).min(EVERY)
+    doubled(FIRST_RETRY, tries, EVERY)
 }
 
 impl Plan {
@@ -82,6 +94,7 @@ impl Plan {
             return;
         }
         self.open = open;
+        // Files that waited may go now, and are looked at like the others.
         self.retries.clear();
         self.failed_looks = 0;
         self.wanted.all = true;
@@ -90,20 +103,24 @@ impl Plan {
         self.round = open.then_some(now + EVERY);
     }
 
-    /// Someone else changed these projects. `None`: any of them.
+    /// Someone else changed these projects. `None`: any of them, as after a
+    /// connection to the server.
     pub fn changed(&mut self, projects: Option<Vec<i64>>, now: Instant) {
-        // Opening Resolve looks at everything.
-        if !self.open {
-            return;
-        }
+        let mut at = now + GATHER;
         match projects {
+            Some(projects) if projects.is_empty() => return,
             Some(projects) => self.wanted.projects.extend(projects),
-            None => self.wanted.all = true,
+            None => {
+                self.wanted.all = true;
+                // A network that comes and goes is no reason to look at
+                // everything each time.
+                if let (false, Some(looked)) = (self.open, self.looked) {
+                    at = at.max(looked + EVERY);
+                }
+            }
         }
-        if !self.wanted.is_empty() {
-            // From the first change: a steady flow does not put it off.
-            self.due.get_or_insert(now + GATHER);
-        }
+        // From the first change: a steady flow does not put it off.
+        self.due = Some(self.due.map_or(at, |due| due.min(at)));
     }
 
     /// When [`Plan::take`] will have something.
@@ -132,6 +149,9 @@ impl Plan {
             return None;
         }
         self.due = None;
+        if self.wanted.all {
+            self.looked = Some(now);
+        }
         Some(std::mem::take(&mut self.wanted))
     }
 
@@ -168,15 +188,22 @@ impl Plan {
 
     pub fn finished(&mut self, project: i64, outcome: Outcome, now: Instant) {
         self.running.remove(&project);
-        let tries = self.retries.get(&project).map_or(0, |r| r.tries) + 1;
+        let waits = outcome == Outcome::Waiting;
+        let last = self.retries.get(&project);
+        let tries = last.map_or(0, |r| if r.waits == waits { r.tries } else { 0 }) + 1;
         let again = match outcome {
             Outcome::Complete => false,
-            Outcome::Partial => self.open,
-            Outcome::Failed => self.open || tries < LAST_TRIES,
+            Outcome::Partial | Outcome::Failed => self.open || tries < LAST_TRIES,
+            Outcome::Waiting => true,
         };
         if again {
-            let at = Some(now + retry_after(tries));
-            self.retries.insert(project, Retry { tries, at });
+            let after = if waits {
+                doubled(FIRST_WAIT, tries, LONGEST_WAIT)
+            } else {
+                retry_after(tries)
+            };
+            let at = Some(now + after);
+            self.retries.insert(project, Retry { tries, at, waits });
         } else {
             self.retries.remove(&project);
         }
@@ -211,14 +238,91 @@ mod tests {
     }
 
     #[test]
-    fn nothing_happens_while_resolve_is_closed() {
+    fn without_news_nothing_happens_while_resolve_is_closed() {
         let now = Instant::now();
         let mut plan = Plan::default();
         plan.resolve(false, now);
-        plan.changed(None, now);
-        plan.changed(Some(vec![FILM]), now);
+        plan.changed(Some(vec![]), now);
         assert_eq!(plan.wake(), None);
         assert_eq!(plan.take(now + EVERY * 10), None);
+    }
+
+    #[test]
+    fn a_notice_is_enough_while_resolve_is_closed() {
+        let now = Instant::now();
+        let mut plan = Plan::default();
+        // The workstation was just connected.
+        plan.changed(None, now);
+        assert_eq!(look(&mut plan, now + GATHER), [FILM, CLIP]);
+        plan.finished(FILM, Outcome::Complete, now);
+        plan.finished(CLIP, Outcome::Complete, now);
+        assert_eq!(plan.wake(), None, "then nothing, and no round");
+
+        let later = now + EVERY * 3;
+        plan.changed(Some(vec![FILM]), later);
+        assert_eq!(look(&mut plan, later + GATHER), [FILM]);
+        plan.finished(FILM, Outcome::Complete, later);
+        assert_eq!(plan.wake(), None);
+    }
+
+    #[test]
+    fn a_network_that_comes_and_goes_does_not_look_at_everything_each_time() {
+        let start = Instant::now();
+        let mut plan = Plan::default();
+        plan.changed(None, start);
+        let now = start + GATHER;
+        assert_eq!(look(&mut plan, now), [FILM, CLIP]);
+        plan.finished(FILM, Outcome::Complete, now);
+        plan.finished(CLIP, Outcome::Complete, now);
+        plan.changed(None, now);
+        assert_eq!(plan.wake(), Some(now + EVERY));
+        // A notice does not wait for that.
+        plan.changed(Some(vec![FILM]), now);
+        assert_eq!(plan.wake(), Some(now + GATHER));
+        assert_eq!(look(&mut plan, now + GATHER), [FILM, CLIP], "both at once");
+    }
+
+    #[test]
+    fn a_file_left_while_resolve_is_closed_is_tried_a_few_times() {
+        let mut now = Instant::now();
+        let mut plan = Plan::default();
+        plan.changed(Some(vec![FILM]), now);
+        let mut runs = 0;
+        while let Some(wake) = plan.wake() {
+            now = wake;
+            assert_eq!(look(&mut plan, now), [FILM]);
+            plan.finished(FILM, Outcome::Partial, now);
+            runs += 1;
+        }
+        assert_eq!(runs, LAST_TRIES);
+    }
+
+    #[test]
+    fn files_that_have_to_go_wait_for_the_depot() {
+        let mut now = Instant::now();
+        let mut plan = Plan::default();
+        plan.changed(Some(vec![FILM]), now);
+        now += GATHER;
+        // Tries of another kind do not count.
+        assert_eq!(look(&mut plan, now), [FILM]);
+        plan.finished(FILM, Outcome::Failed, now);
+        now = plan.wake().unwrap();
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            assert_eq!(look(&mut plan, now), [FILM]);
+            plan.finished(FILM, Outcome::Waiting, now);
+            let wake = plan.wake().unwrap();
+            waits.push((wake - now).as_secs() / 60);
+            now = wake;
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
+        // Resolve closes: at once, from the start.
+        plan.resolve(true, now);
+        plan.resolve(false, now);
+        assert_eq!(look(&mut plan, now), [FILM, CLIP]);
+        plan.finished(FILM, Outcome::Complete, now);
+        plan.finished(CLIP, Outcome::Complete, now);
+        assert_eq!(plan.wake(), None);
     }
 
     #[test]
@@ -236,7 +340,7 @@ mod tests {
         plan.resolve(false, end);
         assert_eq!(look(&mut plan, end), [FILM, CLIP], "one last time");
         plan.finished(FILM, Outcome::Complete, end);
-        plan.finished(CLIP, Outcome::Partial, end);
+        plan.finished(CLIP, Outcome::Complete, end);
         assert_eq!(plan.wake(), None, "then nothing");
     }
 
