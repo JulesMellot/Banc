@@ -411,15 +411,17 @@ async fn exchange(tcp: &mut TcpStream, message: &[u8]) {
     assert_eq!(answer, message);
 }
 
-/// Waits without connecting: that would count as a knock.
-async fn until_listening(address: SocketAddr) {
+/// Waits without connecting: that would count as a knock. Each look takes the
+/// port for an instant, and an agent that tries then only does again at its
+/// next check. `false`: nothing listens.
+async fn is_listening_soon(address: SocketAddr) -> bool {
     for _ in 0..200 {
         if TcpListener::bind(address).await.is_err() {
-            return;
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("nothing listens on {address}");
+    false
 }
 
 async fn assert_cut(tcp: &mut TcpStream) {
@@ -531,7 +533,7 @@ async fn the_resolves_of_two_workstations_reach_each_other() {
     lea.set_resolve(true);
     lea.wait_tunnel(TunnelState::Open).await;
     lea.open().await;
-    until_listening(theirs).await;
+    assert!(is_listening_soon(theirs).await, "nothing on {theirs}");
     // Tom does not have the library: his Resolve is not bothered.
     assert_reset(theirs).await;
     let nobody = tokio::time::timeout(Duration::from_millis(200), resolve.accept()).await;
@@ -663,15 +665,24 @@ async fn the_relay_is_enough() {
 async fn resolve_finds_its_library_at_its_very_start() {
     let database = Database::start().await;
     let server = Server::start(Some(database.address), false).await;
-    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let library = free.local_addr().unwrap();
-    drop(free);
-    // Nobody looks for Resolve again during this test.
-    let check = Duration::from_secs(3600);
-    let role = MachineRole::Workstation;
-    let lea = Agent::join_on(&server, "lea", 1, role, library, check).await;
-    lea.wait_tunnel(TunnelState::WaitingForResolve).await;
-    until_listening(library).await;
+    let mut ready = None;
+    for id in 1..=5 {
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let library = free.local_addr().unwrap();
+        drop(free);
+        // Nobody looks for Resolve again during this test.
+        let check = Duration::from_secs(3600);
+        let role = MachineRole::Workstation;
+        let lea = Agent::join_on(&server, "lea", id, role, library, check).await;
+        lea.wait_tunnel(TunnelState::WaitingForResolve).await;
+        if is_listening_soon(library).await {
+            ready = Some(lea);
+            break;
+        }
+        // Our look, or another program, had the port when the agent tried.
+        lea.stop().await;
+    }
+    let lea = ready.expect("the agent never listens");
 
     lea.set_resolve(true);
     let mut tcp = lea.open().await;
