@@ -65,10 +65,9 @@ Full documentation is on the **[Wiki](https://github.com/JulesMellot/Banc/wiki)*
 [CLI Reference](https://github.com/JulesMellot/Banc/wiki/CLI-Reference) ·
 [FAQ & Limitations](https://github.com/JulesMellot/Banc/wiki/FAQ-and-Limitations)
 
-## Early testers wanted
+## Help test Banc
 
-> [!WARNING]
-> **Banc has not yet been tested with a real DaVinci Resolve installation or by a real team.** Everything is implemented and passes automated tests, and the [real-machine checks](docs/ROADMAP.md#7-what-only-a-person-can-do) are next. Use copies of projects and keep your usual backups.
+Banc runs with DaVinci Resolve Studio on macOS and Windows: the shared library, live collaboration between a Mac and a PC over a direct link, a NAS depot, and review links. It is still young, so keep your usual backups.
 
 If you want to help test Banc on macOS, Windows, Linux, or a Synology/QNAP NAS:
 - Pick an item from the [manual test checklist](docs/ROADMAP.md#7-what-only-a-person-can-do).
