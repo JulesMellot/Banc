@@ -499,6 +499,8 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `GET /api/v1/admin/safety?after=` | yes | Copies per project, files that are not safe, 50 at a time and worst first (`next` gives `after`), disks of the machines. See [above](#can-something-be-lost-today) |
 | `GET /api/v1/admin/depots` | yes | The depots: connected, last seen, disk. See [what a depot holds](#what-a-depot-holds) |
 | `GET /api/v1/admin/depots/{id}/space` | yes | What takes the space, per project and per class, and what is expected but absent. `depot_unknown` |
+| `GET /api/v1/admin/depot-updates` | yes | Server target version, running versions, availability and ten most recent requests per depot |
+| `POST /api/v1/admin/depot-updates` | yes | Queue the server version (`target`) for eligible depot IDs (`machines`). Each depot polls over its authenticated control connection |
 | `GET /api/v1/admin/depots/{id}/files` | yes | A folder (`project`, `folder`, `versions`), or a list of files (`search`, `absent`), 200 lines at a time (`sort`, `desc`, `after`) |
 | `GET /api/v1/admin/depots/{id}/file` | yes | A file (`project`, and `path` or `version`): state, who has it, last check |
 | `GET /api/v1/admin/traffic` | yes | Bytes received each month by each way, and what the server sent |

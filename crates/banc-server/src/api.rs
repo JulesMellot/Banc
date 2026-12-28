@@ -63,6 +63,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/admin/invites/{id}/revoke", post(revoke_invite))
         .route("/api/v1/admin/machines", get(list_machines))
+        .route(
+            "/api/v1/admin/depot-updates",
+            get(crate::depot_updates::list).post(crate::depot_updates::queue),
+        )
         .route("/api/v1/admin/cache", get(cache_summary))
         .route("/api/v1/admin/projects", get(list_projects))
         .route(

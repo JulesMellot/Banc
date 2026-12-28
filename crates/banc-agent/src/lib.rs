@@ -504,6 +504,7 @@ async fn serve(
                 // Never ends by itself.
                 break Ok(());
             }
+            () = update::depot::follow(&shared, &link), if enrolled.machine_role == MachineRole::Depot => {}
             () = services => break Ok(()),
             () = tunnel::run(&bound, &enrolled, &shared, &link, &config.tunnel), if enrolled.machine_role != MachineRole::Depot => {
                 // Never ends by itself.

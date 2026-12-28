@@ -14,6 +14,7 @@
 //! open. It waits here, and is installed the same way.
 
 pub mod apply;
+pub mod depot;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -381,7 +382,14 @@ async fn fetch_description(
     site: &str,
 ) -> anyhow::Result<Option<SignedRelease>> {
     let url = format!("{site}/latest/download/update.json");
-    let mut response = client.get(&url).send().await?;
+    description_at(client, &url).await
+}
+
+async fn description_at(
+    client: &reqwest::Client,
+    url: &str,
+) -> anyhow::Result<Option<SignedRelease>> {
+    let mut response = client.get(url).send().await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -495,7 +503,7 @@ mod tests {
     use super::*;
 
     /// A download site: serves these paths, 404 for the others.
-    fn site(pages: HashMap<String, Vec<u8>>) -> String {
+    pub(super) fn site(pages: HashMap<String, Vec<u8>>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let pages = Arc::new(pages);
@@ -521,7 +529,7 @@ mod tests {
         format!("http://{address}")
     }
 
-    fn release_file(content: &[u8]) -> ReleaseFile {
+    pub(super) fn release_file(content: &[u8]) -> ReleaseFile {
         ReleaseFile {
             path: "banc-agent".to_owned(),
             asset: "linux-x86_64.agent".to_owned(),

@@ -235,6 +235,30 @@ export interface AdminKey {
   fingerprint: string | null;
 }
 
+export interface DepotUpdates {
+  target: string;
+  depots: {
+    machine: number;
+    installed: string;
+    managed: boolean;
+    available: boolean;
+    history: {
+      id: number;
+      requested_at: number;
+      finished_at: number | null;
+      target: string;
+      phase:
+        | 'queued'
+        | 'downloading'
+        | 'waiting'
+        | 'restarting'
+        | 'installed'
+        | 'failed'
+        | 'rolled_back';
+    }[];
+  }[];
+}
+
 export interface Machine {
   id: number;
   name: string;
@@ -912,6 +936,9 @@ export function client(
       request<void>('POST', '/api/v1/admin/diagnostics', issue),
     diagnostics: (filter: DiagnosticFilter) => request<Journal>('GET', diagnosticsUrl(filter)),
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
+    depotUpdates: () => request<DepotUpdates>('GET', '/api/v1/admin/depot-updates'),
+    updateDepots: (machines: number[], target: string) =>
+      request<void>('POST', '/api/v1/admin/depot-updates', { machines, target }),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
     cache: () => request<CacheSummary>('GET', '/api/v1/admin/cache'),
     safety: (after?: string) =>

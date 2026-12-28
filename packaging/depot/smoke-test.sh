@@ -120,6 +120,13 @@ $compose up -d
 wait_for 60 "the depot does not join" connected depot
 depot banc-agent status | grep -q '"machine_role": "depot"' || fail "joined with another role"
 
+managed() {
+  curl -fsS -H "Cookie: $cookie" "$api/admin/depot-updates" | grep -q '"managed":true'
+}
+wait_for 30 "the supervisor does not report to the admin" managed
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "$json" -d '{"machines":[1],"target":"1.0.0"}' "$api/admin/depot-updates")" = 401 ] ||
+  fail "a visitor could request an update"
+
 # A workstation is the same agent with another invitation.
 # start <name> <invitation> [option of docker run...]
 start() {
@@ -159,7 +166,7 @@ depot cat /proc/1/environ | tr '\0' '\n' | grep -q '^BANC_' &&
 secret=$(echo "$link" | sed 's/.*[?&]k=\([^&]*\).*/\1/')
 $compose logs --no-color 2>&1 | grep -Fq "$secret" && fail "the invitation is in the logs"
 depot grep -rFq "$secret" /var/lib/banc/logs && fail "the invitation is in the log files"
-# It does not replace its own program, even when asked.
+# The local workstation command cannot bypass the admin queue.
 update=$(depot banc-agent update || true)
 echo "$update" | grep -q updates_unavailable || fail "the depot can update itself: $update"
 
