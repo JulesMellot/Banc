@@ -19,6 +19,9 @@ pub const PAGE: usize = 64;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
+    DepotUpdate {
+        report: Option<DepotReport>,
+    },
     Diagnostics {
         events: Vec<Event>,
     },
@@ -146,6 +149,9 @@ pub struct Source {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
+    DepotUpdate {
+        job: Option<DepotJob>,
+    },
     Ok,
     Refused,
     Retry,
@@ -200,4 +206,28 @@ pub enum Reply {
     Collaborators {
         team: crate::collaborators::Team,
     },
+}
+
+/// A server can select a version, never a URL, executable or command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepotJob {
+    pub id: i64,
+    pub target: crate::update::Version,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DepotReport {
+    pub job: DepotJob,
+    pub phase: DepotPhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepotPhase {
+    Downloading,
+    Waiting,
+    Restarting,
+    Installed,
+    Failed,
+    RolledBack,
 }

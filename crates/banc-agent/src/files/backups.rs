@@ -153,6 +153,8 @@ impl Files {
         let Reply::Latest { offer: Some(offer) } = self.tell_backup(Request::Latest).await? else {
             return Ok(());
         };
+        // Keep the depot running through a backup, including its confirmation.
+        let _busy = self.sending.start();
         let hash = offer.hash;
         banc_platform::fs::ensure_private_dir(&self.backups)?;
         let kept = list(&self.backups)?;

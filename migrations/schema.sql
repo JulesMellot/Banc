@@ -94,6 +94,24 @@ CREATE TABLE damaged_copies (
     PRIMARY KEY (blob_id, machine_id)
 ) WITHOUT ROWID;
 
+CREATE TABLE depot_supervisors (
+    machine_id INTEGER PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE
+);
+
+CREATE TABLE depot_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    admin_id INTEGER NOT NULL,
+    requested_at INTEGER NOT NULL,
+    target TEXT NOT NULL,
+    phase TEXT NOT NULL DEFAULT 'queued',
+    finished_at INTEGER
+);
+
+CREATE INDEX depot_update_history ON depot_updates(machine_id, id);
+
+CREATE UNIQUE INDEX one_depot_update ON depot_updates(machine_id) WHERE finished_at IS NULL;
+
 CREATE TABLE diagnostics (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     received_at INTEGER NOT NULL,

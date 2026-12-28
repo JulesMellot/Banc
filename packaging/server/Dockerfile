@@ -44,7 +44,7 @@ FROM debian:trixie-slim AS depot
 LABEL org.opencontainers.image.source="https://github.com/JulesMellot/Banc"
 # The agent checks the server's certificate against the system's authorities.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 # /run/banc is open to every account, like /tmp: on a NAS, `user:` may name the
 # owner of the shared folder that holds the volume.

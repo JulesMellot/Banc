@@ -47,6 +47,9 @@ fn main() -> ExitCode {
 }
 
 fn start() -> anyhow::Result<u32> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("depot-supervise")) {
+        return client_runtime()?.block_on(update::depot::supervise(Path::new("/var/lib/banc")));
+    }
     // `lexopt` repeats the message in the error's cause: keep only the
     // text.
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;

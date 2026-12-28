@@ -82,4 +82,4 @@ else
   say "not in a team yet: set BANC_INVITE, or run \`banc-agent enroll '<link>'\` in this container."
 fi
 
-exec banc-agent --state-dir "$state" --log-dir "$state/logs" --stderr
+exec /usr/bin/tini -g -- banc-agent depot-supervise

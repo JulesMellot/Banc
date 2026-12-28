@@ -158,7 +158,8 @@ S'il est vraiment perdu, révoquez-le, puis installez-en un nouveau. Laissez les
 ## Mettre à jour
 
 - _Les postes_ : chaque personne clique sur **Installer la mise à jour**. La page de chaque machine, dans **Équipe**, montre sa version. Un poste trop ancien ne voit pas les nouveaux projets : l'accueil le nomme.
-- _Le serveur et le NAS_ ne se mettent pas à jour seuls : [serveur](../../packaging/server/README.md#updating), [NAS](../../packaging/depot/README.md#updating). Mettez-les à jour ensemble, avant les postes. La version du serveur est en bas du menu, avec sa date dans **Réglages**. L'**Accueil** le dit quand un poste est plus récent que lui.
+- _Le serveur._ Mettez à jour le [serveur](../../packaging/server/README.md#updating) avant les NAS et les postes. Sa version est en bas du menu, avec sa date dans **Réglages**.
+- _Les NAS._ Dans **Équipe**, sous **NAS et machines de rendu**, cliquez sur **Mettre à jour** ou **Tout mettre à jour**. Un NAS hors ligne reçoit la demande à sa reconnexion. Banc attend la fin des transferts et des sauvegardes, puis redémarre. Si la nouvelle version ne se reconnecte pas dans les deux minutes, la précédente reprend la main. Pour un ancien NAS, [actualisez son image Docker](../../packaging/depot/README.md#updating) une première fois en gardant son volume.
 
 ## En cas de problème
 

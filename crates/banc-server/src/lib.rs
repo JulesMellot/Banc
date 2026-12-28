@@ -16,6 +16,7 @@ pub mod control;
 pub mod damage;
 pub mod db;
 pub mod depot;
+mod depot_updates;
 pub mod depots;
 pub mod diagnostics;
 pub mod erasure;

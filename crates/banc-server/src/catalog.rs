@@ -143,6 +143,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             state.collaborators.moved(id);
         }
         Request::Calling => state.connections.discovery.expect_call(key),
+        Request::DepotUpdate { report } => {
+            if machine.role != MachineRole::Depot {
+                return Ok(Reply::Refused);
+            }
+            return Ok(Reply::DepotUpdate {
+                job: crate::depot_updates::poll(&db, id, report, now)?,
+            });
+        }
         Request::Collaborators { elsewhere } => {
             let addresses = |key: &PublicKey| state.connections.addresses(key);
             return state
