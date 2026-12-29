@@ -73,6 +73,10 @@ DaVinci Resolve (in the session of a person, with a screen)
                                those of Banc; --export <n> chooses the export
       --start <place>          where the export begins, if its file does not
                                say: a time code, or `timeline` for its start
+  proxies <project>            the clips made from the proxies of a camera that
+                               still wait for their originals, and why; --link
+                               gives them even if the framing of a timeline
+                               may change
   bridge-check                 try on the open Resolve what Banc relies on
 
 Options
@@ -216,6 +220,10 @@ pub enum Command {
         export: Option<i64>,
         start: Option<String>,
     },
+    Proxies {
+        name: String,
+        link: bool,
+    },
     BridgeCheck,
     Enroll {
         invite: InviteInput,
@@ -238,7 +246,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 22] = [
+const COMMANDS: [(&str, &[&str]); 23] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -274,6 +282,7 @@ const COMMANDS: [(&str, &[&str]); 22] = [
         "review",
         &["add", "remove", "export", "start", "volume", "yes"],
     ),
+    ("proxies", &["link", "volume", "yes"]),
     ("bridge-check", &["yes"]),
 ];
 
@@ -335,7 +344,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                     "yes" => options.yes = true,
                     "follow" | "originals" | "freed" | "plan" | "close-project" | "fetch-freed"
                     | "leave-freed" | "publish" | "resolve" | "resume" | "forget" | "done"
-                    | "add" | "remove" => {}
+                    | "add" | "remove" | "link" => {}
                     "set" => {
                         let text = parser.value()?.string()?;
                         let wrong = || format!("--set {text}: write 2=D03/CamB or 2=audio");
@@ -538,6 +547,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
             export,
             start,
         },
+        "proxies" => Command::Proxies {
+            name: needs(project)?,
+            link: is_given("link"),
+        },
         _ => Command::BridgeCheck,
     };
     if let Some(word) = words.next() {
@@ -591,6 +604,13 @@ mod tests {
                 },
             ),
             (vec!["free", "Film"], Command::Free { name: film() }),
+            (
+                vec!["proxies", "Film", "--link"],
+                Command::Proxies {
+                    name: film(),
+                    link: true,
+                },
+            ),
             (vec!["bridge-check"], Command::BridgeCheck),
             (vec![], Command::Help),
             (vec!["help"], Command::Help),

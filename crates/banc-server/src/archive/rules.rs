@@ -215,6 +215,16 @@ mod tests {
             )
         };
         assert_eq!(agreed(2, true), Ok(()));
+        // One more clip on its proxy than what they read.
+        let mut small = ready();
+        small.on_proxies = 3;
+        for (on_proxies, may) in [(3, Ok(())), (2, Err(Refused::NotAgreed))] {
+            let agreed = Agreed {
+                on_proxies,
+                ..Agreed::default()
+            };
+            assert_eq!(may_archive(&small, agreed), may);
+        }
         for (lost, without_version) in [(1, true), (2, false), (0, false)] {
             assert_eq!(agreed(lost, without_version), Err(Refused::NotAgreed));
         }
