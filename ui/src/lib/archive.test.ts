@@ -20,6 +20,7 @@ function standing(change: Partial<ArchiveStanding> = {}): ArchiveStanding {
     rendering: 0,
     open: [],
     version: { state: 'not_needed' },
+    on_proxies: 0,
     queued: 0,
     away: [],
     ...change,
@@ -78,6 +79,9 @@ describe('archiving a project', () => {
       'lost',
       'without_version',
     ]);
+    const small = toAgree(standing({ on_proxies: 3 }));
+    expect(small.map((one) => one.what)).toEqual(['on_proxies']);
+    expect(small[0]?.note.values).toEqual({ n: 3 });
     const key = (version: ArchiveStanding['version']) =>
       toAgree(standing({ version })).map((one) => one.note.key);
     expect(key(unsure)).toEqual(['archive.version_unsure']);
@@ -104,9 +108,10 @@ describe('archiving a project', () => {
 describe('what the server is told', () => {
   it('gives the number of lost contents that was read, and only once agreed', () => {
     const lost = { files: 2, bytes: 5, names: [] };
-    const all = { lost: true, without_version: true };
-    expect(agreement(standing({ lost }), all)).toEqual({ lost: 2, without_version: true });
-    const none = { lost: false, without_version: false };
-    expect(agreement(standing({ lost }), none)).toEqual({ lost: 0, without_version: false });
+    const now = standing({ lost, on_proxies: 3 });
+    const all = { lost: true, without_version: true, on_proxies: true };
+    expect(agreement(now, all)).toEqual({ lost: 2, without_version: true, on_proxies: 3 });
+    const none = { lost: false, without_version: false, on_proxies: false };
+    expect(agreement(now, none)).toEqual({ lost: 0, without_version: false, on_proxies: 0 });
   });
 });

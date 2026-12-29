@@ -4,6 +4,7 @@
 //! (`tests/contract.rs`). A test arranges [`FakeBridge::world`] directly,
 //! as a user would in Resolve.
 
+mod links;
 mod media;
 mod renders;
 mod review;
@@ -20,6 +21,7 @@ use crate::bridge::{
     ResolveInfo, SettingOutcome, SettingResult, Settled, Setup, Sourced, Sources, Swap, Target,
     TimelineSources, TrackKind, Watch, CLIPS_PER_CALL, RENDERS_PER_CALL,
 };
+use crate::links::{LinkOriginals, Linking};
 use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
@@ -65,6 +67,15 @@ pub struct World {
     /// The only clip that it is about.
     #[serde(default)]
     pub fault_clip: Option<String>,
+    /// This version of Resolve has no `LinkFullResolutionMedia`.
+    #[serde(default)]
+    pub no_full_link: bool,
+    /// What a person set in the inspector of every item, as `CropLeft`.
+    #[serde(default)]
+    pub framing: BTreeMap<String, i32>,
+    /// Every item has a grade.
+    #[serde(default)]
+    pub graded: bool,
     /// A colleague holds the bins: nothing can be added.
     pub bins_locked: bool,
     /// Names of the media that Resolve does not read.
@@ -234,6 +245,9 @@ impl Default for World {
             no_import: false,
             replace_fault: None,
             fault_clip: None,
+            no_full_link: false,
+            framing: BTreeMap::new(),
+            graded: false,
             bins_locked: false,
             unreadable: Vec::new(),
             selected: Vec::new(),
@@ -481,6 +495,7 @@ impl Project {
                 percent: (!job.silent).then_some(job.percent),
                 failed: job.failed,
                 took_ms: job.took_ms,
+                on_proxies: None,
             })
             .collect();
         jobs.drain(..jobs.len().saturating_sub(RENDERS_PER_CALL));
@@ -664,7 +679,14 @@ impl Bridge for FakeBridge {
             observation.review_shown = project.review_shown();
         }
         if let Some(finished) = watch.renders.filter(|_| !world.no_render_list) {
-            observation.renders = Some(project.render_queue(finished, world.rendering.is_some()));
+            let mut queue = project.render_queue(finished, world.rendering.is_some());
+            for job in &mut queue.jobs {
+                let new = watch.counted.is_some_and(|known| !known.contains(&job.id));
+                if new && job.percent.is_some_and(|percent| percent > 0) {
+                    job.on_proxies = project.on_proxies(&job.timeline);
+                }
+            }
+            observation.renders = Some(queue);
         }
         Ok(observation)
     }
@@ -902,6 +924,11 @@ impl Bridge for FakeBridge {
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
         self.calls += 1;
         self.world.attach_proxies(order)
+    }
+
+    fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError> {
+        self.calls += 1;
+        self.world.link_originals(order)
     }
 
     fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {

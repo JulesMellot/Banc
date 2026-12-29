@@ -255,6 +255,7 @@ contract!(
     images_that_are_there_one_by_one_stay_so,
     assets_come_into_the_bins_of_their_folders,
     the_clips_that_use_rushes,
+    a_proxy_and_its_original_are_one_clip,
 );
 
 fn nothing_is_done_in_another_project(case: &mut dyn Case) {
@@ -1131,4 +1132,46 @@ fn nothing_more_once_the_person_opens_another_project() {
     let mut case = again(&first, Some("leaves_after:2"));
     assert!(case.bridge.import_rushes(&bench.import(&CARD)).is_err());
     assert_eq!(case.calls().len(), 2, "{:?}", case.calls());
+}
+
+fn a_proxy_and_its_original_are_one_clip(case: &mut dyn Case) {
+    const PROXY: &str = "Rushes/D03/CamA/Proxy/A001.mp4";
+    const ORIGINAL: &str = "Rushes/D03/CamA/A001.mov";
+    let bench = Bench::new(case);
+    bench.write(PROXY);
+    let order = |folder: &str, file: &str| {
+        let mut order = bench.import(&[]);
+        order.folders[0].folder = bench.at(folder);
+        order.folders[0].deep = !folder.ends_with("Proxy");
+        order.folders[0].files = vec![file.to_owned()];
+        order.folders[0].fresh = vec![file.to_owned()];
+        order
+    };
+    let proxies = order("Rushes/D03/CamA/Proxy", PROXY);
+    let done = imported(case, &proxies);
+    assert_eq!((done.imported, done.there), (1, vec![PROXY.to_owned()]));
+    // In the bin of its card.
+    assert_eq!(in_bin(&case.world()), ["A001.mp4"]);
+
+    // The team was not told of it: the original makes no second clip.
+    bench.write(ORIGINAL);
+    let done = imported(case, &order("Rushes/D03/CamA", ORIGINAL));
+    assert_eq!(
+        (done.imported, done.proxied),
+        (0, vec![ORIGINAL.to_owned()])
+    );
+    assert_eq!(done.there, [PROXY.to_lowercase()]);
+    assert_eq!(in_bin(&case.world()), ["A001.mp4"]);
+
+    // The reverse: the clip has its original, whichever system wrote it.
+    case.change(&|world| {
+        let root = &mut world.projects[0].root;
+        let days = root.bins.iter_mut().filter(|bin| bin.name == "D03");
+        let clips = days.flat_map(|day| &mut day.bins[0].clips);
+        clips.for_each(|clip| {
+            clip.path = Some(r"B:\Film\Rushes\D03\CamA\A001.mov".to_owned());
+        });
+    });
+    let done = imported(case, &proxies);
+    assert_eq!((done.imported, done.apart), (0, vec![PROXY.to_owned()]));
 }

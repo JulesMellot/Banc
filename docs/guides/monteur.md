@@ -117,7 +117,16 @@ Vous n'avez rien à importer. Quand le projet est ouvert dans Resolve, Banc rang
 
 - _Un plan que vous supprimez, déplacez ou renommez_ reste comme vous l'avez laissé, chez toute l'équipe.
 - _Pour un gros projet_, cela peut durer. Continuez à travailler : Resolve se fige parfois quelques secondes. Sous **Dans Resolve**, vous voyez où il en est et vous pouvez l'**Arrêter**, puis **Reprendre le rangement**.
-- _Des rushes manquent ?_ S'ils ne sont pas sur votre poste, Banc nomme leurs dossiers. Un poste qui les a les range quand il ouvre le projet.
+- _Des rushes manquent ?_ S'ils ne sont pas sur votre poste et n'ont pas de proxy, Banc nomme leurs dossiers. Un poste qui les a les range quand il ouvre le projet.
+
+### Monter avant d'avoir les originaux
+
+Certaines caméras font leurs propres proxys, qui arrivent souvent bien avant les rushes. Banc les range aussitôt dans Resolve, et vous montez dessus. Quand un poste qui a les originaux ouvre le projet, Banc les met sous les mêmes plans, sans toucher à vos timelines.
+
+- _Combien il en reste_ : c'est écrit sous **Dans Resolve**. Avant une version finale, cliquez sur **Récupérer ceux de la timeline**, en face des rushes, puis laissez le projet ouvert.
+- _Cadre ou son différent_ : une caméra peut filmer plus large que son proxy. Si vous utilisez déjà ces plans, Banc les nomme et attend. **Relier quand même** le fait pour tous : regardez ensuite vos cadrages.
+- _Étalonné sur un proxy_ : Banc nomme ces plans une fois l'original en place. Vérifiez leur couleur.
+- _Un rendu fait sur des proxys_ a leur qualité. Banc vous prévient quand il commence, le marque dans **Exports**, et ne l'accepte pas dans la file de rendus.
 
 **Faire les proxys** fait ceux qui manquent. Cette fois, Resolve est inutilisable pendant ce temps.
 

@@ -19,6 +19,8 @@ pub(super) struct Fake {
     pub(super) held: bool,
     /// What the server was told.
     pub(super) noted: Vec<String>,
+    /// The proxies that it was told to have been replaced.
+    pub(super) replaced: Vec<String>,
     pub(super) offline: bool,
     pub(super) available: u64,
     pub(super) present: bool,
@@ -54,7 +56,18 @@ impl Desk for Fake {
         for unit in &mut found.units {
             unit.fresh.retain(|path| !self.noted.contains(path));
         }
+        found
+            .links
+            .retain(|one| !self.replaced.contains(&one.proxy));
         Ok(found)
+    }
+
+    fn replaced(&mut self, _: i64, proxies: &[String]) -> Result<(), String> {
+        if self.offline {
+            return Err("offline".to_owned());
+        }
+        self.replaced.extend_from_slice(proxies);
+        Ok(())
     }
 
     fn note(&mut self, _: i64, paths: &[String]) -> Result<(), String> {
@@ -127,6 +140,7 @@ impl Fake {
             turn: None,
             held: false,
             noted: Vec::new(),
+            replaced: Vec::new(),
             offline: false,
             available: 1 << 40,
             present: true,

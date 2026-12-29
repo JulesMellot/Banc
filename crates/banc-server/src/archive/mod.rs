@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::projects::{next_change, refused};
 use crate::store::{log_event, Actor, MachineRow, Result};
-use crate::{presence, renders};
+use crate::{in_resolve, presence, renders};
 
 pub(crate) mod api;
 pub mod rules;
@@ -41,9 +41,11 @@ pub(crate) fn target(request: &Request) -> Option<(i64, bool)> {
         | Request::OpenInResolve { project }
         | Request::ImportTurn { project, .. }
         | Request::InResolve { project, .. }
+        | Request::ProxiesReplaced { project, .. }
         | Request::LinkResolve { project, .. } => Some((*project, true)),
         Request::Files { project, .. }
         | Request::NotInResolve { project, .. }
+        | Request::ProxyClips { project, .. }
         | Request::Reviews { project, .. }
         | Request::ReviewComments { project, .. }
         | Request::Browse { project, .. }
@@ -206,6 +208,7 @@ pub(crate) fn standing(
         }
     }
     let (queued, rendering) = renders::of_project(db, project)?;
+    let on_proxies = in_resolve::on_proxies(db, project)?;
     Ok(Some(Standing {
         waiting,
         missing,
@@ -213,6 +216,7 @@ pub(crate) fn standing(
         rendering,
         open: inside,
         version: final_version(db, project)?,
+        on_proxies,
         queued,
         away,
     }))

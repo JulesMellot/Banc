@@ -150,6 +150,9 @@
               {#if file.timeline}
                 <br /><small>{t('renders.timeline', { timeline: file.timeline })}</small>
               {/if}
+              {#if file.on_proxies}
+                <br /><small class="warn">{t('renders.on_proxies', { n: file.on_proxies })}</small>
+              {/if}
             </td>
             <td
               class="muted"

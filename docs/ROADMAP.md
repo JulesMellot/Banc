@@ -100,6 +100,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.21 | Offload a project, files that come by themselves | 3.2, 3.6, 8.2 | L | agent, session, `banc-proto`, `ui` |
 | 8.22 | Numbered folders | 8.7, 8.18 | M | proto, server, agent, session, scripts, `ui` |
 | 8.23 | Rushes left to the NAS on purpose | 8.1, 8.15, 8.21 | S | server, `ui` |
+| 8.25 | Edit on camera proxies | 8.7, 8.18, 8.21 | L | proto, server, agent, session, `banc-resolve`, scripts, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -563,6 +564,14 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Built**: the server [remembers the release](server.md#can-something-be-lost-today) that left a content to the depots alone, and forgets it when a workstation has the content again. The first page, the list of files, the projects and the pages of the NAS say the same thing. A silent or damaged depot brings the alert back.
 - **Watch**: rushes freed before this version stay an alert, since nobody wrote down why. Fetching them on a workstation and freeing them again settles it.
 
+### 8.25 Edit on camera proxies
+
+- **Asked by the user** (2026-12-29): on a shoot, the proxies made by the camera reach the editor long before the originals. Edit on them at once, then get the originals under the same clips.
+- **Built**: [clips made from the proxies](ingest.md#clips-on-their-proxies), by themselves and once for the team; the originals linked as soon as a workstation with the project open has them, proven before and after; the count in the window and in `banc proxies`; renders, the queue and the archive that say it.
+- **Decided**: an original of another shape or with other sounds waits for a person as soon as a timeline uses its clip. A render of the queue from proxies is refused, not marked.
+- **Watch**: the effect of `LinkFullResolutionMedia` is documented nowhere. The check `link_originals` of the self-test tells it, and until then the fallback is what protects.
+- **By hand**: `banc-session bridge-check`, check `link_originals`, on each system, then a card of a camera that films open gate with its own proxies.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -624,6 +633,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.21 Offload a project, files that come by themselves
 - [x] 8.22 Numbered folders
 - [x] 8.23 Rushes left to the NAS on purpose
+- [x] 8.25 Edit on camera proxies
 
 ## 7. What only a person can do
 

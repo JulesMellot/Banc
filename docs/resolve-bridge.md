@@ -24,6 +24,7 @@ pub trait Bridge: Send {
     fn follow_proxy(&mut self, order: &FollowProxy) -> Result<Following, BridgeError>;
     fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError>;
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
+    fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError>;
     fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError>;
     fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError>;
     fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError>;
@@ -40,7 +41,7 @@ pub trait Bridge: Send {
 | `project_withheld` | a project of a local database is open, or one that nobody can place during a render | |
 | `clips`, `more_clips` | clips not in the index given: identifier, name, path | `Watch::clips` |
 | `timeline` | items of the current timeline: track, start, end, source range, clip, path | `Watch::timeline` |
-| `renders` | whether Resolve renders, the identifiers of the queue, and for the jobs not known to be over: timeline, file, percentage, whether there is an error, duration | `Watch::renders` |
+| `renders` | whether Resolve renders, the identifiers of the queue, and for the jobs not known to be over: timeline, file, percentage, whether there is an error, duration. With `Watch::counted`, how many clips of the timeline [are on their proxies](#originals-for-clips-on-their-proxies), read once per job, as soon as it renders | `Watch::renders` |
 | `review_shown` | the current timeline, if a track shows [drawings of a review](#comments-of-a-review) | `Watch::renders` |
 
 `renders` is absent if this Resolve does not tell, or in a form that Banc does not know. It is never to be taken for an empty queue. The status text is translated, so the bridge does not pass it on.
@@ -189,6 +190,18 @@ For each clip it reads every timeline of the project, and keeps the items that u
 | `Unchecked` | the project closed before the comparison |
 
 The outcomes can be fewer than the clips: after 60 seconds, or a difference, the others were not tried. `replace_command` in the self-test tells how a real Resolve behaves.
+
+### Originals for clips on their proxies
+
+`link_originals` (`links.py`, `banc_resolve::links`) gives clips made [from the proxies of a camera](ingest.md#clips-on-their-proxies) their originals, with the proxy linked. `replace` assumes the same content and cannot serve: here the size, the format and the colors differ on purpose, and the rest must be proven.
+
+1. Resolve reads both files in a bin of its own (`Banc originals`): same number of frames, frame rate and start timecode, or `Different`.
+2. **The shape**: with another ratio, pixel aspect ratio, or other sound tracks, or in a project that does not fit clips to the frame, a clip used in a timeline is a `Doubt`. Nothing is done unless `agreed`.
+3. `LinkFullResolutionMedia`, if this Resolve has it (20 and later). If it is missing, or did not leave the clip on its original with its proxy: `ReplaceClip`, then `LinkProxyMedia`.
+4. The path and the proxy are read back. Every timeline is compared as in `replace`, with the zoom, position and crop of its items when Resolve gives them, and all that a person gave to the clip. What the file itself says (size, format, codec) may change, and only to the values that Resolve read in step 1.
+5. One difference: the clip goes back on its proxy, and is compared again.
+
+Groups grow as in `replace`, up to 10, the first clip alone. `graded` names the clips whose items have a grade. The outcomes are those of `Swap`, with `Linked`, `Different`, `Doubt` and `Unreadable`; `Undone` and `NotUndone` stop the rest. `link_originals` in the self-test tells how a real Resolve behaves.
 
 ### All the media of a project
 

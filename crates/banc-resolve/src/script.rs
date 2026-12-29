@@ -23,6 +23,7 @@ use crate::bridge::{
     Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
     RENDERS_PER_CALL,
 };
+use crate::links::{LinkOriginals, Linking};
 use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
@@ -57,6 +58,7 @@ type Module = (&'static str, &'static str);
 const BRIDGE: Module = ("bridge", include_str!("../../../resolve-scripts/bridge.py"));
 const RUSHES: Module = ("rushes", include_str!("../../../resolve-scripts/rushes.py"));
 const MEDIA: Module = ("media", include_str!("../../../resolve-scripts/media.py"));
+const LINKS: Module = ("links", include_str!("../../../resolve-scripts/links.py"));
 const RENDERS: Module = (
     "renders",
     include_str!("../../../resolve-scripts/renders.py"),
@@ -165,7 +167,7 @@ impl ScriptBridge {
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
         self.call(
-            &[BRIDGE, RUSHES, REVIEW, RENDERS, MEDIA, BRIDGE_CHECK],
+            &[BRIDGE, RUSHES, REVIEW, RENDERS, MEDIA, LINKS, BRIDGE_CHECK],
             &json!({}),
             CHECK_LIMIT,
         )
@@ -412,7 +414,11 @@ impl Bridge for ScriptBridge {
             request["clips"]["limit"] = json!(CLIPS_PER_CALL);
         }
         if let Some(finished) = watch.renders {
-            request["renders"] = json!({ "finished": finished, "limit": RENDERS_PER_CALL });
+            request["renders"] = json!({
+                "finished": finished,
+                "limit": RENDERS_PER_CALL,
+                "counted": watch.counted,
+            });
         }
         self.ask(&request)
     }
@@ -485,6 +491,13 @@ impl Bridge for ScriptBridge {
 
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
         self.ask_rushes("attach_proxies", order, self.settings.open_limit)
+    }
+
+    fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!("link_originals");
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, MEDIA, LINKS], &request, limit)?)
     }
 
     fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {

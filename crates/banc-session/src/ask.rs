@@ -124,6 +124,10 @@ fn ask(
         .sources
         .ok_or_else(|| missing("timeline_missing", [&wish.timeline]))?;
     let originals = desk.originals(volume, name, &sources).map_err(error)?;
+    // The machine that renders would refuse them, hours later.
+    if !originals.on_proxies.is_empty() {
+        return Err(missing("on_proxies", originals.on_proxies));
+    }
     let lost = if wish.own_only {
         originals.missing()
     } else {
@@ -423,6 +427,15 @@ mod tests {
             Answer::Asked { .. }
         ));
         assert!(fake.orders[0].own_only);
+
+        // Never from the proxies of a camera without saying it.
+        let mut small = Fake::new();
+        small.originals.on_proxies = vec!["Rushes/D01/Proxy/A001.mp4".to_owned()];
+        for own_only in [true, false] {
+            let expected = missing("on_proxies", ["A001.mp4"]);
+            assert_eq!(small.answer(Some(wish(own_only))), expected);
+        }
+        small.assert_nothing_asked();
 
         fake.originals.retired = vec!["Rushes/D01/B001.mov".to_owned()];
         let expected = missing("originals_missing", ["B001.mov"]);
