@@ -100,6 +100,10 @@ pub(super) fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
     open(Command::new("/usr/bin/open").arg(path))
 }
 
+pub(super) fn show_file(path: &std::path::Path) -> std::io::Result<()> {
+    open(Command::new("/usr/bin/open").arg("-R").arg(path))
+}
+
 fn open(command: &mut Command) -> std::io::Result<()> {
     let status = command.status()?;
     if status.success() {

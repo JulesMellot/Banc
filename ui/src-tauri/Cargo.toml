@@ -28,6 +28,7 @@ tauri-build = { version = "2.8.0", features = [] }
 anyhow = "1.0.104"
 banc-platform = { path = "../../crates/banc-platform", features = ["clipboard"] }
 banc-proto = { path = "../../crates/banc-proto" }
+percent-encoding = "2.3.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 # From 0.23.48 on, rustls deprecates its ring provider for want of post-quantum
 # algorithms. aws-lc-rs is C to compile on each system: a choice of its own.

@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::io::Error;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
@@ -140,6 +141,16 @@ pub(super) fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
     } else {
         Err(Error::last_os_error())
     }
+}
+
+/// The Explorer reads its command line itself, and always ends with an error.
+/// No name of a file holds a quote.
+pub(super) fn show_file(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+
+    let argument = format!("/select,\"{}\"", path.display());
+    let mut child = Command::new("explorer.exe").raw_arg(argument).spawn()?;
+    child.wait().map(drop)
 }
 
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {

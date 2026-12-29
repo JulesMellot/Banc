@@ -14,6 +14,7 @@ import type {
 } from './api';
 import type { ExistingAnswer, ExistingStep } from './existing';
 import { foldersOf } from './folders';
+import type { Clip } from './find';
 import type { Keep } from './keep';
 import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
@@ -1292,6 +1293,9 @@ export function commands(call: Invoke = invoke) {
       run<OpenResult>('project_open', { name, closeProject, freed }),
     /** What the project holds and what is here. Only looks. */
     media: (name: string) => run<Media>('project_media', { name }),
+    /** Every clip of the project, with what it is found by. Only looks. */
+    clips: (name: string) => run<Clip[]>('project_clips', { name }),
+    showClip: (name: string, path: string) => run<void>('clip_show', { name, path }),
     /** Chooses what this workstation keeps, and follows it. */
     keepProject: (name: string, keep: Keep) => run<SyncReport>('project_keep', { name, keep }),
     volumeSpace: (names: string[]) => run<VolumeSpace | null>('volume_space', { names }),

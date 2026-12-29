@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::ResolveFact;
@@ -101,6 +101,48 @@ pub(super) fn open_installer(path: &Path) -> std::io::Result<()> {
     super::start_detached(path)
 }
 
+/// The common file managers answer to this name and select the file. The
+/// others open its folder.
+pub(super) fn show_file(path: &Path) -> std::io::Result<()> {
+    let quiet = |command: &mut Command| {
+        let command = command.stdin(Stdio::null()).stdout(Stdio::null());
+        let status = command.stderr(Stdio::null()).status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(status.to_string()))
+        }
+    };
+    let shown = quiet(
+        Command::new("dbus-send")
+            .args(["--session", "--print-reply", "--reply-timeout=5000"])
+            .args(["--dest=org.freedesktop.FileManager1", "--type=method_call"])
+            .arg("/org/freedesktop/FileManager1")
+            .arg("org.freedesktop.FileManager1.ShowItems")
+            .arg(format!("array:string:{}", address(path)))
+            .arg("string:"),
+    );
+    shown.or_else(|_| {
+        let folder = path.parent().unwrap_or(path);
+        quiet(Command::new("xdg-open").arg(folder))
+    })
+}
+
+/// `file:///a%20b`. A comma would begin another file for `dbus-send`.
+fn address(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut text = "file://".to_owned();
+    for byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(byte) {
+            text.push(char::from(*byte));
+        } else {
+            text.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    text
+}
+
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
@@ -124,6 +166,13 @@ pub(super) fn python_interpreters() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_holds_one_file() {
+        let path = Path::new("/media/Banc/Été, d'abord/A 1.mov");
+        let expected = "file:///media/Banc/%C3%89t%C3%A9%2C%20d%27abord/A%201.mov";
+        assert_eq!(address(path), expected);
+    }
 
     #[test]
     fn a_session_is_unused_only_when_it_says_so() {
