@@ -225,6 +225,15 @@ pub(super) fn candidates() -> Result<Vec<Candidate>> {
     Ok(letters().filter_map(|root| candidate(&root)).collect())
 }
 
+pub(super) fn plugged() -> Vec<PathBuf> {
+    let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+    let is_system = |root: &String| root.trim_end_matches('\\').eq_ignore_ascii_case(&system);
+    letters()
+        .filter(|root| !is_system(root) && is_local_drive(root))
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// Whether `root`, such as `C:\`, is a disk of this machine.
 pub(crate) fn is_local_drive(root: &str) -> bool {
     [FIXED, REMOVABLE].contains(&drive_type(root))

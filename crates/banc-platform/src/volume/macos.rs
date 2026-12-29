@@ -78,6 +78,10 @@ fn read(args: &[&str]) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+pub(super) fn plugged() -> Vec<PathBuf> {
+    super::mounted_in(&[Path::new("/Volumes")])
+}
+
 pub(super) fn candidates() -> Result<Vec<Candidate>> {
     let list = read(&["apfs", "list", "-plist"])?;
     let containers = apfs::containers(&list);

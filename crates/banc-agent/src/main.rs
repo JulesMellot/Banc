@@ -992,6 +992,7 @@ async fn run_ingest(
             camera,
         } => move_card(socket, name, volume, (&folder, day, &camera)).await,
         args::IngestAction::SendRushes => send_rushes(socket, name, volume).await,
+        args::IngestAction::Cards => plugged_cards(socket, name, volume).await,
     };
     let (line, code) = match result {
         Ok(line) => (line, 0),
@@ -1019,6 +1020,17 @@ async fn plan_card(
         "type": "destination",
         "destination": destination,
     }))
+}
+
+async fn plugged_cards(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let (found, volume, team) = place_for_cards(socket, name, volume).await?;
+    let tops = banc_platform::volume::plugged();
+    let cards = project::plugged::cards(&volume, &found, &team, &tops)?;
+    Ok(serde_json::json!({ "type": "cards", "cards": cards }))
 }
 
 async fn send_rushes(

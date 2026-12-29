@@ -141,6 +141,7 @@ mod tests {
             tunnel: banc_proto::local::TunnelState::default(),
             latency_ms: None,
             ways: None,
+            to_depot: None,
             volume: banc_proto::local::VolumeStatus::default(),
         }
     }

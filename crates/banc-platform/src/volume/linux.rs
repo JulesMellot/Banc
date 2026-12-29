@@ -188,6 +188,10 @@ fn kind_of(blocks: &Path, name: &str, depth: u8) -> Option<(Kind, bool)> {
     Some((kind, internal))
 }
 
+pub(super) fn plugged() -> Vec<PathBuf> {
+    super::mounted_in(&[Path::new("/media"), Path::new("/run/media")])
+}
+
 pub(super) fn candidates() -> Result<Vec<Candidate>> {
     let uuids = uuids();
     let mut mounts = mounts()?;

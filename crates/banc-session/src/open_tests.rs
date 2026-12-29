@@ -117,6 +117,7 @@ fn workstation() -> Fake {
             tunnel: TunnelState::Open,
             latency_ms: None,
             ways: None,
+            to_depot: None,
             volume: banc_proto::local::VolumeStatus::default(),
         },
         syncs: Vec::new(),

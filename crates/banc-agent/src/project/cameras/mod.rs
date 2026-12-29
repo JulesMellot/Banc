@@ -211,6 +211,19 @@ pub fn is_clip_at_top(path: &str) -> bool {
         })
 }
 
+/// Whether the first names of a disk are those of a card: the folders at its
+/// top with what is right in them, and the files beside. A quick look, before
+/// anyone reads all of it.
+pub fn may_be_a_card(folders: &BTreeMap<String, Vec<String>>, files: &[String]) -> bool {
+    let beside = || files.iter().map(String::as_str);
+    files.iter().any(|file| is_clip_at_top(file))
+        || folders.iter().any(|(name, inside)| {
+            let private = name.eq_ignore_ascii_case(super::sort::PRIVATE);
+            is_card_folder_with(name, inside.iter(), beside())
+                || (private && inside.iter().any(|name| is_card_folder(name)))
+        })
+}
+
 /// The family that most clips of a card have the names of. The first one of
 /// the file wins between two.
 pub fn family_of<'a>(paths: impl Iterator<Item = &'a str>) -> Option<&'static Camera> {
