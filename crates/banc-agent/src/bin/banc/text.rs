@@ -111,6 +111,8 @@ pub fn error(code: &str, message: &str) -> String {
         "ingest_empty" => "There is no file to copy there.",
         "ingest_running" => "Files are already being copied into this project.",
         "ingest_place" => "This day or this camera cannot be: a day from 1 to 999, a camera of 1 to 8 letters or digits.",
+        "ingest_published" => "The team already has files of this card: it stays where it is.",
+        "ingest_unknown" => "No card was copied on this machine into this folder. `banc cards <project>` names them.",
         "ingest_source" if message.is_empty() => "The source cannot be read.",
         "volume_missing" => "The disk of the projects is not there. Plug it in, then try again.",
         _ if message.is_empty() => return format!("error `{code}`"),

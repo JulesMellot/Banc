@@ -23,6 +23,7 @@ use super::ingest::assets::{self, Asset, Likely, Places};
 use super::ingest::{self, folder_of_reports, Destination, Here, Order, Outcome, Problem};
 use super::ingest::{plan::fits, plan::is_from_the_system, Progress, Team};
 use super::keep::check_here;
+use super::shoot::{self, Decision};
 use super::sort::{self, target, DayFrom, Dropped, Goes, Group, Guess, Kind};
 use super::{check_open, folder_of, is_clutter, ProjectError, Report, Result, Stamp};
 
@@ -500,6 +501,39 @@ impl Sorted {
             groups,
         })
     }
+}
+
+/// What to do of a folder that a person chose as a card. Only looks.
+pub fn card(
+    volume: &Path,
+    project: &Project,
+    source: &Path,
+    team: &Team,
+) -> Result<(PathBuf, Decision)> {
+    let wish = Wish {
+        sources: vec![source.to_owned()],
+        ..Wish::default()
+    };
+    let sorted = Sorted::new(volume, project, &wish, team)?;
+    let in_banc = |left: &LeftOut| left.reason == Reason::InBanc;
+    if sorted.drops.left_out.iter().any(in_banc) {
+        let message = "the source and the Banc volume are in one another";
+        return Err(ProjectError::new("ingest_source_inside", message));
+    }
+    let Some(drop) = sorted.drops.dropped.first() else {
+        return Err(ProjectError::new("ingest_empty", "no file to copy"));
+    };
+    let groups: Vec<Group> = sorted.groups.into_iter().map(|(group, _)| group).collect();
+    let cameras = ingest::cameras(volume, project, team)?;
+    let mut decision = shoot::decide(&sorted.drops.dropped, &groups, &cameras);
+    let source = match &decision {
+        Decision::Copy { root, .. } | Decision::Ask { root, .. } => inside(&drop.root, root),
+        Decision::Choose => drop.root.clone(),
+    };
+    if let Decision::Ask { question, .. } = &mut decision {
+        question.source.clone_from(&source);
+    }
+    Ok((source, decision))
 }
 
 /// What a copy would do. Only looks.

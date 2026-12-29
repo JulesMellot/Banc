@@ -5,7 +5,8 @@
 //!
 //! Every file is in exactly one group. What is only a guess says so, and the
 //! person has the last word. A card is recognized by the folders that cameras
-//! make. The rest of the kinds follow the lists of [`super::consolidate`].
+//! make ([`super::cameras`]). The rest of the kinds follow the lists of
+//! [`super::consolidate`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -15,29 +16,23 @@ use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::valid_path;
 use serde::{Deserialize, Serialize};
 
-use super::consolidate::{clean, AUDIO, CAMERA, CAMERA_FOLDERS, GRAPHICS, VIDEO};
+use super::cameras::{self, called_in, is_card_folder, is_companion, letter_in, split};
+use super::consolidate::{clean, AUDIO, CAMERA, GRAPHICS, VIDEO};
 use super::originals::same;
 use super::Stamp;
 
-/// Folders that cameras make at the top of a card, besides
-/// [`CAMERA_FOLDERS`].
-const CARD_FOLDERS: &[&str] = &["avf_info", "bpav", "dcim", "mp_root", "pana_grp"];
 /// Holds one of the others.
 pub(super) const PRIVATE: &str = "private";
 /// Formats of one file per image: each clip has its folder.
 const FRAMES: &[&str] = &["ari", "arx", "dng"];
-/// What cameras write beside a clip.
-const COMPANIONS: &[&str] = &["ale", "lrf", "lrv", "sidecar", "srt", "thm", "xml"];
 /// Words of a folder that holds rushes.
 const RUSHES: &[&str] = &["dailies", "footage", "rush", "rushes", "tournage"];
-/// Cameras that people name by their kind.
-const NAMED: &[&str] = &["dji", "drone", "gopro"];
 /// How far above what was dropped a name still says something.
 const ABOVE: usize = 4;
 /// A larger number is a camera (D850), not a day of shooting.
 const LAST_DAY: u16 = 99;
 /// Dates before 2005 come from a camera whose clock was never set.
-const FIRST_DATE: i64 = 12_784;
+pub(super) const FIRST_DATE: i64 = 12_784;
 /// A shooting day ends at 3:00 UTC, in the middle of the night in Europe.
 const NIGHT: u64 = 3 * 3600;
 
@@ -213,15 +208,35 @@ pub fn sort(dropped: &[Dropped], days: &Days) -> Vec<Group> {
     groups
 }
 
+/// Whether everything in this [`Kind::Card`] comes from a camera, so that
+/// nobody has to look at it before the copy. The disk of someone may have a
+/// `DCIM` too, or a clip that they left at its top.
+pub fn is_only_a_card(drop: &Dropped, group: &Group) -> bool {
+    let sorter = Sorter::new(drop, group.dropped);
+    let own: Vec<String> = sorter.folders[&group.root]
+        .iter()
+        .filter(|name| {
+            let made = sorter.is_made_by_a_camera(&group.root, name);
+            made || lower(name).ends_with(".rdm") || lower(name).ends_with(".rdc")
+        })
+        .map(|name| join(&group.root, name))
+        .collect();
+    let paths = || group.files.iter().map(|(_, path)| path.as_str());
+    let places = cameras::places(paths());
+    group.kind == Kind::Card
+        && paths()
+            .filter(|path| has(VIDEO, path) || has(CAMERA, path))
+            .all(|path| {
+                own.iter().any(|folder| is_in(path, folder))
+                    || cameras::read_name(parts(path).0).is_some()
+                    || places.of(path) != path
+            })
+}
+
 // ----------------------------------------------------------------- one drop
 
 fn lower(name: &str) -> String {
     name.to_lowercase()
-}
-
-/// The folder of a path, and its name.
-fn split(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
 }
 
 fn join(folder: &str, name: &str) -> String {
@@ -248,11 +263,6 @@ fn parts(path: &str) -> (&str, String) {
 
 pub(super) fn has(list: &[&str], path: &str) -> bool {
     list.contains(&&*parts(path).1)
-}
-
-pub(super) fn is_card_folder(name: &str) -> bool {
-    let name = lower(name);
-    CAMERA_FOLDERS.contains(&&*name) || CARD_FOLDERS.contains(&&*name)
 }
 
 struct Sorter<'a> {
@@ -330,24 +340,13 @@ impl<'a> Sorter<'a> {
     }
 
     fn is_made_by_a_camera(&self, folder: &str, name: &str) -> bool {
-        let below = |wanted: &dyn Fn(&str) -> bool| {
-            let names = &self.folders[&join(folder, name)];
-            names.iter().any(|name| wanted(&lower(name)))
-        };
-        match lower(name).as_str() {
-            // Applications of macOS have such a folder too.
-            "contents" => below(&|name| name == "clip" || name.starts_with("clips0")),
-            PRIVATE => below(&is_card_folder),
-            // An XDCAM disc.
-            "clip" => {
-                let index = |file: &str| {
-                    let (at, name) = split(file);
-                    at == folder && name.eq_ignore_ascii_case("mediapro.xml")
-                };
-                self.drop.files.keys().any(|file| index(file))
-            }
-            name => is_card_folder(name),
+        let inside = &self.folders[&join(folder, name)];
+        if lower(name) == PRIVATE {
+            return inside.iter().any(|name| is_card_folder(name));
         }
+        let files = self.drop.files.keys().map(|file| split(file));
+        let beside = files.filter(|(at, _)| *at == folder).map(|(_, name)| name);
+        cameras::is_card_folder_with(name, inside.iter(), beside)
     }
 
     /// The tops of the cards, none inside another.
@@ -416,14 +415,16 @@ impl<'a> Sorter<'a> {
         }
         // A card or a disk of a camera that makes no folder: all of it is
         // footage, right at its top.
-        let is_footage = |path: &&str| has(CAMERA, path);
-        let at_top = |path: &&str| split(path).0.is_empty();
+        let at_top = |path: &&str| {
+            // A magazine and a clip of RED are folders.
+            let first = lower(path.split('/').next().unwrap_or_default());
+            let folder = first.ends_with(".rdm") || first.ends_with(".rdc");
+            (has(CAMERA, path) && (folder || split(path).0.is_empty()))
+                || cameras::is_clip_at_top(path)
+        };
         if self.drop.is_disk
             && self.left.len() == self.drop.files.len()
-            && self
-                .left
-                .iter()
-                .any(|path| is_footage(path) && at_top(path))
+            && self.left.iter().any(at_top)
             && !self.left.iter().any(|p| has(AUDIO, p) || has(GRAPHICS, p))
         {
             groups.extend(self.take(Kind::Card, "", |_| true));
@@ -498,7 +499,9 @@ impl<'a> Sorter<'a> {
         if self.is_piece() {
             return Some(Guess::Piece);
         }
-        let named = videos.iter().filter(|path| is_camera_name(parts(path).0));
+        let named = videos
+            .iter()
+            .filter(|path| cameras::read_name(parts(path).0).is_some());
         let described = videos.iter().any(|path| {
             let stem = parts(path).0;
             let beside = |file: &&str| {
@@ -571,35 +574,7 @@ fn is_beside(path: &str, folder: &str, clips: &[&str]) -> bool {
             .iter()
             .any(|clip| name.starts_with(&lower(parts(clip).0)))
     };
-    (formats && has(VIDEO, path)) || (has(COMPANIONS, path) && of_a_clip())
-}
-
-/// The names that cameras give: `C0001`, `DJI_0001`, `A001C003`...
-fn is_camera_name(stem: &str) -> bool {
-    let name = stem.to_ascii_uppercase();
-    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
-    let numbered = |prefix: &str, least: usize| {
-        name.strip_prefix(prefix)
-            .is_some_and(|rest| digits(rest) >= least)
-    };
-    let known = [
-        ("C", 4),
-        ("DSC", 4),
-        ("DSC_", 4),
-        ("GH", 6),
-        ("GOPR", 4),
-        ("GP", 6),
-        ("GX", 6),
-        ("IMG_", 4),
-        ("MAH", 4),
-        ("MVI_", 4),
-        ("P", 7),
-        ("PXL_", 8),
-        ("VID_", 8),
-    ];
-    known.iter().any(|(prefix, least)| numbered(prefix, *least))
-        || name.starts_with("DJI_")
-        || (reel(stem).is_some() && name[4..].trim_start_matches('_').starts_with('C'))
+    (formats && has(VIDEO, path)) || (is_companion(path) && of_a_clip())
 }
 
 // ---------------------------------------------------------- day and camera
@@ -633,16 +608,6 @@ fn day_in(name: &str) -> Option<u16> {
     })
 }
 
-/// The letter of a reel: `A001`, `B002_0312XY`, `A001C003`.
-fn reel(name: &str) -> Option<char> {
-    let bytes = name.as_bytes();
-    let letter = char::from(*bytes.first()?);
-    let is_reel = letter.is_ascii_alphabetic()
-        && bytes.get(1..4)?.iter().all(u8::is_ascii_digit)
-        && !bytes.get(4).is_some_and(u8::is_ascii_digit);
-    is_reel.then_some(letter)
-}
-
 /// The camera that a name says: `CamA`, `Caméra 2`, `B-cam`, `GoPro`, `A001`.
 fn camera_in(name: &str) -> Option<String> {
     let words = words(name);
@@ -667,10 +632,9 @@ fn camera_in(name: &str) -> Option<String> {
                 _ => {}
             }
         }
-        let named = NAMED.iter().find(|named| word.contains(**named));
-        named.map(|named| named.to_uppercase())
+        called_in(word)
     });
-    said.or_else(|| reel(name).map(|letter| letter.to_uppercase().to_string()))
+    said.or_else(|| letter_in(name))
 }
 
 fn names<'a>(drop: &'a Dropped, folder: &'a str) -> impl Iterator<Item = &'a str> {
@@ -700,23 +664,20 @@ fn propose(dropped: &[Dropped], days: &Days, groups: &mut [Group]) {
                 // `DCIM/100GOPRO`.
                 let folders: BTreeSet<&str> = clips().map(|path| split(path).0).collect();
                 let mut names = folders.iter().flat_map(|folder| folder.split('/'));
-                names.find_map(|name| {
-                    let name = lower(name);
-                    let named = NAMED.iter().find(|named| name.contains(**named));
-                    named.map(|named| named.to_uppercase())
-                })
+                names.find_map(called_in)
             })
             .or_else(|| {
-                let letters: BTreeSet<Option<char>> =
-                    clips().map(|path| reel(split(path).1)).collect();
-                match letters.first() {
-                    Some(Some(letter)) if letters.len() == 1 => {
-                        Some(letter.to_uppercase().to_string())
-                    }
-                    _ => None,
-                }
+                let letters: BTreeSet<Option<String>> =
+                    clips().map(|path| letter_in(parts(path).0)).collect();
+                letters
+                    .first()
+                    .cloned()
+                    .flatten()
+                    .filter(|_| letters.len() == 1)
             });
-        let date = clips().filter_map(|path| date_of(drop.files[path])).min();
+        let date = clips()
+            .filter_map(|path| cameras::date_of(path, drop.files[path]))
+            .min();
         let day = names(drop, &group.root).find_map(day_in);
         dates.push(date);
         // Such a folder must exist.

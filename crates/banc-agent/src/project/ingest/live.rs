@@ -6,6 +6,7 @@
 //! does not leave here, because the server is away or for any other reason,
 //! leaves with the synchronization that follows the copy, or a later one.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -56,8 +57,8 @@ pub async fn copy(
                 &order,
                 &team,
                 progress,
-                |report, file| {
-                    let _ = verified.send((report.to_owned(), file.clone()));
+                |lock, report, file| {
+                    let _ = verified.send((lock.clone(), report.to_owned(), file.clone()));
                 },
             )
         })
@@ -91,8 +92,8 @@ struct Sender {
 }
 
 impl Sender {
-    async fn run(self, mut files: UnboundedReceiver<(PathBuf, Copied)>) {
-        while let Some((report, file)) = files.recv().await {
+    async fn run(self, mut files: UnboundedReceiver<(Arc<File>, PathBuf, Copied)>) {
+        while let Some((_lock, report, file)) = files.recv().await {
             if self.idle || self.over.load(Ordering::Relaxed) {
                 return;
             }

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use banc_agent::package;
+use banc_agent::project::shoot::Decision;
 use banc_agent::project::{
     self, bring, consolidate, existing, free, hand_over, ingest, media, originals,
 };
@@ -110,6 +111,12 @@ fn start() -> anyhow::Result<u32> {
         } => {
             let socket = socket.unwrap_or_else(paths::agent_socket);
             client_runtime()?.block_on(run_ingest(&socket, &project, volume, action))
+        }
+        args::Command::ListCard { folder } => {
+            let listing = project::cameras::listing(&folder)
+                .with_context(|| format!("reading {}", folder.display()))?;
+            print(&listing)?;
+            Ok(0)
         }
         args::Command::Drop {
             project,
@@ -954,6 +961,15 @@ async fn run_ingest(
                 ingest_card(socket, name, volume, &order).await
             }
         }
+        args::IngestAction::Auto {
+            source,
+            rushes_later,
+        } => shoot_card(socket, name, volume, &source, rushes_later).await,
+        args::IngestAction::Move {
+            folder,
+            day,
+            camera,
+        } => move_card(socket, name, volume, (&folder, day, &camera)).await,
         args::IngestAction::SendRushes => send_rushes(socket, name, volume).await,
     };
     let (line, code) = match result {
@@ -1006,19 +1022,89 @@ async fn send_rushes(
     }))
 }
 
-async fn ingest_card(
+/// The copy in one click. Nothing is copied when a person has to say
+/// something first: the answer comes back with a day and a camera.
+async fn shoot_card(
     socket: &Path,
     name: &str,
     volume: Option<PathBuf>,
-    order: &ingest::Order,
+    source: &Path,
+    rushes_later: bool,
 ) -> Result<serde_json::Value, project::ProjectError> {
+    let (found, volume, team) = place_for_cards(socket, name, volume).await?;
+    let (source, decision) = bring::card(&volume, &found, source, &team)?;
+    let (day, camera) = match decision {
+        Decision::Copy { day, camera, .. } => (day, camera),
+        Decision::Ask { question, .. } => {
+            return Ok(
+                serde_json::json!({ "type": "question", "ingest": { "question": question } }),
+            );
+        }
+        Decision::Choose => {
+            return Ok(serde_json::json!({ "type": "choose", "ingest": { "choose": true } }))
+        }
+    };
+    let order = ingest::Order {
+        rushes_later,
+        ..ingest::Order::card(source, day, camera)
+    };
+    copy_card(socket, (&found, &volume, &team), &order).await
+}
+
+async fn move_card(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    to: (&str, u16, &str),
+) -> Result<serde_json::Value, project::ProjectError> {
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let found = project::find(socket, name).await?;
+    let team = ingest::Team::fetch(socket, &volume, &found).await?;
+    let folder = ingest::move_to(&volume, &found, to, &team)?;
+    let synced = publish_copies(socket, &volume, &found).await;
+    Ok(serde_json::json!({
+        "type": "done",
+        "ingest": {
+            "refused": [],
+            "stopped": false,
+            "folder": folder,
+            "publish_error": synced.err().map(|error| error.code),
+        },
+    }))
+}
+
+async fn place_for_cards(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+) -> Result<(banc_proto::project::Project, PathBuf, ingest::Team), project::ProjectError> {
     let found = project::find(socket, name).await?;
     let volume = match volume {
         Some(volume) => volume,
         None => project::volume(socket, Creation::Preferred).await?,
     };
     let team = ingest::Team::fetch(socket, &volume, &found).await?;
-    let outcome = ingest::copy_live(&volume, &found, order, &team, |progress| {
+    Ok((found, volume, team))
+}
+
+async fn ingest_card(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    order: &ingest::Order,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let (found, volume, team) = place_for_cards(socket, name, volume).await?;
+    copy_card(socket, (&found, &volume, &team), order).await
+}
+
+async fn copy_card(
+    socket: &Path,
+    (found, volume, team): (&banc_proto::project::Project, &Path, &ingest::Team),
+    order: &ingest::Order,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let destination = ingest::destination(volume, found, order, team)?;
+    say("destination", &destination);
+    let outcome = ingest::copy_live(volume, found, order, team, |progress| {
         say("copy", &progress);
     })
     .await?;
@@ -1027,13 +1113,14 @@ async fn ingest_card(
         return Ok(serde_json::json!({ "type": "done", "ingest": ingest }));
     }
     // What was copied before a stop goes to the team too.
-    let synced = publish_copies(socket, &volume, &found).await;
+    let synced = publish_copies(socket, volume, found).await;
     // The copy is done, whatever happened to the publication.
     Ok(serde_json::json!({
         "type": "done",
         "ingest": {
             "refused": [],
             "stopped": outcome == ingest::Outcome::Stopped,
+            "folder": destination.folder,
             "publish_error": synced.err().map(|error| error.code),
         },
     }))

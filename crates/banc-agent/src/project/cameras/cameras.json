@@ -1,0 +1,188 @@
+[
+  {
+    "id": "blackmagic",
+    "name": "Blackmagic Design",
+    "models": "PYXIS, URSA Cine, URSA Mini, Pocket Cinema Camera",
+    "source": "PYXIS manual, pages 18, 80 and 82 (file naming, proxies on by default as H.264 .MP4 with the same name, stills in Stills). Pocket Cinema Camera manual, 'File Naming Convention'.",
+    "unconfirmed": "The manual does not say in which folder the proxies are: both beside the clip and in a Proxy folder are accepted.",
+    "at_top": true,
+    "clips": ["braw", "mov", "dng"],
+    "names": [
+      "{camera:1}{reel:3}_{month:2}{day:2}{hour:2}{minute:2}_C{clip:3+}",
+      "{camera:1}{reel:3}_{month:2}{day:2}{hour:2}{minute:2}_S{clip:3+}",
+      "{any:*}_{year:4}-{month:2}-{day:2}_{hour:2}{minute:2}_C{clip:4}"
+    ],
+    "companions": ["sidecar"],
+    "proxies": [
+      { "folder": ".", "extensions": ["mp4"], "originals": ["braw"] },
+      { "folder": "Proxy", "extensions": ["mp4"], "originals": ["braw"] }
+    ]
+  },
+  {
+    "id": "sony",
+    "name": "Sony",
+    "models": "FX3, FX6, FX9, FR7, Alpha, XDCAM",
+    "source": "Help guides of the FR7 and FX5, 'Proxy Recording': /PRIVATE/XDROOT/Sub and /PRIVATE/M4ROOT/SUB (without PRIVATE on CFexpress A), clip name plus S03, .MP4. FR7, 'Clip Name Format'.",
+    "unconfirmed": "The guides read do not name the folder of the clips. A clip folder named after the camera and the reel instead of M4ROOT is not recognized.",
+    "folders": [
+      { "name": "m4root", "whole": true },
+      { "name": "xdroot", "whole": true },
+      { "name": "bpav" },
+      { "name": "avf_info" },
+      { "name": "mp_root" },
+      { "name": "clip", "beside_file": "mediapro.xml" }
+    ],
+    "clips": ["mp4", "mxf"],
+    "names": [
+      "C{clip:4+}*",
+      "MAH{clip:4+}*",
+      "DSC{clip:4+}*",
+      "{camera:1}{reel:3}C{clip:3}_{year:2}{month:2}{day:2}{any:2}"
+    ],
+    "companions": ["xml"],
+    "proxies": [
+      { "folder": "../Sub", "suffix": "S03", "extensions": ["mp4"], "originals": ["mp4", "mxf"] }
+    ]
+  },
+  {
+    "id": "panasonic",
+    "name": "Panasonic",
+    "models": "Lumix GH7, S5II, VariCam, P2",
+    "source": "Manuals of the DC-GH7 and DC-S5M2, 'Proxy Recording': same file name, folder xxx_PRXY, on card slot 2.",
+    "unconfirmed": "The proxy folder of the 'CINE Style' names, which ends with S. The extension of the proxy is not in the manual.",
+    "folders": [
+      { "name": "dcim" },
+      { "name": "pana_grp" },
+      { "name": "contents", "with_folder": ["clip", "clips0*"] }
+    ],
+    "clips": ["mov", "mp4", "mxf", "rw2"],
+    "names": ["P{clip:7+}*"],
+    "proxies": [
+      { "folder": "../*_PRXY", "extensions": ["mov", "mp4"], "originals": ["mov", "mp4"], "other_card": true }
+    ]
+  },
+  {
+    "id": "canon",
+    "name": "Canon",
+    "models": "Cinema EOS, XF, EOS R",
+    "source": "EOS R1 manual, 'File Naming' and 'Selecting Cards for Recording/Playback': a proxy has the name of its movie plus _Proxy, on card 2. The order of the fields of a Cinema EOS name comes from names that users quote.",
+    "unconfirmed": "The proxies of the Cinema EOS and of the R5 C: users report another name (MVIP0196.MP4) for some settings. Not linked.",
+    "folders": [
+      { "name": "dcim" },
+      { "name": "contents", "with_folder": ["clip", "clips0*"] }
+    ],
+    "clips": ["mxf", "crm", "mp4", "mov"],
+    "names": [
+      "MVI_{clip:4+}*",
+      "{camera:1}{reel:3}C{clip:3}_{year:2}{month:2}{day:2}{any:2}_*",
+      "{camera:2}{reel:4}C{clip:3}{any:1}{year:2}{month:2}{day:2}_*",
+      "{camera:2}{reel:4}D{clip:3}{any:1}{year:2}{month:2}{day:2}_*"
+    ],
+    "proxies": [
+      { "folder": ".", "suffix": "_Proxy", "extensions": ["mp4"], "originals": ["mp4", "crm"], "other_card": true }
+    ]
+  },
+  {
+    "id": "arri",
+    "name": "ARRI",
+    "models": "ALEXA 35, ALEXA Mini LF, AMIRA",
+    "source": "ALEXA 35 user manual, 'Clip Naming Scheme'. ALEXA Mini names from the examples of Codex and Avid (A004C022_200121_JK4L).",
+    "unconfirmed": "These cameras make no proxy that the manual describes.",
+    "at_top": true,
+    "clips": ["mxf", "mov", "ari", "arx"],
+    "names": [
+      "{camera:2}{reel:4}C{clip:3}_{year:2}{month:2}{day:2}_{hour:2}{minute:2}{second:2}_*",
+      "{camera:1}{reel:3}C{clip:3}_{year:2}{month:2}{day:2}_*"
+    ],
+    "companions": ["ale", "xml"]
+  },
+  {
+    "id": "red",
+    "name": "RED",
+    "models": "DSMC2, DSMC3, KOMODO",
+    "source": "RED Media Operation Guide, 'Clip Naming Convention', and REDCINE-X PRO guide, 'R3D File Structure' (.RDM, .RDC, .R3D).",
+    "unconfirmed": "The ProRes .mov that a DSMC2 writes in the .RDC folder: the guide does not call it a proxy. Not linked.",
+    "at_top": true,
+    "clips": ["r3d"],
+    "names": ["{camera:1}{reel:3}_C{clip:3}_{month:2}{day:2}{any:2}*"],
+    "companions": ["rmd"]
+  },
+  {
+    "id": "nikon",
+    "name": "Nikon",
+    "models": "Z8, Z9, Z6III, ZR",
+    "source": "Z70, Z5II and ZR manuals, 'File Naming': RAW and proxy share their name, .NEV, .R3D or .MOV and .MP4. ZR, 'Video file naming': clips in CLIPDATA/CLIP.",
+    "unconfirmed": "Two MOV and MP4 of one name are only linked when the name is one of a Nikon.",
+    "folders": [{ "name": "dcim" }, { "name": "clipdata" }],
+    "clips": ["nev", "r3d", "mov", "mp4"],
+    "names": ["DSC_{clip:4+}*", "_DSC{clip:4+}*"],
+    "proxies": [
+      { "folder": ".", "extensions": ["mp4"], "originals": ["nev", "r3d"] },
+      { "folder": ".", "extensions": ["mp4"], "originals": ["mov"], "named": true }
+    ]
+  },
+  {
+    "id": "gopro",
+    "name": "GoPro",
+    "models": "HERO",
+    "source": "GoPro names as described by the camera profiles of Kdenlive: GX/GH and GL, .LRV beside the .MP4.",
+    "unconfirmed": "Resolve may not read an .LRV: it is copied with the card, and never made a proxy.",
+    "folders": [{ "name": "dcim" }],
+    "called": ["gopro"],
+    "clips": ["mp4"],
+    "names": ["GX{clip:6+}*", "GH{clip:6+}*", "GOPR{clip:4+}*", "GP{clip:6+}*"],
+    "companions": ["lrv", "thm"]
+  },
+  {
+    "id": "dji",
+    "name": "DJI",
+    "models": "Mavic, Air, Osmo",
+    "source": "Camera profiles of Kdenlive: .LRF beside the .MP4.",
+    "unconfirmed": "Resolve may not read an .LRF: it is copied with the card, and never made a proxy.",
+    "folders": [{ "name": "dcim" }],
+    "called": ["dji", "drone"],
+    "clips": ["mp4", "mov"],
+    "names": ["DJI_{year:4}{month:2}{day:2}{hour:2}{minute:2}{second:2}_*", "DJI_*"],
+    "companions": ["lrf", "srt"]
+  },
+  {
+    "id": "insta360",
+    "name": "Insta360",
+    "models": "Ace Pro",
+    "source": "Camera profiles of Kdenlive: VID and LRV, .lrv beside the .mp4.",
+    "unconfirmed": "Resolve may not read an .lrv: it is copied with the card, and never made a proxy.",
+    "folders": [{ "name": "dcim" }],
+    "clips": ["mp4"],
+    "names": ["VID_{year:4}{month:2}{day:2}_{hour:2}{minute:2}{second:2}_*"],
+    "companions": ["lrv"]
+  },
+  {
+    "id": "phone",
+    "name": "Phone",
+    "models": "Android, iPhone",
+    "source": "Common names of phones.",
+    "unconfirmed": "No proxy.",
+    "folders": [{ "name": "dcim" }],
+    "clips": ["mp4", "mov"],
+    "names": ["PXL_{year:4}{month:2}{day:2}_*", "PXL_{clip:8+}*", "VID_{clip:8+}*", "IMG_{clip:4+}*"]
+  },
+  {
+    "id": "avchd",
+    "name": "AVCHD",
+    "models": "Camcorders of several brands",
+    "source": "The folders of the AVCHD format.",
+    "unconfirmed": "No proxy. The names have neither a camera nor a date.",
+    "folders": [{ "name": "avchd", "whole": true }, { "name": "bdmv", "whole": true }],
+    "clips": ["mts", "m2ts"]
+  },
+  {
+    "id": "reel",
+    "name": "Any camera with reels",
+    "models": "",
+    "source": "The usual form of a reel: a letter, three digits, then a clip.",
+    "unconfirmed": "No date is read from it.",
+    "clips": ["mov", "mp4", "mxf"],
+    "names": ["{camera:1}{reel:3}C*", "{camera:1}{reel:3}_C*"],
+    "labels": ["{camera:1}{reel:3}*"]
+  }
+]

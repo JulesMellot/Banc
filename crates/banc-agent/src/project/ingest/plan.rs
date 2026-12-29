@@ -1,6 +1,7 @@
 //! What is on the card, and whether all of it can be copied. Nothing is
 //! written before this has the answer.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -11,6 +12,7 @@ use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::{valid_path, Class};
 use serde::{Deserialize, Serialize};
 
+use super::super::cameras::{self, Places};
 use super::super::{is_clutter, Stamp};
 
 /// Of a clip. Cards have small files in common: indexes, settings.
@@ -82,13 +84,15 @@ impl Problem {
 }
 
 /// The files of the source, by their path in it.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Card {
     pub files: BTreeMap<String, Stamp>,
     /// Hidden files and links. They are named to the person, who may know
     /// better.
     pub left_out: Vec<String>,
     pub problems: Vec<Problem>,
+    /// The proxies of the camera go where Resolve finds them.
+    pub places: Places,
 }
 
 /// What macOS, Windows and Linux write by themselves on a card. Nobody
@@ -162,11 +166,42 @@ impl Card {
         Ok(card)
     }
 
+    /// Puts the proxies that the camera made beside their originals.
+    pub fn arranged(mut self) -> Self {
+        self.places = cameras::places(self.files.keys().map(String::as_str));
+        self
+    }
+
+    /// The place of a file, in the folder of the card.
+    pub fn place<'a>(&'a self, path: &'a str) -> &'a str {
+        self.places.of(path)
+    }
+
+    /// The card as this folder has it: older versions of Banc left each proxy
+    /// where the camera had put it, and it does not come twice.
+    pub fn as_in(&self, held: &Held) -> Cow<'_, Self> {
+        let stays = |path: &String| held.files.contains_key(path);
+        if !self.places.moved.keys().any(stays) {
+            return Cow::Borrowed(self);
+        }
+        let mut card = self.clone();
+        let paths: Vec<&str> = self.files.keys().map(String::as_str).collect();
+        card.places.moved.retain(|path, _| !stays(path));
+        card.places.separate(&paths);
+        Cow::Owned(card)
+    }
+
+    /// Whether the source still has the same files.
+    pub fn is_still(&self, other: &Self) -> bool {
+        (&self.files, &self.left_out, &self.problems)
+            == (&other.files, &other.left_out, &other.problems)
+    }
+
     /// The files whose path is too long in this folder.
     pub fn misplaced(&self, folder: &str) -> Vec<Problem> {
         let paths = self.files.keys();
         paths
-            .filter(|path| !valid_path(&format!("{folder}/{path}")))
+            .filter(|path| !valid_path(&format!("{folder}/{}", self.place(path))))
             .map(|path| Problem::new(path, ProblemKind::BadName))
             .collect()
     }
@@ -205,12 +240,13 @@ impl Card {
     /// them while the rushes are copied. Then by name.
     pub fn in_order(&self) -> Vec<(&String, Stamp)> {
         let mut files: Vec<_> = self.files.iter().map(|(path, at)| (path, *at)).collect();
-        files.sort_by_key(|(path, _)| !is_proxy(path));
+        files.sort_by_key(|(path, _)| !is_proxy(self.place(path)));
         files
     }
 
     pub fn proxies(&self) -> usize {
-        self.files.keys().filter(|path| is_proxy(path)).count()
+        let places = self.files.keys().map(|path| self.place(path));
+        places.filter(|path| is_proxy(path)).count()
     }
 
     pub fn bytes(&self) -> u64 {
@@ -233,7 +269,7 @@ impl Taken {
     /// `carte01` and `Carte01` are two folders on Linux only.
     pub fn has_twins(&self, card: &Card, folder: &str) -> bool {
         card.files.keys().any(|path| {
-            let target = format!("{folder}/{path}");
+            let target = format!("{folder}/{}", card.place(path));
             let places = self.0.get(&target.to_lowercase());
             places.is_some_and(|places| places.iter().any(|(place, _)| *place != target))
         })
@@ -245,7 +281,7 @@ impl Taken {
         card.files
             .iter()
             .filter(|(path, stamp)| {
-                let target = format!("{folder}/{path}");
+                let target = format!("{folder}/{}", card.place(path));
                 self.0.get(&target.to_lowercase()).is_some_and(|places| {
                     places
                         .iter()
@@ -286,10 +322,10 @@ impl Held {
         self.disputed |= first.hash.zip(known.hash).is_some_and(differs);
     }
 
-    /// The files of the card that this folder has too.
+    /// The files of the card that this folder has too, by their path on it.
     pub fn common<'a>(&'a self, card: &'a Card) -> impl Iterator<Item = (&'a String, Known)> {
         let paths = card.files.keys();
-        paths.filter_map(|path| Some((path, *self.files.get(path)?)))
+        paths.filter_map(|path| Some((path, *self.files.get(card.place(path))?)))
     }
 
     /// Whether this can be a copy of the card, whole or cut. Their contents
@@ -300,14 +336,15 @@ impl Held {
         if self.disputed || !self.common(card).all(same_size) {
             return false;
         }
-        if card.files.keys().all(|path| self.files.contains_key(path)) {
+        let places: BTreeSet<&str> = card.files.keys().map(|path| card.place(path)).collect();
+        if places.iter().all(|path| self.files.contains_key(*path)) {
             return true;
         }
         // Banc makes proxies too, beside the rushes.
         let foreign = self
             .files
             .keys()
-            .any(|path| !card.files.contains_key(path) && class_of_rush(path) != Class::Proxy);
+            .any(|path| !places.contains(path.as_str()) && class_of_rush(path) != Class::Proxy);
         if foreign {
             return self.shared && self.same_list;
         }

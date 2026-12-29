@@ -80,6 +80,17 @@ Usage:
                                            clip once it is verified, the
                                            proxies of the camera first
              --rushes-later                only send the proxies for now
+  banc-agent ingest [--rushes-later] [--volume <dir>] <project> <folder>
+                                           the same with the day and the camera
+                                           that Banc works out; what it cannot
+                                           know, it asks instead of copying
+  banc-agent ingest --move --day <n> --camera <name> [--volume <dir>] <project> <card>
+                                           put a copied card, such as
+                                           01_RUSHES/D03/CAM_A/CARD_01, under
+                                           another day or camera, as long as
+                                           the team has nothing of it
+  banc-agent list-card <folder>            print the names, sizes and dates of a
+                                           card, and what Banc reads in them
   banc-agent ingest --send-rushes [--volume <dir>] <project>
                                            send the rushes that were held back
   banc-agent ingest --plan --day <n> --camera <name> [--volume <dir>] <project> <folder>
@@ -225,6 +236,16 @@ pub enum IngestAction {
         plan: bool,
         rushes_later: bool,
     },
+    /// The day and the camera are worked out.
+    Auto {
+        source: PathBuf,
+        rushes_later: bool,
+    },
+    Move {
+        folder: String,
+        day: u16,
+        camera: String,
+    },
     /// The rushes held back until now.
     SendRushes,
     Check {
@@ -273,6 +294,9 @@ pub enum Command {
         volume: Option<PathBuf>,
         action: IngestAction,
         socket: Option<PathBuf>,
+    },
+    ListCard {
+        folder: PathBuf,
     },
     Drop {
         project: String,
@@ -325,6 +349,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut plan = false;
     let mut rushes_later = false;
     let mut send_rushes = false;
+    let mut moves = false;
     let mut seen = false;
     let mut news = false;
     let mut template: Option<i64> = None;
@@ -355,6 +380,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("plan") => plan = true,
             Long("rushes-later") => rushes_later = true,
             Long("send-rushes") => send_rushes = true,
+            Long("move") => moves = true,
             Long("template") => template = Some(parser.value()?.parse()?),
             Long("revision") => revision = Some(parser.value()?.parse()?),
             Long("base") => base = Some(parser.value()?.parse()?),
@@ -411,12 +437,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if (day.is_some() || camera.is_some() || check || plan) && !ingests {
         return Err("--day, --camera, --check and --plan go with `ingest`".into());
     }
-    let copies = ingests && !check && !send_rushes;
+    let copies = ingests && !check && !send_rushes && !moves;
     if rushes_later && !copies {
         return Err("--rushes-later goes with the copy of `ingest`".into());
     }
     if send_rushes && (!ingests || check || plan || day.is_some() || camera.is_some()) {
         return Err("--send-rushes goes with `ingest`, alone".into());
+    }
+    if moves && (!ingests || check || plan || send_rushes || day.is_none() || camera.is_none()) {
+        return Err("--move goes with `ingest`, --day and --camera".into());
     }
     if template.is_some() && !project("create") {
         return Err("--template goes with `project create`".into());
@@ -608,8 +637,33 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 },
                 socket,
             }),
-            _ => Err("ingest needs --day and --camera, or --check".into()),
+            (None, None) if !plan => Ok(Command::Ingest {
+                project: project.clone(),
+                volume,
+                action: IngestAction::Auto {
+                    source: source.into(),
+                    rushes_later,
+                },
+                socket,
+            }),
+            _ => Err("--day and --camera go together, and --plan needs them".into()),
         },
+        (Some("ingest"), [project, folder]) => match (day, camera) {
+            (Some(day), Some(camera)) if moves => Ok(Command::Ingest {
+                project: project.clone(),
+                volume,
+                action: IngestAction::Move {
+                    folder: folder.clone(),
+                    day,
+                    camera,
+                },
+                socket,
+            }),
+            _ => Err("--check and --send-rushes take a project only".into()),
+        },
+        (Some("list-card"), [folder]) => Ok(Command::ListCard {
+            folder: folder.into(),
+        }),
         (Some("drop"), [action, project]) => Ok(Command::Drop {
             project: project.clone(),
             volume,
@@ -1085,6 +1139,28 @@ mod tests {
                 socket: None
             }
         );
+        let action = |words: &str| {
+            let words: Vec<&str> = words.split(' ').collect();
+            match parse_args(&words).unwrap() {
+                Command::Ingest { action, .. } => action,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            action("ingest --rushes-later Film /card"),
+            IngestAction::Auto {
+                source: "/card".into(),
+                rushes_later: true,
+            }
+        );
+        assert_eq!(
+            action("ingest --move --day 4 --camera B Film Rushes/D03/CamA/Carte01"),
+            IngestAction::Move {
+                folder: "Rushes/D03/CamA/Carte01".to_owned(),
+                day: 4,
+                camera: "B".to_owned(),
+            }
+        );
         let words = "ingest --day 3 --camera A --rushes-later Film /card";
         let words: Vec<_> = words.split(' ').collect();
         assert!(matches!(
@@ -1132,8 +1208,11 @@ mod tests {
             );
         }
         for args in [
-            &["ingest", "Film", "/card"][..],
-            &["ingest", "--day", "3", "Film", "/card"],
+            &["ingest", "--day", "3", "Film", "/card"][..],
+            &["ingest", "--camera", "A", "Film", "/card"],
+            &["ingest", "--move", "Film", "/card"],
+            &["ingest", "--move", "--day", "3", "--camera", "A", "Film"],
+            &["project", "list", "--move"],
             &["ingest", "--day", "x", "--camera", "A", "Film", "/card"],
             &["ingest", "--day", "3", "--camera", "A", "Film"],
             &["ingest", "--check", "--day", "3", "Film"],
