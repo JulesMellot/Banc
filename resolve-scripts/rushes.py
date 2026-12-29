@@ -32,6 +32,11 @@ NUMBERED = re.compile(r"^(.*?)(\d+)([^\d/]*)$")
 # Numbered images that Banc gives to Resolve as one clip (`runs_of_images`).
 # Programs write these formats. Not JPEG nor raw formats: those are photos.
 SEQUENCE_FORMATS = (".cin", ".dpx", ".exr", ".png", ".tga", ".tif", ".tiff")
+# What a camera writes as one moving picture: `banc_proto::proxies::MOVIES`.
+MOVIES = (
+    *(".avi", ".braw", ".cine", ".crm", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpg"),
+    *(".mts", ".mxf", ".r3d", ".webm"),
+)
 IMAGE = re.compile(r"^(.*?)(\d{4,7})(\.[A-Za-z]+)$")
 SHORTEST_SEQUENCE = 5
 # How cameras, phones and scanners start the names of their pictures.
@@ -304,6 +309,25 @@ class Sorted:
         self.apart = []
         # Not listed by Resolve as media.
         self.unread = []
+        # Originals whose clip is on its proxy: they go into that clip.
+        self.proxied = []
+
+
+def beside(known, entry, folder):
+    """The file of a clip that is this one in its other size, None without one.
+
+    `folder` is that of the other size, seen from the folder of the entry.
+    """
+    if SEQUENCE.match(entry):
+        return None
+    at, _, name = entry.rpartition("/")
+    if folder == "..":
+        at = at.rpartition("/")[0]
+    else:
+        at = f"{at}/{folder}"
+    start = f"{at}/{name.rpartition('.')[0]}."
+    found = (one for one in known.files if one.startswith(start) and one.endswith(MOVIES))
+    return next((one for one in found if "." not in one[len(start) :]), None)
 
 
 def sort_entries(session, part, known):
@@ -330,9 +354,17 @@ def sort_entries(session, part, known):
         new = [fresh[file] for file in files if file in fresh]
         if not new:
             continue
+        is_proxy = bridge.is_on_proxy(entry)
         if known.has(entry):
             found.already += 1
             found.there += new
+        elif is_proxy and beside(known, entry, ".."):
+            # The clip has its original, which the team was not told.
+            found.apart += new
+        elif not is_proxy and entry.endswith(MOVIES) and beside(known, entry, "proxy"):
+            # The same for a clip on its proxy: its mark was not written.
+            found.proxied += new
+            found.there.append(beside(known, entry, "proxy"))
         elif len(new) == len(files):
             found.wanted.append((entry, source))
         else:
@@ -438,7 +470,7 @@ def import_rushes(resolve, request):
         # The bins that colleagues made.
         session.change(session.pool, "RefreshFolders")
     known = Known(session.project, request["roots"])
-    done = {name: [] for name in ("there", "refused", "apart", "unread", "later")}
+    done = {name: [] for name in ("there", "refused", "apart", "unread", "later", "proxied")}
     imported, already, more = 0, 0, False
     glance, ours = None, None
     try:
@@ -451,6 +483,7 @@ def import_rushes(resolve, request):
             done["there"] += found.there
             done["apart"] += found.apart
             done["unread"] += found.unread
+            done["proxied"] += found.proxied
             if not found.wanted:
                 continue
             glance = glance or Glance(session)

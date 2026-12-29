@@ -54,6 +54,11 @@ REVIEW_TRACK = "Banc review"
 REVIEW_PICTURE = re.compile(
     r"/(?:03_)?graphics/banc review/(comment-\d+-\d+x\d+\.png)$", re.IGNORECASE | re.ASCII
 )
+# The file of a clip made from its proxy, in any layout of a project
+# (`banc_proto::proxies`).
+ON_PROXY = re.compile(
+    r"(?:^|/)[0-9]*[ _-]*rush(?:e?s)?/(?:.*/)?proxy/[^/]+$", re.IGNORECASE | re.ASCII
+)
 # From the top, where to look for such a track during an observation.
 REVIEW_DEPTH = 8
 # Outcomes after which no other clip is tried.
@@ -475,13 +480,39 @@ def render_jobs(project):
     return [job for job in listed if isinstance(job, dict) and job.get("JobId")]
 
 
-def describe_render(project, job):
-    """One job. The text of its status is translated: it is never read."""
+def is_on_proxy(path):
+    return ON_PROXY.search((path or "").replace("\\", "/")) is not None
+
+
+def count_on_proxies(project, name):
+    """How many clips of a timeline are on their proxies. None if nobody can tell."""
+    count = int(need(project, "GetTimelineCount"))
+    timelines = (need(project, "GetTimelineByIndex", n) for n in range(1, count + 1))
+    timeline = next((one for one in timelines if need(one, "GetName") == name), None)
+    if timeline is None:
+        return None
+    return sum(map(is_on_proxy, timeline_sources(project, timeline)["paths"]))
+
+
+def describe_render(project, job, counted):
+    """One job. The text of its status is translated: it is never read.
+
+    Its timeline is read once, as soon as it renders: a clip may get its
+    original before the end. `counted` has the jobs of which it was read, None
+    if nobody wants to know.
+    """
     status = call(project, "GetRenderJobStatus", job["JobId"])
     status = status if isinstance(status, dict) else {}
     percent = status.get("CompletionPercentage")
     folder, name = job.get("TargetDir"), job.get("OutputFilename")
     took = status.get("TimeTakenToRenderInMs")
+    on_proxies = None
+    if counted is not None and percent and str(job["JobId"]) not in counted:
+        try:
+            on_proxies = count_on_proxies(project, job.get("TimelineName"))
+        except (BridgeError, TypeError, ValueError):
+            # Only there to warn someone.
+            on_proxies = None
     return {
         "id": str(job["JobId"]),
         "timeline": str(job.get("TimelineName") or ""),
@@ -489,6 +520,7 @@ def describe_render(project, job):
         "percent": None if percent is None else max(0, min(100, int(percent))),
         "failed": bool(status.get("Error")),
         "took_ms": None if took is None else max(0, int(took)),
+        "on_proxies": on_proxies,
     }
 
 
@@ -505,10 +537,11 @@ def render_queue(project, wanted):
     finished = set(wanted["finished"])
     asked = [job for job in jobs if str(job["JobId"]) not in finished]
     asked = asked[-wanted["limit"] :]
+    counted = wanted.get("counted")
     return {
         "rendering": is_rendering(project),
         "queue": [str(job["JobId"]) for job in jobs],
-        "jobs": [describe_render(project, job) for job in asked],
+        "jobs": [describe_render(project, job, counted) for job in asked],
     }
 
 
@@ -932,24 +965,33 @@ def same_path(found, wanted):
         return False
 
 
-def uses_of(project, identifiers):
-    """Where these clips sit in every timeline of the project."""
-    found = []
+def items_of(project, identifiers):
+    """The items of these clips in every timeline of the project, with their track."""
     for index in range(1, int(need(project, "GetTimelineCount")) + 1):
         timeline = need(project, "GetTimelineByIndex", index)
-        name = need(timeline, "GetUniqueId")
         for kind in ("video", "audio"):
             for track in range(1, int(need(timeline, "GetTrackCount", kind)) + 1):
                 for item in call(timeline, "GetItemListInTrack", kind, track) or []:
                     clip = call(item, "GetMediaPoolItem")
                     identifier = None if clip is None else need(clip, "GetMediaId")
-                    if identifier not in identifiers:
-                        continue
-                    start, end = frame(item, "GetStart"), frame(item, "GetEnd")
-                    first = optional_frame(item, "GetSourceStartFrame")
-                    last = optional_frame(item, "GetSourceEndFrame")
-                    where = (name, kind, track, identifier, start, end)
-                    found.append((*where, str(first), str(last)))
+                    if identifier in identifiers:
+                        yield timeline, kind, track, identifier, item
+
+
+def uses_of(project, identifiers, extra=None):
+    """Where these clips sit in every timeline of the project.
+
+    `extra` tells what else to compare of an item, as a text.
+    """
+    found = []
+    for timeline, kind, track, identifier, item in items_of(project, identifiers):
+        name = need(timeline, "GetUniqueId")
+        start, end = frame(item, "GetStart"), frame(item, "GetEnd")
+        first = optional_frame(item, "GetSourceStartFrame")
+        last = optional_frame(item, "GetSourceEndFrame")
+        where = (name, kind, track, identifier, start, end)
+        more = "" if extra is None else extra(item)
+        found.append((*where, str(first), str(last), more))
     return sorted(found)
 
 
@@ -1044,14 +1086,14 @@ class Change:
 class Timelines:
     """Where all the clips of a request sit, compared after each change."""
 
-    def __init__(self, project, identifiers):
-        self.project, self.identifiers = project, identifiers
-        self.uses = uses_of(project, identifiers)
+    def __init__(self, project, identifiers, extra=None):
+        self.project, self.identifiers, self.extra = project, identifiers, extra
+        self.uses = uses_of(project, identifiers, extra)
 
     def moved(self):
         """The clips that do not sit where they did. All of them in doubt."""
         try:
-            now = uses_of(self.project, self.identifiers)
+            now = uses_of(self.project, self.identifiers, self.extra)
         except Exception:
             return self.identifiers
         return {use[3] for use in set(now) ^ set(self.uses)} if now != self.uses else set()

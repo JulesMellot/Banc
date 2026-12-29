@@ -83,6 +83,10 @@ pub struct RushesImported {
     pub unread: Vec<String>,
     /// Images that go with others whose clip a person deleted.
     pub apart: Vec<String>,
+    /// Originals whose clip is on its proxy, which is in `there`: the team was
+    /// not told. They go into that clip ([`crate::links`]).
+    #[serde(default)]
+    pub proxied: Vec<String>,
     /// Bins that Resolve did not make or open: a colleague may hold them.
     pub later: Vec<Vec<String>>,
     /// The time was over, or the person went to another bin: ask again.

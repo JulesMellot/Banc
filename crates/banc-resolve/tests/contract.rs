@@ -153,6 +153,8 @@ macro_rules! contract {
 }
 
 // After the macro, which they use.
+#[path = "contract/links.rs"]
+mod links;
 #[path = "contract/media.rs"]
 mod media;
 #[path = "contract/renders.rs"]
@@ -715,6 +717,7 @@ fn projects_of_a_local_database_are_withheld(case: &mut dyn Case) {
     });
     let index = ClipIndex::default();
     let mut watch = Watch {
+        counted: None,
         clips: Some(&index),
         timeline: true,
         local_projects: false,

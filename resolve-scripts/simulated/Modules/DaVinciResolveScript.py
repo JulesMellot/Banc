@@ -239,6 +239,9 @@ class Clip(Remote):
             "Start TC": media["start"],
             "Resolution": f"{media['width']}x{media['height']}" if media["width"] else "",
             "Input LUT": media.get("lut", ""),
+            "Input Color Space": media.get("color_space", ""),
+            "PAR": media.get("par", "Square"),
+            "Audio Ch": str(media.get("sound") or ""),
         }
 
     def GetAudioMapping(self):
@@ -266,7 +269,8 @@ class Clip(Remote):
     def GetMetadata(self):
         return {"File Name": self.data["name"], "Scene": "12"}
 
-    def ReplaceClip(self, path):
+    def give(self, name, path, proxy):
+        """Another file, with what goes wrong when it is asked to."""
         fault = WORLD.get("replace_fault")
         if WORLD.get("fault_clip") not in (None, self.data["id"]):
             fault = None
@@ -275,8 +279,7 @@ class Clip(Remote):
         home = self.data.setdefault("home", self.data["path"])
         self.data["path"] = path
         self.data["duration"] = duration_of(path)
-        # Nobody knows whether Resolve keeps it.
-        self.data["proxy"] = None
+        self.data["proxy"] = proxy
         if FAULT == "timeline_moves" or fault in ("moves", "moves_for_good"):
             back = fault == "moves" and path == home
             for timeline in self.project["timelines"]:
@@ -287,13 +290,29 @@ class Clip(Remote):
             self.data["color"] = None
         if FAULT == "project_leaves":
             WORLD["current_project"] = None
-        changed("ReplaceClip")
+        changed(name)
         return True
+
+    def ReplaceClip(self, path):
+        # Nobody knows whether Resolve keeps the proxy.
+        return self.give("ReplaceClip", path, None)
 
     def LinkProxyMedia(self, path):
         self.data["proxy"] = path
         changed("LinkProxyMedia")
         return True
+
+    def UnlinkProxyMedia(self):
+        self.data["proxy"] = None
+        changed("UnlinkProxyMedia")
+        return True
+
+    @property
+    def LinkFullResolutionMedia(self):
+        """Of Resolve 20. What it does to the clip is a guess."""
+        if WORLD.get("no_full_link"):
+            return None
+        return lambda path: self.give("LinkFullResolutionMedia", path, self.data["path"])
 
 
 class Folder(Remote):
@@ -328,6 +347,12 @@ class Item(Remote):
     def GetMediaPoolItem(self):
         clip = find_clip(self.project, self.data["clip"])
         return None if clip is None else Clip(clip, self.project)
+
+    def GetProperty(self):
+        return {"Pan": 0.0, "Scaling": 0, **(WORLD.get("framing") or {})}
+
+    def GetNumNodes(self):
+        return 2 if WORLD.get("graded") else 1
 
 
 class Timeline(Remote):
