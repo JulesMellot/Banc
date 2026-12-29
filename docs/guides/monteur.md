@@ -15,12 +15,14 @@ L'administrateur vous envoie une invitation. Elle sert une seule fois, pendant 7
    - Mac : fermez l'avertissement. Dans Réglages Système > « Confidentialité et sécurité », tout en bas, cliquez sur « Ouvrir quand même ». Le bouton reste là une heure environ.
    - Windows : cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
    - Windows ouvre Banc à la fin de l'installation, si vous laissez la dernière case cochée.
-3. Dans Banc, cliquez sur **Utiliser l'invitation copiée**. Si l'ordinateur demande si Banc a le droit de coller, acceptez. Vous pouvez aussi revenir à la page et cliquer sur **J'ai installé Banc**.
-4. Vérifiez l'équipe affichée, puis cliquez sur **Installer et rejoindre l'équipe** et donnez le mot de passe de l'ordinateur.
+3. Dans Banc, cliquez sur **Commencer**, puis sur **Utiliser l'invitation copiée**. Si l'ordinateur demande si Banc a le droit de coller, acceptez. Vous pouvez aussi revenir à la page et cliquer sur **J'ai installé Banc**.
+4. Donnez un nom à ce poste et vérifiez l'équipe affichée, puis cliquez sur **Installer et rejoindre l'équipe** et donnez le mot de passe de l'ordinateur.
 
-![La fenêtre de Banc, avec l'équipe à rejoindre et le bouton qui fait tout](images/rejoindre.png)
+![Le premier lancement de Banc : le nom du poste, l'équipe à rejoindre et le bouton qui fait tout](images/rejoindre.png)
 
 Si une étape échoue, cliquez sur **Réessayer** : l'invitation reste valable tant qu'elle n'a pas servi. Si rien ne s'ouvre, cliquez sur **Coller l'invitation à la main**.
+
+Une fois dans l'équipe, Banc vous fait essayer la copie d'une carte. C'est une fausse : rien n'est copié. Retenez la phrase à attendre avant de formater, **Vous pouvez la formater**, puis cliquez sur **Entrer dans Banc**.
 
 Ensuite, **Ce poste** montre **Il reste à faire** : le disque des projets, Resolve, la bibliothèque. Chaque ligne disparaît une fois faite. À la fin, Banc affiche **Ce poste est prêt.**
 
