@@ -1,3 +1,4 @@
+import { locale } from './i18n/current.svelte';
 // What the pages of the NAS say, and in which order.
 import type {
   Depot,
@@ -198,7 +199,7 @@ export function usesText(project: DepotProject): string {
     .sort((a, b) => (project.bytes[b] ?? 0) - (project.bytes[a] ?? 0))
     .map((use, index) => {
       const name = t(`nas.use.${use}`);
-      const shown = index === 0 ? name : name.charAt(0).toLocaleLowerCase('fr-FR') + name.slice(1);
+      const shown = index === 0 ? name : name.charAt(0).toLocaleLowerCase(locale()) + name.slice(1);
       return t('nas.use_line', {
         use: shown,
         size: fileSize(project.bytes[use] ?? 0).replace(' ', '\u00a0'),

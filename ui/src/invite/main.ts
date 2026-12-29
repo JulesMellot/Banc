@@ -1,3 +1,5 @@
+import { readLanguage } from '../lib/language';
+import { useLanguage } from '../lib/i18n/current.svelte';
 // The page that an invitation links to, and the home page for whoever comes
 // without one. A static page of its own, hosted beside the installers and never
 // by a Banc server: see docs/server.md.
@@ -30,7 +32,7 @@ async function show() {
     const { default: Home } = await import('./Home.svelte');
     if (shown === next) next.page = mount(Home, { target });
   } else {
-    document.documentElement.lang = 'fr';
+    useLanguage(readLanguage());
     document.title = t('page.title');
     next.page = mount(Page, { target });
   }

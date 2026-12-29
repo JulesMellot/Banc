@@ -4,50 +4,43 @@
 //! `@everyone`, no link, no markup. Each service gets its own escaping, and
 //! is told not to look for mentions either.
 
-use std::collections::HashMap;
+use banc_proto::language::Language;
 
 use banc_proto::news::{count, Event};
 use serde_json::{json, Value};
 
 use super::Service;
 
-/// The words of the interface: one place for all French text.
-static FR: &str = include_str!("../../../../ui/src/lib/i18n/fr.json");
-
 /// In bytes once escaped. Discord stops at 2,000 characters, ntfy at 4,096
 /// bytes.
 const MAX_TEXT: usize = 1800;
 const TITLE: &str = "Banc";
 
-struct Words(HashMap<String, String>);
-
-impl Words {
-    /// Only at the time of a message: nothing of it stays in memory.
-    fn load() -> Self {
-        Self(serde_json::from_str(FR).unwrap_or_default())
-    }
-
-    fn get(&self, key: &str) -> String {
-        self.0.get(key).cloned().unwrap_or_else(|| key.to_owned())
-    }
-}
-
 /// One message for all these events, ready for this service. `None` if this
 /// version knows none of them.
-pub(super) fn text(service: Service, events: &[Event], names: bool) -> Option<String> {
-    let words = Words::load();
-    let words = |key: &str| words.get(key);
+pub(super) fn text(
+    service: Service,
+    events: &[Event],
+    names: bool,
+    words: Language,
+) -> Option<String> {
+    let line = |title: &str, text: &str| {
+        escape(
+            service,
+            &words.fill(&words.get("tray.told"), &[("title", title), ("text", text)]),
+        )
+    };
     if !names {
-        let counted = count(events, &words);
-        return (!counted.is_empty()).then(|| escape(service, &format!("{TITLE} : {counted}")));
+        let counted = count(events, words);
+        return (!counted.is_empty()).then(|| line(TITLE, &counted));
     }
     let lines: Vec<String> = events
         .iter()
-        .filter_map(|event| event.describe(&words))
-        .map(|notice| escape(service, &format!("{} : {}", notice.title, notice.text)))
+        .filter_map(|event| event.describe(words))
+        .map(|notice| line(&notice.title, &notice.text))
         .collect();
     let more = |left: usize| {
-        let more = words("notice.more").replace("{count}", &left.to_string());
+        let more = words.fill(&words.get("notice.more"), &[("count", &left.to_string())]);
         escape(service, &more)
     };
     let mut message = String::new();
@@ -67,8 +60,8 @@ pub(super) fn text(service: Service, events: &[Event], names: bool) -> Option<St
 }
 
 /// For the button of the web admin.
-pub(super) fn test(service: Service) -> String {
-    escape(service, &Words::load().get("notice.test"))
+pub(super) fn test(service: Service, words: Language) -> String {
+    escape(service, &words.get("notice.test"))
 }
 
 fn escape(service: Service, text: &str) -> String {
@@ -135,16 +128,23 @@ mod tests {
 
     #[test]
     fn every_key_exists() {
-        let words = Words::load();
-        for key in KEYS.iter().chain(&["notice.more", "notice.test"]) {
-            assert_ne!(&words.get(key), key, "{key} missing from fr.json");
+        for words in banc_proto::language::LANGUAGES {
+            for key in KEYS.iter().chain(&["notice.more", "notice.test"]) {
+                assert_ne!(&words.get(key), key, "{key} missing from {}", words.code);
+            }
         }
     }
 
     #[test]
     fn a_name_calls_nobody_and_marks_nothing() {
         let nasty = done("@everyone <!channel> <https://x.example|here> **a** `b`\n# title");
-        let discord = text(Service::Discord, std::slice::from_ref(&nasty), true).unwrap();
+        let discord = text(
+            Service::Discord,
+            std::slice::from_ref(&nasty),
+            true,
+            Language::default(),
+        )
+        .unwrap();
         for raw in ["@everyone", "<!", "https://", "**", "`b", "\n"] {
             let raw_inside = discord
                 .match_indices(raw)
@@ -156,7 +156,7 @@ mod tests {
         };
         assert_eq!(body["allowed_mentions"], json!({ "parse": [] }));
 
-        let slack = text(Service::Slack, &[nasty], true).unwrap();
+        let slack = text(Service::Slack, &[nasty], true, Language::default()).unwrap();
         assert!(!slack.contains(['<', '>', '\n']), "{slack}");
         assert!(slack.contains("&lt;!channel&gt;"), "{slack}");
     }
@@ -167,7 +167,7 @@ mod tests {
             .map(|n| done(&format!("{n}{}", "*".repeat(300))))
             .collect();
         for service in [Service::Discord, Service::Slack, Service::Ntfy] {
-            let text = text(service, &many, true).unwrap();
+            let text = text(service, &many, true, Language::default()).unwrap();
             assert!(text.len() < 2000, "{}", text.len());
             let last = text.lines().last().unwrap();
             let shown = text.lines().count() - 1;
@@ -187,9 +187,15 @@ mod tests {
                 other: "Paul".to_owned(),
             },
         ];
-        let text = text(Service::Ntfy, &events, false).unwrap();
+        let text = text(Service::Ntfy, &events, false, Language::default()).unwrap();
         assert_eq!(text, "Banc : 2 rendus terminés, 1 fichier en deux versions");
-        assert_eq!(super::text(Service::Ntfy, &[Event::Unknown], false), None);
-        assert_eq!(super::text(Service::Ntfy, &[Event::Unknown], true), None);
+        assert_eq!(
+            super::text(Service::Ntfy, &[Event::Unknown], false, Language::default()),
+            None
+        );
+        assert_eq!(
+            super::text(Service::Ntfy, &[Event::Unknown], true, Language::default()),
+            None
+        );
     }
 }

@@ -29,6 +29,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
 
 #[derive(Serialize)]
 struct Status {
+    language: &'static str,
     service: Service,
     /// Without the rest of the address.
     host: String,
@@ -43,7 +44,12 @@ struct Status {
 /// `null` without a webhook.
 fn read(state: &AppState) -> store::Result<Option<Status>> {
     let db = state.db();
-    let Some(Settings { address, names }) = settings(&db)? else {
+    let Some(Settings {
+        address,
+        names,
+        language,
+    }) = settings(&db)?
+    else {
         return Ok(None);
     };
     let waiting = db.query_row("SELECT count(*) FROM webhook_events", [], |row| row.get(0))?;
@@ -52,6 +58,7 @@ fn read(state: &AppState) -> store::Result<Option<Status>> {
         [],
         |row| {
             Ok(Status {
+                language: language.code,
                 service: address.service,
                 host: address.host().to_owned(),
                 names,
@@ -74,6 +81,8 @@ async fn status(
 
 #[derive(Deserialize)]
 struct Target {
+    #[serde(default)]
+    language: Option<String>,
     service: Service,
     /// Without it, the one already kept for this service.
     #[serde(default)]
@@ -81,6 +90,16 @@ struct Target {
 }
 
 impl Target {
+    fn language(&self, state: &AppState) -> AppResult<banc_proto::language::Language> {
+        match &self.language {
+            Some(tag) => banc_proto::language::Language::known(tag)
+                .ok_or_else(|| ApiError::bad_request("bad_request", "unknown language")),
+            None => Ok(settings(&state.db())?
+                .map(|settings| settings.language)
+                .unwrap_or_default()),
+        }
+    }
+
     fn address(&self, state: &AppState) -> AppResult<Address> {
         match self.url.as_deref().filter(|url| !url.trim().is_empty()) {
             Some(url) => Address::new(self.service, url).map_err(|_| {
@@ -109,6 +128,7 @@ async fn change(
     let settings = Settings {
         address: change.target.address(&state)?,
         names: change.names,
+        language: change.target.language(&state)?,
     };
     store_settings(&state, admin.id, Some(&settings))?;
     Ok(Json(read(&state)?))
@@ -147,7 +167,7 @@ async fn try_out(
     Body(target): Body<Target>,
 ) -> AppResult<StatusCode> {
     let address = target.address(&state)?;
-    let text = message::test(address.service);
+    let text = message::test(address.service, target.language(&state)?);
     match state.webhook.outside.send(&address, &text).await {
         Sent::Arrived => Ok(StatusCode::NO_CONTENT),
         Sent::Lost(failure) | Sent::Later(failure, _) => Err(ApiError::new(

@@ -12,6 +12,7 @@ pub mod disk_image;
 pub mod elevate;
 pub mod fonts;
 pub mod fs;
+pub mod language;
 pub mod local;
 pub mod local_media;
 pub mod logging;

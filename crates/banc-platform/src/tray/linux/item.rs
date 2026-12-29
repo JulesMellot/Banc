@@ -53,6 +53,7 @@ impl Item {
             status: TrayStatus {
                 line: "…".to_owned(),
                 notice: None,
+                labels: None,
             },
             revision: 1,
         }
@@ -63,6 +64,10 @@ impl Item {
     pub fn update(&mut self, status: TrayStatus) -> Vec<Message> {
         if status == self.status {
             return Vec::new();
+        }
+        if let Some((open, quit)) = &status.labels {
+            self.open_label.clone_from(open);
+            self.quit_label.clone_from(quit);
         }
         self.status = status;
         self.revision = self.revision.wrapping_add(1);
@@ -75,7 +80,11 @@ impl Item {
             Message::signal(MENU_PATH, MENU, "ItemsPropertiesUpdated").with(
                 "a(ia{sv})a(ias)",
                 |w| {
-                    w.array(8, |w| self.described(w, LINE));
+                    w.array(8, |w| {
+                        for id in [LINE, OPEN, QUIT] {
+                            self.described(w, id);
+                        }
+                    });
                     w.array(8, |_| {});
                 },
             ),
@@ -407,6 +416,7 @@ mod tests {
         item.update(TrayStatus {
             line: line.to_owned(),
             notice: notice.map(str::to_owned),
+            labels: None,
         });
         item
     }

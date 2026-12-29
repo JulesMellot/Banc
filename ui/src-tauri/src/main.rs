@@ -65,6 +65,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            language,
+            save_language,
             error::interface_error,
             agent::agent_status,
             agent::enroll,
@@ -157,4 +159,17 @@ fn main() {
     if let Err(error) = result {
         tracing::error!(name: "stopped_on_error", "window stopped: {error}");
     }
+}
+
+#[tauri::command]
+fn language() -> &'static str {
+    banc_platform::language::current().code
+}
+
+#[tauri::command]
+async fn save_language(language: String) -> Result<(), ()> {
+    let selected = banc_proto::language::Language::known(&language).ok_or(())?;
+    banc_platform::language::save(selected)
+        .await
+        .map_err(|_| ())
 }

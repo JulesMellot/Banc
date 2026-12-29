@@ -14,26 +14,26 @@ const version = process.env.BANC_VERSION;
 const files = (process.env.BANC_FILES ?? '').split('\n').map((name) => name.trim());
 const downloads = version ? downloadsOf(version, files) : noDownloads();
 
-const FRENCH = fileURLToPath(new URL('./src/lib/i18n/fr.json', import.meta.url));
-const HOME = '\0home-texts';
-const textsOf = (pattern) =>
-  Object.fromEntries(
-    Object.entries(JSON.parse(readFileSync(FRENCH, 'utf8'))).filter(([key]) => pattern.test(key)),
-  );
-
-/** The page is public and small: only its own texts go in it. Those of the home
-    page go in the file of the home page, which imports the same `fr.json`. */
 const ownTexts = {
   name: 'own-texts',
   enforce: 'pre',
   resolveId(source, importer) {
-    return source.endsWith('/fr.json') && importer?.endsWith('/i18n/home.ts') ? HOME : null;
+    if (importer?.endsWith('/i18n/home.ts') && /^\.\/[^/]+\.json$/.test(source)) {
+      return '\0home:' + source;
+    }
   },
   load(id) {
-    return id === HOME ? `export default ${JSON.stringify(textsOf(/^site\./))}` : null;
+    if (!id.startsWith('\0home:')) return null;
+    const source = readFileSync(new URL('./src/lib/i18n/' + id.slice(6), import.meta.url), 'utf8');
+    const texts = Object.entries(JSON.parse(source)).filter(([key]) => key.startsWith('site.'));
+    return JSON.stringify(Object.fromEntries(texts));
   },
-  transform(_, id) {
-    return id.endsWith('/i18n/fr.json') ? JSON.stringify(textsOf(PAGE_TEXTS)) : null;
+  transform(code, id) {
+    if (!/\/i18n\/[^/]+\.json$/.test(id) || id.endsWith('/languages.json')) return null;
+    const pattern = PAGE_TEXTS;
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(JSON.parse(code)).filter(([key]) => pattern.test(key))),
+    );
   },
 };
 

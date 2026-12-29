@@ -271,12 +271,8 @@
     overflow-wrap: anywhere;
   }
   h1.long {
-    display: -webkit-box;
-    overflow: hidden;
+    overflow-wrap: anywhere;
     font-size: 20px;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
   }
   .tabs {
     display: flex;

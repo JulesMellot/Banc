@@ -1,5 +1,7 @@
 <!-- How the files travelled, month by month, and what the server keeps. -->
 <script lang="ts">
+  import { locale } from '../lib/i18n/current.svelte';
+
   import Fold from '../app/Fold.svelte';
   import type { CacheSummary, TrafficMonth } from '../lib/api';
   import { t } from '../lib/i18n';
@@ -10,11 +12,13 @@
 
   const SHOWN = 12;
   const WAYS = ['direct', 'cached', 'relayed'] as const;
-  const names = new Intl.DateTimeFormat('fr-FR', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
+  const names = $derived(
+    new Intl.DateTimeFormat(locale(), {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }),
+  );
   const name = (month: number) =>
     names.format(new Date(Date.UTC(Math.floor(month / 100), (month % 100) - 1, 1)));
 </script>

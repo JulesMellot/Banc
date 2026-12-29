@@ -92,7 +92,13 @@ async fn the_icon_survives_its_desktop() {
     let status = move || {
         ask();
         let line = said.borrow().clone();
-        async move { TrayStatus { line, notice: None } }
+        async move {
+            TrayStatus {
+                line,
+                notice: None,
+                labels: None,
+            }
+        }
     };
     let find = move || {
         look();

@@ -718,6 +718,7 @@ export type WebhookService = (typeof WEBHOOK_SERVICES)[number];
 
 /** Where the server also sends the notifications. Never its whole address. */
 export interface Webhook {
+  language?: import('./language').Language;
   service: WebhookService;
   host: string;
   /** Whether the names of people, projects and files leave the server. */
@@ -730,6 +731,7 @@ export interface Webhook {
 
 /** Without `url`, the address already kept for this service. */
 export interface WebhookTarget {
+  language?: import('./language').Language;
   service: WebhookService;
   url?: string;
 }

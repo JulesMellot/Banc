@@ -1,12 +1,13 @@
+import { locale } from './i18n/current.svelte';
 // The change of the team's version of Resolve, in words.
 import type { AgentStatus, Message } from './agent';
 import type { SwitchoverChange, SwitchoverFailure, SwitchoverMachine } from './api';
 import type { MessageKey } from './i18n';
 import { whenText } from './when';
 
-const DATES = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
+const DATES = () => new Intl.DateTimeFormat(locale(), { dateStyle: 'long', timeStyle: 'short' });
 
-export const dateText = (seconds: number) => DATES.format(new Date(seconds * 1000));
+export const dateText = (seconds: number) => DATES().format(new Date(seconds * 1000));
 
 /** Unix seconds as `<input type="datetime-local">` holds them, in local time. */
 export function toInput(seconds: number): string {

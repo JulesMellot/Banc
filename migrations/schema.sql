@@ -492,7 +492,7 @@ CREATE TABLE webhook (
     -- The last failure, forgotten once a message arrives.
     failed_at INTEGER,
     failure TEXT
-);
+, language TEXT NOT NULL DEFAULT 'fr');
 
 CREATE TABLE webhook_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

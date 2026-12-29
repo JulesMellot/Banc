@@ -1,3 +1,4 @@
+import { locale } from './i18n/current.svelte';
 // Dates as people say them, at the time of this workstation.
 import { t } from './i18n';
 
@@ -51,7 +52,7 @@ export function dayText(at: number | null, now: number, timeZone?: string): stri
     return t('time.tomorrow');
   }
   const say = (options: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat('fr-FR', { timeZone, ...options }).format(new Date(at * 1000));
+    new Intl.DateTimeFormat(locale(), { timeZone, ...options }).format(new Date(at * 1000));
   // Six days at most: the same weekday would be ambiguous.
   if (Math.abs(days) < 7) {
     return say({ weekday: 'long' });

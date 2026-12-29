@@ -284,7 +284,7 @@ export type OpenResult =
     }
   | { state: 'blocked'; reason: string; detail: string[] };
 
-/** A key of fr.json with its values. */
+/** A key in the catalogues with its values. */
 export interface Message {
   key: MessageKey;
   values?: Record<string, string | number>;
@@ -1215,7 +1215,7 @@ export interface NewKey {
   recovery_code: string;
 }
 
-/** Error of a command: `code` maps to `error.<code>` in fr.json. */
+/** Error of a command: `code` maps to `error.<code>` in the catalogues. */
 export class CommandError extends Error {
   readonly code: string;
 

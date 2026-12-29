@@ -1,4 +1,5 @@
-// Display helpers for the admin. All text comes from fr.json.
+import { locale } from './i18n/current.svelte';
+// Display helpers for the admin.
 import { ApiError } from './api';
 import { CommandError } from './agent';
 import { hasMessage, t } from './i18n';
@@ -14,13 +15,13 @@ export function duration(seconds: number): string {
     : t('time.duration.hours', { h: Math.floor(minutes / 60), m: minutes % 60 });
 }
 
-/** French text for an error code. */
+/** Localized text for an error code. */
 export function reasonText(code: string): string {
   const key = `error.${code}`;
   return hasMessage(key) ? t(key) : t('error.unknown');
 }
 
-/** French text for any error caught in the admin. */
+/** Localized text for any error caught in the admin. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError || error instanceof CommandError) {
     return reasonText(error.code);
@@ -35,7 +36,7 @@ export function nowSeconds(): number {
 
 /** A text of its own, said after something else on the same line. */
 export const inSentence = (text: string): string =>
-  text.charAt(0).toLocaleLowerCase('fr-FR') + text.slice(1);
+  text.charAt(0).toLocaleLowerCase(locale()) + text.slice(1);
 
 /** "macOS 15.2". On Linux the version already says it: "Debian GNU/Linux 13". */
 export function systemText(os: string, version: string | null): string {

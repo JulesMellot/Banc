@@ -19,6 +19,7 @@ pub mod folders;
 pub mod hash;
 pub mod invite;
 pub mod keys;
+pub mod language;
 pub mod library;
 pub mod local;
 pub mod machine;

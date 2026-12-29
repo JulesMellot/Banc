@@ -103,6 +103,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.24 | Cards copied on a shoot | 8.7, 8.18, 8.21 | L | agent, `banc-blobs`, `banc-proto`, `ui`, docs |
 | 8.25 | Edit on camera proxies | 8.7, 8.18, 8.21 | L | proto, server, agent, session, `banc-resolve`, scripts, `ui` |
 | 8.26 | A staged first launch | - | M | `ui` |
+| 8.27 | Several languages | - | L | `ui`, session helper, server |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -590,6 +591,12 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Seen**: Chromium and the WebKit of Playwright, with a simulated agent. Never WebView2, nor a real Mac.
 - **By hand**: session 1, on each system: is the opening smooth?
 
+### 8.27 Several languages
+
+Banc follows the system or browser in French and English. The [workstation](workstation.md#language) and [web admin](server.md#language) remember personal choices locally. The team chooses a separate language for webhook messages.
+
+The invitation and export pages ship only their own texts. The guides stay in French. Check the tray and notifications on each system with a real user session.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -654,6 +661,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.24 Cards copied on a shoot
 - [x] 8.25 Edit on camera proxies
 - [x] 8.26 A staged first launch
+- [x] 8.27 Several languages
 
 ## 7. What only a person can do
 

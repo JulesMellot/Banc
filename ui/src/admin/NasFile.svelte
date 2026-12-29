@@ -133,7 +133,7 @@
   {/if}
 
   {#if revisions.length > 1}
-    <h2 class="part">{t('nas.history')}</h2>
+    <h2 class="part">{t('nas.file_history')}</h2>
     <table class="lines">
       <tbody>
         {#each revisions as one (one.revision)}

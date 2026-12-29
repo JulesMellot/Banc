@@ -16,7 +16,7 @@ Banc sets up every DaVinci Resolve workstation the same way, transfers media pee
 
 ![A project in the Banc window: its media, here or only on the NAS, and which camera cards may be formatted](docs/guides/images/projet.png)
 
-<sub>The interface is currently in French.</sub>
+<sub>The interface is available in French and English.</sub>
 
 ## Why Banc?
 

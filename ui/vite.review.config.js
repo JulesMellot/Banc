@@ -14,7 +14,7 @@ const ownTexts = {
   name: 'own-texts',
   enforce: 'pre',
   transform(code, id) {
-    if (!id.endsWith('/i18n/fr.json')) return null;
+    if (!/\/i18n\/[^/]+\.json$/.test(id) || id.endsWith('/languages.json')) return null;
     const texts = Object.entries(JSON.parse(code)).filter(([key]) => REVIEW_TEXTS.test(key));
     return JSON.stringify(Object.fromEntries(texts));
   },

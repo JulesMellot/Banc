@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { LANGUAGES, languageName, type Language } from '../lib/language';
   import { onMount } from 'svelte';
 
   import { api, WEBHOOK_SERVICES, type Webhook, type WebhookService } from '../lib/api';
@@ -11,6 +12,7 @@
 
   // `undefined`: on its way. `null`: turned off.
   let webhook = $state<Webhook | null | undefined>(undefined);
+  let language = $state<Language>('fr');
   let service = $state<WebhookService>('discord');
   let url = $state('');
   let names = $state(false);
@@ -19,12 +21,13 @@
 
   /** The address already kept can serve again, for its own service only. */
   const isKept = $derived(webhook?.service === service);
-  const target = $derived({ service, ...(url.trim() === '' ? {} : { url: url.trim() }) });
+  const target = $derived({ service, language, ...(url.trim() === '' ? {} : { url: url.trim() }) });
 
   function show(status: Webhook | null) {
     webhook = status;
     if (status) {
       ({ service, names } = status);
+      language = status.language ?? 'fr';
     }
     // Never shown again once it is kept.
     url = '';
@@ -55,6 +58,7 @@
     act(async () => {
       await api.turnWebhookOff();
       show(null);
+      language = 'fr';
       names = false;
       done = t('webhook.turned_off');
     });
@@ -98,6 +102,14 @@
 
   <form class="page" onsubmit={save}>
     <div class="fields">
+      <label>
+        {t('webhook.language')}
+        <select bind:value={language}>
+          {#each LANGUAGES as code (code)}<option lang={code} value={code}>
+              {languageName(code)}
+            </option>{/each}
+        </select>
+      </label>
       <label>
         {t('webhook.service')}
         <select bind:value={service}>

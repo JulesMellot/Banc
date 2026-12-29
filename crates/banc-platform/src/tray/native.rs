@@ -97,6 +97,10 @@ where
                 }
             }
             Event::UserEvent(UserEvent::Status(status)) => {
+                if let Some((open, quit)) = status.labels {
+                    open_item.set_text(open);
+                    quit_item.set_text(quit);
+                }
                 line.set_text(&status.line);
                 line.set_enabled(status.notice.is_some());
                 if let Some(icon) = &icon_slot {
@@ -160,7 +164,7 @@ where
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
-                    _ = ticker.tick() => {
+                    _ = super::tick(&mut ticker) => {
                         let status = status().await;
                         if proxy.send_event(UserEvent::Status(status)).is_err() {
                             return;
