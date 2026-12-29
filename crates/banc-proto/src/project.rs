@@ -12,6 +12,7 @@ use crate::clip::ReadClip;
 use crate::collaborators::OlderResolve;
 use crate::folders::Layout;
 use crate::hash::Hash;
+use crate::note::{ClipNote, Placed, TeamNote};
 use crate::review::{Comment, Reviewed};
 use crate::template::{NamedTemplate, Template};
 
@@ -25,6 +26,10 @@ pub const LOCAL_DIR: &str = ".banc";
 pub const LAST_SYNC: &str = "last.json";
 /// In [`LOCAL_DIR`], what the cameras wrote in the clips of the project.
 pub const CLIPS: &str = "clips.json";
+/// In [`LOCAL_DIR`], what the team says of them.
+pub const NOTES: &str = "notes.json";
+/// In [`LOCAL_DIR`], the notes written here that the server does not have.
+pub const NOTES_TO_SEND: &str = "notes";
 /// In [`LOCAL_DIR`], what the workstation knows of the project. A project
 /// folder without it was never synchronized here.
 pub const INDEX: &str = "index.json";
@@ -570,6 +575,28 @@ pub enum Request {
         project: i64,
         clips: Vec<ReadClip>,
     },
+    /// What the team says of the clips of the project, after this position, as
+    /// many as fit. An older server does not know it, nor the next two.
+    ClipNotes {
+        project: i64,
+        after: i64,
+    },
+    /// Someone says something of the clip of this rush or of this proxy, which
+    /// the team may not have yet. `before` is what they saw when they wrote
+    /// it: words that came meanwhile stay beside theirs. Answered with
+    /// [`Reply::Noted`].
+    NoteClip {
+        project: i64,
+        path: String,
+        note: ClipNote,
+        before: ClipNote,
+    },
+    /// What became of these notes in Resolve, at most a page of them. Answered
+    /// with [`Reply::Noted`].
+    NotesPlaced {
+        project: i64,
+        notes: Vec<Placed>,
+    },
 }
 
 /// A file that no clip of the project of Resolve ever had.
@@ -708,6 +735,12 @@ pub enum Reply {
         clips: Vec<ReadClip>,
         /// [`crate::clip::READER`] of the server. It keeps nothing better.
         reader: u32,
+        /// As in [`Reply::Files`].
+        restored: i64,
+    },
+    /// An empty page is the last one.
+    ClipNotes {
+        notes: Vec<TeamNote>,
         /// As in [`Reply::Files`].
         restored: i64,
     },

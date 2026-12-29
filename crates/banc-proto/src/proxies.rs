@@ -40,6 +40,19 @@ pub fn key_of_proxy(layout: Layout, path: &str) -> Option<String> {
     is_one.then(|| format!("{beside}/{stem}").to_lowercase())
 }
 
+/// The clip that a rush and its proxies are, whatever is there of them. `None`
+/// for what no camera filmed.
+pub fn key_of_clip(layout: Layout, path: &str) -> Option<String> {
+    let is_filmed = matches!(layout.class_of(path), Class::Original | Class::Proxy);
+    if !is_filmed || !is_movie(path) {
+        return None;
+    }
+    // A proxy that no original goes with is a clip by itself.
+    key_of_original(layout, path)
+        .or_else(|| key_of_proxy(layout, path))
+        .or_else(|| Some(path.to_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +77,11 @@ mod tests {
         // Not a rush: such a folder has no other meaning than its name.
         assert_eq!(key_of_proxy(layout, "02_AUDIO/Proxy/a.mp4"), None);
         assert_eq!(key_of_original(layout, "04_VIDEOS/a.mp4"), None);
+        for one in ["A001_C001.braw", "Proxy/A001_C001.mp4"] {
+            assert_eq!(key_of_clip(layout, &format!("{card}/{one}")), key);
+        }
+        for other in ["02_AUDIO/a.mp4", "01_RUSHES/D01/CAM_A/a.wav"] {
+            assert_eq!(key_of_clip(layout, other), None, "{other}");
+        }
     }
 }

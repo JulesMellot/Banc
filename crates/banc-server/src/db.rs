@@ -292,7 +292,9 @@ mod tests {
         drop(conn);
 
         let conn = open(&path).unwrap();
-        assert_eq!(content(&conn), before);
+        let mut kept = content(&conn);
+        kept.retain(|(name, _)| before.iter().any(|(old, _)| old == name));
+        assert_eq!(kept, before);
         let after: Vec<_> = before
             .iter()
             .map(|(name, _)| parents(&conn, name))

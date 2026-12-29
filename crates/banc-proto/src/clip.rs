@@ -217,7 +217,7 @@ pub fn text(raw: &str) -> Option<String> {
 }
 
 /// What would hide or turn over the text around it.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fffd}')
 }
