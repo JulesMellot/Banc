@@ -17,6 +17,7 @@ pub mod fake;
 pub mod links;
 pub mod media;
 pub mod metadata;
+pub mod notes;
 pub mod preferences;
 pub mod renders;
 pub mod review;

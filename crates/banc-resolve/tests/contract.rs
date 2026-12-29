@@ -157,6 +157,8 @@ macro_rules! contract {
 mod links;
 #[path = "contract/media.rs"]
 mod media;
+#[path = "contract/notes.rs"]
+mod notes;
 #[path = "contract/renders.rs"]
 mod renders;
 #[path = "contract/review.rs"]
@@ -2022,6 +2024,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "asset_bins",
             "import_beside",
             "clip_metadata",
+            "clip_notes",
             "proxy_command",
             "render_command",
             "review",

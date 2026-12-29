@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::links::{LinkOriginals, Linking};
 use crate::media::{Compare, Comparing, Pool};
+use crate::notes::{Noting, PlaceNotes};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
 use crate::rushes::{
@@ -105,6 +106,10 @@ pub trait Bridge: Send {
     /// camera, with the proxies linked. Every timeline is compared before and
     /// after, and a clip that would not be the same goes back. Saves nothing.
     fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError>;
+
+    /// Puts what the team says of clips on these clips. What a person put
+    /// there stays. Saves nothing.
+    fn place_notes(&mut self, order: &PlaceNotes) -> Result<Noting, BridgeError>;
 
     /// Everything in the Media Pool, with what Resolve knows of each file,
     /// even of one that is gone. Changes nothing.

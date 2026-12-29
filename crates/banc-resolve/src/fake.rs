@@ -6,6 +6,7 @@
 
 mod links;
 mod media;
+mod notes;
 mod renders;
 mod review;
 mod rushes;
@@ -23,6 +24,7 @@ use crate::bridge::{
 };
 use crate::links::{LinkOriginals, Linking};
 use crate::media::{Compare, Comparing, Pool};
+use crate::notes::{Noting, PlaceNotes};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
 use crate::rushes::{
@@ -200,6 +202,8 @@ pub struct PoolClip {
     pub proxy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
     /// What Resolve read in its file before the file went away: some of the
     /// fields of [`Media`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -936,6 +940,11 @@ impl Bridge for FakeBridge {
     fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError> {
         self.calls += 1;
         self.world.link_originals(order)
+    }
+
+    fn place_notes(&mut self, order: &PlaceNotes) -> Result<Noting, BridgeError> {
+        self.calls += 1;
+        self.world.place_notes(order)
     }
 
     fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {

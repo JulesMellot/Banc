@@ -25,6 +25,7 @@ use crate::bridge::{
 };
 use crate::links::{LinkOriginals, Linking};
 use crate::media::{Compare, Comparing, Pool};
+use crate::notes::{Noting, PlaceNotes};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
 use crate::rushes::{
@@ -59,6 +60,7 @@ const BRIDGE: Module = ("bridge", include_str!("../../../resolve-scripts/bridge.
 const RUSHES: Module = ("rushes", include_str!("../../../resolve-scripts/rushes.py"));
 const MEDIA: Module = ("media", include_str!("../../../resolve-scripts/media.py"));
 const LINKS: Module = ("links", include_str!("../../../resolve-scripts/links.py"));
+const NOTES: Module = ("notes", include_str!("../../../resolve-scripts/notes.py"));
 const RENDERS: Module = (
     "renders",
     include_str!("../../../resolve-scripts/renders.py"),
@@ -167,7 +169,16 @@ impl ScriptBridge {
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
         self.call(
-            &[BRIDGE, RUSHES, REVIEW, RENDERS, MEDIA, LINKS, BRIDGE_CHECK],
+            &[
+                BRIDGE,
+                RUSHES,
+                REVIEW,
+                RENDERS,
+                MEDIA,
+                LINKS,
+                NOTES,
+                BRIDGE_CHECK,
+            ],
             &json!({}),
             CHECK_LIMIT,
         )
@@ -498,6 +509,13 @@ impl Bridge for ScriptBridge {
         request["command"] = json!("link_originals");
         let limit = self.settings.open_limit;
         read(self.call(&[BRIDGE, RUSHES, MEDIA, LINKS], &request, limit)?)
+    }
+
+    fn place_notes(&mut self, order: &PlaceNotes) -> Result<Noting, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!("place_notes");
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, NOTES], &request, limit)?)
     }
 
     fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {
