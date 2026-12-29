@@ -1,7 +1,7 @@
 use banc_proto::project::Request;
 
 use super::*;
-use crate::projects::tests::{key, Team};
+use crate::projects::tests::{key, Team, NOW};
 use crate::store::active_machine;
 
 const RUSH: &str = "Rushes/D01/CamA/A001.mov";
@@ -30,6 +30,7 @@ fn ask_revision(
         revision,
         hash: &Hash::of(content),
         witnesses: &witnesses,
+        now: NOW,
     };
     release(&mut team.db, &machine, &asked).unwrap()
 }
@@ -58,72 +59,79 @@ fn team(path: &str, others: &[u8]) -> Team {
 }
 
 #[test]
-fn an_original_needs_a_depot_and_another_machine() {
-    let mut team = team(RUSH, &[LEA, DEPOT]);
-    let refused: [&[u8]; 6] = [
-        &[],
-        &[DEPOT],
-        &[LEA],
-        // The same one twice, and the machine itself, count for nothing.
-        &[DEPOT, DEPOT],
-        &[DEPOT, PAUL],
-        &[LEA, PAUL],
-    ];
-    for witnesses in refused {
-        assert!(
-            !ask(&mut team, PAUL, RUSH, b"x", witnesses),
-            "{witnesses:?}"
-        );
-        assert_eq!(located(&team, b"x"), [PAUL, LEA, DEPOT]);
-    }
-    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]));
-    assert_eq!(located(&team, b"x"), [LEA, DEPOT]);
-}
-
-#[test]
-fn two_workstations_never_free_the_same_original_both() {
-    let mut team = team(RUSH, &[LEA, DEPOT]);
-    // Each proved that the other had it, before either asked.
-    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]));
-    assert!(!ask(&mut team, LEA, RUSH, b"x", &[DEPOT, PAUL]));
-    assert_eq!(located(&team, b"x"), [LEA, DEPOT]);
-}
-
-#[test]
-fn a_witness_that_does_not_count_any_more_is_refused() {
-    let mut team = team(RUSH, &[LEA, DEPOT]);
-    let revoke = "UPDATE machines SET revoked_at = 1 WHERE id = ?1";
-    team.db.execute(revoke, [LEA]).unwrap();
-    assert!(!ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]));
-    team.db.execute(revoke, [DEPOT]).unwrap();
-    assert!(!ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]));
-    assert_eq!(located(&team, b"x"), [PAUL, LEA, DEPOT]);
-}
-
-#[test]
-fn a_second_depot_is_another_copy() {
-    let mut team = team(RUSH, &[LEA, DEPOT]);
-    let role = "UPDATE machines SET role = 'depot' WHERE id = ?1";
-    team.db.execute(role, [LEA]).unwrap();
-    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]));
-}
-
-#[test]
-fn a_depot_is_enough_for_what_is_not_an_original() {
-    for path in [PROXY, "Audio/a.wav", "Exports/v1.mov"] {
+fn a_depot_is_enough_and_nothing_else_is() {
+    for path in [RUSH, PROXY, "Audio/a.wav", "Exports/v1.mov"] {
         let mut team = team(path, &[LEA, DEPOT]);
-        assert!(!ask(&mut team, PAUL, path, b"x", &[LEA]), "{path}");
-        assert!(ask(&mut team, PAUL, path, b"x", &[DEPOT]), "{path}");
+        for witnesses in [&[][..], &[LEA], &[LEA, PAUL]] {
+            assert!(
+                !ask(&mut team, PAUL, path, b"x", witnesses),
+                "{path} {witnesses:?}"
+            );
+        }
+        assert_eq!(located(&team, b"x"), [PAUL, LEA, DEPOT]);
+        // As an older agent asks for a rush, with two witnesses.
+        assert!(ask(&mut team, PAUL, path, b"x", &[DEPOT, LEA]), "{path}");
         assert!(ask(&mut team, LEA, path, b"x", &[DEPOT]), "{path}");
         assert_eq!(located(&team, b"x"), [DEPOT]);
     }
 }
 
+fn offloaded(team: &Team, content: &[u8]) -> Option<i64> {
+    let sql = "SELECT offloaded_at FROM blobs WHERE hash = ?1";
+    let hash = Hash::of(content).to_string();
+    team.db.query_row(sql, [hash], |row| row.get(0)).unwrap()
+}
+
 #[test]
-fn the_path_given_does_not_hide_an_original() {
+fn the_last_workstation_to_give_a_file_up_leaves_it_to_the_depot_on_purpose() {
     let mut team = team(RUSH, &[LEA, DEPOT]);
-    team.publish(PAUL, "Media/copy.mov", b"x", 0);
-    assert!(!ask(&mut team, PAUL, "Media/copy.mov", b"x", &[DEPOT]));
+    assert!(!ask(&mut team, PAUL, RUSH, b"x", &[LEA]));
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), None, "Léa still has it");
+    assert!(ask(&mut team, LEA, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), Some(NOW));
+
+    // Paul has it again: how that copy ends is another story.
+    team.announce(PAUL, b"x");
+    taken_back(&team.db, &Hash::of(b"x")).unwrap();
+    assert_eq!(offloaded(&team, b"x"), None);
+    let withdraw = "DELETE FROM blob_locations WHERE machine_id = ?1";
+    team.db.execute(withdraw, [PAUL]).unwrap();
+    // He asks although the server knows that he lost it already.
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), None);
+}
+
+#[test]
+fn a_revoked_workstation_does_not_hold_the_choice_back() {
+    let mut team = team(RUSH, &[LEA, DEPOT]);
+    let revoke = "UPDATE machines SET revoked_at = 1 WHERE id = ?1";
+    team.db.execute(revoke, [LEA]).unwrap();
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    assert_eq!(offloaded(&team, b"x"), Some(NOW));
+}
+
+#[test]
+fn a_workstation_lost_after_the_release_of_another_is_not_a_choice() {
+    let mut team = team(RUSH, &[LEA, DEPOT]);
+    assert!(ask(&mut team, PAUL, RUSH, b"x", &[DEPOT]));
+    let withdraw = "DELETE FROM blob_locations WHERE machine_id = ?1";
+    team.db.execute(withdraw, [LEA]).unwrap();
+    assert_eq!(located(&team, b"x"), [DEPOT]);
+    assert_eq!(offloaded(&team, b"x"), None);
+}
+
+#[test]
+fn a_depot_that_does_not_count_any_more_is_refused() {
+    let mut team = team(RUSH, &[LEA, DEPOT]);
+    let withdraw = "DELETE FROM blob_locations WHERE machine_id = ?1";
+    team.db.execute(withdraw, [DEPOT]).unwrap();
+    assert!(!ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]), "damaged");
+    team.announce(DEPOT, b"x");
+    let revoke = "UPDATE machines SET revoked_at = 1 WHERE id = ?1";
+    team.db.execute(revoke, [DEPOT]).unwrap();
+    assert!(!ask(&mut team, PAUL, RUSH, b"x", &[DEPOT, LEA]), "revoked");
+    assert_eq!(located(&team, b"x"), [PAUL, LEA, DEPOT]);
 }
 
 #[test]

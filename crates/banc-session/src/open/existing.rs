@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
+use banc_proto::folders::Layout;
 use banc_session::existing::{self as files, Answer, Choice, Memory, Scene, Stage};
 use banc_session::versions::Workstation;
 
@@ -276,6 +277,7 @@ fn project_for(
     let request = project::Request::Create {
         name: name.to_owned(),
         template: None,
+        layout: Layout::Numbered,
     };
     match here.server(request) {
         Ok(Reply::Created { project }) if valid_name(&project.name) => {

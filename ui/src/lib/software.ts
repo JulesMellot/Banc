@@ -20,6 +20,8 @@ export type Change =
   | { of: 'package'; id: string; version: string; how: 'added' | 'changed' | 'removed' }
   | { of: 'resolve' | 'resolve_next'; version: string; how: 'changed' | 'removed' }
   | { of: 'limits' }
+  /** The workstations free the archived projects by themselves, or not any more. */
+  | { of: 'free_archived'; how: 'changed' | 'removed' }
   /** The server says that something changed, and this page does not see what. */
   | { of: 'unknown' };
 
@@ -67,8 +69,13 @@ export function changes(view: ManifestView): Change[] {
       found.push({ of: 'package', id, version, how: 'removed' });
     }
   }
-  if (!same(now.limits, draft.limits)) {
+  const { free_archived: before, ...others } = now.limits ?? {};
+  const { free_archived: after, ...next } = draft.limits ?? {};
+  if (!same(others, next)) {
     found.push({ of: 'limits' });
+  }
+  if ((before ?? false) !== (after ?? false)) {
+    found.push({ of: 'free_archived', how: after ? 'changed' : 'removed' });
   }
   return found.length > 0 ? found : [{ of: 'unknown' }];
 }
@@ -206,6 +213,10 @@ export function changeText(change: Change): Message {
       return {
         key: change.how === 'removed' ? `change.${change.of}_removed` : `change.${change.of}`,
         values: { version: change.version },
+      };
+    case 'free_archived':
+      return {
+        key: change.how === 'removed' ? 'change.free_archived_removed' : 'change.free_archived',
       };
     default:
       return { key: `change.${change.of}` };

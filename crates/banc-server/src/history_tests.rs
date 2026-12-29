@@ -274,6 +274,7 @@ fn a_new_title_leaves_the_name() {
     let create = |name: &str| Request::Create {
         name: name.to_owned(),
         template: None,
+        layout: Default::default(),
     };
     team.db
         .execute(

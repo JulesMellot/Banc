@@ -69,6 +69,13 @@ describe('the plan of dropped files', () => {
     ]);
   });
 
+  it('says that the names of the folders gave the kind of sound', () => {
+    const audio = { goes: 'audio', day: 1, camera: 'A' } as const;
+    const sounds = group({ kind: 'sound', choice: audio, by_name: true });
+    expect(keys(sounds)).toEqual(['drop.guess.sounds']);
+    expect(keys({ ...sounds, choice: { ...audio, goes: 'nowhere' } })).toEqual([]);
+  });
+
   it('asks to check a day or a camera that no name gives', () => {
     expect(keys(group({ day_from: 'dates' }))).toEqual(['drop.doubt.day']);
     expect(keys(group({ camera_known: false }))).toEqual(['drop.doubt.camera']);

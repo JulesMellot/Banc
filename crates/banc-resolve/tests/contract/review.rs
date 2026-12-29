@@ -11,6 +11,7 @@ use super::*;
 const FIRST: i64 = 90_000;
 
 contract!(
+    a_numbered_project_has_its_own_folder_of_drawings,
     a_review_is_added_then_taken_away,
     drawings_at_the_same_moment_go_one_above_the_other,
     a_marker_is_replaced_and_no_other,
@@ -192,6 +193,37 @@ fn a_review_is_added_then_taken_away(case: &mut dyn Case) {
     );
     // Nothing is left to do.
     assert_eq!(removing(case), Clearing::Removed { kept: 0, left: 0 });
+}
+
+fn a_numbered_project_has_its_own_folder_of_drawings(case: &mut dyn Case) {
+    open(case);
+    let before = case.world();
+    let path = "/Volumes/Banc/Film/03_GRAPHICS/Banc review/comment-1-1920x1080.png".into();
+    let bins = vec!["03_GRAPHICS".to_owned(), "Banc review".to_owned()];
+    let order = AddReview {
+        place: place(),
+        timeline: "t1".to_owned(),
+        bins: bins.clone(),
+        pictures: vec![NewPicture {
+            path,
+            ..picture(1, 10)
+        }],
+        markers: Vec::new(),
+    };
+    let answer = case.bridge().add_review(&order).unwrap();
+    assert_eq!(answer, added(&[true], &[]));
+    assert!(look(case).pictures[0].ours);
+    let observed = case.observe(super::renders(&BTreeSet::new()));
+    assert_eq!(observed.review_shown.as_deref(), Some("Montage"));
+    let order = RemoveReview {
+        place: place(),
+        timeline: "t1".to_owned(),
+        bins,
+    };
+    let answer = case.bridge().remove_review(&order).unwrap();
+    assert_eq!(answer, Clearing::Removed { kept: 0, left: 0 });
+    let after = case.world();
+    assert_eq!(after.projects[0].timelines, before.projects[0].timelines);
 }
 
 fn drawings_at_the_same_moment_go_one_above_the_other(case: &mut dyn Case) {

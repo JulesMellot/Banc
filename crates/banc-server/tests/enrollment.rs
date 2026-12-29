@@ -271,6 +271,7 @@ async fn say_hello(
     let connection = endpoint.connect(addr, control::ALPN).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let hello = AgentMessage::Hello {
+        numbered_folders: true,
         agent_version: "0.1.0".to_owned(),
         inventory: inventory("21.1"),
     };
@@ -520,6 +521,7 @@ async fn protocol_errors_close_the_connection() {
     // A second hello.
     let (connection, mut send, _recv, _) = say_hello(&endpoint, harness.direct_addr()).await;
     let hello = AgentMessage::Hello {
+        numbered_folders: true,
         agent_version: "0.1.0".to_owned(),
         inventory: Inventory::default(),
     };
@@ -1137,6 +1139,7 @@ mod versions {
             .ask(Ask::Create {
                 name,
                 template: None,
+                layout: Default::default(),
             })
             .await
         else {
@@ -1219,7 +1222,14 @@ mod versions {
         let first = Station::connect(&harness, &one).await;
         let name = "Film".to_owned();
         let template = None;
-        let Reply::Created { project } = first.ask(Ask::Create { name, template }).await else {
+        let Reply::Created { project } = first
+            .ask(Ask::Create {
+                name,
+                template,
+                layout: Default::default(),
+            })
+            .await
+        else {
             panic!("project expected");
         };
         let hash = first.announce(b"drp").await;
@@ -1305,7 +1315,12 @@ mod versions {
         send.finish().unwrap();
         let answer = control::read_frame::<_, Answer>(&mut recv).await;
         assert!(!matches!(answer, Ok(Some(_))), "{answer:?}");
-        let reply = station.ask(Ask::List { after: 0 }).await;
+        let reply = station
+            .ask(Ask::List {
+                after: 0,
+                numbered: true,
+            })
+            .await;
         assert!(matches!(reply, Reply::Projects { .. }));
         station.endpoint.close().await;
         harness.server.shutdown().await.unwrap();

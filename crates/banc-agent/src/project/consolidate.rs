@@ -11,9 +11,9 @@
 //! the copy again: it has the same name and the same content.
 //!
 //! The finished renders of Resolve take the same way ([`Options::exports`]),
-//! to `Exports/`, with a memory of their own that also holds their timeline:
+//! to the folder of the exports, with a memory of their own that also holds their timeline:
 //! whichever synchronization publishes them sends it. A render already in
-//! `Exports/` is not copied. If it was written over a published export, it
+//! that folder is not copied. If it was written over a published export, it
 //! gets another name, since an export never changes.
 
 use std::collections::BTreeMap;
@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use banc_blobs::Hash;
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::local::{Request, Response};
 use banc_proto::manifest::Limits;
 use banc_proto::project::{
@@ -280,8 +281,8 @@ pub(super) fn from_resolve(root: &Path) -> impl Iterator<Item = (String, Hash)> 
 }
 
 /// The timeline of an export about to be published, if Banc saw its render.
-pub(super) fn timeline_of(root: &Path, path: &str, hash: Hash) -> Option<String> {
-    if Class::of(path) != Class::Export {
+pub(super) fn timeline_of(root: &Path, layout: Layout, path: &str, hash: Hash) -> Option<String> {
+    if layout.class_of(path) != Class::Export {
         return None;
     }
     let mut copies = Copies::load(root, EXPORTS).all.into_values();
@@ -303,7 +304,7 @@ enum Look {
         stamp: Stamp,
         folder: String,
     },
-    /// A render in `Exports/`, by its path there, valid or not.
+    /// A render in `05_EXPORTS/`, by its path there, valid or not.
     Export {
         path: PathBuf,
         stamp: Stamp,
@@ -313,9 +314,9 @@ enum Look {
 
 /// `real` is the folder of the project, without links. `folder` is
 /// [`Item::folder`].
-fn look(raw: &str, volume: &str, real: &Path, project: &str, folder: Option<&str>) -> Look {
+fn look(raw: &str, volume: &str, real: &Path, project: &Project, folder: Option<&str>) -> Look {
     let known = Look::Known;
-    if inside(raw, &[volume], project).is_some() {
+    if inside(raw, &[volume], &project.name).is_some() {
         return known(Outcome::Inside);
     }
     let path = Path::new(raw);
@@ -358,7 +359,8 @@ fn look(raw: &str, volume: &str, real: &Path, project: &str, folder: Option<&str
         };
     }
     let folder = folder.filter(|folder| valid_path(folder));
-    match folder.map_or_else(|| folder_for(&real_path), Ok) {
+    let by_type = || folder_for(&real_path).map(|folder| project.layout.folder(folder));
+    match folder.map_or_else(by_type, Ok) {
         Ok(folder) => Look::File {
             path: real_path,
             stamp,
@@ -368,8 +370,8 @@ fn look(raw: &str, volume: &str, real: &Path, project: &str, folder: Option<&str
     }
 }
 
-/// `Audio`, `Graphics` or `Media`, by the extension alone.
-pub(super) fn folder_for(path: &Path) -> Result<&'static str, Skip> {
+/// The sounds, the graphics or the added videos, by the extension alone.
+pub(super) fn folder_for(path: &Path) -> Result<Folder, Skip> {
     let lower = |name: Option<&std::ffi::OsStr>| {
         name.map(|name| name.to_string_lossy().to_lowercase())
             .unwrap_or_default()
@@ -380,10 +382,10 @@ pub(super) fn folder_for(path: &Path) -> Result<&'static str, Skip> {
         return Err(Skip::Camera);
     }
     if is_in(AUDIO) {
-        return Ok("Audio");
+        return Ok(Folder::Audio);
     }
     if is_in(GRAPHICS) {
-        return Ok("Graphics");
+        return Ok(Folder::Graphics);
     }
     if !is_in(VIDEO) {
         return Err(Skip::UnknownType);
@@ -403,7 +405,7 @@ pub(super) fn folder_for(path: &Path) -> Result<&'static str, Skip> {
     if in_card || described {
         return Err(Skip::Camera);
     }
-    Ok("Media")
+    Ok(Folder::Media)
 }
 
 /// Which files nobody has to agree to: the smallest ones, as long as all of
@@ -424,9 +426,9 @@ fn to_ask(sizes: &[(usize, u64)], limit: u64) -> Vec<usize> {
 
 /// The same for a render. Its extension says nothing about where it goes,
 /// except that an image is one of a sequence.
-fn look_at_render(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
+fn look_at_render(raw: &str, volume: &str, real: &Path, project: &Project) -> Look {
     let known = Look::Known;
-    let path = inside(raw, &[volume], project).map_or_else(
+    let path = inside(raw, &[volume], &project.name).map_or_else(
         || PathBuf::from(raw),
         |relative| real.join(relative.split('/').collect::<PathBuf>()),
     );
@@ -452,12 +454,12 @@ fn look_at_render(raw: &str, volume: &str, real: &Path, project: &str) -> Look {
         return Look::File {
             path,
             stamp,
-            folder: "Exports".to_owned(),
+            folder: project.layout.folder(Folder::Exports).to_owned(),
         };
     };
     let names: Vec<_> = relative.iter().map(|name| name.to_string_lossy()).collect();
     let relative = names.join("/");
-    if Class::of(&relative) == Class::Export {
+    if project.layout.class_of(&relative) == Class::Export {
         Look::Export {
             path,
             stamp,
@@ -602,7 +604,8 @@ impl Work<'_> {
     fn holds(&self, path: &str, hash: Hash, size: u64) -> bool {
         let team = self.index.team.get(path);
         let replaced = |team: &super::Remote| {
-            team.retired || (Class::of(path) == Class::Export && team.version.hash != hash)
+            team.retired
+                || (self.index.layout.class_of(path) == Class::Export && team.version.hash != hash)
         };
         if team.is_some_and(replaced) {
             return false;
@@ -660,7 +663,7 @@ impl Work<'_> {
         self.copies.save(self.root).map_err(|_| Delay::Disk)
     }
 
-    /// A render that is already in `Exports/`: only read, to know its
+    /// A render that is already in `05_EXPORTS/`: only read, to know its
     /// content. It gets another name if the team has another export under
     /// this one, or if a system cannot hold it. That name is remembered
     /// first: cut in between, the next pass finds the file where it was.
@@ -693,12 +696,9 @@ impl Work<'_> {
             self.remember(raw, copy)?;
             return Ok(relative.to_owned());
         }
-        let (folder, name) = relative.rsplit_once('/').unwrap_or(("Exports", relative));
-        let folder = if valid_path(folder) {
-            folder
-        } else {
-            "Exports"
-        };
+        let exports = self.index.layout.folder(Folder::Exports);
+        let (folder, name) = relative.rsplit_once('/').unwrap_or((exports, relative));
+        let folder = if valid_path(folder) { folder } else { exports };
         let name = clean(name);
         self.names.add(relative);
         loop {
@@ -804,10 +804,10 @@ pub async fn consolidate(
         .iter()
         .map(|item| {
             if options.exports {
-                look_at_render(&item.path, &volume_text, &real, &project.name)
+                look_at_render(&item.path, &volume_text, &real, project)
             } else {
                 let folder = item.folder.as_deref();
-                look(&item.path, &volume_text, &real, &project.name, folder)
+                look(&item.path, &volume_text, &real, project, folder)
             }
         })
         .collect();
@@ -1030,12 +1030,28 @@ impl Work<'_> {
 mod tests {
     use super::*;
 
+    fn project() -> Project {
+        Project {
+            id: 1,
+            uid: "u".to_owned(),
+            name: "Film".to_owned(),
+            title: None,
+            files: 0,
+            bytes: 0,
+            at_depot: 0,
+            created_at: 0,
+            archived_at: None,
+            erased: false,
+            layout: Layout::Numbered,
+        }
+    }
+
     fn looked(raw: &Path) -> Look {
         look(
             raw.to_str().unwrap(),
             "/no/volume",
             Path::new("/no/volume/Film"),
-            "Film",
+            &project(),
             None,
         )
     }
@@ -1047,16 +1063,16 @@ mod tests {
     #[test]
     fn each_extension_has_its_folder() {
         for (name, expected) in [
-            ("a.WAV", Ok("Audio")),
-            ("a.mp3", Ok("Audio")),
-            ("a.b.Png", Ok("Graphics")),
-            ("a.mov", Ok("Media")),
+            ("a.WAV", Ok(Folder::Audio)),
+            ("a.mp3", Ok(Folder::Audio)),
+            ("a.b.Png", Ok(Folder::Graphics)),
+            ("a.mov", Ok(Folder::Media)),
             ("a.R3D", Err(Skip::Camera)),
             ("a.braw", Err(Skip::Camera)),
             ("AVCHD/BDMV/STREAM/00001.MTS", Err(Skip::Camera)),
             ("A001.RDC/preview.mov", Err(Skip::Camera)),
             ("CONTENTS/VIDEO/0001AB.MXF", Err(Skip::Camera)),
-            ("Some.app/Contents/ding.wav", Ok("Audio")),
+            ("Some.app/Contents/ding.wav", Ok(Folder::Audio)),
             ("a.drp", Err(Skip::UnknownType)),
             ("a.mov.crdownload", Err(Skip::UnknownType)),
             ("wav", Err(Skip::UnknownType)),

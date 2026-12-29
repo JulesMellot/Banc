@@ -1,7 +1,7 @@
 <!-- Can something be lost today? Then what is left to do. -->
 <script lang="ts">
   import type { Message } from '../lib/agent';
-  import { backupLine, firstSteps, headline, toDo } from '../lib/home';
+  import { backupLine, chosen, firstSteps, headline, toDo } from '../lib/home';
   import { t } from '../lib/i18n';
   import { activeMachines } from '../lib/overview';
   import { hrefOf } from '../lib/routes';
@@ -20,6 +20,7 @@
   const steps = $derived(firstSteps(team.hasKey, team.machines, team.projects, team.safety));
   const main = $derived(headline(team.verdict, team.safety, team.machines));
   const todo = $derived([...main.rest, ...team.verdict.others]);
+  const left = $derived(chosen(team.safety));
   const active = $derived(activeMachines(team.machines));
   const backup = $derived(backupLine(team.backups, team.now));
   const checks = $derived(team.backups?.checks);
@@ -32,6 +33,12 @@
     <Head title={say(main.title)} intro={main.help.map(say).join(' ')} />
     {#if main.action}
       <a class="button" href={hrefOf(main.action.route)}>{say(main.action.text)}</a>
+    {/if}
+    {#if left}
+      <p class="left muted">
+        {say(left.text)}
+        <a href={hrefOf(left.route)}>{t('home.see_offloaded', left.text.values)}</a>
+      </p>
     {/if}
   </div>
 
@@ -112,6 +119,10 @@
     margin-top: 10px;
   }
   .answer .button {
+    margin-top: 16px;
+  }
+  .left {
+    max-width: 75ch;
     margin-top: 16px;
   }
   .lines li {

@@ -7,7 +7,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { onMount, untrack } from 'svelte';
 
-  import type { Commands } from '../lib/agent';
+  import { behindText, type Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
   import { t } from '../lib/i18n';
   import { isAllAtNas, standing, whoIsIn } from '../lib/project';
@@ -17,6 +17,7 @@
   import ExportsTab from './ExportsTab.svelte';
   import FilesTab from './FilesTab.svelte';
   import Imports from './Imports.svelte';
+  import Keep from './Keep.svelte';
   import MediaTab from './MediaTab.svelte';
   import ProjectNews from './ProjectNews.svelte';
   import type { Projects } from './projects.svelte';
@@ -75,6 +76,9 @@
       .map((one) => t(one.key, one.values))
       .join(' '),
   );
+  const late = $derived(
+    archived || project.layout !== 'numbered' ? null : behindText(projects.behind, 'this'),
+  );
   const opening = $derived(projects.isDoing('open', project));
 
   /** Files are held over the window. */
@@ -124,6 +128,7 @@
   // What is here changes with each synchronization.
   $effect(() => {
     void last?.at;
+    void last?.keep;
     if (shown && !project.erased) {
       untrack(() => void projects.lookAtMedia(project));
     }
@@ -145,7 +150,6 @@
     <p>
       {#if archived}
         {t(project.erased ? 'projects.erased_here' : 'projects.archived_note')}
-        {#if here && !project.erased}{t('projects.archived_free')}{/if}
       {:else}
         {line}
       {/if}
@@ -174,7 +178,9 @@
       />
     </div>
   {/if}
+  {#if late}<p class="warn">{t(late.key, late.values)}</p>{/if}
   <ProjectNews {projects} {project} {media} {resolveOpen} {seen} {onSeen} />
+  {#key project.id}<Keep {projects} {project} {media} />{/key}
   {#if here && !archived}
     <ExistingNote {banc} {project} {shown} disabled={projects.busy} onSee={onExisting} />
   {/if}
@@ -213,6 +219,7 @@
           {banc}
           {projects}
           {project}
+          {mayRetire}
           {resolveOpen}
           shown={shown && tab === one}
           {onRenders}

@@ -96,6 +96,114 @@ fn an_archived_project_can_still_lose_its_rushes() {
     );
 }
 
+/// As the release of the last workstation leaves it.
+fn offload(team: &Team, content: &[u8]) {
+    let hash = banc_proto::hash::Hash::of(content).to_string();
+    for sql in [
+        "DELETE FROM blob_locations WHERE machine_id <> 3
+         AND blob_id = (SELECT id FROM blobs WHERE hash = ?1)",
+        "UPDATE blobs SET offloaded_at = 1 WHERE hash = ?1",
+    ] {
+        team.db.execute(sql, [&hash]).unwrap();
+    }
+}
+
+#[test]
+fn a_rush_left_to_the_depot_on_purpose_is_told_apart() {
+    let mut team = team();
+    publish(&mut team, "Rushes/a.mov", b"chosen", &[1, 3]);
+    publish(&mut team, "Rushes/b.mov", b"lost on the desk", &[1, 3]);
+    publish(&mut team, "Audio/a.wav", b"sound", &[1, 3]);
+    offload(&team, b"chosen");
+    offload(&team, b"sound");
+    // The other one left the workstation in another way.
+    let sql = "DELETE FROM blob_locations WHERE machine_id = 1";
+    team.db.execute(sql, []).unwrap();
+
+    let safety = see(&team);
+    assert_eq!(
+        listed(&safety),
+        [
+            ("Rushes/b.mov", Standing::Alone, &[NAS][..]),
+            ("Rushes/a.mov", Standing::Offloaded, &[NAS][..]),
+        ]
+    );
+    let counts = &safety.total;
+    let found = (counts.alone, counts.alone_originals, counts.offloaded);
+    assert_eq!(found, (1, 1, 1));
+    assert_eq!(&safety.projects[0].counts, counts);
+    let nas = &safety.machines[2];
+    assert_eq!((nas.alone, nas.offloaded), (1, 1));
+
+    // The alert is back as soon as the depot promises nothing.
+    heard(&team, &[NAS], NOW - rules::DEPOT_SILENT - 1);
+    let counts = see(&team).total;
+    assert_eq!((counts.alone_originals, counts.offloaded), (2, 0));
+    heard(&team, &[NAS], NOW);
+    let sql = "UPDATE blob_locations SET reported_at = ?1";
+    team.db.execute(sql, [NOW - rules::UNCHECKED - 1]).unwrap();
+    assert_eq!(see(&team).total.offloaded, 0);
+    team.db.execute(sql, [NOW]).unwrap();
+
+    // A server restored from a backup waits for the depot, then goes on.
+    let sql = "INSERT INTO restores (restored_at, made_at) VALUES (?1, ?1)";
+    team.db.execute(sql, [NOW + 1]).unwrap();
+    assert_eq!(see(&team).total.offloaded, 0);
+    heard(&team, &[NAS], NOW + 1);
+    assert_eq!(see(&team).total.offloaded, 1);
+}
+
+#[test]
+fn a_chosen_rush_found_damaged_is_an_alert_until_the_depot_has_it_again() {
+    let mut team = team();
+    publish(&mut team, "Rushes/a.mov", b"rush", &[1, 3]);
+    offload(&team, b"rush");
+    assert_eq!(see(&team).total.offloaded, 1);
+    let depot = crate::store::active_machine(&team.db, &crate::projects::tests::key(3));
+    let depot = depot.unwrap().unwrap();
+    let hash = banc_proto::hash::Hash::of(b"rush");
+    crate::damage::damaged(&mut team.db, &depot, &hash, NOW).unwrap();
+    let counts = see(&team).total;
+    assert_eq!((counts.damaged, counts.offloaded), (1, 0));
+
+    // From the cache or another depot: no workstation had it meanwhile.
+    team.announce(3, b"rush");
+    let sql = "UPDATE blob_locations SET reported_at = ?1";
+    team.db.execute(sql, [NOW]).unwrap();
+    let still = see(&team).total;
+    assert_eq!((still.alone, still.offloaded), (1, 0), "not repaired yet");
+    crate::damage::repaired(&team.db, &hash, 3).unwrap();
+    assert_eq!(see(&team).total.offloaded, 1);
+}
+
+/// The page of a file and the first page never disagree.
+#[test]
+fn one_content_alone_stands_as_in_the_whole_list() {
+    let mut team = team();
+    publish(&mut team, "Audio/same.wav", b"both", &[1, 3]);
+    publish(&mut team, "Rushes/same.wav", b"both", &[1]);
+    publish(&mut team, "Audio/a.wav", b"sound", &[1, 3]);
+    offload(&team, b"both");
+    offload(&team, b"sound");
+    let copies = [Copy {
+        machine: NAS,
+        depot: true,
+        counts: true,
+    }];
+    let standing = |team: &Team, content: &[u8]| {
+        let hash = banc_proto::hash::Hash::of(content).to_string();
+        let sql = "SELECT id FROM blobs WHERE hash = ?1";
+        let blob = team.db.query_row(sql, [hash], |row| row.get(0)).unwrap();
+        standing_of(&team.db, blob, &copies).unwrap()
+    };
+    assert_eq!(see(&team).total.offloaded, 1);
+    assert_eq!(standing(&team, b"both"), Some(Standing::Offloaded));
+    assert_eq!(standing(&team, b"sound"), Some(Standing::Safe));
+    let sql = "UPDATE project_files SET retired_at = 1";
+    team.db.execute(sql, []).unwrap();
+    assert_eq!(standing(&team, b"both"), None);
+}
+
 #[test]
 fn a_silent_or_revoked_machine_does_not_make_a_file_safe() {
     let mut team = team();
@@ -284,7 +392,7 @@ fn contents_used_in_any_order_are_all_found() {
     team.db.execute(sql, []).unwrap();
     // Content 5 on one machine, the others on two.
     for blob in 1..=9i64 {
-        let sql = "INSERT INTO blobs VALUES (?1, ?2, ?1, 0)";
+        let sql = "INSERT INTO blobs VALUES (?1, ?2, ?1, 0, NULL)";
         let hash = format!("{blob:064}");
         team.db.execute(sql, params![blob, hash]).unwrap();
         for machine in [NAS, PAUL] {

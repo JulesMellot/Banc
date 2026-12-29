@@ -1,7 +1,8 @@
 <!--
   The exports of a project: what the team has, with the timeline, the author
   and the date. The window also passes `renders`: the renders of this
-  workstation that the team does not have.
+  workstation that the team does not have, and `refile`: what puts the files of
+  a folder like `Export` where the exports go.
 -->
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
@@ -9,6 +10,7 @@
   import { renderGroups, type RenderList } from './agent';
   import { exportsOf, HISTORY_PAGE, type FileSummary } from './api';
   import type { FileSource } from './Files.svelte';
+  import { EXPORT_SEARCH, exportName, FOLDERS, misplacedExport, type Layout } from './folders';
   import { errorMessage, reasonText } from './format';
   import { t } from './i18n';
   import { fileSize } from './manifest';
@@ -16,16 +18,22 @@
 
   /** Names shown for each group. */
   const MAX_NAMES = 10;
+  /** Pages read at once while they hold no export: other files have the word. */
+  const MAX_PAGES = 8;
 
   let {
     files,
+    layout,
     renders = null,
+    refile = null,
     now,
     shown = true,
     action,
   }: {
     files: FileSource['files'];
+    layout: Layout;
     renders?: (() => Promise<RenderList>) | null;
+    refile?: (() => Promise<unknown>) | null;
     now: number;
     /** Read again each time it comes back on the screen. */
     shown?: boolean;
@@ -34,6 +42,8 @@
   } = $props();
 
   let exports = $state<FileSummary[]>([]);
+  let misplaced = $state<FileSummary[]>([]);
+  let moving = $state(false);
   /** Where the next page starts. */
   let next = $state<number | null>(null);
   let here = $state<RenderList | null>(null);
@@ -51,13 +61,41 @@
       if (before === null && renders !== null) {
         here = await renders();
       }
-      const page = await files('Exports/', false, before);
-      exports = [...(before === null ? [] : exports), ...exportsOf(page)];
-      next = page.length === HISTORY_PAGE ? (page.at(-1)?.change ?? null) : null;
+      const found: FileSummary[] = [];
+      const elsewhere: FileSummary[] = [];
+      let from = before;
+      for (let read = 0; read < MAX_PAGES && found.length === 0; read += 1) {
+        const page = await files(EXPORT_SEARCH, false, from);
+        found.push(...exportsOf(page, layout));
+        elsewhere.push(...page.filter((file) => misplacedExport(layout, file.path) !== null));
+        from = page.length === HISTORY_PAGE ? (page.at(-1)?.change ?? null) : null;
+        if (from === null) {
+          break;
+        }
+      }
+      exports = [...(before === null ? [] : exports), ...found];
+      misplaced = [...(before === null ? [] : misplaced), ...elsewhere];
+      next = from;
     } catch (e) {
       error = errorMessage(e);
     }
     working = false;
+  }
+
+  async function move() {
+    if (!refile) {
+      return;
+    }
+    moving = true;
+    let failure = '';
+    try {
+      await refile();
+    } catch (e) {
+      failure = errorMessage(e);
+    }
+    await list(null);
+    error ||= failure;
+    moving = false;
   }
 
   $effect(() => {
@@ -74,6 +112,25 @@
       <button class="link" onclick={() => list(null)}>{t('common.retry')}</button>
     </p>
   {/if}
+  {#if misplaced.length > 0}
+    {@const values = { n: misplaced.length, folder: FOLDERS[layout].exports }}
+    <div class="misplaced">
+      <p class="warn">{t('exports.misplaced', values)}</p>
+      <ul>
+        {#each misplaced.slice(0, MAX_NAMES) as file (file.path)}<li>{file.path}</li>{/each}
+      </ul>
+      {#if misplaced.length > MAX_NAMES}
+        <p class="muted">{t('originals.more', { n: misplaced.length - MAX_NAMES })}</p>
+      {/if}
+      {#if refile}
+        <button onclick={move} disabled={working || moving} aria-busy={moving}>
+          {t(moving ? 'exports.moving' : 'exports.move', values)}
+        </button>
+      {:else}
+        <p class="muted">{t('exports.move_where', values)}</p>
+      {/if}
+    </div>
+  {/if}
   {#if exports.length > 0}
     <table>
       <thead class="sr">
@@ -89,7 +146,7 @@
           {@const when = whenText(file.published_at, now)}
           <tr>
             <td>
-              <strong>{file.path.slice('Exports/'.length)}</strong>
+              <strong>{exportName(file.path)}</strong>
               {#if file.timeline}
                 <br /><small>{t('renders.timeline', { timeline: file.timeline })}</small>
               {/if}
@@ -122,7 +179,7 @@
   {/if}
   {#each groups as group (group.key)}
     <div>
-      <p>{t(group.key, { n: group.renders.length })}</p>
+      <p>{t(group.key, { n: group.renders.length, folder: FOLDERS[layout].exports })}</p>
       <ul>
         {#each group.renders.slice(0, MAX_NAMES) as render, index (index)}
           <li>{render.name}<br /><small>{render.folder}</small></li>
@@ -133,7 +190,7 @@
       {/if}
     </div>
   {/each}
-  {#if renders}<p class="muted">{t('renders.intro')}</p>{/if}
+  {#if renders}<p class="muted">{t('renders.intro', { folder: FOLDERS[layout].exports })}</p>{/if}
 </div>
 
 <style>
@@ -147,6 +204,11 @@
   }
   .exports > p {
     max-width: 70ch;
+  }
+  .misplaced {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
   }
   .size {
     text-align: right;

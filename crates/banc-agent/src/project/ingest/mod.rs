@@ -25,11 +25,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use banc_blobs::Hash;
+use banc_proto::folders::{Folder, Layout};
 use banc_proto::local::{Content, Request, Response};
 use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
 use super::importable::Report;
+use super::keep::check_here;
 use super::{ask, check_open, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 use depot::Questions;
 use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
@@ -199,19 +201,24 @@ struct Asked {
     source: PathBuf,
     /// The folder of the camera.
     camera: String,
+    layout: Layout,
     card: Card,
 }
 
 impl Asked {
     fn new(volume: &Path, project: &Project, order: &Order) -> Result<Self> {
         check_open(project)?;
-        let camera = plan::folder(order.day, &order.camera).ok_or_else(|| {
-            ProjectError::new(
-                "ingest_place",
-                "a day from 1 to 999, and a camera of 1 to 8 letters or digits",
-            )
-        })?;
+        let camera = project
+            .layout
+            .camera(order.day, &order.camera)
+            .ok_or_else(|| {
+                ProjectError::new(
+                    "ingest_place",
+                    "a day from 1 to 999, and a camera of 1 to 8 letters or digits",
+                )
+            })?;
         let root = folder_of(volume, &project.name)?;
+        check_here(&root)?;
         let source = order.source.canonicalize().map_err(unreadable)?;
         let inside = volume.canonicalize().context("reading the volume")?;
         if source.starts_with(&inside) || inside.starts_with(&source) {
@@ -230,6 +237,7 @@ impl Asked {
             root,
             source,
             camera,
+            layout: project.layout,
             card,
         })
     }
@@ -322,14 +330,18 @@ impl Survey {
     /// `promised`: the folders of the cards that go before this one.
     fn with(asked: &Asked, team: &Team, Here(here): Here, promised: &[String]) -> Result<Self> {
         let Asked {
-            root, camera, card, ..
+            root,
+            camera,
+            layout,
+            card,
+            ..
         } = asked;
         let mut taken = Taken::default();
         let mut copies: BTreeMap<String, Held> = BTreeMap::new();
         let mut used = folders_in(root, camera)?;
         used.extend_from_slice(promised);
         let mut add = |path: &str, size, hash| {
-            if let Some((folder, path)) = plan::card_of(camera, path) {
+            if let Some((folder, path)) = plan::card_of(*layout, camera, path) {
                 let copy = copies.entry(folder.to_owned()).or_default();
                 copy.add(path, Known { size, hash });
             }
@@ -362,7 +374,8 @@ impl Survey {
                 None => (files, bytes) == (card.files.len(), card.bytes()),
             };
             let file = format!("{folder}/file");
-            let ours = plan::card_of(camera, &file).is_some_and(|(found, _)| found == folder);
+            let ours =
+                plan::card_of(*layout, camera, &file).is_some_and(|(found, _)| found == folder);
             if ours && same_list {
                 copies.entry(folder.clone()).or_default().same_list = true;
             }
@@ -372,7 +385,7 @@ impl Survey {
             copy.shared = true;
         }
         let paths = team.0.keys().chain(here.keys()).chain(&used);
-        let next = plan::next_card(camera, paths.map(String::as_str))
+        let next = plan::next_card(*layout, camera, paths.map(String::as_str))
             .ok_or_else(|| ProjectError::new("ingest_full", "no number left for this camera"))?;
         let mut copies: Vec<_> = copies.into_iter().rev().collect();
         copies.retain(|(folder, copy)| copy.may_be_of(card) && !taken.has_twins(card, folder));
@@ -405,7 +418,7 @@ fn folders_in(root: &Path, camera: &str) -> Result<Vec<String>> {
 /// Where a card would go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Destination {
-    /// In the project: `Rushes/D03/CamA/Carte02`.
+    /// In the project: `01_RUSHES/D03/CAM_A/CARD_02`.
     pub folder: String,
     /// This card seems to be there already, whole or not. The copy compares
     /// them, and only adds what is missing.
@@ -480,9 +493,9 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
             days.known.insert(date, report.started.day);
         }
     }
-    let on_disk = folders_in(&root, "Rushes")?;
+    let on_disk = folders_in(&root, project.layout.folder(Folder::Rushes))?;
     let paths = team.0.keys().chain(&on_disk).map(String::as_str);
-    days.last = paths.filter_map(plan::day_of).max();
+    days.last = paths.filter_map(|path| project.layout.day_of(path)).max();
     Ok(days)
 }
 
@@ -912,6 +925,9 @@ pub enum State {
     Waiting,
     /// Two verified copies of every file: the card can be formatted.
     Safe,
+    /// Files were freed here since, and only the depot proved that it has
+    /// them: with the card, that makes two copies, and one without it.
+    Freed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1038,12 +1054,40 @@ fn team_hash(index: &Index, path: &str) -> Option<Hash> {
 fn is_unchanged(root: &Path, index: &Index, file: &Copied) -> bool {
     place(root, &file.path).is_ok_and(|path| match Stamp::of(&path) {
         Ok(stamp) => stamp == file.stamp,
-        // Freed on purpose, once other machines had proved it.
+        // Freed on purpose, once a depot had proved it.
         Err(error) => {
             error.kind() == io::ErrorKind::NotFound
-                && index.freed.get(&file.path).map(|freed| freed.hash) == Some(file.hash)
+                && index.freed.get(&file.path).map(|gone| gone.version.hash) == Some(file.hash)
         }
     })
+}
+
+/// Whether no workstation proved that it has this file, freed here.
+fn is_only_at_depot(root: &Path, index: &Index, file: &Copied) -> bool {
+    index.freed.get(&file.path).is_some_and(|gone| {
+        !gone.doubled && place(root, &file.path).is_ok_and(|path| !path.exists())
+    })
+}
+
+/// The files of the cards that nobody was told they can format yet. They
+/// stay here: the word needs two copies besides the card.
+pub(super) fn awaited(root: &Path) -> BTreeSet<String> {
+    let mut cards: Vec<Ingest> = Vec::new();
+    for ingest in journal::read_all(&folder_of_reports(root))
+        .into_iter()
+        .rev()
+    {
+        let started = &ingest.started;
+        if !started.existing
+            && !started.loose
+            && !ingest.told
+            && !cards.iter().any(|later| ingest.is_covered_by(later))
+        {
+            cards.push(ingest);
+        }
+    }
+    let files = cards.into_iter().flat_map(|card| card.files);
+    files.map(|file| file.path).collect()
 }
 
 /// Who reads an answer of [`check`], and what it changes. A card is told to
@@ -1120,7 +1164,11 @@ pub async fn check_within(
         // After the depot answered, which may have taken a while.
         let unchanged = |file: &Copied| is_unchanged(&root, &index, file);
         let running = running && newest.as_ref() == Some(&ingest.file);
-        let summary = judge(ingest, running, unchanged, published);
+        let mut summary = judge(ingest, running, unchanged, published);
+        let alone = |file: &Copied| is_only_at_depot(&root, &index, file);
+        if matches!(summary.state, State::Safe | State::Waiting) && ingest.files.iter().any(alone) {
+            summary.state = State::Freed;
+        }
         let mut wanted = telling != Telling::News;
         if telling != Telling::Nothing && summary.state == State::Safe && !ingest.told {
             // Written first: said once at most, whatever stops.

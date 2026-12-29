@@ -458,6 +458,18 @@ A first run, while containers were running, gave 13.3 MB for the connected agent
 
 The machine was busy with other builds. This lot adds nothing to the service at rest.
 
+## Lot 8.21, files that arrive with Resolve closed, 2026-12-26
+
+`cargo xtask idle-bench`, release build, Linux. The helper has a project on its volume and Resolve is closed: it now waits for a notice of the server all the time, through the service.
+
+| Process | Resident memory | CPU ticks over 60 s |
+|---|---|---|
+| Agent, not enrolled | 6.5 MB | 0 |
+| Agent, enrolled and connected | 13.5 MB | 2 |
+| Session helper, with its icon | 5.7 MB | 1 |
+
+The same as lot 8.17, within what changes from one start to the next. macOS and Windows were not measured.
+
 ## Transfers from a Mac, 2026-12-25
 
 A 300 MB file left a Mac at 4.9 MB/s, over a Wi-Fi of 648 Mbit/s and a direct path. The service was registered with `ProcessType` set to `Background`: launchd reported `spawn type = background`, priority 4.
@@ -541,3 +553,7 @@ Not measured: a real line between the depot and the VPS, and the processor of a 
 | 1 s | 4 | 1.2 s | 4.2 s |
 
 This is only what Banc itself costs: starting Python, sorting the files, reading the bins again. The simulated Resolve reads no media, so nothing here says how long a real one takes. The second line shows that a call stops soon after its time, and that the calls add nothing twice. The time per file on a real Resolve comes from the check `import_beside` of the self-test.
+
+## Lot 8.23, a rush left to the NAS on purpose, 2026-12-26
+
+The first page reads one more column of each content. The query of the files alone, through Python's SQLite on a local SSD, with 300,000 files whose contents are in no order, in the memory of the system: 0.75 to 0.81 s before, 0.90 to 0.95 s after. The whole look was not measured again with `safety_bench`.

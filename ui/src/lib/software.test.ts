@@ -73,6 +73,14 @@ describe('what waits to be published', () => {
     expect(changes(view(before, draft))).toEqual([{ of: 'unknown' }]);
   });
 
+  it('names the permission to empty the workstations, given or taken back', () => {
+    const allowed = { resolve: null, packages: [], limits: { free_archived: true } };
+    const refused = { ...allowed, limits: { free_archived: false } };
+    expect(said(view(empty, allowed))).toEqual(['Projets archivés libérés tout seuls']);
+    expect(said(view(allowed, refused))).toEqual(["Projets archivés libérés d'un clic"]);
+    expect(changes(view(empty, refused))).toEqual([{ of: 'unknown' }]);
+  });
+
   it('sees that something is given up', () => {
     const before = {
       resolve: { version: '21.1' },

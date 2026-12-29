@@ -38,6 +38,7 @@ describe('may the card be formatted', () => {
       'stopped',
       'changed',
       'waiting',
+      'freed',
       'new_state',
     ] as const;
     for (const state of others) {
@@ -50,7 +51,15 @@ describe('may the card be formatted', () => {
   });
 
   it('says nothing of formatting for rushes that are no whole card', () => {
-    const states = ['copying', 'interrupted', 'stopped', 'changed', 'waiting', 'safe'] as const;
+    const states = [
+      'copying',
+      'interrupted',
+      'stopped',
+      'changed',
+      'waiting',
+      'safe',
+      'freed',
+    ] as const;
     for (const state of states) {
       const loose = card({ state, loose: true });
       const { text } = cardAnswer(loose, null);
@@ -94,6 +103,10 @@ describe('may the card be formatted', () => {
 describe('the cards', () => {
   it('have the name of their folder', () => {
     expect(cardName(card()).values).toEqual({ camera: 'A', card: '02' });
+    expect(cardName(card({ folder: '01_RUSHES/D03/CAM_A/CARD_04' })).values).toEqual({
+      camera: 'A',
+      card: '04',
+    });
     expect(cardName(card({ folder: 'Rushes/D03/CamA' })).key).toBe('ingest.name_only');
   });
 

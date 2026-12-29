@@ -283,18 +283,19 @@ async fn handshake(
     let hello = tokio::time::timeout(HANDSHAKE_TIMEOUT, control::read_frame(&mut recv))
         .await
         .map_err(|_| timed_out)?;
-    let (agent_version, inventory) = match hello {
+    let (agent_version, inventory, numbered_folders) = match hello {
         Ok(Some(AgentMessage::Hello {
             agent_version,
             inventory,
-        })) => (agent_version, inventory),
+            numbered_folders,
+        })) => (agent_version, inventory, numbered_folders),
         Ok(None) => return Err(End::Closed),
         Ok(Some(_)) | Err(_) => return Err(End::Refused(close::PROTOCOL, "hello expected")),
     };
     let recorded = store::record_hello(
         &mut state.db(),
         machine_id,
-        &agent_version,
+        (&agent_version, numbered_folders),
         &inventory,
         state.now(),
     );
@@ -363,6 +364,10 @@ async fn announce(
                 seen = changes.latest();
                 quiet_until = Instant::now() + notices::QUIET;
                 for project in news {
+                    let beyond = crate::projects::is_beyond(&state.db(), machine.id, project);
+                    if beyond.unwrap_or(true) {
+                        continue;
+                    }
                     let notice = ServerMessage::ProjectChanged { project };
                     if control::write_frame(&mut send, &notice).await.is_err() {
                         return;

@@ -1,6 +1,7 @@
 <!-- One export to show: the server reads it first, to say who can watch it. -->
 <script lang="ts">
   import { api, ApiError, type ReviewLink, type ReviewMovie } from '../lib/api';
+  import { exportName } from '../lib/folders';
   import { errorMessage } from '../lib/format';
   import { lengthText, rateText } from '../lib/frames';
   import { t } from '../lib/i18n';
@@ -75,7 +76,7 @@
 </script>
 
 <div class="stack">
-  <h2>{t('links.new', { name: path.slice('Exports/'.length) })}</h2>
+  <h2>{t('links.new', { name: exportName(path) })}</h2>
   {#if refused}
     <p role="alert">{refused}</p>
     <div class="actions">

@@ -63,6 +63,7 @@ L'**Accueil** commence par la réponse : ce qui n'existe qu'à un seul endroit, 
 ![L'accueil de l'administration web](images/vue-d-ensemble.png)
 
 - Pour mettre un fichier à l'abri, laissez allumés le NAS et le poste qui l'a. Un rush demande deux machines.
+- Un rush supprimé des postes pour faire de la place reste **Seulement au NAS, par choix**. Ce n'est pas une alerte, et l'Accueil dit alors **Tout est à sa place**. _Si le NAS tombe en panne, ce rush est perdu_ : un second NAS protège mieux. L'alerte revient si le NAS ne répond plus ou si sa copie s'abîme.
 - _Banc ne connaît pas ce qui n'est pas publié_, ni les projets des bibliothèques locales de Resolve.
 - Le NAS garde tout, sans limite : surveillez sa place. Il n'est pas lui-même sauvegardé par Banc.
 
@@ -112,7 +113,9 @@ Archiver met un projet terminé de côté. Rien n'est supprimé : sous **Projets
 
 1. Fermez le projet dans Resolve sur tous les postes.
 2. Dans **Projets**, ouvrez le projet et cliquez sur **Archiver…** Banc dit ce qui manque encore au NAS.
-3. Cliquez sur **Archiver le projet**. Chaque poste peut alors **Libérer de la place sur ce poste**.
+3. Cliquez sur **Archiver le projet**. Banc dit avant ce que feront les postes.
+
+_Par défaut_, chaque poste garde les fichiers et propose de **Libérer cette place**. _Pour que tous le fassent seuls_, ouvrez **Logiciels**, puis **Projets archivés sur les postes** sous **Plus d'options**, cochez **Libérer les postes tout seul quand un projet est archivé**, enregistrez et publiez. Un poste supprime alors ses fichiers une fois le projet fermé dans Resolve, et un poste éteint le fait à son retour. Avant chaque suppression, le NAS prouve qu'il a le fichier. _Il devient souvent la seule copie_ : un second NAS protège mieux. Un projet rouvert ne revient sur un poste que si quelqu'un l'y demande.
 
 > [!CAUTION]
 > Supprimer le contenu est définitif. Il n'y a ni corbeille, ni délai.
@@ -154,8 +157,9 @@ S'il est vraiment perdu, révoquez-le, puis installez-en un nouveau. Laissez les
 
 ## Mettre à jour
 
-- _Les postes_ : chaque personne clique sur **Installer la mise à jour**. La page de chaque machine, dans **Équipe**, montre sa version.
-- _Le serveur et le NAS_ ne se mettent pas à jour seuls : [serveur](../../packaging/server/README.md#updating), [NAS](../../packaging/depot/README.md#updating). Mettez-les à jour ensemble, avant les postes. La version du serveur est en bas du menu, avec sa date dans **Réglages**. L'**Accueil** le dit quand un poste est plus récent que lui.
+- _Les postes_ : chaque personne clique sur **Installer la mise à jour**. La page de chaque machine, dans **Équipe**, montre sa version. Un poste trop ancien ne voit pas les nouveaux projets : l'accueil le nomme.
+- _Le serveur._ Mettez à jour le [serveur](../../packaging/server/README.md#updating) avant les NAS et les postes. Sa version est en bas du menu, avec sa date dans **Réglages**.
+- _Les NAS._ Dans **Équipe**, sous **NAS et machines de rendu**, cliquez sur **Mettre à jour** ou **Tout mettre à jour**. Un NAS hors ligne reçoit la demande à sa reconnexion. Banc attend la fin des transferts et des sauvegardes, puis redémarre. Si la nouvelle version ne se reconnecte pas dans les deux minutes, la précédente reprend la main. Pour un ancien NAS, [actualisez son image Docker](../../packaging/depot/README.md#updating) une première fois en gardant son volume.
 
 ## En cas de problème
 

@@ -5,11 +5,11 @@
 //! deleted must not come back at the next opening, on any workstation. So the
 //! memory is here, per file, and never follows from what Resolve shows.
 
-use banc_proto::project::{Refusal, Reply, Unimported, IMPORT_TURN};
+use banc_proto::project::{Class, Refusal, Reply, Unimported, IMPORT_TURN};
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::projects::refused;
+use crate::projects::{self, refused};
 use crate::store::{MachineRow, Result};
 
 /// Gives the turn to a machine, or takes it back.
@@ -49,28 +49,34 @@ pub(crate) fn turn(
     Ok(Reply::ImportTurn { by: None })
 }
 
-/// One page of the files that were never in the Media Pool. The proxies are
-/// where [`banc_proto::project::Class::of`] says.
+/// One page of the files that were never in the Media Pool, without the
+/// exports and the proxies.
 pub(crate) fn missing(db: &Connection, project: i64, after: i64, now: i64) -> Result<Reply> {
+    let layout = projects::layout(db, project)?.unwrap_or_default();
     let mut query = db.prepare_cached(
         "SELECT f.id, f.path, r.published_at FROM project_files f
          JOIN project_file_revisions r ON r.file_id = f.id AND r.revision = f.revision
          WHERE f.project_id = ?1 AND f.id > ?2 AND f.in_resolve_at IS NULL
-         AND f.retired_at IS NULL AND f.path_key NOT LIKE 'exports/%'
-         AND NOT (f.path_key LIKE 'rushes/%' AND f.path_key LIKE '%/proxy/%')
-         ORDER BY f.id LIMIT ?3",
+         AND f.retired_at IS NULL
+         ORDER BY f.id",
     )?;
-    let rows = query.query_map(params![project, after, PAGE as i64], |row| {
+    let mut rows = query.query(params![project, after])?;
+    // Until the page is full: an empty one is the last.
+    let mut files = Vec::new();
+    while files.len() < PAGE {
+        let Some(row) = rows.next()? else { break };
+        let path: String = row.get(1)?;
+        if matches!(layout.class_of(&path), Class::Export | Class::Proxy) {
+            continue;
+        }
         let published: i64 = row.get(2)?;
-        Ok(Unimported {
+        files.push(Unimported {
             position: row.get(0)?,
-            path: row.get(1)?,
+            path,
             age: u32::try_from((now - published).max(0)).unwrap_or(u32::MAX),
-        })
-    })?;
-    Ok(Reply::NotInResolve {
-        files: rows.collect::<rusqlite::Result<_>>()?,
-    })
+        });
+    }
+    Ok(Reply::NotInResolve { files })
 }
 
 /// Files that a machine saw in the Media Pool. Its turn may be over: what it

@@ -37,7 +37,7 @@ use crate::api::{
 };
 use crate::state::AppState;
 use crate::throttle::Key;
-use crate::{archive, auth, client_address, store};
+use crate::{archive, auth, client_address, projects, store};
 
 const COOKIE: &str = "banc_review";
 const TITLE: usize = 120;
@@ -133,7 +133,8 @@ fn export(state: &AppState, project: i64, path: &str) -> AppResult<Film> {
     if standing != archive::State::Active {
         return Err(conflict("project_archived", "the project is archived"));
     }
-    if Class::of(path) != Class::Export {
+    let layout = projects::layout(&db, project)?.unwrap_or_default();
+    if layout.class_of(path) != Class::Export {
         return Err(conflict("review_not_export", "only an export can be shown"));
     }
     links::film(&db, project, path)?.ok_or_else(ApiError::not_found)

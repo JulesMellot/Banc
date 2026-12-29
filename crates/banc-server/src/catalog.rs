@@ -143,6 +143,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             state.collaborators.moved(id);
         }
         Request::Calling => state.connections.discovery.expect_call(key),
+        Request::DepotUpdate { report } => {
+            if machine.role != MachineRole::Depot {
+                return Ok(Reply::Refused);
+            }
+            return Ok(Reply::DepotUpdate {
+                job: crate::depot_updates::poll(&db, id, report, now)?,
+            });
+        }
         Request::Collaborators { elsewhere } => {
             let addresses = |key: &PublicKey| state.connections.addresses(key);
             return state
@@ -177,6 +185,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 return Ok(Reply::Refused);
             }
             crate::damage::repaired(&tx, &hash, id)?;
+            if machine.role != MachineRole::Depot {
+                crate::release::taken_back(&tx, &hash)?;
+            }
             tx.commit()?;
             if machine.role != MachineRole::Depot {
                 state.connections.catalog.send_replace(());
@@ -294,11 +305,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 crate::switchover::seen_open(state, &db, id, version)?;
             }
             let rush = match &request {
-                project::Request::Commit { path, hash, .. }
-                    if project::Class::of(path) == project::Class::Original =>
-                {
-                    Some(*hash)
-                }
+                project::Request::Commit {
+                    project,
+                    path,
+                    hash,
+                    ..
+                } => crate::projects::layout(&db, *project)?
+                    .filter(|layout| layout.class_of(path) == project::Class::Original)
+                    .map(|_| *hash),
                 _ => None,
             };
             let before = position(&db)?;
@@ -342,6 +356,7 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 revision,
                 hash: &hash,
                 witnesses: &witnesses,
+                now,
             };
             if !crate::release::release(&mut db, &machine, &asked)? {
                 return Ok(Reply::Refused);

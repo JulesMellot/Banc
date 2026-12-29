@@ -9,6 +9,7 @@
     bySize,
     completeness,
     lack,
+    onlyHere,
     owned,
     projectBytes,
     slices,
@@ -38,6 +39,7 @@
   const largest = $derived(Math.max(1, ...parts.map((part) => part.bytes)));
   const absent = $derived(space ? absentCount(space.expected) : 0);
   const disk = $derived(depot.storage);
+  const only = $derived(onlyHere(team.safety?.machines.find((one) => one.id === depot.id)));
 
   async function read() {
     await team.attempt(async () => {
@@ -91,6 +93,13 @@
     {@const line = completeness(space.expected, depot)}
     <p class="gap {line.tone}">{line.text}</p>
   {/if}
+
+  {#each only as line (line.text)}
+    <p class="wide {line.tone}">
+      {line.text}
+      <a href={hrefOf({ page: 'files' })}>{t('common.see')}</a>
+    </p>
+  {/each}
 
   <h2 class="part">{t('nas.disk')}</h2>
   {#if disk?.missing}

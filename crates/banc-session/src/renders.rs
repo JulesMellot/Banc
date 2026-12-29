@@ -1,5 +1,5 @@
 //! The renders that people start in Resolve, followed by the session helper
-//! (section 9 of the plan). A finished one is brought into `Exports/` and
+//! (section 9 of the plan). A finished one is brought into the folder of the exports and
 //! published by `banc-agent project export`; this decides when. Nothing here
 //! touches the render queue: it is only read, with the observation that
 //! [`crate::presence`] makes every minute.

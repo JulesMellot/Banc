@@ -1,6 +1,7 @@
 <!-- Who is in the team, on which machine, and who is invited. -->
 <script lang="ts">
-  import { api, type InviteRow } from '../lib/api';
+  import { onMount } from 'svelte';
+  import { api, type DepotUpdates, type InviteRow } from '../lib/api';
   import { inSentence } from '../lib/format';
   import { presenceOf, troubles } from '../lib/home';
   import { t } from '../lib/i18n';
@@ -21,6 +22,45 @@
       (row) => (row.of === 'machine' ? row.machine.role : row.invite.machine_role) === 'depot',
     ),
   );
+
+  let updates = $state<DepotUpdates>();
+  let unavailable = $state(false);
+  let sending = $state(false);
+  const eligible = $derived(updates?.depots.filter((d) => d.available).map((d) => d.machine) ?? []);
+  let readId = 0;
+  async function refresh() {
+    const id = ++readId;
+    try {
+      const result = await api.depotUpdates();
+      if (id === readId) {
+        updates = result;
+        unavailable = false;
+      }
+    } catch {
+      if (id === readId) unavailable = true;
+    }
+  }
+
+  onMount(() => {
+    void refresh();
+    const timer = setInterval(() => {
+      if (!document.hidden && hasNas) void refresh();
+    }, 5000);
+    return () => clearInterval(timer);
+  });
+
+  async function install(ids: number[], name: string) {
+    if (!updates || sending) return;
+    const target = updates.target;
+    if (
+      !(await team.asking.ask(t('nas.confirm', { name, target }), t('nas.explain'), 'nas.install'))
+    )
+      return;
+    sending = true;
+    await team.attempt(() => api.updateDepots(ids, target));
+    await refresh();
+    sending = false;
+  }
 
   async function cancel(invite: InviteRow) {
     if (
@@ -115,10 +155,20 @@
 
 <div class="part">
   <h2>{t('people.shared')}</h2>
+  {#if eligible.length > 1 && !unavailable}
+    <button
+      class="link"
+      disabled={sending}
+      onclick={() => install(eligible, t('nas.count', { n: eligible.length }))}
+    >
+      {t('nas.all')}
+    </button>
+  {/if}
   {#if team.hasKey && !hasNas}
     <a href={hrefOf({ page: 'invite_nas' })}>{t('home.invite_nas')}</a>
   {/if}
 </div>
+{#if hasNas && unavailable}<p class="warn">{t('nas.unavailable')}</p>{/if}
 {#if !hasNas}<p class="wide">{t('people.no_nas')}</p>{/if}
 {#if rows.shared.length > 0}
   <table class="lines">
@@ -137,6 +187,47 @@
             <td class="shared">
               <a href={hrefOf({ page: 'machine', id: machine.id })}>{machine.name}</a>
               {#if machine.role === 'render'}<small>{t('machine_role.render')}</small>{/if}
+              {#if machine.role === 'depot' && updates && !unavailable}
+                {@const depot = updates.depots.find((d) => d.machine === machine.id)}
+                {#if depot}
+                  {@const latest = depot.history[0]}
+                  <div class="update">
+                    <span class="muted">{t('nas.version', { version: depot.installed })}</span>
+                    {#if !depot.managed || depot.installed === '0.0.0'}
+                      <span class="muted">{t('nas.manual')}</span>
+                    {:else if latest && (latest.finished_at === null || latest.phase === 'rolled_back' || latest.phase === 'failed')}
+                      <span class:warn={latest.finished_at !== null}>
+                        {t(`nas.${latest.phase}`, { target: latest.target })}
+                      </span>
+                    {:else if depot.installed === updates.target}
+                      <span>{t('nas.current')}</span>
+                    {/if}
+                    {#if depot.available}
+                      <button
+                        class="link"
+                        disabled={sending}
+                        onclick={() => install([machine.id], machine.name)}
+                      >
+                        {t(machine.online ? 'nas.action' : 'nas.schedule', {
+                          target: updates.target,
+                        })}
+                      </button>
+                    {/if}
+                  </div>
+                  {#if latest}
+                    <details>
+                      <summary>{t('nas.history')}</summary>
+                      {#each depot.history as event (event.id)}
+                        <div>
+                          {whenText(event.requested_at, team.now)} · {t(`nas.${event.phase}`, {
+                            target: event.target,
+                          })}
+                        </div>
+                      {/each}
+                    </details>
+                  {/if}
+                {/if}
+              {/if}
             </td>
             <td><MachineState {team} {machine} /></td>
             <td class="n">
@@ -163,6 +254,20 @@
 </div>
 
 <style>
+  .update {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin-top: 4px;
+  }
+  details {
+    margin-top: 4px;
+    font-size: 0.9em;
+  }
+  summary {
+    cursor: pointer;
+  }
   .needs {
     margin-bottom: 18px;
   }

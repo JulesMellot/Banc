@@ -52,7 +52,7 @@ NOT_IN_A_TIMELINE_NAME = "/:"
 # pictures. `banc_resolve::review::TRACK` and `banc_proto::review` are the same.
 REVIEW_TRACK = "Banc review"
 REVIEW_PICTURE = re.compile(
-    r"/graphics/banc review/(comment-\d+-\d+x\d+\.png)$", re.IGNORECASE | re.ASCII
+    r"/(?:03_)?graphics/banc review/(comment-\d+-\d+x\d+\.png)$", re.IGNORECASE | re.ASCII
 )
 # From the top, where to look for such a track during an observation.
 REVIEW_DEPTH = 8

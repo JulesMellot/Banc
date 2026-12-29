@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { agreement, blockers, goodToKnow, toAgree, type ArchiveStanding } from './archive';
+import type { ManifestDraft, ManifestView } from './api';
+import {
+  agreement,
+  blockers,
+  goodToKnow,
+  offloadNote,
+  toAgree,
+  type ArchiveStanding,
+} from './archive';
 
 const none = { files: 0, bytes: 0, names: [] };
 
@@ -19,6 +27,29 @@ function standing(change: Partial<ArchiveStanding> = {}): ArchiveStanding {
 }
 
 describe('archiving a project', () => {
+  it('says what the workstations do, from what was signed', () => {
+    const draft = (free_archived?: boolean): ManifestDraft => ({
+      resolve: null,
+      packages: [],
+      limits: { free_archived },
+    });
+    const view = (published: ManifestDraft | null, next: ManifestDraft): ManifestView => ({
+      published: published && {
+        version: 1,
+        published_at: 0,
+        manifest: { ...published, version: 1 },
+      },
+      draft: next,
+      changed: true,
+      next_version: 2,
+    });
+    const key = (one: ManifestView | null) => offloadNote(one).key;
+    expect(key(null)).toBe('archive.offload.by_hand');
+    expect(key(view(null, draft(true)))).toBe('archive.offload.by_hand');
+    expect(key(view(draft(), draft(true)))).toBe('archive.offload.by_hand');
+    expect(key(view(draft(true), draft()))).toBe('archive.offload.alone');
+  });
+
   it('has nothing to say about a project that is complete', () => {
     expect(blockers(standing())).toEqual([]);
     expect(toAgree(standing())).toEqual([]);

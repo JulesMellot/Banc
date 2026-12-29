@@ -71,6 +71,7 @@ export class Team {
       this.backups,
       this.safety,
       this.about,
+      this.projects.some((one) => one.layout === 'numbered' && one.archived_at == null),
     ),
   );
   readonly verdict = $derived(verdict(this.items));

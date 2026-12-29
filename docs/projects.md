@@ -4,7 +4,7 @@ A project is a folder that has the same content on every workstation, at the sam
 
 ## Using it
 
-In the window of a connected workstation: **Nouveau projet**, then **Ouvrir dans Resolve**, or **Récupérer sans ouvrir Resolve**. The first synchronization creates the Banc volume and the folders `Rushes`, `Audio`, `Graphics`, `Media` and `Exports`. Put files in them: they leave at the next synchronization. Or [drop them on the window](ingest.md#dropping-anything), and Banc sorts them. To copy a camera card, use [**Copier une carte**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
+In the window of a connected workstation: **Nouveau projet**, then **Ouvrir dans Resolve**, or **Récupérer sans ouvrir Resolve**. The first synchronization creates the Banc volume and [the folders](#the-folders-of-a-project). Put files in them: they leave at the next synchronization. Or [drop them on the window](ingest.md#dropping-anything), and Banc sorts them. To copy a camera card, use [**Copier une carte**](ingest.md) instead: it checks the copy. The web admin lists the projects and how many of their files the depot holds.
 
 The same from a terminal, as the editor:
 
@@ -15,31 +15,76 @@ banc-agent project create --template 1 "Clip"
 banc-agent project sync "Film"
 banc-agent project sync --originals "Film"
 banc-session originals "Film"
+banc-agent project keep "Film" nothing
 banc-agent project free --look "Film"
-banc-agent project restore --revision 2 --base 5 "Film" "Graphics/logo.png"
+banc-agent project restore --revision 2 --base 5 "Film" "03_GRAPHICS/logo.png"
 banc-agent project list
+banc-agent project refile-exports "Film"
 ```
 
-`--volume <dir>` uses another folder than the Banc volume, for development. Each command prints JSON, one object per line, `progress` lines first for `sync`.
+`--volume <dir>` uses another folder than the Banc volume, for development. Each command prints JSON, one object per line, `progress` lines first for `sync` and `keep`.
 
 The server and the agents must all be updated. An older server does not answer project requests.
 
+## The folders of a project
+
+```
+01_RUSHES/D01/CAM_A/CARD_01
+02_AUDIO/MUSIC, VOICE, SFX
+03_GRAPHICS
+04_VIDEOS        (stock, archives, added videos)
+05_EXPORTS
+```
+
+Resolve shows bins with the same names, in the same order.
+
+**Two layouts live side by side, for good.** A project made before these names, or by a Banc that does not know them, is `classic`, and the others are `numbered`. A project never changes from one to the other: the paths that Resolve keeps contain the names.
+
+| | Classic | Numbered |
+|---|---|---|
+| Rushes | `Rushes/D01/CamA/Carte01` | `01_RUSHES/D01/CAM_A/CARD_01` |
+| Sounds | `Audio` | `02_AUDIO`, with `MUSIC`, `VOICE` and `SFX` |
+| Images | `Graphics` | `03_GRAPHICS` |
+| Added videos | `Media` | `04_VIDEOS` |
+| Exports | `Exports` | `05_EXPORTS` |
+| Bins of the rushes | `D01`, `CamA`, `Carte01` | `01_RUSHES`, `D01`, `CAM_A`, `CARD_01` |
+
+These documents write the numbered names. `banc_proto::folders` is the only place that names a folder, `ui/src/lib/folders.ts` says the same to the interface, and `crates/banc-proto/tests/folders.json` holds both to the same answers. The scripts for Resolve only recognize the folder of the rushes and the one of the drawings, in either layout. The server keeps the layout of each project (`projects.layout`), and the workstation writes it in `.banc/layout` for the programs that do not ask the server.
+
+Every workstation makes all the folders, empty ones included. An empty folder is never synchronized. Case does not count: `01_rushes` is `01_RUSHES`, as macOS and Windows see it.
+
+### A Banc that does not know the numbered folders
+
+An older agent would take `01_RUSHES/` for media: it would fetch every rush everywhere, and publish what changes in them. So it is never told that such a project exists.
+
+- **The agent says that it knows them** when it connects (`Hello::numbered_folders`, kept in `machines`), and each program says it again when it asks for the list (`Request::List`). Both are needed: the command, the helper and the service of one machine may be of different versions for a moment.
+- **The server alone holds back.** `projects::is_beyond` answers "unknown project" to every request that names it, and keeps its notices and its renders away. Nothing depends on the older program.
+- **A workstation that is behind can still make a project**: the server gives it the classic folders. So does an older server, which ignores the field.
+- **It is named, to the others**: under **Nouveau projet** and in the project in the window, in the web admin on the first page, in the list of the machines and in the project, and by `banc projects`. The older Banc itself only shows its own update.
+- **A depot that is behind loses nothing.** It is told contents by their hash, never a path nor a class, so it keeps the files of these projects like all the others, and what it proves is true.
+
+### Exports beside their folder
+
+In a numbered project, `Export/`, `Exports/` or `05-EXPORT/` at the top holds exports, and `Rush/` holds rushes. Everyone who sees the project has this rule.
+
+In a classic project, `Export/` holds media files, for good: an older agent reads it so, and one file cannot have two classes in a team. Banc helps instead. **Exports** and the page of the NAS say that these files cannot be shared, and the window offers to put them in `Exports/`. `banc refile-exports` does the same. The file is published at its second place, then retired from the first, and a cut between the two is finished by the next try. Nothing is moved or deleted on a disk. A colorist cannot do it, as for [any retired file](#who-may-do-it).
+
 ## What a synchronization does
 
-The class follows from the path.
+The class follows from the path and from [the layout of the project](#the-folders-of-a-project). The distribution is that of a workstation where nobody [chose anything else](#what-a-workstation-keeps).
 
 | Path | Class | Distribution | May change |
 |---|---|---|---|
-| `Rushes/**/Proxy/**` | proxy | automatic | no |
-| `Rushes/**` | original | on request | no |
-| `Exports/**` | export | on request | no |
+| `01_RUSHES/**/Proxy/**` | proxy | automatic | no |
+| `01_RUSHES/**` | original | on request | no |
+| `05_EXPORTS/**` | export | on request | no |
 | everything else | media | automatic | yes, with revisions |
 
 - **New or modified here**: hashed, handed to the agent, then committed with the revision it started from. A file whose size and date did not change is not read again.
 - **New elsewhere**: fetched, verified, and put in place in one step. A file that changed on the disk in the meantime is left alone.
 - **Modified on both sides**: the first publication keeps the path. The second becomes `logo (Paul, 11-11).png`, and both workstations end up with both files. The date is in UTC.
 - **A rush, proxy or export with another content**: reported, never shared. To get the published one back, move the file away and synchronize, with `--originals` for a rush.
-- **Deleted here**: comes back at the next synchronization, except rushes and exports, which wait for a request, and files [freed on purpose](#freeing-space). Nobody else loses the file.
+- **Deleted here**: comes back at the next synchronization, except rushes and exports, which wait for a request unless the choice is **Tout**, and files [freed on purpose](#freeing-space). Nobody else loses the file.
 - **Not shared**: hidden files, `Thumbs.db`, `desktop.ini`, symbolic links. Names that do not exist on the three systems (`what?.wav`, `nul.wav`) are reported.
 - **Damaged on the disk**: a file whose content no longer matches its hash is not sent to anyone. The next synchronization reports it.
 - **Unplugged disk**: a missing volume is an error, never an empty project. See [below](#an-unplugged-disk).
@@ -48,21 +93,24 @@ The class follows from the path.
 
 ## Without anyone asking
 
-While DaVinci Resolve is open, the session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once. The first synchronization is a click, on **Ouvrir dans Resolve** or **Récupérer sans ouvrir Resolve**. The window has no button to synchronize as long as this works. It offers one after a failure, when nothing came for 15 minutes with Resolve open, or when files wait and Resolve is closed (`syncOffer` in `ui/src/lib/project.ts`).
+The session helper synchronizes every project already on the workstation, that is, whose folder was synchronized once: regularly while DaVinci Resolve is open, and on news of the others while it is closed. The first synchronization is a click, on **Ouvrir dans Resolve** or **Récupérer sans ouvrir Resolve**. The window has no button to synchronize as long as this works. It offers one after a failure, when nothing came for 15 minutes with Resolve open, or with Resolve closed, when files wait here to be sent or did not arrive (`syncOffer` in `ui/src/lib/project.ts`).
 
 | When | What |
 |---|---|
 | Resolve opens (seen within 30 seconds) | every project |
-| another workstation published in a project | that project, 3 seconds later, with everything that changed meanwhile |
-| every 5 minutes | every project: this is how a file added here is noticed |
-| Resolve closes (seen within 30 seconds) | every project, one last time |
+| another workstation published in a project, or an admin archived or reopened it, Resolve open or not | that project, 3 seconds later, with everything that changed meanwhile |
+| the workstation gets its connection to the server, Resolve open or not | every project, not more than once in 5 minutes while Resolve is closed |
+| every 5 minutes while Resolve is open | every project: this is how a file added here is noticed |
+| Resolve closes (seen within 30 seconds) | every project |
+| files that this workstation does not keep wait for the depot, or for Resolve to close | that project, after a minute, then less and less often, up to every 30 minutes, until they went |
 
+- **At rest with Resolve closed, nothing is polled.** The helper waits for an answer of the service, which waits for a notice of the server. A synchronization starts, then all is quiet again. A workstation without a project does not even wait.
 - **The helper decides, nobody commands it.** The server's notice is a project number. The helper runs `banc-agent project sync --automatic`, as the user, like the window does. The rules are pure functions in `banc_session::sync::plan`.
 - **Never twice at once.** A notice received during a run makes another run after it. If someone synchronizes by hand, the folder is locked and the helper comes back later. Two projects run side by side at most.
 - **Its own changes** are not announced to a workstation. A burst of publications gives the others one notice every 2 seconds at most.
 - **A file still being written waits.** A new or modified file is looked at twice, 2 seconds apart: same size, same date, and nothing written in the last 2 seconds. Without a person asking, a rush, a proxy or an export must be untouched for a minute, because once published it can never be corrected. The helper tries again after 15 seconds, then 30, up to 5 minutes. An export waits 3 minutes, so that the helper has time to read the render queue: a render that is not over, or was stopped, [is never published](#renders-made-in-resolve). Another program that writes nothing for that long can still be caught out.
-- **A file left waiting when Resolve closes** goes at the next opening, or by hand.
-- **Rushes and exports of the others** are still fetched on request only.
+- **With Resolve closed**, what could not go or come is tried 5 times in all, for some minutes, then waits for the next news, the next opening, or a click. A file added by hand with Resolve closed leaves with the next synchronization, whatever started it.
+- **Rushes and exports of the others** come by themselves with the choice [**Tout**](#what-a-workstation-keeps), and on request otherwise.
 
 `.banc/last.json` keeps how the last synchronization went, by hand or not, and the conflicts of the last 7 days. The window reads it: date, files waiting, conflicts. A conflict also changes the line of the tray icon, until someone clicks it. Both people also get a [notification](notifications.md), except whoever synchronizes from the window.
 
@@ -165,11 +213,12 @@ A colorist can restore, which takes nothing away from anyone, but not retire. Th
 **Ouvrir dans Resolve** runs `banc-session open <project>`, which prints one JSON line per state and ends with `opened` or `blocked`.
 
 1. The workstation is checked: enrolled, Resolve in the right version, required packages installed (`WorkstationReport::block`), and a shared library on the server.
-2. The project is synchronized. If an automatic file did not arrive, the opening stops and names it. If some were [freed](#freeing-space), it asks whether to fetch them (`files_freed`).
-3. Resolve is started if it is closed, once. It gets 60 seconds to appear and 4 minutes to be ready. A Resolve already open gets a minute to answer.
-4. Resolve goes to the team's library.
-5. The project is opened, or created there, then set up.
-6. Its files [come into the Media Pool](ingest.md#the-import), in bins like its folders. The opening does not wait for the end.
+2. If this workstation [keeps nothing](#what-a-workstation-keeps) of the project, nothing opens, and the window offers to come back (`project_offloaded`).
+3. The project is synchronized. If an automatic file did not arrive, the opening stops and names it. If some were [freed](#freeing-space), it asks whether to fetch them (`files_freed`).
+4. Resolve is started if it is closed, once. It gets 60 seconds to appear and 4 minutes to be ready. A Resolve already open gets a minute to answer.
+5. Resolve goes to the team's library.
+6. The project is opened, or created there, then set up.
+7. Its files [come into the Media Pool](ingest.md#the-import), in bins like its folders. The opening does not wait for the end.
 
 While Resolve renders, it changes neither library nor project: the window says to wait for the end (`resolve_rendering`). When Resolve [seems to wait for an answer](resolve-bridge.md#while-a-dialog-waits), it says to look at Resolve and answer (`resolve_dialog`).
 
@@ -262,9 +311,9 @@ Someone drags a file from Downloads into Resolve. For the others, the clip is of
 
 | Extension | Folder |
 |---|---|
-| Sound: `wav`, `mp3`, `aif`, `flac`, `m4a`... | `Audio/` |
-| Still images: `png`, `jpg`, `psd`, `tif`, `exr`, `svg`... | `Graphics/` |
-| Video: `mov`, `mp4`, `mxf`, `mkv`, `webm`... | `Media/` |
+| Sound: `wav`, `mp3`, `aif`, `flac`, `m4a`... | `02_AUDIO/`, never in `MUSIC`, `VOICE` or `SFX`: a file alone does not say which |
+| Still images: `png`, `jpg`, `psd`, `tif`, `exr`, `svg`... | `03_GRAPHICS/` |
+| Video: `mov`, `mp4`, `mxf`, `mkv`, `webm`... | `04_VIDEOS/` |
 | Camera formats (`braw`, `r3d`, `ari`, `dng`...), a video in the folders of a card or with a camera's description beside it | nowhere: listed. "Adding rushes" copies the whole card |
 | Anything else | nowhere: listed |
 
@@ -334,9 +383,9 @@ Banc reads the whole Media Pool (`Bridge::media`), not one timeline, and shows w
 
 | File | Where it goes |
 |---|---|
-| In a camera card (`AVCHD`, `DCIM`, `PRIVATE`, `CONTENTS`, `XDROOT`, `.RDC`...), or a camera format | `Rushes/D01/CamREPRISE/Carte01`, through [the copy of a card](ingest.md#the-copy). The whole card, with its structure. A camera file that is in no card goes with the others of its folder that the project uses, and with their descriptions |
-| Video in another folder | `Media/`, or the rushes if the person checks this folder. Checked at first when its name starts with "rush" |
-| Sound, still image | `Audio/`, `Graphics/`, by [the rules of the consolidation](#which-file-goes-where) |
+| In a camera card (`AVCHD`, `DCIM`, `PRIVATE`, `CONTENTS`, `XDROOT`, `.RDC`...), or a camera format | `01_RUSHES/D01/CAM_REPRISE/CARD_01`, through [the copy of a card](ingest.md#the-copy). The whole card, with its structure. A camera file that is in no card goes with the others of its folder that the project uses, and with their descriptions |
+| Video in another folder | `04_VIDEOS/`, or the rushes if the person checks this folder. Checked at first when its name starts with "rush" |
+| Sound, still image | `02_AUDIO/`, `03_GRAPHICS/`, by [the rules of the consolidation](#which-file-goes-where) |
 | Image sequence | Copied whole, and listed: Resolve is not known to replace one well, so the person relinks it |
 | Proxy | `Proxy/` beside its original, only if Resolve finds the same length, frame rate and start in both. Otherwise left out, and counted |
 | Clip with synchronized sound | Its files are copied, and it is listed: replacing its file could drop the sound |
@@ -380,7 +429,7 @@ The background consolidation leaves the project alone until the first pass has e
 
 ## Renders made in Resolve
 
-Someone renders in Resolve, to any folder. When the render ends, Banc copies the file to `Exports/`, publishes it with its timeline, author and date, and **Exports** lists it under the project, in the window and in the web admin. Nobody clicks. Banc only reads the render queue: it never adds, starts, stops, changes or deletes a job.
+Someone renders in Resolve, to any folder. When the render ends, Banc copies the file to `05_EXPORTS/`, publishes it with its timeline, author and date, and **Exports** lists it under the project, in the window and in the web admin. Nobody clicks. Banc only reads the render queue: it never adds, starts, stops, changes or deletes a job.
 
 ### When, and which project
 
@@ -397,7 +446,7 @@ Someone renders in Resolve, to any folder. When the render ends, Banc copies the
 |---|---|
 | Seen in the queue before its end, then finished | Published |
 | Already finished the first time Banc sees it | Published if its file was written since the last look at this project (10 minutes of margin) and less than 7 days ago. Otherwise it is an old one: listed, never copied. At the very first look at a project, every finished job is an old one |
-| Cancelled, failed, waiting, started again | Not published. Its file is left alone, even in `Exports/` |
+| Cancelled, failed, waiting, started again | Not published. Its file is left alone, even in `05_EXPORTS/` |
 | Gone from the queue before Banc saw its end | Nothing proves that the file is whole. Listed, not published, for as long as that file is there unchanged |
 | The queue did not answer | Nothing is concluded: the last known state stays |
 | Several files: clips one by one, sound apart | Listed, none copied |
@@ -405,7 +454,7 @@ Someone renders in Resolve, to any folder. When the render ends, Banc copies the
 | Output in a `Proxy` folder of the Banc volume | Ignored: proxies [have their own path](ingest.md#into-resolve). It still pauses the uploads |
 | A job that Banc added for its proxies, known by the name of its timeline | Ignored, even the one that never starts and holds the settings of the person, with their folder |
 
-Resolve names one file per job. Banc finds the others in the same folder: same extension, or sound, written since the start of the render, and not the file of another job. A file that another program writes there meanwhile makes it "several": it is listed, and a person copies it. To publish what Banc leaves, put it in `Exports/` by hand.
+Resolve names one file per job. Banc finds the others in the same folder: same extension, or sound, written since the start of the render, and not the file of another job. A file that another program writes there meanwhile makes it "several": it is listed, and a person copies it. To publish what Banc leaves, put it in `05_EXPORTS/` by hand.
 
 **Resolve closed right after a render.** If the end was seen, the file goes at once. If not, its file waits, and the queue tells at the next opening of the project.
 
@@ -413,10 +462,10 @@ Resolve names one file per job. Banc finds the others in the same folder: same e
 
 | The file is | Result |
 |---|---|
-| Outside the project | A verified copy in `Exports/`, by [the same steps](#the-copy) as consolidation. The source is only read. Same name and content: that file is used. Same name, other content: `film 2.mov` |
-| In `Exports/` | Published where it is, without a copy |
-| In `Exports/`, written over a published export | The new one is renamed `film 2.mov`. A published export never changes, and the first content comes back on request |
-| Elsewhere in the project, `Media/` for instance | Goes to the team like any file there |
+| Outside the project | A verified copy in `05_EXPORTS/`, by [the same steps](#the-copy) as consolidation. The source is only read. Same name and content: that file is used. Same name, other content: `film 2.mov` |
+| In `05_EXPORTS/` | Published where it is, without a copy |
+| In `05_EXPORTS/`, written over a published export | The new one is renamed `film 2.mov`. A published export never changes, and the first content comes back on request |
+| Elsewhere in the project, `04_VIDEOS/` for instance | Goes to the team like any file there |
 
 The same file rendered again to the same path is therefore always a new name, never a new revision: someone may have sent the first one to a client. The size limit of consolidation does not apply, because the person asked for this file by rendering it. Without enough free space, it waits and the window says so.
 
@@ -427,7 +476,7 @@ The same file rendered again to the same path is therefore always a new name, ne
 | The copy | A temporary file in `.banc/` | It is written over |
 | Between the name and the record | The copy under its name | Found again by its name and content, no second copy |
 | Between the record and the publication | The copy, recorded with its timeline | Published with it by any synchronization |
-| Between the record and the renaming, in `Exports/` | The file under its first name | Renamed to the name recorded |
+| Between the record and the renaming, in `05_EXPORTS/` | The file under its first name | Renamed to the name recorded |
 | After the publication, before `state.json` | The job still waiting | Asked again, found published |
 
 `.banc/renders/` holds `state.json` (the jobs) and `unfinished.json` (the files that no synchronization may publish, written first). `.banc/consolidation/exports.json` holds where each file went. The timeline goes to the server in an optional field of the commit. An older server ignores it: the export is published without its timeline. `banc-session renders "Film"` prints what the team does not have, and why.
@@ -438,7 +487,7 @@ While Resolve renders, any job, this workstation sends no file to the others. Se
 
 ### Not solved
 
-- A render started and stopped by hand in `Exports/` between two observations, then deleted from the queue, is a file like any other: it is published after 3 minutes.
+- A render started and stopped by hand in `05_EXPORTS/` between two observations, then deleted from the queue, is a file like any other: it is published after 3 minutes.
 - Two workstations do not know of each other's queue: each publishes its own renders.
 - A project of a local library, or never synchronized here, is not followed. Neither is anything with a server older than presence (5.4).
 
@@ -476,7 +525,7 @@ What a stranger typed is a value in the JSON that the script reads, and an argum
 
 A drawing is a transparent PNG of the size of the timeline, made on the workstation from the strokes with the shapes, colors and thickness of the page (`banc_session::review::picture`). It lasts two seconds, or until the next drawing. It goes on a video track named `Banc review`, above the others. Drawings at the same moment take one track each, four at most.
 
-**The file** is `Graphics/Banc review/comment-<number>-<width>x<height>.png` in the project. It is published like any other: the other workstations get it with the next synchronization, a few minutes later, and until then see a missing file on that track. It is in the final version of an archived project, and goes when the content is erased. The PNG has the same bytes on every machine (a test holds its hash), so two people who add the same comments do not make two versions of a file.
+**The file** is `03_GRAPHICS/Banc review/comment-<number>-<width>x<height>.png` in the project. It is published like any other: the other workstations get it with the next synchronization, a few minutes later, and until then see a missing file on that track. It is in the final version of an archived project, and goes when the content is erased. The PNG has the same bytes on every machine (a test holds its hash), so two people who add the same comments do not make two versions of a file.
 
 **Without the picture**, the note ends with the address of the page on this comment (`/review/#team-<link>/<comment>`), for an admin who is signed in. This happens when Resolve does not take the picture, or when the export has not the shape of the timeline, since the drawing would be in the wrong place.
 
@@ -630,7 +679,15 @@ A workstation that was off may come back with files that nobody has. They are no
 
 ### Freeing the workstations
 
-The window of each workstation that has the project offers to [free it](#freeing-space), by the same code and with the same proofs. A person clicks. The rule of the two copies holds: the last workstation that has a rush keeps it, unless another machine than the depot has it. To free that one too, give the rushes to a second depot first.
+The window of each workstation that has the project offers to [free it](#freeing-space), by the same code and with the same proofs. By default, a person clicks.
+
+**By itself, if the admin signed it.** In the web admin, **Logiciels**, then **Projets archivés sur les postes**, one box lets every workstation do it without a click. It is part of the signed manifest (`Limits::free_archived`), and takes effect once published from the window. **Archiver…** says which of the two will happen.
+
+- The next synchronization of an archived project chooses ["Rien"](#what-a-workstation-keeps) here, then follows it like any other choice: the same code, the same proofs, the same files that stay and are named. A project open in Resolve waits until it is closed. A workstation that was off does it when it comes back.
+- **Why the signed manifest.** The server says which project is archived, so it could empty the workstations on its own word. It may not, unless the admin key allowed that effect once. Even then a file only goes when a depot proves that it has it, and comes back with a click. An older agent ignores the new field, and keeps offering the click: nothing is misread, so a message of its own was not needed.
+- A project reopened stays away from the workstations that let it go, until someone there comes back to it.
+
+Only what the depot proves goes, and the depot then holds the archive alone: the web admin and the window say so.
 
 ### Reopening
 
@@ -658,47 +715,74 @@ A project takes its own size plus less than 1%: the service [holds the files in 
 - **A file you overwrite yourself** has no second copy here. If neither the depot nor another workstation had fetched it, the previous content is gone.
 - **A file with another hard link** costs a private copy.
 
+### What a workstation keeps
+
+Under the name of a project, **Sur ce poste** holds one choice per project and per workstation. Banc follows it without another click.
+
+| Choice | Here | `project::Keep` |
+|---|---|---|
+| **Tout** | Every file, with those that come later | `everything` |
+| **Proxys seulement** | Proxies and media. The rushes and exports wait for a request. The default, as before this choice existed | `proxies` |
+| **Rien** | Nothing, and nothing comes | `nothing` |
+
+Going down [frees](#freeing-space) what the new choice does not want. Going up fetches. In a terminal: `banc keep <project> nothing`, or `banc-agent project keep <project> nothing`, which writes the choice and synchronizes. The window shows the size before, and says when the depot may become the only copy.
+
+- **Where it is.** `.banc/keep.json` holds the choice and a number, another one each time somebody chooses, even the same thing. The index holds the number last followed. A file that cannot be read is no choice, and frees nothing. Neither the server nor the team knows the choice.
+- **What it takes**, by pure functions in `banc_agent::project::keep`: what a class wants, what goes, what comes, whether the disk has room.
+- **Under "Proxys seulement"** only the rushes and exports that were here at the moment of the choice go. A card copied later stays, and so does what someone fetched: otherwise the next synchronization would take it back. Choosing it again (**Les supprimer d'ici**) frees those too.
+- **Under "Rien"** everything goes, also what lands later, except a file that a person or a render asked for, which stays 24 hours. Copying a card or dropping files is refused (`project_offloaded`), and so is `--originals`. A file added by hand to the folder is published, then goes. **Ouvrir dans Resolve** opens nothing, and offers to come back with **Proxys seulement** or **Tout**. The project in the shared library is not touched.
+- **An archived project** accepts "Rien" only.
+- **A choice during a run.** The choice is written without waiting for the lock of the project. The run in progress sees it within a second, stops, and starts again with the last one. The command that wrote it waits for the lock, so there is always a run after the last choice.
+- **The disk is never filled.** A rush or an export starts only if a tenth of the disk, 50 GB at most, stays free after it. For proxies and media, 2% and 2 GB at most: without them nobody can edit. The files that find no room are counted in the report (`left_out`), and the next synchronization tries again. Proxies and media go first.
+
 ### Freeing space
 
-**Libérer de la place sur ce poste**, under **Fichiers**, removes files of a project from this workstation, and from nowhere else. Nothing is ever freed without a person: the window looks first and shows, per class, what is here against the whole project, the exact list with its sizes, and what stays with the reason. A second click deletes that list.
+Only a choice made by a person frees files, by the setting above or by `banc free`, which shows a list and deletes that list. A file goes only if all of this is true. In doubt, it stays, and is named with the reason.
 
-A file is deleted only if all of this is true. In doubt, it stays.
-
-1. It is published, and still has the size, date and content of the current revision. A file changed, in conflict, retired, never published, touched in the last minute, reached through a link or known under a second name stays.
+1. It is published, and still has the size, date and content of the current revision. A file changed, in conflict, retired, never published, empty, touched in the last minute, reached through a link or known under a second name stays. What was not published yet is published first.
 2. **A depot proves now that it holds this content**, as for [a card](ingest.md#two-verified-copies). What the server believes is not enough. No depot, a depot that is off or too old, or a late answer: it stays.
-3. **An original also needs another copy**, proved now in the same way, on a machine that is neither that depot nor this workstation. A second depot counts. If the other machine does not answer, the window names it.
+3. It is not part of a card that does not have its [two verified copies](ingest.md#two-verified-copies) yet.
 4. Resolve does not have the project open here. The answer comes from [the observation](#several-people-in-one-project) already made once a minute, never from a new call. Resolve open and no answer: refused.
-5. No synchronization, no copy of a card and no other freeing runs in this project. They share one lock.
+5. No other synchronization, no copy of a card and no other freeing runs in this project. They share one lock.
 
-**Two workstations at the same moment.** The server withdraws this workstation from the locations of the content in one transaction, and only if the copies just proved are still listed. Two workstations that count on each other's copy cannot both succeed: the second is refused. The server only answers. It never asks a workstation to delete.
+**The depot alone is enough**, also for a rush (decided 2026-12-26). It may then hold the only copy: the window says so before, and counts those files after (`alone`). The rule about formatting a card did not change: once its files left the last workstation, the card has one copy and is not "safe" any more (`freed`). The server writes down that the last workstation gave the file up on purpose, so the web admin [tells it without an alert](server.md#can-something-be-lost-today).
 
-`banc-agent project free` runs as the user, like the synchronization, one file at a time. The service never deletes a project file. What a cut leaves after each step:
+**Two workstations at the same moment.** The server withdraws a workstation from the locations of the content in one transaction, and only if a depot that just proved it still counts: not revoked, not said to have lost it. Both succeed, and the depot remains. The server only answers. It never asks a workstation to delete.
+
+The synchronization and `banc-agent project free` run as the user, one file at a time. The service never deletes a project file. What a cut leaves after each step:
 
 | Step | If everything stops just after |
 |---|---|
-| 1. The index marks the files of the list as freed | All files are here. The next synchronization takes the marks off |
-| 2. The file is opened, following no link, read again and compared with what was shown and with the current revision | The same |
-| 3. The service asks for fresh proofs, puts the file's record aside, has the server withdraw this machine, then drops its private copy | The file is here, but no longer offered to the team. The next synchronization announces it again |
-| 4. The same file, still with the same size and date, is deleted | The file is absent with its mark, as intended |
+| 1. `keep.json` has the new choice | All files are here. The next synchronization follows the choice |
+| 2. The index has the number of the choice, and the list of what has to go | The same |
+| 3. The index marks the next files as freed | All files are here. The next synchronization takes the marks off the files it finds, and goes on with the list |
+| 4. A file is opened, following no link, read again and compared with the current revision | The same |
+| 5. The service asks for fresh proofs, puts the file's record aside, has the server withdraw this machine, then drops its private copy | The file is here, but no longer offered to the team. The next synchronization announces it again, then frees it |
+| 6. The same file, still with the same size and date, is deleted | The file is absent with its mark, as intended |
+| 7. The folders left empty are removed | Some stay. With "Rien", the next synchronization removes them |
 
-If the server's answer is lost in step 3, the file stays.
+If the server's answer is lost in step 5, the file stays. A depot that goes away in the middle keeps every file left.
 
-**A freed file is absent on purpose.** The mark is in `.banc/index.json`. Nobody else loses the file, and the automatic synchronization does not fetch it again, not even a newer revision. **Récupérer les fichiers absents de ce poste** and [the originals of a timeline](#originals-of-a-timeline) bring it back.
+**Empty folders** go with their files: those that held a freed file, and with "Rien" those that Banc makes in every project, `MUSIC`, `VOICE` and `SFX` before the `02_AUDIO` that holds them. `.DS_Store`, `Thumbs.db` and `desktop.ini` do not keep a folder alive. Anything else does, even hidden, and links are never followed. `.banc` stays: it holds the choice.
+
+**A freed file is absent on purpose.** The mark is in `.banc/index.json`. Nobody else loses the file, and nothing fetches it again before a choice that wants it, not even for a newer revision. [The originals of a timeline](#originals-of-a-timeline) bring back the ones it needs. After `banc free`, which leaves the choice as it is:
 
 - **Opening the project** says first how many automatic files are missing, and offers to fetch them or to open without them.
-- **The index was lost, or an older agent wrote it**: the proxies and media come back by themselves. Rushes and exports wait for a request, as always.
-- **An older server** does not know the request, so nothing can be freed.
+- **The index was lost**: the proxies and media come back by themselves, unless the choice is "Rien".
+- **An older server** still wants a second copy of a rush, and keeps it here (`contested`). An even older one does not know the request, so nothing can be freed.
+- **An older agent** put back on the workstation does not know the choice, and fetches the proxies again.
 
 **When it is offered.** Under 10% of free space on the disk of the volume, or when a project was not opened on this workstation for 30 days. The window measures the space when it loads and after a piece of work, never at rest. The last opening is the date of `.banc/opened`, written at most once a day by an opening from Banc or by the observation of Resolve. The first synchronization with this version creates it.
 
 Limits:
 
+- **The click takes two seconds, the deletion longer.** Each file is read again in full before it goes, so a project of 500 GB takes as long as reading 500 GB. It goes on when the window closes.
 - The observation of Resolve can be a minute old. A project opened by hand within that minute is not seen.
 - On Linux and macOS, an instant remains between the last check of a file and its deletion. Windows holds the file closed to writers.
 - The same content at two paths of a project: freeing one also withdraws the other, until the next synchronization announces it again.
 - The proof covers the size and the last 16 KiB on the other machine, not a new read of the whole file.
 - The 30 days cannot be changed yet.
-- **The deletion has only run on Linux.** The macOS and Windows code has been compiled, never run on a real machine.
+- **The deletion has run on Linux, and on Windows in CI** (read-only files, files open elsewhere, junctions). The macOS code is the one of Linux, and its tests run in the full CI. Never on a real workstation.
 
 ## The Banc volume
 

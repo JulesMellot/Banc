@@ -15,6 +15,7 @@ pub mod direct;
 pub mod enroll;
 pub mod erase;
 pub mod existing;
+pub mod folders;
 pub mod hash;
 pub mod invite;
 pub mod keys;

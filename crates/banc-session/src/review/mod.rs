@@ -15,15 +15,17 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use banc_platform::volume::is_present;
+use banc_proto::folders::Layout;
 use banc_proto::local::VolumeState;
 use banc_proto::project::{self, valid_name, Reply, LOCAL_DIR};
-use banc_proto::review::{Comment, Drawing, Reviewed, PICTURES};
+use banc_proto::review::{Comment, Drawing, Reviewed};
 use banc_resolve::review::{
-    AddReview, Adding, Clearing, NewMarker, NewPicture, RemoveReview, ReviewLook, Shown, TRACK,
+    AddReview, Adding, Clearing, NewMarker, NewPicture, RemoveReview, ReviewLook, Shown,
 };
 use banc_resolve::rushes::Place;
 use serde::Serialize;
 
+use crate::folders;
 use crate::presence::team_library;
 use crate::versions::{is_synchronized, linked, reason, Desk};
 
@@ -276,8 +278,8 @@ fn look(desk: &mut dyn Desk, volume: &Path, name: &str, choice: &Choice) -> Resu
 }
 
 /// For the clips, from the first level of the Media Pool.
-fn bins() -> Vec<String> {
-    vec!["Graphics".to_owned(), TRACK.to_owned()]
+fn bins(layout: Layout) -> Vec<String> {
+    layout.bins(&layout.review_pictures())
 }
 
 fn add(
@@ -288,6 +290,7 @@ fn add(
     timeline: Option<String>,
 ) -> Result<Answer, Answer> {
     let (folder, place) = enter(volume, name)?;
+    let layout = folders::layout(&folder);
     // The pictures of an archived project would never reach the team.
     let project = desk.find_open(name).map_err(failed)?;
     let shown = shown(desk, &place, timeline.as_deref())?;
@@ -308,14 +311,14 @@ fn add(
         order: AddReview {
             place,
             timeline: shown.id.clone(),
-            bins: bins(),
+            bins: bins(layout),
             pictures: Vec::new(),
             markers: Vec::new(),
         },
     };
 
     // The pictures first: a marker then says where to see what is missing.
-    let pictures = folder.join(PICTURES);
+    let pictures = folder.join(layout.review_pictures());
     let new = plan.pictures(|name| pictures.join(name));
     if let Some(size) = plan.size {
         draw(&folder, volume, &new, &comments, size).map_err(|error| {
@@ -459,12 +462,12 @@ fn remove(
     name: &str,
     timeline: Option<String>,
 ) -> Result<Answer, Answer> {
-    let (_, place) = enter(volume, name)?;
+    let (folder, place) = enter(volume, name)?;
     let shown = shown(desk, &place, timeline.as_deref())?;
     let order = RemoveReview {
         place,
         timeline: shown.id,
-        bins: bins(),
+        bins: bins(folders::layout(&folder)),
     };
     let cleared = desk.bridge().remove_review(&order);
     match cleared.map_err(|error| blocked(reason(&error)))? {

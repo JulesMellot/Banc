@@ -80,10 +80,18 @@ When someone opens a link to an export, the depot sends them the video directly 
 
 ## Updating
 
-The container has no update of its own, unlike the workstations: a new version is a new image, and someone has to ask for it. Update the depot when you update the server. The volume is kept.
+After updating the server, open **Équipe → NAS et machines de rendu** in the web admin. Choose **Mettre à jour** next to one depot, or **Tout mettre à jour** for all eligible depots. Confirm the version. An offline depot takes the request when it reconnects. The page shows progress and the last ten requests per NAS.
+
+The target is the server's numbered version. Only a newer release is accepted. The NAS needs outbound access to GitHub Releases and a persistent, executable volume at `/var/lib/banc`. The built-in supervisor downloads the agent for the NAS processor, checks the release signature and file hash, then waits for transfers, viewers and backups to finish. Only Banc restarts. The container, identity and catalog stay in place. If the new agent cannot open the store and contact the server within two minutes, the supervisor starts the old agent again. The active program in `updates/` is checked again at every container start.
+
+If the download fails, see the container logs and retry from **Équipe**. The server image can be published before the signed release is ready. Development builds (`0.0.0`) do not update remotely.
+
+### First upgrade and changes to the base image
+
+Existing NAS installations need one manual image update to get the supervisor. Use the same procedure later to refresh Linux, the supervisor and the bundled command-line tools. Keep the same volume. Check the TrueNAS note above before recreating a container.
 
 - **Synology**: in **Project**, stop `banc-depot`, then **Action**, **Build**.
 - **QNAP**: in **Applications**, select `banc-depot`, **Edit**, then **Recreate** and **Update**.
 - **Over SSH**, or on another machine: `docker compose pull && docker compose up -d` in the project's folder.
 
-`pull_policy: always` in the file makes the NAS download the latest image instead of reusing the one it has. The web admin shows `0.0.0` as the version of a depot in Docker.
+No second container, Docker socket or incoming port is needed.

@@ -390,6 +390,11 @@ pub struct Limits {
     /// [`Limits::CONSOLIDATION_GB`]. With 0, it always asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consolidation_ask_above_gb: Option<u32>,
+    /// Workstations free by themselves the projects that are archived, with
+    /// the same proofs as when a person asks. The server says which project
+    /// is archived: only the admin key says that it may have this effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_archived: bool,
 }
 
 impl Limits {
@@ -630,6 +635,13 @@ mod tests {
         let json = serde_json::to_string(&manifest).unwrap();
         let read: Manifest = serde_json::from_str(&json).unwrap();
         assert_eq!(read.limits.consolidation_ask_above(), 0);
+        assert!(!json.contains("free_archived") && !read.limits.free_archived);
+        manifest.limits = Limits {
+            free_archived: true,
+            ..Limits::default()
+        };
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), manifest);
     }
 
     #[test]

@@ -243,10 +243,13 @@ async fn with_title(socket: &Path, mut event: Event) -> Option<Event> {
     let mut after = 0;
     loop {
         let request = Request::Project {
-            request: project::Request::List { after },
+            request: project::Request::List {
+                after,
+                numbered: true,
+            },
         };
         let Ok(Response::Project {
-            reply: project::Reply::Projects { projects },
+            reply: project::Reply::Projects { projects, .. },
         }) = ask(socket, &request).await
         else {
             return Some(event);

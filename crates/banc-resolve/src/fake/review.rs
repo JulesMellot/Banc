@@ -60,7 +60,8 @@ pub enum ReviewFault {
 /// The name of the picture of a drawing, for a clip that is one.
 pub(super) fn picture(clip: &PoolClip) -> Option<String> {
     let path = clip.path.as_ref()?.replace('\\', "/").to_lowercase();
-    let at = path.rfind("/graphics/")?;
+    // From the folder of the graphics, whatever its name in the project.
+    let (at, _) = path.rmatch_indices('/').nth(2)?;
     is_picture(&path[at + 1..]).then(|| path[path.rfind('/').unwrap_or(0) + 1..].to_owned())
 }
 

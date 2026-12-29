@@ -475,6 +475,8 @@ struct Team {
     candidates: Vec<Candidate>,
     manifest: u64,
     held: bool,
+    /// The projects with the numbered folders.
+    numbered: HashSet<i64>,
 }
 
 impl Team {
@@ -503,13 +505,19 @@ impl Team {
                 rendering: rendering.contains(&row.id),
                 resolve: row.resolve.as_ref().map(|resolve| resolve.version.clone()),
                 report: reports.remove(&row.id),
+                numbered: row.numbered_folders,
             })
             .collect();
+        let numbered = tx
+            .prepare("SELECT id FROM projects WHERE layout = 'numbered'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(Self {
             rows,
             candidates,
             manifest: context.manifest,
             held: context.held,
+            numbered,
         })
     }
 
@@ -523,6 +531,7 @@ impl Team {
                 .map(|resolve| resolve.version.as_str()),
             manifest: self.manifest,
             held: self.held,
+            numbered: self.numbered.contains(&job.order.project),
         }
     }
 

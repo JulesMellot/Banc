@@ -3,6 +3,7 @@
 
 import type { OlderResolve } from './agent';
 import type { Agreement, ArchiveStanding } from './archive';
+import { classOf, type Layout } from './folders';
 import type { Way } from './link';
 
 export type Os = 'macos' | 'windows' | 'linux';
@@ -64,14 +65,16 @@ export interface CopyCounts {
   copies: [number, number, number, number];
   alone: number;
   alone_originals: number;
+  /** Rushes that only a NAS has, on purpose. Not in `alone`. */
+  offloaded: number;
   unsure: number;
   damaged: number;
   missing: number;
 }
 
-/** A file that is not safe. `path` null: `version` of the project. */
+/** A file that is not safe, or `offloaded`. `path` null: `version` of the project. */
 export interface ExposedFile {
-  standing: 'unsure' | 'alone' | 'damaged' | 'missing';
+  standing: 'unsure' | 'alone' | 'damaged' | 'missing' | 'offloaded';
   original: boolean;
   project: number;
   path: string | null;
@@ -93,6 +96,7 @@ export interface MachineSafety {
   storage: Storage | null;
   low: boolean;
   alone: number;
+  offloaded: number;
 }
 
 export interface Safety {
@@ -211,6 +215,8 @@ export interface DepotDetail {
   state: DepotState;
   checked_at: number | null;
   damaged: boolean;
+  /** As on the first page. `null`: no project uses it now. */
+  standing: ExposedFile['standing'] | 'safe' | null;
   holders: DepotHolder[];
 }
 
@@ -229,6 +235,30 @@ export interface AdminKey {
   fingerprint: string | null;
 }
 
+export interface DepotUpdates {
+  target: string;
+  depots: {
+    machine: number;
+    installed: string;
+    managed: boolean;
+    available: boolean;
+    history: {
+      id: number;
+      requested_at: number;
+      finished_at: number | null;
+      target: string;
+      phase:
+        | 'queued'
+        | 'downloading'
+        | 'waiting'
+        | 'restarting'
+        | 'installed'
+        | 'failed'
+        | 'rolled_back';
+    }[];
+  }[];
+}
+
 export interface Machine {
   id: number;
   name: string;
@@ -241,6 +271,8 @@ export interface Machine {
   enrolled_at: number;
   last_seen_at: number | null;
   agent_version: string;
+  /** Whether its Banc knows the projects with numbered folders. */
+  numbered_folders?: boolean;
   os_version: string | null;
   hostname: string | null;
   resolve: { edition: 'studio' | 'free' | null; version: string } | null;
@@ -342,7 +374,7 @@ export interface ManifestDraft {
   resolve_next?: NextResolve;
   packages: Package[];
   /** Left out when nobody set any. */
-  limits?: { consolidation_ask_above_gb?: number | null };
+  limits?: { consolidation_ask_above_gb?: number | null; free_archived?: boolean };
 }
 
 export interface Manifest extends ManifestDraft {
@@ -490,6 +522,8 @@ export interface Project {
   created_at: number;
   /** Put away by an admin: read only. Older servers never say it. */
   archived_at?: number | null;
+  /** Absent: the first names. */
+  layout?: Layout;
   /** Its content was deleted for good. */
   erased?: boolean;
 }
@@ -521,8 +555,8 @@ export interface FileSummary {
 }
 
 /** The class of a file follows from its folder. */
-export const exportsOf = (files: FileSummary[]): FileSummary[] =>
-  files.filter((file) => file.path.startsWith('Exports/'));
+export const exportsOf = (files: FileSummary[], layout: Layout): FileSummary[] =>
+  files.filter((file) => classOf(layout, file.path) === 'export');
 
 export interface FileRevision {
   revision: number;
@@ -902,6 +936,9 @@ export function client(
       request<void>('POST', '/api/v1/admin/diagnostics', issue),
     diagnostics: (filter: DiagnosticFilter) => request<Journal>('GET', diagnosticsUrl(filter)),
     machines: () => request<Machine[]>('GET', '/api/v1/admin/machines'),
+    depotUpdates: () => request<DepotUpdates>('GET', '/api/v1/admin/depot-updates'),
+    updateDepots: (machines: number[], target: string) =>
+      request<void>('POST', '/api/v1/admin/depot-updates', { machines, target }),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
     cache: () => request<CacheSummary>('GET', '/api/v1/admin/cache'),
     safety: (after?: string) =>

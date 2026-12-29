@@ -13,6 +13,8 @@ import type {
   WorkstationReport,
 } from './api';
 import type { ExistingAnswer, ExistingStep } from './existing';
+import { foldersOf } from './folders';
+import type { Keep } from './keep';
 import type { Media } from './project';
 import { hasMessage, type MessageKey } from './i18n';
 import type { PeerWay, Way } from './link';
@@ -181,6 +183,17 @@ export interface SyncProgress {
   path: string;
 }
 
+/** Of a whole project (`banc-agent project sync` and `keep`). */
+export interface FolderProgress extends SyncProgress {
+  /** Files are being deleted here, not sent nor received. */
+  frees?: boolean;
+}
+
+/** For the texts. */
+export function progressValues({ done, total, path }: SyncProgress) {
+  return { done, total, path };
+}
+
 export type IssueKind =
   'bad_name' | 'damaged' | 'busy' | 'unfinished' | 'source_renders' | 'failed' | 'archived';
 
@@ -192,6 +205,25 @@ export interface SyncReport {
   on_demand_bytes: number;
   conflicts: { path: string; kept_as: string }[];
   issues: { path: string; kind: IssueKind; detail: string }[];
+  /** Wanted here, and not fetched: the disk has no room. */
+  left_out?: number;
+  left_out_bytes?: number;
+  /** What was deleted here to follow the choice, and what stays. */
+  offload?: Offload | null;
+}
+
+/** `banc_agent::project::keep::Offload`. */
+export interface Offload {
+  files: number;
+  bytes: number;
+  /** Among them, those that only the NAS has now. */
+  alone: number;
+  /** The first ones that stay. */
+  kept: KeptFile[];
+  kept_files: number;
+  kept_bytes: number;
+  /** Something may go later without anyone. */
+  waiting: boolean;
 }
 
 /** What Banc needs in Resolve's preferences (`banc_resolve::preferences`). */
@@ -222,6 +254,8 @@ export interface SyncState {
   /** Unix seconds of the last one that went to its end, with its report. */
   at: number | null;
   report: SyncReport | null;
+  /** What this workstation keeps, once someone chose. */
+  keep?: Keep;
   /** Set when a later one failed. */
   failed: { at: number; code: string } | null;
   /** Those of the last days, the latest last. */
@@ -288,7 +322,7 @@ export function openBlock(result: Extract<OpenResult, { state: 'blocked' }>): Me
 /** What to tell once the project is open. */
 export function openNotes(
   result: Extract<OpenResult, { state: 'opened' }>,
-  project: string,
+  project: Pick<Project, 'name' | 'layout'>,
 ): Message[] {
   const notes: Message[] = [];
   if (result.duplicate !== null) {
@@ -297,14 +331,14 @@ export function openNotes(
   if (result.restored != null) {
     notes.push({ key: 'open.restored', values: { number: result.restored } });
   }
-  if (result.name !== project) {
+  if (result.name !== project.name) {
     notes.push({ key: 'open.other_name', values: { name: result.name } });
   }
   if (result.unchecked) {
     notes.push({ key: 'open.unchecked' });
   }
   if (result.created) {
-    notes.push({ key: 'open.by_hand' });
+    notes.push({ key: 'open.by_hand', values: { folder: foldersOf(project).media } });
     notes.push({ key: 'open.collaboration' });
   }
   if (result.kept?.includes('cache')) {
@@ -313,6 +347,30 @@ export function openNotes(
     notes.push({ key: 'open.kept_stills' });
   }
   return notes;
+}
+
+/** A workstation whose Banc does not know the numbered folders. The server
+ * does not show it the projects that have them. */
+export interface Behind {
+  user: string;
+  machine: string;
+}
+
+export interface ProjectList {
+  projects: Project[];
+  behind: Behind[];
+}
+
+/** Who will not see a new project, or does not see this one. */
+export function behindText(behind: Behind[], what: 'new' | 'this'): Message | null {
+  if (behind.length === 0) {
+    return null;
+  }
+  const names = behind.map(({ user, machine }) => (user ? `${machine} (${user})` : machine));
+  return {
+    key: `projects.behind_${what}`,
+    values: { n: behind.length, machines: names.join(', ') },
+  };
 }
 
 /** Why a workstation cannot have a project open with others: its Banc is too
@@ -349,14 +407,6 @@ export type FreedChoice = 'fetch' | 'leave';
 
 export type FileClass = 'original' | 'export' | 'proxy' | 'media';
 
-/** A file as `banc-agent project free --look` lists it, given back as it is. */
-export interface FreeFile {
-  path: string;
-  hash: string;
-  size: number;
-  modified: unknown;
-}
-
 /** A file that stays, and why (`banc_agent::project::free::Reason`). */
 export interface KeptFile {
   path: string;
@@ -366,43 +416,11 @@ export interface KeptFile {
   machine: string | null;
 }
 
-export interface FreePlan {
-  usage: {
-    class: FileClass;
-    here_files: number;
-    here_bytes: number;
-    team_files: number;
-    team_bytes: number;
-  }[];
-  files: FreeFile[];
-  kept: KeptFile[];
-  opened_at: number | null;
-}
-
-export interface Freed {
-  files: number;
-  bytes: number;
-  kept: KeptFile[];
-}
-
 export interface VolumeSpace {
   available: number;
   total: number;
   /** When each project was last open here, in Unix seconds, to the day. */
   opened: Record<string, number>;
-}
-
-/** The class of a path, as `banc_proto::project::Class::of` gives it. */
-export function classOf(path: string): FileClass {
-  const folders = path.toLowerCase().split('/').slice(0, -1);
-  if (folders[0] === 'rushes') {
-    return folders.slice(1).includes('proxy') ? 'proxy' : 'original';
-  }
-  return folders[0] === 'exports' ? 'export' : 'media';
-}
-
-export function totalSize(files: { size: number }[]): number {
-  return files.reduce((sum, file) => sum + file.size, 0);
 }
 
 /** The files that stay, by reason and by machine to switch on. */
@@ -520,7 +538,7 @@ export const SILENCE_MS = 60_000;
 
 /** Where a card copied into a project stands (`banc_agent::project::ingest`). */
 export interface Ingest {
-  state: 'copying' | 'interrupted' | 'stopped' | 'changed' | 'waiting' | 'safe';
+  state: 'copying' | 'interrupted' | 'stopped' | 'changed' | 'waiting' | 'safe' | 'freed';
   started_at: number;
   source: string;
   day: number;
@@ -575,6 +593,9 @@ export interface DropGroup {
   names: string[];
   /** Why Banc thinks that these are rushes. */
   guess: 'format' | 'piece' | 'files' | 'folder' | null;
+  /** The names of the folders say music, voices or effects. An older agent
+   * never says it. */
+  by_name?: boolean;
   day_from: 'name' | 'project' | 'dates' | 'nothing';
   camera_known: boolean;
   may_go: DropGoes[];
@@ -1206,7 +1227,10 @@ export function commands(call: Invoke = invoke) {
       run<Erasable>('erase_prepare', { server, project }),
     eraseConfirm: (typed: string) => run<void>('erase_confirm', { typed }),
     eraseCancel: () => run<void>('erase_cancel'),
-    projects: () => run<Project[]>('project_list'),
+    projects: () => run<ProjectList>('project_list'),
+    /** Puts the exports of `Export/` in the folder of the exports. */
+    refileExports: (name: string) =>
+      run<{ from: string; to: string }[]>('project_refile', { name }),
     projectPresence: () => run<People>('project_presence'),
     projectTemplates: () => run<ProjectTemplate[]>('project_templates'),
     createProject: (name: string, template: number | null) =>
@@ -1215,11 +1239,10 @@ export function commands(call: Invoke = invoke) {
       run<OpenResult>('project_open', { name, closeProject, freed }),
     /** What the project holds and what is here. Only looks. */
     media: (name: string) => run<Media>('project_media', { name }),
-    lookToFree: (name: string) => run<FreePlan>('project_free_look', { name }),
-    freeFiles: (name: string, files: FreeFile[]) => run<Freed>('project_free', { name, files }),
+    /** Chooses what this workstation keeps, and follows it. */
+    keepProject: (name: string, keep: Keep) => run<SyncReport>('project_keep', { name, keep }),
     volumeSpace: (names: string[]) => run<VolumeSpace | null>('volume_space', { names }),
-    syncProject: (name: string, originals: boolean) =>
-      run<SyncReport>('project_sync', { name, originals }),
+    syncProject: (name: string) => run<SyncReport>('project_sync', { name }),
     handOver: () => run<HandOverReport>('project_hand_over'),
     originals: (name: string) => run<OriginalsAnswer>('project_originals', { name }),
     /** The comments of an export, for the open timeline. Only looks. */

@@ -162,10 +162,10 @@ fn plan_text(plan: &Value) -> String {
     ];
     for place in list(plan, "places") {
         let to = match word(place, "kind") {
-            "rushes" => "Rushes",
-            "video" => "Media",
-            "audio" => "Audio",
-            "graphics" => "Graphics",
+            "rushes" => "the rushes",
+            "video" => "the added videos",
+            "audio" => "the sounds",
+            "graphics" => "the graphics",
             _ => "the Proxy folder beside each original",
         };
         lines.push(format!("  {} to {to}", files(place, "files")));
@@ -179,9 +179,9 @@ fn plan_text(plan: &Value) -> String {
     let videos: Vec<_> = list(plan, "videos")
         .map(|one| {
             let to = if one["rushes"] == true {
-                "Rushes"
+                "the rushes"
             } else {
-                "Media"
+                "the added videos"
             };
             format!("{}, to {to}", folder(one))
         })
@@ -366,6 +366,7 @@ mod tests {
             places: vec![Places {
                 kind: Kind::Audio,
                 files: 3,
+                folder: Some("02_AUDIO"),
             }],
             cards: vec![source("/card", true)],
             videos: vec![source("/rushes", true), source("/stock", false)],
@@ -405,10 +406,10 @@ mod tests {
         for part in [
             "uses 12 files",
             "30 files, 2.0 MB",
-            "3 files to Audio",
+            "3 files to the sounds",
             "/card: 2 files, 1.5 KB",
-            "/rushes: 2 files, 1.5 KB, to Rushes",
-            "/stock: 2 files, 1.5 KB, to Media",
+            "/rushes: 2 files, 1.5 KB, to the rushes",
+            "/stock: 2 files, 1.5 KB, to the added videos",
             "/gone/a.mov: found, /found/a.mov",
             "perhaps /found/b.mov",
             "not its content",

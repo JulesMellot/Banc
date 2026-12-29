@@ -12,7 +12,7 @@
     type AgentStatus,
     type OpenProgress,
     type Silence,
-    type SyncProgress,
+    type FolderProgress,
   } from '../lib/agent';
   import type { Project } from '../lib/api';
   import { errorMessage } from '../lib/format';
@@ -277,7 +277,7 @@
       await on('banc-erase', () => void lookForErase());
       await on<OpenProgress>('banc-open', (step) => (projects.opening = step));
       await on<ExistingProgress>('banc-existing', (step) => (existing.progress = step));
-      await on<SyncProgress>('banc-sync', (step) => (projects.progress = step));
+      await on<FolderProgress>('banc-sync', (step) => (projects.progress = step));
       await lookForErase();
       await lookForAdminKey();
       await refresh();

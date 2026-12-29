@@ -26,6 +26,7 @@ use banc_platform::service::Reloaded;
 use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{Creation, InviteInput, Request, Response};
+use banc_proto::project::Keep;
 use banc_proto::update::Version;
 
 const NAME: &str = env!("CARGO_PKG_NAME");
@@ -46,6 +47,9 @@ fn main() -> ExitCode {
 }
 
 fn start() -> anyhow::Result<u32> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("depot-supervise")) {
+        return client_runtime()?.block_on(update::depot::supervise(Path::new("/var/lib/banc")));
+    }
     // `lexopt` repeats the message in the error's cause: keep only the
     // text.
     let command = args::parse(lexopt::Parser::from_env()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -482,9 +486,9 @@ fn client_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 /// Runs as the user. One JSON object per line: the window reads them.
 async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Result<u32> {
     let result = match action {
-        args::ProjectAction::List => project::list(socket)
-            .await
-            .map(|projects| serde_json::json!({ "type": "projects", "projects": projects })),
+        args::ProjectAction::List => project::list_all(socket).await.map(|(projects, behind)| {
+            serde_json::json!({ "type": "projects", "projects": projects, "behind": behind })
+        }),
         args::ProjectAction::Templates => project::templates(socket)
             .await
             .map(|templates| serde_json::json!({ "type": "templates", "templates": templates })),
@@ -517,6 +521,11 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
         args::ProjectAction::HandOver { volume } => leave(socket, volume)
             .await
             .map(|report| serde_json::json!({ "type": "handed_over", "report": report })),
+        args::ProjectAction::Keep { name, volume, keep } => {
+            keep_project(socket, &name, volume, keep)
+                .await
+                .map(|report| serde_json::json!({ "type": "done", "report": report }))
+        }
         args::ProjectAction::Free { name, volume, look } => {
             // Nothing to free where there is no volume: never creates it.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -551,6 +560,12 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
             project::importable::away(&volume, &name)
                 .map(|away| serde_json::json!({ "type": "rushes", "rushes": { "away": away } }))
+        }
+        args::ProjectAction::RefileExports { name, volume } => {
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            refile_exports(socket, &name, &volume)
+                .await
+                .map(|moved| serde_json::json!({ "type": "refiled", "moved": moved }))
         }
         args::ProjectAction::Importable { name, volume } => {
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -611,6 +626,50 @@ fn read_input<T: serde::de::DeserializeOwned>() -> Result<T, project::ProjectErr
             code: "bad_request".to_owned(),
             message: format!("reading the list of files: {error:#}"),
         })
+}
+
+async fn refile_exports(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+) -> Result<Vec<project::refile::Moved>, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    project::refile::refile(socket, volume, &found).await
+}
+
+/// The choice counts from the start: if this program is stopped, the next
+/// synchronization follows it.
+async fn keep_project(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+    keep: Keep,
+) -> Result<project::Report, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    let volume = match volume {
+        Some(volume) => volume,
+        None if keep == Keep::Nothing => project::volume(socket, Creation::Never).await?,
+        None => project::volume(socket, Creation::Preferred).await?,
+    };
+    project::keep::choose(&volume, &found, keep)?;
+    let options = project::Options {
+        by_hand: true,
+        ..project::Options::default()
+    };
+    loop {
+        let say = |progress: project::Progress| {
+            let line = serde_json::json!({ "type": "progress", "progress": progress });
+            let _ = print(&format!("{line}\n"));
+        };
+        match project::sync(socket, &volume, &found, &options, say).await {
+            // The one that runs stops for the new choice, and may even follow
+            // it to the end.
+            Err(error) if error.code == "project_syncing" => {
+                tokio::time::sleep(KEEP_RETRY).await;
+            }
+            result => return result,
+        }
+    }
 }
 
 async fn free_project(
@@ -760,6 +819,8 @@ async fn sync_project(
     }
 }
 
+/// The same when the other one is about to stop.
+const KEEP_RETRY: Duration = Duration::from_secs(1);
 /// Someone else is synchronizing: they may have looked before the copy ended.
 const SYNC_RETRY: Duration = Duration::from_secs(5);
 /// How long the files of a list wait for that other synchronization.

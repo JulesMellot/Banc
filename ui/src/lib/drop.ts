@@ -18,6 +18,9 @@ export function doubts(group: DropGroup): Message[] {
   } else if (group.kind === 'video' || group.kind === 'other') {
     found.push({ key: `drop.ask.${group.kind}` });
   }
+  if (group.by_name && group.choice.goes === 'audio') {
+    found.push({ key: 'drop.guess.sounds' });
+  }
   if (group.choice.goes === 'rushes' && !group.destination?.again) {
     const day = group.day_from === 'dates' || group.day_from === 'nothing';
     const camera = !group.camera_known;

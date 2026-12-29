@@ -2,14 +2,14 @@
 //! are there, and what the workstations still have to hand over.
 
 use banc_proto::cache::{HandOver, Offer, Verdict};
+use banc_proto::folders::Layout;
 use banc_proto::hash::Hash;
 use banc_proto::machine::MachineRole;
-use banc_proto::project::Class;
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::rules::{footprint, Kept, Use};
-use crate::store::{MachineRow, Result};
+use crate::store::{parse, MachineRow, Result};
 
 /// Whether a depot said that it holds the blob `b`.
 const AT_DEPOT: &str =
@@ -71,16 +71,18 @@ pub fn rows(db: &Connection) -> Result<Vec<Row>> {
 /// archived. What the workstation claims does not count.
 fn is_light(db: &Connection, blob: i64) -> Result<bool> {
     let mut query = db.prepare_cached(
-        "SELECT f.path, f.retired_at IS NULL AND p.archived_at IS NULL
+        "SELECT f.path, f.retired_at IS NULL AND p.archived_at IS NULL, p.layout
          FROM project_files f JOIN projects p ON p.id = f.project_id WHERE f.blob_id = ?1",
     )?;
     let places = query.query_map([blob], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        let layout: Layout = parse(row, 2)?;
+        let class = layout.class_of(&row.get::<_, String>(0)?);
+        Ok((class, row.get::<_, bool>(1)?))
     })?;
     let mut used = false;
     for place in places {
-        let (path, current) = place?;
-        if !Class::of(&path).is_automatic() {
+        let (class, current) = place?;
+        if !class.is_automatic() {
             return Ok(false);
         }
         used |= current;

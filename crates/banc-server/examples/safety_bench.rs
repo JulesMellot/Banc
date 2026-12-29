@@ -46,7 +46,7 @@ fn fill(db: &mut Connection, projects: i64, files: i64, locations: i64) -> anyho
         )?;
     }
     {
-        let mut blob = tx.prepare("INSERT INTO blobs VALUES (?1, ?2, ?3, 0)")?;
+        let mut blob = tx.prepare("INSERT INTO blobs VALUES (?1, ?2, ?3, 0, NULL)")?;
         let mut file = tx.prepare(
             "INSERT INTO project_files (project_id, path, path_key, blob_id, revision, change)
              VALUES (?1, ?2, lower(?2), ?3, 1, ?3)",

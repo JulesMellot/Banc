@@ -71,6 +71,26 @@ describe('sending a large file', () => {
 });
 
 describe('client', () => {
+  it('queues the confirmed server version for exactly the selected depots', async () => {
+    const calls: [string, string | undefined, unknown][] = [];
+    const api = client(async (url, init) => {
+      calls.push([String(url), init?.method, init?.body]);
+      return init?.method === 'GET'
+        ? new Response(JSON.stringify({ target: '1.2.3', depots: [] }))
+        : new Response(null, { status: 204 });
+    });
+    const { target } = await api.depotUpdates();
+    await api.updateDepots([2, 7], target);
+    expect(calls).toEqual([
+      ['/api/v1/admin/depot-updates', 'GET', undefined],
+      [
+        '/api/v1/admin/depot-updates',
+        'POST',
+        JSON.stringify({ machines: [2, 7], target: '1.2.3' }),
+      ],
+    ]);
+  });
+
   it('sends JSON and returns the answer', async () => {
     let seen: RequestInit | undefined;
     const fetcher: typeof fetch = async (_input, init) => {
@@ -168,7 +188,10 @@ describe('client', () => {
       change: 1,
     });
     const files = [file('Exports/film.mov'), file('Media/Exports/film.mov')];
-    expect(exportsOf(files)).toEqual([files[0]]);
+    expect(exportsOf(files, 'classic')).toEqual([files[0]]);
+    const numbered = [file('05_EXPORTS/film.mov'), file('04_VIDEOS/Export/film.mov')];
+    expect(exportsOf(numbered, 'numbered')).toEqual([numbered[0]]);
+    expect(exportsOf(numbered, 'classic')).toEqual([]);
   });
 
   it('reports a server that does not answer', async () => {

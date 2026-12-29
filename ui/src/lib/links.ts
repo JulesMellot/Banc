@@ -10,7 +10,7 @@ export function stateOf(link: ReviewLink, now: number): LinkState {
   return now < link.expires_at ? 'open' : 'ended';
 }
 
-/** "Exports/Film/Pub_v3.mov" suggests "Pub v3". The team decides: a client
+/** "05_EXPORTS/Film/Pub_v3.mov" suggests "Pub v3". The team decides: a client
     reads it. */
 export function titleOf(path: string): string {
   const name = path.split('/').at(-1) ?? '';

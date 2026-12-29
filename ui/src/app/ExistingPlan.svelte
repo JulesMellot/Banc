@@ -134,7 +134,9 @@
       {#each plan.places as place (place.kind)}
         <tr>
           <td>{t(`existing.place.${place.kind}`)}</td>
-          <td class="muted">{t(`existing.folder.${place.kind}`)}</td>
+          <td class="muted">
+            {t(`existing.folder.${place.kind}`, { folder: place.folder ?? '' })}
+          </td>
           <td class="n">{t('existing.files', { n: place.files })}</td>
         </tr>
       {/each}

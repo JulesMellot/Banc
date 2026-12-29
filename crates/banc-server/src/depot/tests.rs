@@ -6,7 +6,7 @@ use super::browse::{Asked, Entry, Page, Sort, PAGE};
 use super::rules::Use;
 use super::*;
 use crate::projects::tests::{key, Team, NOW};
-use crate::safety::rules::{DEPOT_SILENT, UNCHECKED};
+use crate::safety::rules::{Standing, DEPOT_SILENT, UNCHECKED};
 
 const PAUL: i64 = 1;
 const LEA: i64 = 2;
@@ -226,7 +226,7 @@ fn pages_follow_one_another_in_every_order() {
     for i in 0..count {
         let id = 1000 + i as i64;
         tx.execute(
-            "INSERT INTO blobs VALUES (?1, ?2, ?3, 0)",
+            "INSERT INTO blobs VALUES (?1, ?2, ?3, 0, NULL)",
             // Many of the same size.
             params![id, Hash::of(&i.to_le_bytes()).to_string(), (i % 5) as i64],
         )
@@ -421,6 +421,25 @@ fn a_file_says_who_has_it() {
     assert_eq!(detail.user, "Paul");
     let holders: Vec<_> = detail.holders.iter().map(|h| (h.id, h.counts)).collect();
     assert_eq!(holders, [(NAS, true), (PAUL, true), (LEA, false)]);
+
+    assert_eq!(detail.standing, Some(Standing::Safe));
+
+    // A rush that only this depot has: as the first page says it.
+    publish(&mut team, "Rushes/a.mov", b"rush", true);
+    let rush = file::Asked {
+        path: Some("Rushes/a.mov".to_owned()),
+        ..asked.clone()
+    };
+    let standing = |team: &Team| {
+        let detail = file::look(&view(team, &all_on), &rush).unwrap().unwrap();
+        (detail.state, detail.standing.unwrap())
+    };
+    let sql = "DELETE FROM blob_locations WHERE machine_id = 1";
+    team.db.execute(sql, []).unwrap();
+    assert_eq!(standing(&team), (State::Held, Standing::Alone));
+    let sql = "UPDATE blobs SET offloaded_at = 1";
+    team.db.execute(sql, []).unwrap();
+    assert_eq!(standing(&team), (State::Held, Standing::Offloaded));
 
     let gone = file::Asked {
         path: Some("Audio/b.wav".to_owned()),

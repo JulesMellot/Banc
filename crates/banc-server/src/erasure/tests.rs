@@ -22,6 +22,7 @@ impl Team {
         let request = project::Request::Create {
             name: name.to_owned(),
             template: None,
+            layout: Default::default(),
         };
         let project::Reply::Created { project } = self.ask(PAUL, request) else {
             panic!("project expected");
@@ -137,6 +138,7 @@ fn only_what_nothing_else_uses_is_deleted() {
     let request = project::Request::Create {
         name: "film".to_owned(),
         template: None,
+        layout: Default::default(),
     };
     assert!(matches!(
         team.ask(PAUL, request),

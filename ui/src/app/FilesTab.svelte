@@ -1,7 +1,7 @@
 <!-- The files of a project: its folders, the space they take here, and what a
      person can do with one of them. -->
 <script lang="ts">
-  import { isOld, type Commands } from '../lib/agent';
+  import type { Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
   import Files, { type FileActions } from '../lib/Files.svelte';
   import { t } from '../lib/i18n';
@@ -11,7 +11,6 @@
   import Fold from './Fold.svelte';
   import Imports from './Imports.svelte';
   import type { Projects } from './projects.svelte';
-  import Space from './Space.svelte';
 
   let {
     banc,
@@ -39,7 +38,7 @@
       restore: async (path, revision, base) => {
         const kept = await banc.restoreFile(project.name, path, revision, base);
         // Its result is shown with the project.
-        await projects.sync(project, false);
+        await projects.sync(project);
         return kept;
       },
       retire: mayRetire
@@ -90,35 +89,6 @@
     </p>
   {:else if project.title}
     <p class="muted">{t('projects.first_name', { name: project.name })}</p>
-  {/if}
-  {#if report && report.on_demand > 0 && !archived}
-    <div class="actions">
-      <button onclick={() => projects.sync(project, true)} disabled={projects.busy}>
-        {t('projects.originals')}
-      </button>
-      <span class="muted">
-        {t('projects.originals_detail', {
-          files: report.on_demand,
-          size: fileSize(report.on_demand_bytes),
-        })}
-      </span>
-    </div>
-  {/if}
-  {#if last || !archived}
-    <Space
-      {banc}
-      project={project.name}
-      now={projects.now}
-      old={!archived && isOld(projects.space, project.name, projects.now)}
-      progress={projects.isDoing('free', project) ? projects.progress : null}
-      disabled={(projects.busy && !projects.isDoing('free', project)) ||
-        projects.volume !== 'ready'}
-      onBusy={(busy) => projects.setBusy('free', project, busy)}
-      onFreed={async () => {
-        await projects.load();
-        await projects.lookAtMedia(project);
-      }}
-    />
   {/if}
 </div>
 

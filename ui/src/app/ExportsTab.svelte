@@ -12,6 +12,7 @@
     banc,
     projects,
     project,
+    mayRetire,
     resolveOpen,
     shown,
     onRenders,
@@ -19,6 +20,7 @@
     banc: Commands;
     projects: Projects;
     project: Project;
+    mayRetire: boolean;
     resolveOpen: boolean;
     shown: boolean;
     onRenders: () => void;
@@ -37,6 +39,10 @@
 <Exports
   files={(search, retired, before) => banc.projectFiles(project.id, search, retired, before)}
   renders={archived ? null : () => banc.renders(project.name)}
+  layout={project.layout ?? 'classic'}
+  refile={mayRetire && !archived && projects.isHere(project)
+    ? () => banc.refileExports(project.name)
+    : null}
   now={projects.now}
   {shown}
 />

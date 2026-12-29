@@ -175,6 +175,7 @@ describe('where a project stands', () => {
     expect(key(synced(), media([], 0, 1))).toBe('projects.last_look');
     expect(key(synced({ failed: { at: NOW, code: 'x' } }), media([]))).toBe('projects.last_look');
     expect(key(synced({ at: NOW - 3600 }), media([]))).toBe('projects.last_look');
+    expect(key(synced({ keep: 'nothing' }), media([]))).toBe('projects.offloaded');
     // Not looked at yet: nothing more is claimed.
     expect(key(synced(), null)).toBe('projects.last_look');
     expect(key(undefined, media([], 0, 3))).toBe('projects.not_here');
@@ -196,8 +197,11 @@ describe('the offer to synchronize', () => {
   it('comes when it is the only way', () => {
     expect(offer(undefined, null, false)?.action).toBe('projects.sync_first');
     expect(offer(synced(), media([], 2), false)?.why?.key).toBe('projects.offer.send');
-    expect(offer(synced(), media([], 0, 2), false)?.why?.key).toBe('projects.offer.receive');
-    expect(offer(synced(), media([], 1, 2), false)?.why?.key).toBe('projects.offer.both');
+    // What the others sent is on its way.
+    expect(offer(synced(), media([], 0, 2), false)).toBeNull();
+    const old = synced({ at: NOW - 3600 });
+    expect(offer(old, media([], 0, 2), false)?.why?.key).toBe('projects.offer.receive');
+    expect(offer(old, media([], 1, 2), false)?.why?.key).toBe('projects.offer.both');
     // The session helper has not come for a long time.
     const quiet = offer(synced({ at: NOW - 3600 }), media([]), true);
     expect(quiet?.why?.key).toBe('projects.offer.asleep');
@@ -216,6 +220,18 @@ describe('the offer to synchronize', () => {
       issues: [{ path: 'a', kind: 'failed' as const, detail: '' }],
     };
     expect(offer(synced({ report }), null, true)?.action).toBe('projects.sync_retry');
+    // The NAS was off when files had to go.
+    const offload = {
+      files: 0,
+      bytes: 0,
+      alone: 0,
+      kept: [],
+      kept_files: 1,
+      kept_bytes: 1,
+      waiting: true,
+    };
+    const waits = synced({ keep: 'nothing', report: { ...report, issues: [], offload } });
+    expect(offer(waits, media([]), false)?.action).toBe('projects.sync_retry');
     // What a synchronization always leaves here is not a reason for another.
     const left = { ...report, issues: [{ path: 'a', kind: 'unfinished' as const, detail: '' }] };
     expect(offer(synced({ report: left }), media([], 1), false)).toBeNull();

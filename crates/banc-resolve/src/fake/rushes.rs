@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use banc_proto::folders::may_hold_rushes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -361,7 +362,9 @@ impl World {
         let project = elsewhere!(self.enter(place)?, Listed);
         let clips = project.root.all_clips().into_iter().filter_map(|clip| {
             let path = clip.path.clone()?;
-            if !path.replace('\\', "/").to_lowercase().contains("/rushes/") {
+            let folders = path.replace('\\', "/");
+            let mut folders = folders.split('/').rev().skip(1);
+            if !folders.any(may_hold_rushes) {
                 return None;
             }
             let media = Media::read(&path);

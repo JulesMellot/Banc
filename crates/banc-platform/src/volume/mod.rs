@@ -21,7 +21,7 @@ mod apfs;
 mod disks;
 pub(crate) mod open;
 pub use disks::preferred;
-pub use open::{open_file, remove_file, Seen};
+pub use open::{open_file, remove_empty_folder, remove_file, Seen};
 
 #[cfg(target_os = "linux")]
 mod linux;

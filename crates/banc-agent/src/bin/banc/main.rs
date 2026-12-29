@@ -59,6 +59,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
         Command::Who => project::who(options),
         Command::Projects => project::list(options),
         Command::New { name } => project::create(options, &name),
+        Command::RefileExports { name } => project::refile_exports(options, &name),
         Command::Sync {
             name,
             originals,
@@ -68,6 +69,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
         Command::Ingest { name, card, plan } => project::ingest(options, &name, &card, plan),
         Command::Add { name, what } => add::run(options, &name, &what),
         Command::Cards { name } => project::cards(options, &name),
+        Command::Keep { name, keep } => project::keep(options, &name, keep),
         Command::Free { name } => project::free(options, &name),
         Command::Open { name, close, freed } => resolve::open(options, &name, close, freed),
         Command::Import {
