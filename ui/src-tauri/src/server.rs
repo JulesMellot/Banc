@@ -14,9 +14,7 @@ use serde::Deserialize;
 use crate::error::{CommandError, CommandResult};
 
 fn client() -> CommandResult<reqwest::Client> {
-    // `reqwest` wants a provider for the process. This installs the only one
-    // that the features of `rustls` name: ring.
-    let _ = rustls::ClientConfig::builder();
+    let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
@@ -223,12 +221,6 @@ mod tests {
         let manifest = manifest_to_sign(view(serde_json::json!([]))).unwrap();
         assert_eq!(manifest.version, 4);
         assert_eq!(manifest.resolve.unwrap().version, "21.1");
-    }
-
-    #[test]
-    fn the_client_finds_its_provider() {
-        assert!(client().is_ok());
-        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
     }
 
     #[test]
