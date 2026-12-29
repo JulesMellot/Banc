@@ -4,9 +4,9 @@
 
   import type { Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
-  import { fileName, find, folderName, noted, type Clip } from '../lib/find';
-  import { errorMessage } from '../lib/format';
+  import { fileName, find, folderName } from '../lib/find';
   import { t } from '../lib/i18n';
+  import { Clips } from './clips.svelte';
   import ClipView from './ClipView.svelte';
   import type { Projects } from './projects.svelte';
 
@@ -29,37 +29,23 @@
   const PAGE = 60;
 
   let typed = $state('');
-  let clips = $state.raw<Clip[] | null>(null);
-  let looking = $state(false);
-  let error = $state('');
+  /** The whole list, once. What is typed is then compared here. */
+  const clips = untrack(() => new Clips(banc, project.name));
   let open = $state<string | null>(null);
   let shown = $state(PAGE);
   let field: HTMLInputElement;
 
   const asked = $derived(typed.trim());
-  const found = $derived(clips === null || asked === '' ? [] : find(clips, asked));
+  const found = $derived(clips.list === null || asked === '' ? [] : find(clips.list, asked));
   $effect(() => {
     finding = asked !== '';
   });
-
-  /** The whole list, once. What is typed is then compared here. */
-  async function look() {
-    if (looking) return;
-    looking = true;
-    try {
-      clips = await banc.clips(project.name);
-      error = '';
-    } catch (e) {
-      error = errorMessage(e);
-    }
-    looking = false;
-  }
 
   // Again only for someone who uses it.
   $effect(() => {
     void changed;
     untrack(() => {
-      if (clips !== null) void look();
+      if (clips.list !== null) void clips.look();
     });
   });
 
@@ -81,11 +67,11 @@
         autocomplete="off"
         spellcheck="false"
         placeholder={t('find.label')}
-        onfocus={() => clips === null && void look()}
+        onfocus={() => clips.list === null && void clips.look()}
         oninput={() => {
           open = null;
           shown = PAGE;
-          if (clips === null) void look();
+          if (clips.list === null) void clips.look();
         }}
         onkeydown={(event) => event.key === 'Escape' && clear()}
       />
@@ -93,9 +79,9 @@
     {#if finding}
       <button class="link" onclick={clear}>{t('find.clear')}</button>
       <small class="muted" role="status">
-        {#if clips !== null}
+        {#if clips.list !== null}
           {found.length === 0 ? t('find.none') : t('find.count', { n: found.length })}
-        {:else if looking}
+        {:else if clips.looking}
           {t('find.looking')}
         {/if}
       </small>
@@ -103,9 +89,9 @@
       <small class="muted">{t('find.placeholder')}</small>
     {/if}
   </div>
-  {#if error && finding}
-    <p role="alert">{error}</p>
-    <button onclick={look} disabled={looking}>{t('common.retry')}</button>
+  {#if clips.error && finding}
+    <p role="alert">{clips.error}</p>
+    <button onclick={clips.look} disabled={clips.looking}>{t('common.retry')}</button>
   {/if}
   <ul class="plain">
     {#each found.slice(0, shown) as clip (clip.path)}
@@ -130,14 +116,7 @@
           </small>
         </button>
         {#if open === clip.path}
-          <ClipView
-            {banc}
-            {projects}
-            {project}
-            {clip}
-            onNoted={(path, said) =>
-              (clips = (clips ?? []).map((one) => (one.path === path ? noted(one, said) : one)))}
-          />
+          <ClipView {banc} {projects} {project} {clip} onNoted={clips.note} />
         {/if}
       </li>
     {/each}

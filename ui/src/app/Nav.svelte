@@ -2,7 +2,7 @@
 <script lang="ts" module>
   export type Screen =
     | { name: 'project'; id: number }
-    | { name: 'today' | 'new' | 'archives' | 'renders' | 'station' | 'sign' | 'key' }
+    | { name: 'today' | 'report' | 'new' | 'archives' | 'renders' | 'station' | 'sign' | 'key' }
     /** `project`: one that was begun already, to go on with. */
     | { name: 'existing'; project: string | null }
     | { name: 'erase'; wake: number };
@@ -70,6 +70,7 @@
   {#if camera}
     <div class="shoot">
       {@render item(t('today.title'), { name: 'today' }, isShown('today'))}
+      {@render item(t('report.title'), { name: 'report' }, isShown('report'))}
     </div>
   {/if}
   <div class="projects">

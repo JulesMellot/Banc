@@ -10,6 +10,7 @@ import {
   isNearExports,
   isSound,
   misplacedExport,
+  placeOf,
   type Layout,
 } from './folders';
 
@@ -22,6 +23,12 @@ describe('the folders of a project', () => {
   it.each(known.paths)('$layout $path is $class', ({ layout, path, class: wanted, ...more }) => {
     expect(classOf(layout as Layout, path)).toBe(wanted);
     expect(misplacedExport(layout as Layout, path)).toBe('belongs' in more ? more.belongs : null);
+  });
+
+  it.each(known.places)('$layout $path is of day $day', ({ layout, path, ...wanted }) => {
+    const place = placeOf(layout as Layout, path);
+    const card = place?.card == null ? null : Number(place.card);
+    expect({ day: place?.day ?? null, camera: place?.camera ?? null, card }).toEqual(wanted);
   });
 
   it('are the first ones when nothing is said', () => {

@@ -195,12 +195,16 @@ export interface Fact {
 
 const fps = (rate: Rate): number => rate.num / rate.den;
 
-/** `1:02:03` */
-function clock(seconds: number): string {
+/** Seconds. `null`: the camera did not say. */
+export const lengthOf = ({ frames, rate }: ClipFacts): number | null =>
+  frames !== undefined && rate ? frames / fps(rate) : null;
+
+/** `1:02:03`, or `2:03` unless `hours` are wanted. */
+export function clock(seconds: number, hours = false): string {
   const whole = Math.round(seconds);
   const two = (n: number) => String(n).padStart(2, '0');
   const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
-  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+  return hours || h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
 /** What is known of a clip, in the order one looks for it. */
@@ -215,6 +219,7 @@ export function factLines(facts: ClipFacts, language: string): Fact[] {
     }
   };
   const { rate, sensor_rate: filmed, shutter } = facts;
+  const length = lengthOf(facts);
   // Many makers put their name in the one of the model.
   const named = facts.model?.toLowerCase().includes(facts.make?.toLowerCase() ?? '');
   add('camera', [!named && facts.make, facts.model].filter(Boolean).join(' '));
@@ -222,7 +227,7 @@ export function factLines(facts: ClipFacts, language: string): Fact[] {
   add('good_take', facts.good_take === true && { key: 'find.yes', values: {} });
   add('recorded', facts.recorded?.replace('T', ' '));
   add('timecode', facts.timecode);
-  add('length', facts.frames !== undefined && rate && clock(facts.frames / fps(rate)));
+  add('length', length !== null && clock(length));
   add(
     'picture',
     facts.width !== undefined && facts.height !== undefined && `${facts.width} × ${facts.height}`,

@@ -25,6 +25,7 @@ mod preferences;
 mod project;
 mod render_queue;
 mod renders;
+mod report;
 mod rushes;
 mod server;
 mod versions;
@@ -111,6 +112,8 @@ fn main() {
             clips::project_clips,
             clips::clip_show,
             clips::clip_note,
+            report::report_print,
+            report::report_save,
             ingest::ingest_cards,
             consolidation::consolidation,
             consolidation::consolidation_answer,

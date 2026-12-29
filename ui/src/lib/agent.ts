@@ -1346,6 +1346,10 @@ export function commands(call: Invoke = invoke) {
     /** A good take, and a few words. Not `sent`: they leave with the network. */
     noteClip: (name: string, path: string, good: boolean, text: string) =>
       run<{ sent: boolean }>('clip_note', { name, path, good, text }),
+    /** The window of the system to print, or to make a PDF. */
+    printReport: () => run<void>('report_print'),
+    /** `false`: the person gave up. */
+    saveReport: (name: string, text: string) => run<boolean>('report_save', { name, text }),
     showClip: (name: string, path: string) => run<void>('clip_show', { name, path }),
     /** Chooses what this workstation keeps, and follows it. */
     keepProject: (name: string, keep: Keep) => run<SyncReport>('project_keep', { name, keep }),

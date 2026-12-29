@@ -17,6 +17,16 @@
       "exports": "05_EXPORTS"
     }
   ],
+  "places": [
+    { "layout": "classic", "path": "Rushes/D03/CamA/Carte02/A001.mov", "day": 3, "camera": "A", "card": 2 },
+    { "layout": "classic", "path": "Rushes/D03/CamA/A001.mov", "day": 3, "camera": "A", "card": null },
+    { "layout": "numbered", "path": "01_RUSHES/D12/CAM_DRONE/CARD_01/Proxy/A.mov", "day": 12, "camera": "DRONE", "card": 1 },
+    { "layout": "numbered", "path": "01_rushes/d3/cam_b/card_10/A.mov", "day": 3, "camera": "B", "card": 10 },
+    { "layout": "numbered", "path": "01_RUSHES/D03/CAM_A/roll/A.mov", "day": 3, "camera": "A", "card": null },
+    { "layout": "numbered", "path": "01_RUSHES/D03/A.mov", "day": 3, "camera": null, "card": null },
+    { "layout": "numbered", "path": "01_RUSHES/Day3/CAM_A/A.mov", "day": null, "camera": null, "card": null },
+    { "layout": "numbered", "path": "02_AUDIO/D03/CAM_A/A.wav", "day": null, "camera": null, "card": null }
+  ],
   "paths": [
     { "layout": "classic", "path": "Rushes/D03/CamA/A001.braw", "class": "original" },
     { "layout": "classic", "path": "Rushes/D03/CamA/Proxy/A001.mov", "class": "proxy" },
