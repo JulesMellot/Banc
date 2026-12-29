@@ -351,6 +351,9 @@ class Item(Remote):
     def GetProperty(self):
         return {"Pan": 0.0, "Scaling": 0, **(WORLD.get("framing") or {})}
 
+    def SetProperty(self, _name, _value):
+        return True
+
     def GetNumNodes(self):
         return 2 if WORLD.get("graded") else 1
 

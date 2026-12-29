@@ -2025,6 +2025,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "render_command",
             "review",
             "existing_media",
+            "link_originals",
             "during_render",
         ] {
             assert_eq!(checked(&report, name)["status"], "works", "{report:#}");
