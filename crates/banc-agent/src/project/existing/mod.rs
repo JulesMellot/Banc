@@ -22,7 +22,9 @@ use banc_proto::existing::{
 use banc_proto::folders::{Folder, Layout};
 use banc_proto::project::{valid_path, Project, INDEX, LOCAL_DIR};
 
-use super::consolidate::{self, consolidate, folder_for, has_copy, Delay, Item, Outcome, Skip};
+use super::consolidate::{
+    self, consolidate, folder_for, has_copy, Delay, Item, Outcome, Render, Skip,
+};
 use super::ingest::plan::{fits, Card};
 use super::ingest::{self, Order, Team};
 use super::originals::{inside, Sequence};
@@ -687,7 +689,7 @@ impl<F: FnMut(Progress)> Work<'_, F> {
                 items.push(Item {
                     path: source_of(&request.files[at]).to_owned(),
                     agreed: true,
-                    timeline: None,
+                    render: Render::default(),
                     folder,
                 });
             }
