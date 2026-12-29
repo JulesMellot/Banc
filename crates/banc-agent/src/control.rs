@@ -49,6 +49,8 @@ enum End {
 pub struct Link {
     pub server: watch::Sender<Option<Connection>>,
     pub catalog: Notify,
+    /// The same, for the light files of a depot.
+    pub catalog_light: Notify,
     pub permissions: watch::Sender<()>,
     /// Whether the server opens tunnels to its database. Kept during a cut:
     /// Resolve may go on with its connections.
@@ -96,6 +98,12 @@ impl Link {
             discovery,
             ..Self::default()
         }
+    }
+
+    /// A depot may have files to fetch.
+    pub fn catalog_changed(&self) {
+        self.catalog.notify_one();
+        self.catalog_light.notify_one();
     }
 
     /// The way to the server, and those to other machines, as they are now.
@@ -318,7 +326,7 @@ async fn session(
         let place = Place::now(endpoint, link);
         if place.tell(link).await {
             registered = Some(place);
-            link.catalog.notify_one();
+            link.catalog_changed();
             if backups {
                 link.backups.send_replace(true);
                 link.backup_ready.notify_one();
@@ -453,7 +461,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
                 shared.package_wake.notify_one();
             }
             Ok(Some(ServerMessage::SwitchoverChanged)) => shared.package_wake.notify_one(),
-            Ok(Some(ServerMessage::CatalogChanged)) => link.catalog.notify_one(),
+            Ok(Some(ServerMessage::CatalogChanged)) => link.catalog_changed(),
             Ok(Some(ServerMessage::BackupReady)) => link.backup_ready.notify_one(),
             Ok(Some(ServerMessage::ErasureReady)) => link.erase_ready.notify_one(),
             Ok(Some(ServerMessage::PermissionsChanged)) => {

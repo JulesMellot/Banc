@@ -12,6 +12,7 @@ use std::time::Duration;
 use anyhow::{ensure, Context};
 use banc_blobs::{Hash, Holding, StoreError};
 use banc_proto::diagnostics::item_tag;
+use banc_proto::folders::PROXY;
 use banc_proto::local::{self, PlacedFile, Registration, Request, Response, HELD_PAGE};
 use banc_proto::machine::MachineRole;
 use banc_proto::services::{Reply, Request as Service, MAX_SIZE};
@@ -84,7 +85,13 @@ impl Files {
         ensure!(self.link.server.borrow().is_some(), "team services offline");
         let hash = file.hash;
         let place = format!("{}/{}", file.project, file.path);
-        let _slot = self.hashing.acquire().await?;
+        // Whatever the layout: a clip in such a folder of a person is small
+        // enough too.
+        let is_proxy = file
+            .path
+            .split('/')
+            .any(|folder| folder.eq_ignore_ascii_case(PROXY));
+        let _slot = self.hashing.of(is_proxy).acquire().await?;
         let checked = match self.store.check_in_place(&place, hash, size).await {
             Ok(Some(checked)) => checked,
             Ok(None) | Err(StoreError::Changed) => return Ok(Registration::Different),

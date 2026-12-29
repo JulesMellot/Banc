@@ -753,9 +753,10 @@ async fn run(
         }
         if !pending.done.contains(&number) {
             let order = sorted.order(group, choice);
-            let copied = ingest::copy(volume, project, &order, team, |progress| {
+            let copied = ingest::copy_live(volume, project, &order, team, |progress| {
                 whole.say(group.bytes, progress);
-            });
+            })
+            .await;
             match copied {
                 Ok(Outcome::Copied) => {
                     pending.done.insert(number);

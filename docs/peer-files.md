@@ -106,6 +106,21 @@ There is no speed test. The files being sent are the measure (`banc_agent::files
 
 Not there yet: the setting for the admin.
 
+## Who goes first
+
+On a shoot, the line of one laptop carries everything. `uplink::place` gives each file that leaves the local network its place, as a pure rule:
+
+1. a proxy or another light file, for the depot;
+2. the same, for a workstation;
+3. a rush, for the depot;
+4. a rush, for a workstation.
+
+On a workstation, each place gets what those ahead of it leave of the pace, by what they really took during the last second. A slow receiver ahead holds nobody back, and a fast one leaves 16 KiB a second to each file that waits. None stops: a receiver takes a silent source for a dead one. The pace may be passed for one second, when someone ahead speeds up. While the line is measured, 4 seconds at the start and then every 5 minutes, all send freely: only a full line tells its speed. A depot has no pace, so it holds nobody back either. A line that is free serves whoever asks, so a proxy never waits for a depot that wants nothing. The other workstations then take the rushes from the depot: a receiver with fewer than 4 sources for a large file asks the server again every 30 seconds who has it.
+
+- The receiver says its place in its request (`transfer::Turn`). An older one says nothing, and goes last. An older sender does not read it, and sends as before.
+- **The depot** fetches along two lanes, each with its own places: the light files (`Request::Missing { light }`), and everything. A new proxy starts at once, however many rushes wait. The server knows a proxy by its path, so it calls the depot again when a file gets its place in a project. An older server does not answer for the light lane, which then rests.
+- **A synchronization** sends the light files before the rushes, and receives them the same way. While it receives rushes, it hears of new light files and takes them before the next rush.
+
 ## Pause during a render
 
 While Resolve renders, a workstation sends no file, not even on the local network: the disk and the processor are for the render.

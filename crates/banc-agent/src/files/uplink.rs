@@ -11,6 +11,19 @@
 //! than the line gives too low a figure, hence [`FLOOR`]. Nothing runs when
 //! nothing is sent.
 //!
+//! Who goes first on that line, see [`place`]: the proxies before the rushes,
+//! and for each the depot before the other workstations, which then take the
+//! file from the depot. Each place gets what those ahead of it leave of the
+//! pace, by what they really took during the last second: one slow receiver
+//! ahead holds nobody back, and a fast one leaves a trickle to the others.
+//! They never stop: a receiver gives up on a machine that sends nothing. So
+//! the pace is only passed for a second when someone ahead speeds up, and by
+//! [`TRICKLE`] for each file that waits. During the measure, everyone sends
+//! freely: only a full line tells its speed.
+//!
+//! A depot has neither a pace nor an order: nobody works on it, and all its
+//! line serves the team.
+//!
 //! While Resolve renders, nothing leaves a workstation at all, its local
 //! network included: the disk and the processor are for the render. The
 //! requests are refused rather than held, and the uploads under way are cut:
@@ -27,6 +40,7 @@ use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
 use banc_blobs::shares::Reach;
+use banc_blobs::transfer::Turn;
 use banc_proto::local::BUSY_LIMIT;
 use iroh::endpoint::{Connection, SendStream};
 use tokio::io::AsyncWrite;
@@ -47,6 +61,12 @@ const FLOOR: f64 = 256.0 * 1024.0;
 const STEP: usize = 64 * 1024;
 /// How much a late write may catch up.
 const SLACK: Duration = Duration::from_millis(50);
+/// What a file still sends each [`TRICKLE_EVERY`], whoever goes first.
+/// A receiver takes the range of a machine that is silent for 2 seconds.
+const TRICKLE: usize = 16 * 1024;
+const TRICKLE_EVERY: Duration = Duration::from_secs(1);
+/// Over which the speed of a place is known.
+const WINDOW: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 enum Phase {
@@ -66,11 +86,59 @@ const UNKNOWN: Phase = Phase::Measuring {
     sent: 0,
 };
 
+/// What the files of one place really send.
+#[derive(Debug, Default, Clone, Copy)]
+struct Used {
+    /// Start of the window, the bytes in it, and those of the one before.
+    from: Option<Instant>,
+    bytes: u64,
+    before: u64,
+}
+
+impl Used {
+    fn turn(&mut self, now: Instant) {
+        let from = *self.from.get_or_insert(now);
+        let elapsed = now.saturating_duration_since(from);
+        if elapsed >= 2 * WINDOW {
+            *self = Self {
+                from: Some(now),
+                ..Self::default()
+            };
+        } else if elapsed >= WINDOW {
+            self.before = std::mem::take(&mut self.bytes);
+            self.from = Some(from + WINDOW);
+        }
+    }
+
+    /// In bytes per second, over the last window.
+    fn rate(&mut self, now: Instant) -> f64 {
+        self.turn(now);
+        let elapsed = self
+            .from
+            .map_or(WINDOW, |from| now.saturating_duration_since(from));
+        let past = elapsed.div_duration_f64(WINDOW).min(1.0);
+        (self.before as f64 * (1.0 - past) + self.bytes as f64) / WINDOW.as_secs_f64()
+    }
+}
+
+/// When a file goes on, and how much it sends then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Next {
+    at: Option<Instant>,
+    step: usize,
+}
+
+const FREELY: Next = Next {
+    at: None,
+    step: STEP,
+};
+
 #[derive(Debug)]
 struct Pace {
     phase: Phase,
-    /// When the next bytes may leave.
-    slot: Option<Instant>,
+    /// By place in the line: when the next bytes may leave.
+    slots: [Option<Instant>; PLACES],
+    used: [Used; PLACES],
     /// Uploads outside the local network, and when the last one ended.
     active: usize,
     idle: Option<Instant>,
@@ -93,8 +161,10 @@ impl Pace {
     }
 
     /// `asked` bytes were given to a connection, and `left` really went out
-    /// since the last look. Returns when to go on.
-    fn charge(&mut self, now: Instant, asked: usize, left: u64) -> Option<Instant> {
+    /// since the last look, for a file at this place in the line.
+    fn charge(&mut self, now: Instant, place: usize, asked: usize, left: u64) -> Next {
+        self.used[place].turn(now);
+        self.used[place].bytes += asked as u64;
         if matches!(self.phase, Phase::Capped { until, .. } if now >= until) {
             self.phase = UNKNOWN;
         }
@@ -117,21 +187,39 @@ impl Pace {
                                 rate: (line / 2.0).max(FLOOR),
                                 until: now + AGAIN,
                             };
-                            self.slot = None;
+                            self.slots = [None; PLACES];
                             tracing::debug!(line = line as u64, "measured the outbound rate");
                         }
                     }
                 }
-                None
+                FREELY
             }
             Phase::Capped { rate, .. } => {
-                let from = self.slot.map_or(now, |slot| slot.max(now - SLACK));
-                let slot = from + Duration::from_secs_f64(asked as f64 / *rate);
-                self.slot = Some(slot);
-                (slot > now).then_some(slot)
+                let ahead = self.used[..place].iter_mut();
+                let ahead: f64 = ahead.map(|used| used.rate(now)).sum();
+                let waits = ahead > 0.0;
+                let rate = (*rate - ahead).max(TRICKLE as f64 / TRICKLE_EVERY.as_secs_f64());
+                let from = self.slots[place].map_or(now, |slot| slot.max(now - SLACK));
+                let mut slot = from + Duration::from_secs_f64(asked as f64 / rate);
+                if waits {
+                    // Several files wait here, and none may fall silent.
+                    slot = slot.min(now + TRICKLE_EVERY);
+                }
+                self.slots[place] = Some(slot);
+                Next {
+                    at: (slot > now).then_some(slot),
+                    step: if waits { TRICKLE } else { STEP },
+                }
             }
         }
     }
+}
+
+const PLACES: usize = 4;
+
+/// In the line: 0 goes first.
+fn place(turn: Turn) -> usize {
+    usize::from(!turn.first) * 2 + usize::from(!turn.depot)
 }
 
 /// The pace of the whole machine.
@@ -148,7 +236,8 @@ impl Uplink {
             limited,
             pace: Mutex::new(Pace {
                 phase: UNKNOWN,
-                slot: None,
+                slots: [None; PLACES],
+                used: [Used::default(); PLACES],
                 active: 0,
                 idle: None,
             }),
@@ -179,20 +268,30 @@ impl Uplink {
         lock(&self.busy).is_some_and(|until| Instant::now() < until)
     }
 
+    fn charge(&self, now: Instant, place: usize, asked: usize, left: impl Fn() -> u64) -> Next {
+        if self.limited {
+            lock(&self.pace).charge(now, place, asked, left())
+        } else {
+            FREELY
+        }
+    }
+
     pub fn paced<'a>(
         &'a self,
         connection: &'a Connection,
         counter: Arc<Counter>,
-        light: bool,
+        (light, turn): (bool, Turn),
         send: &'a mut SendStream,
     ) -> Paced<'a> {
         Paced {
             uplink: self,
             light,
+            place: place(turn),
             connection,
             counter,
             send,
             pending: 0,
+            step: TRICKLE,
             far: false,
             looked: None,
             wait: None,
@@ -217,11 +316,15 @@ pub(super) struct Paced<'a> {
     uplink: &'a Uplink,
     /// Goes on during a render.
     light: bool,
+    /// See [`place`].
+    place: usize,
     connection: &'a Connection,
     counter: Arc<Counter>,
     send: &'a mut SendStream,
     /// Given to the connection, and not charged yet.
     pending: usize,
+    /// How much to send before the next look at the pace.
+    step: usize,
     far: bool,
     looked: Option<Instant>,
     wait: Option<Pin<Box<Sleep>>>,
@@ -235,25 +338,35 @@ impl Paced<'_> {
             .is_none_or(|looked| now - looked >= Duration::from_secs(1))
         {
             self.looked = Some(now);
-            let far = self.uplink.limited && reach(self.connection) != Some(Reach::Near);
-            if far != self.far {
-                self.far = far;
-                let mut pace = lock(&self.uplink.pace);
-                if far {
-                    pace.start(now);
-                    // What went to the local network does not count.
-                    self.counter.advance(self.connection);
-                } else {
-                    pace.stop(now);
-                }
-            }
+            self.set_far(reach(self.connection) != Some(Reach::Near), now);
         }
         let asked = std::mem::take(&mut self.pending);
-        if !self.far {
-            return None;
+        let next = if self.far {
+            let left = || self.counter.advance(self.connection);
+            self.uplink.charge(now, self.place, asked, left)
+        } else {
+            FREELY
+        };
+        self.step = next.step;
+        next.at
+    }
+
+    fn set_far(&mut self, far: bool, now: Instant) {
+        if far == self.far {
+            return;
         }
-        let left = self.counter.advance(self.connection);
-        lock(&self.uplink.pace).charge(now, asked, left)
+        self.far = far;
+        if !self.uplink.limited {
+            return;
+        }
+        let mut pace = lock(&self.uplink.pace);
+        if far {
+            pace.start(now);
+            // What went to the local network does not count.
+            self.counter.advance(self.connection);
+        } else {
+            pace.stop(now);
+        }
     }
 }
 
@@ -262,9 +375,7 @@ impl Drop for Paced<'_> {
         if self.pending > 0 {
             self.charge();
         }
-        if self.far {
-            lock(&self.uplink.pace).stop(Instant::now());
-        }
+        self.set_far(false, Instant::now());
     }
 }
 
@@ -282,10 +393,11 @@ impl AsyncWrite for Paced<'_> {
             ready!(wait.as_mut().poll(cx));
             this.wait = None;
         }
-        let some = &bytes[..bytes.len().min(STEP)];
+        let step = this.step;
+        let some = &bytes[..bytes.len().min(step)];
         let written = ready!(AsyncWrite::poll_write(Pin::new(&mut *this.send), cx, some))?;
         this.pending += written;
-        if this.pending >= STEP {
+        if this.pending >= step {
             this.wait = this
                 .charge()
                 .map(|slot| Box::pin(tokio::time::sleep_until(slot)));
@@ -307,6 +419,100 @@ mod tests {
     use super::*;
 
     const MB: u64 = 1_000_000;
+
+    #[test]
+    fn the_proxies_go_first_and_the_depot_before_the_others() {
+        let turn = |first, depot| place(Turn { first, depot });
+        let line = [
+            turn(true, true),
+            turn(true, false),
+            turn(false, true),
+            turn(false, false),
+        ];
+        assert_eq!(line, [0, 1, 2, 3]);
+    }
+
+    const PACE: u64 = 5 * MB;
+
+    /// What each file sends in a minute, in bytes per second, by its place in
+    /// the line and the speed of its receiver.
+    fn share(files: &[(usize, u64)]) -> Vec<u64> {
+        let mut pace = Uplink::new(true).pace.into_inner().unwrap();
+        let start = Instant::now();
+        pace.phase = Phase::Capped {
+            rate: PACE as f64,
+            until: start + AGAIN,
+        };
+        let time = Duration::from_secs(60);
+        let mut sent = vec![0; files.len()];
+        let mut next = vec![(start, TRICKLE); files.len()];
+        loop {
+            let first = (0..files.len()).min_by_key(|file| next[*file].0).unwrap();
+            let (now, step) = next[first];
+            if now >= start + time {
+                return sent.into_iter().map(|bytes: u64| bytes / 60).collect();
+            }
+            let (place, speed) = files[first];
+            let now = now + Duration::from_secs_f64(step as f64 / speed as f64);
+            sent[first] += step as u64;
+            let after = pace.charge(now, place, step, step as u64);
+            let at = after.at.unwrap_or(now);
+            assert!(at <= now + TRICKLE_EVERY, "never silent");
+            next[first] = (at, after.step);
+        }
+    }
+
+    #[test]
+    fn a_slow_receiver_ahead_does_not_hold_the_others() {
+        // An editor on a phone takes a proxy, and the depot a rush.
+        let sent = share(&[(1, 100_000), (2, 50 * MB)]);
+        assert!(close(sent[0] as f64, 100_000), "{sent:?}");
+        assert!(close(sent[1] as f64, PACE - 100_000), "{sent:?}");
+        // Several of them, at several places.
+        let sent = share(&[(0, 200_000), (1, MB), (2, 50 * MB), (3, 50 * MB)]);
+        assert!(close(sent[2] as f64, PACE - MB - 200_000), "{sent:?}");
+        assert!(sent[3] < 100_000, "{sent:?}");
+    }
+
+    #[test]
+    fn a_fast_receiver_ahead_leaves_a_trickle() {
+        let files = [(0, 50 * MB), (1, 50 * MB), (2, 50 * MB), (3, 50 * MB)];
+        for behind in 1..files.len() {
+            let sent = share(&[files[0], files[behind]]);
+            assert!(close(sent[0] as f64, PACE), "{sent:?}");
+            assert!(sent[1] < PACE / 25, "{sent:?}");
+        }
+        // Ten files that wait still say something, and take little.
+        let mut many = vec![files[0]];
+        many.extend([files[3]; 10]);
+        let sent = share(&many);
+        assert!(close(sent[0] as f64, PACE), "{sent:?}");
+        assert!(sent[1..].iter().all(|sent| *sent >= 10_000), "{sent:?}");
+        assert!(sent[1..].iter().sum::<u64>() < PACE / 10, "{sent:?}");
+    }
+
+    #[test]
+    fn a_depot_holds_nobody_back() {
+        let depot = Uplink::new(false);
+        let now = Instant::now();
+        for second in 0..20 {
+            let now = now + Duration::from_secs(second);
+            for place in 0..PLACES {
+                let next = depot.charge(now, place, STEP, || 10 * MB);
+                assert_eq!(next, FREELY, "{place}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_free_line_serves_whoever_comes() {
+        for place in 0..PLACES {
+            let sent = share(&[(place, 50 * MB)]);
+            assert!(close(sent[0] as f64, PACE), "{place}: {sent:?}");
+        }
+        let sent = share(&[(2, 50 * MB), (2, 50 * MB)]);
+        assert!(close((sent[0] + sent[1]) as f64, PACE), "{sent:?}");
+    }
 
     /// A line of a given speed, and what the pace lets through.
     struct Line {
@@ -334,7 +540,7 @@ mod tests {
             while self.now - start < time {
                 self.now += Duration::from_secs_f64(STEP as f64 / self.speed);
                 sent += STEP as u64;
-                if let Some(slot) = self.pace.charge(self.now, STEP, STEP as u64) {
+                if let Some(slot) = self.pace.charge(self.now, 0, STEP, STEP as u64).at {
                     self.now = self.now.max(slot);
                 }
             }
@@ -421,7 +627,7 @@ mod tests {
         while slots[0] < start + Duration::from_secs(10) {
             for slot in &mut slots {
                 sent += STEP as u64;
-                if let Some(next) = line.pace.charge(*slot, STEP, STEP as u64) {
+                if let Some(next) = line.pace.charge(*slot, 0, STEP, STEP as u64).at {
                     *slot = next;
                 }
             }

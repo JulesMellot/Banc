@@ -11,6 +11,8 @@ The same from a terminal, as the editor. Each command prints JSON, one object pe
 ```sh
 banc-agent ingest --plan --day 3 --camera A "Film" /Volumes/A001   # the folder it would go to
 banc-agent ingest --day 3 --camera A "Film" /Volumes/A001
+banc-agent ingest --day 3 --camera A --rushes-later "Film" /Volumes/A001   # only the proxies leave
+banc-agent ingest --send-rushes "Film"                                     # then the rushes
 banc-agent ingest --check "Film"
 ```
 
@@ -110,6 +112,16 @@ A file already there is compared by content with the one of the card: the same i
 **After an interruption**, "Reprendre la copie" does the same work again, in the same folder. The card is read whole once more, and so are the files already copied: one may have been damaged since, under the same date. They are not written again. A file cut in the middle starts from its beginning.
 
 The program reads 1 MB at a time, whatever the size of the files. See [the measurements](measurements.md#copying-a-card).
+
+### Each clip leaves at once
+
+The proxies of a card are copied first, then the rest by name. Each file goes to the team as soon as its copy is verified and has its name (`ingest::copy_live`), so an editor may have the first proxies while the rushes are still being read. No timer and no look at the disk: the copy hands each file over. If the server is away, nothing is lost: the synchronization that follows the copy sends what did not leave. Then [who goes first](peer-files.md#who-goes-first) decides on the line.
+
+### The rushes later
+
+On a poor connection, `--rushes-later` sends the proxies only. The choice is a line of the report of the card, so a restart changes nothing. Every synchronization leaves these rushes out and counts them (`held`), and the card stays "Ne formatez pas". `banc-agent ingest --send-rushes "Film"` lets them go, for every card of the project. A computer that still holds rushes is not told that it can be turned off.
+
+A proxy can therefore be at the team without its original, for as long as the person wants.
 
 ### What the read-back proves
 

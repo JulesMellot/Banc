@@ -7,7 +7,7 @@
 
 #![cfg(test)]
 
-use banc_blobs::transfer::{serve_request, Request};
+use banc_blobs::transfer::{serve_request, Request, Turn};
 use banc_blobs::{Hash, Store};
 use serde_json::json;
 
@@ -35,6 +35,7 @@ async fn the_page_reads_what_a_depot_sends() {
             hash,
             size: size as u64,
             ranges: vec![first * 16, size.div_ceil(1024) as u64],
+            turn: Turn::default(),
         };
         let mut stream = Vec::new();
         serve_request(&store, request, &mut stream).await.unwrap();

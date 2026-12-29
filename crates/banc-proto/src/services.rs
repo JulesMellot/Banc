@@ -50,8 +50,14 @@ pub enum Request {
         peer: PublicKey,
         hash: Hash,
     },
+    /// For a depot: what it does not have yet, in the order of the catalog.
     Missing {
         after: i64,
+        /// Only the proxies and the media files of a project. An older server
+        /// answers with everything, and does not say
+        /// [`Reply::Missing::light`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        light: bool,
     },
     Project {
         request: crate::project::Request,
@@ -166,6 +172,9 @@ pub enum Reply {
     },
     Missing {
         files: Vec<(i64, Hash)>,
+        /// Only light files were asked, and only those are there.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        light: bool,
     },
     Project {
         reply: crate::project::Reply,

@@ -52,6 +52,10 @@ pub enum Request {
     },
     Fetch {
         hash: crate::hash::Hash,
+        /// A proxy or a media file: it does not wait behind the rushes. An
+        /// older agent does not know.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first: bool,
     },
     /// Passed on to the server, as this machine.
     Project {

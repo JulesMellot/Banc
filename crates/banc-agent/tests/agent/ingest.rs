@@ -431,3 +431,109 @@ async fn two_cards_that_took_the_same_number_are_both_kept() {
     }
     panic!("never safe");
 }
+
+// ---------------------------------------------------------------- on a shoot
+
+const PROXY: (&str, &[u8]) = ("CLIP/Proxy/A001.mp4", b"a light clip");
+
+impl Studio {
+    async fn copy_live(&self, rushes_later: bool) {
+        let order = Order {
+            rushes_later,
+            ..Order::card(self.card(), 3, "A".to_owned())
+        };
+        let team = self.team(0).await;
+        let volume = self.volume(0);
+        let copied = ingest::copy_live(&volume, &self.project, &order, &team, |_| {});
+        assert_eq!(copied.await.unwrap(), Outcome::Copied);
+    }
+}
+
+/// The team has the clips when the copy ends, without any synchronization.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn each_clip_leaves_once_it_is_verified() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    std::fs::create_dir_all(studio.card().join("CLIP/Proxy")).unwrap();
+    std::fs::write(studio.card().join(PROXY.0), PROXY.1).unwrap();
+    // The last one is long enough for the others to leave meanwhile.
+    std::fs::write(studio.card().join("Z.mov"), vec![7; 48_000_000]).unwrap();
+    studio.copy_live(false).await;
+    let found = studio.card_state().await;
+    assert!(found.published >= 4, "{found:?}");
+    assert_eq!((found.proxies.files, found.proxies.published), (1, 1));
+    // What did not leave during the copy does with the synchronization, and
+    // nothing leaves twice.
+    let report = studio.sync(0, false).await;
+    assert_eq!(report.published, 5 - found.published, "{report:?}");
+    assert_eq!(report.issues, []);
+    let safe = studio.wait_state(State::Safe).await;
+    assert_eq!((safe.at_depot, safe.proxies.at_depot), (5, 1));
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn rushes_held_back_leave_on_a_click_only() {
+    let studio = Studio::open().await;
+    studio.fill_card();
+    std::fs::create_dir_all(studio.card().join("CLIP/Proxy")).unwrap();
+    std::fs::write(studio.card().join(PROXY.0), PROXY.1).unwrap();
+    studio.copy_live(true).await;
+    // Any synchronization, as after a restart: the choice is on the disk.
+    for _ in 0..2 {
+        let report = studio.sync(0, false).await;
+        assert_eq!(report.held, 3, "{report:?}");
+    }
+    studio.wait_depot(1).await;
+    let found = studio.card_state().await;
+    assert_eq!((found.state, found.held), (State::Waiting, 3));
+    assert_eq!((found.published, found.proxies.published), (1, 1));
+    assert!(found.rushes_later);
+    // An editor has the proxy, whose original is not at the team yet.
+    assert_eq!(counts(&studio.sync(1, true).await), (0, 1, 0));
+    assert_eq!(studio.read(1, &format!("{FOLDER}/{}", PROXY.0)), PROXY.1);
+
+    assert_eq!(ingest::send_rushes(&studio.volume(0), "Film").unwrap(), 1);
+    let report = studio.sync(0, false).await;
+    assert_eq!((report.published, report.held), (3, 0), "{report:?}");
+    let safe = studio.wait_state(State::Safe).await;
+    assert_eq!((safe.held, safe.rushes_later), (0, false));
+    studio.close().await;
+}
+
+/// The rushes were published first and wait for the depot. The proxy that
+/// comes after them gets there before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn the_depot_takes_a_proxy_before_the_rushes_that_wait() {
+    let mut studio = Studio::open().await;
+    studio.stop_depot().await;
+    let rushes: Vec<Vec<u8>> = (1..6).map(|byte| vec![byte; 48_000_000]).collect();
+    for (number, rush) in rushes.iter().enumerate() {
+        studio.write(0, &format!("{FOLDER}/CLIP/A00{number}.mov"), rush);
+    }
+    assert_eq!(studio.sync(0, false).await.published, 5);
+    studio.write(0, &format!("{FOLDER}/{}", PROXY.0), PROXY.1);
+    assert_eq!(studio.sync(0, false).await.published, 1);
+    let depot = Agent::start(&studio.depot());
+    let hash = banc_blobs::Hash::of(PROXY.1);
+    let has = |hash: banc_blobs::Hash| {
+        let db = studio.server.running.state.db();
+        let count = "SELECT COUNT(*) FROM blob_locations l JOIN blobs b ON b.id = l.blob_id
+             JOIN machines m ON m.id = l.machine_id WHERE b.hash = ?1 AND m.role = 'depot'";
+        let count: i64 = db
+            .query_row(count, [hash.to_string()], |row| row.get(0))
+            .unwrap();
+        count > 0
+    };
+    let started = std::time::Instant::now();
+    while !has(hash) {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let hashes = rushes.iter().map(|rush| banc_blobs::Hash::of(rush));
+    let there = hashes.filter(|hash| has(*hash)).count();
+    assert!(there < rushes.len(), "all the rushes went first");
+    studio.wait_depot(6).await;
+    depot.stop().await;
+    studio.close().await;
+}

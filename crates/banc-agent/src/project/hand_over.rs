@@ -97,7 +97,8 @@ pub async fn hand_over(
             }
         };
         match report {
-            Ok(report) if report.issues.is_empty() => {}
+            // The rushes held back are only here too.
+            Ok(report) if report.issues.is_empty() && report.held == 0 => {}
             // The window names the project, and shows its files there.
             Ok(_) => {
                 unpublished.insert(project.name);

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use banc_blobs::shares::{Reach, SourceId};
-use banc_blobs::transfer::{Download, TransferError};
+use banc_blobs::transfer::{Download, TransferError, Turn};
 use banc_blobs::{Entry, Hash};
 use banc_proto::diagnostics::item_tag;
 use banc_proto::keys::PublicKey;
@@ -34,7 +34,8 @@ const CONNECTED: usize = 8;
 const TICK: Duration = Duration::from_millis(500);
 /// Time left to iroh to find a direct path before the relay counts.
 const DIRECT: Duration = Duration::from_secs(2);
-/// While a file comes through the relay, how often to look for better.
+/// While a file comes through the relay, or a big one from few machines, how
+/// often to look for better.
 const LOOK_AGAIN: Duration = Duration::from_secs(30);
 /// Sources remembered for having sent wrong data.
 const LIARS: usize = 1024;
@@ -191,14 +192,18 @@ impl Files {
     /// `cached`, from the cache of the server.
     pub(super) async fn gather(
         &self,
-        hash: Hash,
-        size: u64,
+        (hash, size): (Hash, u64),
+        first: bool,
         peers: Vec<Source>,
         cached: bool,
     ) -> anyhow::Result<Entry> {
         let started = Instant::now();
+        let turn = Turn {
+            first,
+            depot: self.depot,
+        };
         let job = Job {
-            download: Download::begin(&self.store, hash, size)?,
+            download: Download::begin(&self.store, hash, size)?.with_turn(turn),
             item: item_tag(hash.as_bytes()),
             wake: Notify::new(),
             relayed: AtomicBool::new(false),
@@ -239,7 +244,10 @@ impl Files {
             }
             let on_vps = job.download.shares().on_vps();
             let again = working.is_empty() && gave;
-            let late = on_vps && waiting.is_empty() && Instant::now() >= look;
+            // A big file from a machine on a shoot: the depot may have it all
+            // by now, and its line is the better one.
+            let alone = wanted > 1 && job.download.shares().direct(Instant::now()) < wanted;
+            let late = (on_vps || alone) && waiting.is_empty() && Instant::now() >= look;
             if asking.is_empty() && (again || late) {
                 // Machines may have come back, or got the file meanwhile.
                 gave = false;

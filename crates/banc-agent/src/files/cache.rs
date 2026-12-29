@@ -224,7 +224,13 @@ impl Files {
         let counter = Arc::new(Counter::default());
         let result = {
             let _upload = self.sending.start();
-            let mut paced = self.uplink.paced(connection, counter, false, &mut send);
+            let turn = transfer::Turn {
+                first: true,
+                depot: false,
+            };
+            let mut paced = self
+                .uplink
+                .paced(connection, counter, (false, turn), &mut send);
             transfer::serve_request(&self.store, request, &mut paced).await
         };
         if matches!(
@@ -262,6 +268,7 @@ mod tests {
             hash: Hash::of(b"a"),
             size: 1,
             ranges: vec![0, 1],
+            turn: transfer::Turn::default(),
         };
         let json = serde_json::to_vec(&request).unwrap();
         assert!(matches!(

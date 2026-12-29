@@ -126,7 +126,7 @@ impl Files {
             let orders = vec![record.order];
             self.tell_erase(Request::Done { orders }).await?;
             // What was added to another project meanwhile comes back.
-            self.link.catalog.notify_one();
+            self.link.catalog_changed();
         }
     }
 
@@ -221,7 +221,7 @@ impl Files {
                 self.tell_erase(Request::Gone { files: gone }).await?;
             }
         }
-        self.link.catalog.notify_one();
+        self.link.catalog_changed();
         Ok(())
     }
 

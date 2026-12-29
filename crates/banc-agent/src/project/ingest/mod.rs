@@ -14,6 +14,8 @@
 pub(super) mod assets;
 mod depot;
 mod journal;
+mod later;
+mod live;
 pub(super) mod plan;
 
 use std::collections::btree_map::Entry;
@@ -37,6 +39,9 @@ use depot::Questions;
 use journal::{Copied, Ingest, Journal, Line, Started, Stopped};
 use plan::{Card, Held, Known, Taken};
 
+pub use later::send as send_rushes;
+pub(super) use later::HeldBack;
+pub use live::copy as copy_live;
 pub use plan::{Problem, ProblemKind};
 
 /// Read and written at once. The only memory that a file costs.
@@ -72,6 +77,8 @@ pub struct Order {
     /// Rushes of a project that was begun without Banc: not in the list of the
     /// cards, nor imported into Resolve, where their clips are already.
     pub existing: bool,
+    /// Only the proxies leave now, see [`later`].
+    pub rushes_later: bool,
 }
 
 impl Order {
@@ -84,6 +91,7 @@ impl Order {
             only: None,
             loose: false,
             existing: false,
+            rushes_later: false,
         }
     }
 
@@ -99,7 +107,7 @@ impl Order {
 pub struct Progress {
     pub done: usize,
     pub total: usize,
-    /// Of the work: each byte is read from the card, then from the copy.
+    /// Of the work: each byte is read twice, from the card then from the copy.
     pub percent: u8,
     pub path: String,
 }
@@ -177,21 +185,32 @@ fn unreadable(error: impl std::fmt::Display) -> ProjectError {
 
 /// The files that the team has in a project. The numbers of the cards that
 /// others copied come from there.
-pub struct Team(BTreeMap<String, super::Remote>);
+#[derive(Clone)]
+pub struct Team {
+    files: BTreeMap<String, super::Remote>,
+    /// Of the service, when the files of a card can go to the team at once.
+    socket: Option<PathBuf>,
+}
 
 impl Team {
     /// Asks the server: the last synchronization here may be old.
     pub async fn fetch(socket: &Path, volume: &Path, project: &Project) -> Result<Self> {
         let mut index = Index::of(project, &folder_of(volume, &project.name)?)?;
         index.refresh(socket, project.id).await?;
-        Ok(Self(index.team))
+        Ok(Self {
+            files: index.team,
+            socket: Some(socket.to_owned()),
+        })
     }
 
     /// As of the last synchronization.
     #[cfg(test)]
     pub(super) fn known(volume: &Path, project: &Project) -> Result<Self> {
         let index = Index::of(project, &folder_of(volume, &project.name)?)?;
-        Ok(Self(index.team))
+        Ok(Self {
+            files: index.team,
+            socket: None,
+        })
     }
 }
 
@@ -352,7 +371,7 @@ impl Survey {
         for file in reports.iter().flat_map(|report| &report.files) {
             add(&file.path, file.stamp.size, Some(file.hash));
         }
-        for (path, remote) in &team.0 {
+        for (path, remote) in &team.files {
             taken.add(path, remote.size);
             add(path, remote.size, Some(remote.version.hash));
         }
@@ -384,7 +403,7 @@ impl Survey {
         if let Some(copy) = copies.get_mut(camera) {
             copy.shared = true;
         }
-        let paths = team.0.keys().chain(here.keys()).chain(&used);
+        let paths = team.files.keys().chain(here.keys()).chain(&used);
         let next = plan::next_card(*layout, camera, paths.map(String::as_str))
             .ok_or_else(|| ProjectError::new("ingest_full", "no number left for this camera"))?;
         let mut copies: Vec<_> = copies.into_iter().rev().collect();
@@ -494,7 +513,7 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
         }
     }
     let on_disk = folders_in(&root, project.layout.folder(Folder::Rushes))?;
-    let paths = team.0.keys().chain(&on_disk).map(String::as_str);
+    let paths = team.files.keys().chain(&on_disk).map(String::as_str);
     days.last = paths.filter_map(|path| project.layout.day_of(path)).max();
     Ok(days)
 }
@@ -526,6 +545,18 @@ pub fn copy(
     team: &Team,
     progress: impl FnMut(Progress),
 ) -> Result<Outcome> {
+    copy_with((volume, project), order, team, progress, |_, _| {})
+}
+
+/// `verified` gets each file once it is at its place and read back, with the
+/// report that says so.
+fn copy_with(
+    (volume, project): (&Path, &Project),
+    order: &Order,
+    team: &Team,
+    progress: impl FnMut(Progress),
+    mut verified: impl FnMut(&Path, &Copied),
+) -> Result<Outcome> {
     let asked = Asked::new(volume, project, order)?;
     let Asked {
         root, source, card, ..
@@ -545,7 +576,7 @@ pub fn copy(
         root,
         folder: survey.next.clone(),
         work: &work,
-        team: &team.0,
+        team: &team.files,
         seen: BTreeMap::new(),
         meter: Meter::new(card, progress),
         buffer: vec![0; PIECE],
@@ -598,9 +629,14 @@ pub fn copy(
         card: card.mark(),
         loose: order.loose,
         existing: order.existing,
+        proxies: card.proxies(),
+        rushes_later: order.rushes_later,
     };
-    let mut journal = Journal::create(&reports, &started).context("writing the report")?;
-    let ended = run.copy(order, &asked.camera, card, &mut journal);
+    let (mut journal, report) =
+        Journal::create(&reports, &started).context("writing the report")?;
+    let ended = run.copy(order, &asked.camera, card, &mut journal, &mut |file| {
+        verified(&report, file);
+    });
     let _ = fs::remove_dir_all(&work);
     let (line, outcome) = match ended {
         Ok(()) => (Line::Complete { at: now() }, Outcome::Copied),
@@ -617,8 +653,7 @@ struct Meter<F> {
     done: usize,
     total: usize,
     read: u64,
-    /// Twice the size of the card.
-    work: u64,
+    size: u64,
     said: Option<Instant>,
     say: F,
 }
@@ -629,7 +664,7 @@ impl<F: FnMut(Progress)> Meter<F> {
             done: 0,
             total: card.files.len(),
             read: 0,
-            work: card.bytes().saturating_mul(2),
+            size: card.bytes(),
             said: None,
             say,
         }
@@ -642,7 +677,7 @@ impl<F: FnMut(Progress)> Meter<F> {
         }
         self.said = Some(Instant::now());
         let percent = (u128::from(self.read) * 100)
-            .checked_div(u128::from(self.work))
+            .checked_div(2 * u128::from(self.size))
             .map_or(100, |percent| percent.min(100) as u8);
         (self.say)(Progress {
             done: self.done,
@@ -731,7 +766,8 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         let hash = match self.seen.get(path) {
             Some(hash) => *hash,
             None => {
-                let hash = self.read_card(&on_disk(self.source, path), path, stamp, None)?;
+                let from = on_disk(self.source, path);
+                let hash = self.read_card(&from, path, stamp, None)?;
                 self.seen.insert(path.to_owned(), hash);
                 hash
             }
@@ -750,16 +786,16 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         camera: &str,
         card: &Card,
         journal: &mut Journal,
+        verified: &mut dyn FnMut(&Copied),
     ) -> std::result::Result<(), Stopped> {
-        for (path, stamp) in &card.files {
-            let copied = self
-                .file(path, *stamp)
-                .and_then(|copied| {
-                    let line = Line::File(copied);
-                    journal.add(&line).map_err(|e| Fault::Disk(e.into()))
-                })
-                .map_err(|fault| fault.stopped(path));
-            copied?;
+        let mut note = |line: &Line, path: &str| {
+            let noted = journal.add(line);
+            noted.map_err(|error| Fault::Disk(error.into()).stopped(path))
+        };
+        for (path, stamp) in card.in_order() {
+            let copied = self.file(path, stamp).map_err(|f| f.stopped(path))?;
+            note(&Line::File(copied.clone()), path)?;
+            verified(&copied);
             self.meter.done += 1;
         }
         // A camera that still records, a file added meanwhile: formatting
@@ -955,6 +991,32 @@ pub struct Summary {
     /// No whole card: even [`State::Safe`] does not allow to format.
     #[serde(default)]
     pub loose: bool,
+    /// Those that the camera made, among the files.
+    #[serde(default)]
+    pub proxies: Part,
+    /// The person sends the rushes later.
+    #[serde(default)]
+    pub rushes_later: bool,
+    /// Copied, and not sent for that reason.
+    #[serde(default)]
+    pub held: usize,
+    #[serde(default)]
+    pub held_bytes: u64,
+}
+
+/// How far some files of a card are.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub files: usize,
+    pub published: usize,
+    pub at_depot: usize,
+}
+
+/// The rule of the word "you can format it", and the only place that says it:
+/// every file of the card is verified here, and proved by the depot at the
+/// place where the team has it now.
+fn may_format(files: usize, changed: usize, at_depot: usize) -> bool {
+    files > 0 && changed == 0 && at_depot == files
 }
 
 /// What can be told of a copy. `unchanged`: the file here is still what was
@@ -963,11 +1025,16 @@ fn judge(
     ingest: &Ingest,
     running: bool,
     unchanged: impl Fn(&Copied) -> bool,
-    published: impl Fn(&Copied) -> bool,
+    known: impl Fn(&Copied) -> bool,
 ) -> Summary {
+    let published = |file: &Copied| ingest.published.contains(&file.path) || known(file);
     let changed: Vec<&Copied> = ingest.files.iter().filter(|f| !unchanged(f)).collect();
     let confirmed = |file: &&Copied| ingest.at_depot.contains(&file.hash) && published(file);
     let at_depot = ingest.files.iter().filter(confirmed).count();
+    // Not from the memory of a publication: the server may have lost the path
+    // since, or have another content there.
+    let certain = |file: &&Copied| confirmed(file) && known(file);
+    let certain = ingest.files.iter().filter(certain).count();
     let started = &ingest.started;
     let state = if ingest.stopped.is_some() {
         State::Stopped
@@ -979,11 +1046,21 @@ fn judge(
         }
     } else if !changed.is_empty() {
         State::Changed
-    } else if started.files > 0 && at_depot == started.files {
+    } else if may_format(started.files, changed.len(), certain) {
         State::Safe
     } else {
         State::Waiting
     };
+    let is_proxy = |file: &&Copied| {
+        let on_card = file.path.get(started.folder.len() + 1..);
+        on_card.is_some_and(plan::is_proxy)
+    };
+    let proxies: Vec<_> = ingest.files.iter().filter(is_proxy).collect();
+    let waits = |file: &&Copied| ingest.is_held() && !is_proxy(file) && !published(file);
+    let held = ingest.files.iter().filter(waits);
+    let (held, held_bytes) = held.fold((0, 0), |(files, bytes), file| {
+        (files + 1, bytes + file.stamp.size)
+    });
     let named = |paths: &mut dyn Iterator<Item = &String>| paths.take(MAX_NAMED).cloned().collect();
     Summary {
         state,
@@ -1004,6 +1081,14 @@ fn judge(
         left_out: named(&mut started.left_out.iter()),
         left_out_total: started.left_out.len(),
         loose: started.loose,
+        proxies: Part {
+            files: started.proxies.max(proxies.len()),
+            published: proxies.iter().filter(|file| published(file)).count(),
+            at_depot: proxies.iter().filter(|file| confirmed(file)).count(),
+        },
+        rushes_later: ingest.is_held(),
+        held,
+        held_bytes,
     }
 }
 
@@ -1203,10 +1288,12 @@ async fn confirm(
     let deadline = Instant::now() + budget;
     let waiting = ingests.iter().map(|ingest| {
         let mut asked = BTreeSet::new();
-        let files = ingest.files.iter().filter(|_| ingest.complete.is_some());
+        // Before it is published, the depot has no reason to have it. A card
+        // still being copied may have some there already.
+        let sent = |file: &&Copied| ingest.published.contains(&file.path) || published(file);
+        let files = ingest.files.iter().filter(sent);
         files
-            // Before it is published, the depot has no reason to have it.
-            .filter(|file| !ingest.at_depot.contains(&file.hash) && published(file))
+            .filter(|file| !ingest.at_depot.contains(&file.hash))
             .filter(|file| asked.insert(file.hash))
             .map(|file| Content {
                 hash: file.hash,

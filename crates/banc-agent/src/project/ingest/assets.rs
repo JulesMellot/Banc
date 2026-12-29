@@ -120,7 +120,7 @@ impl Places {
         for (path, stamp) in &here.0 {
             places.add(path, stamp.size);
         }
-        for (path, remote) in &team.0 {
+        for (path, remote) in &team.files {
             places.add(path, remote.size);
         }
         places
@@ -236,13 +236,13 @@ pub(in super::super) fn copy(
             root,
             folder: String::new(),
             work: &folder,
-            team: &team.0,
+            team: &team.files,
             seen: BTreeMap::new(),
             meter: Meter {
                 done: 0,
                 total: assets.len(),
                 read: 0,
-                work: bytes.saturating_mul(2),
+                size: bytes,
                 said: None,
                 say: progress,
             },

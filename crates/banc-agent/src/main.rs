@@ -942,14 +942,19 @@ async fn run_ingest(
             day,
             camera,
             plan,
+            rushes_later,
         } => {
-            let order = ingest::Order::card(source, day, camera);
+            let order = ingest::Order {
+                rushes_later,
+                ..ingest::Order::card(source, day, camera)
+            };
             if plan {
                 plan_card(socket, name, volume, &order).await
             } else {
                 ingest_card(socket, name, volume, &order).await
             }
         }
+        args::IngestAction::SendRushes => send_rushes(socket, name, volume).await,
     };
     let (line, code) = match result {
         Ok(line) => (line, 0),
@@ -973,7 +978,32 @@ async fn plan_card(
     let found = project::find(socket, name).await?;
     let team = ingest::Team::fetch(socket, &volume, &found).await?;
     let destination = ingest::destination(&volume, &found, order, &team)?;
-    Ok(serde_json::json!({ "type": "destination", "destination": destination }))
+    Ok(serde_json::json!({
+        "type": "destination",
+        "destination": destination,
+    }))
+}
+
+async fn send_rushes(
+    socket: &Path,
+    name: &str,
+    volume: Option<PathBuf>,
+) -> Result<serde_json::Value, project::ProjectError> {
+    let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+    let found = project::find(socket, name).await?;
+    let cards = ingest::send_rushes(&volume, &found.name)?;
+    // From here on they leave with any synchronization, this one or a later
+    // one.
+    let synced = publish_copies(socket, &volume, &found).await;
+    Ok(serde_json::json!({
+        "type": "done",
+        "ingest": {
+            "refused": [],
+            "stopped": false,
+            "cards": cards,
+            "publish_error": synced.err().map(|error| error.code),
+        },
+    }))
 }
 
 async fn ingest_card(
@@ -988,9 +1018,10 @@ async fn ingest_card(
         None => project::volume(socket, Creation::Preferred).await?,
     };
     let team = ingest::Team::fetch(socket, &volume, &found).await?;
-    let outcome = ingest::copy(&volume, &found, order, &team, |progress| {
+    let outcome = ingest::copy_live(&volume, &found, order, &team, |progress| {
         say("copy", &progress);
-    })?;
+    })
+    .await?;
     if let ingest::Outcome::Refused(problems) = outcome {
         let ingest = serde_json::json!({ "refused": problems });
         return Ok(serde_json::json!({ "type": "done", "ingest": ingest }));

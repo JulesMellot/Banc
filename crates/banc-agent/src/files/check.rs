@@ -158,8 +158,8 @@ impl Files {
 
     /// Whether nothing is received or sent, nor read to be published.
     pub(crate) fn is_calm(&self) -> bool {
-        self.transfers.available_permits() == PARALLEL
-            && self.hashing.available_permits() > 0
+        self.transfers.are_free(PARALLEL)
+            && self.hashing.are_free(1)
             && self.sending.0.load(Ordering::Relaxed) == 0
     }
 
