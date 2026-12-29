@@ -1,12 +1,15 @@
 //! The projects of the team, through `banc-agent`.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
+use anyhow::Context as _;
 use banc_agent::project::free::{Freed, Kept, Plan, Reason};
 use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
 use banc_agent::project::keep::Offload;
 use banc_agent::project::media::{Amount, Media};
 use banc_agent::project::refile::Moved;
+use banc_agent::project::shoot::Question;
 use banc_agent::project::{IssueKind, Report};
 use banc_proto::collaborators::{Apart, OlderResolve};
 use banc_proto::local::{Request, Response, VolumeState};
@@ -513,14 +516,17 @@ fn media_text(media: &Media) -> String {
 }
 
 pub fn ingest(options: &Options, name: &str, card: &Card, plan: bool) -> anyhow::Result<Exit> {
+    let Some((day, camera)) = &card.place else {
+        return shoot(options, name, card);
+    };
     let command = |plan: bool| {
         agent(options, &["ingest"])
             .flag(plan, "--plan")
             .flag(card.rushes_later, "--rushes-later")
             .arg("--day")
-            .arg(card.day.to_string())
+            .arg(day.to_string())
             .arg("--camera")
-            .arg(&card.camera)
+            .arg(camera)
             .volume(options)
             .args(&["--", name])
             .arg(&card.folder)
@@ -546,6 +552,94 @@ pub fn ingest(options: &Options, name: &str, card: &Card, plan: bool) -> anyhow:
         out::line(&text)?;
     }
     Ok(exit)
+}
+
+/// Banc works out the day and the camera, and says what it cannot know.
+fn shoot(options: &Options, name: &str, card: &Card) -> anyhow::Result<Exit> {
+    if !disk_is_agreed(options)? {
+        return Ok(Exit::Declined);
+    }
+    let call = agent(options, &["ingest"])
+        .flag(card.rushes_later, "--rushes-later")
+        .volume(options)
+        .args(&["--", name])
+        .arg(&card.folder);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    let ingest = &answer["ingest"];
+    let (text, exit) = if ingest["choose"] == true {
+        let text = format!(
+            "This is not only a camera card, so nothing was copied. `banc add {name} <folder>` shows what is in it and where it goes."
+        );
+        (text, Exit::Failed)
+    } else if ingest["question"].is_object() {
+        (
+            question_text(&part(ingest, "question")?, name),
+            Exit::Failed,
+        )
+    } else {
+        let (text, exit) = ingest_text(ingest, name)?;
+        let folder = ingest["folder"].as_str();
+        let folder = folder
+            .map(|folder| format!("In {folder}. "))
+            .unwrap_or_default();
+        (format!("{folder}{text}"), exit)
+    };
+    if !options.json {
+        out::line(&text)?;
+    }
+    Ok(exit)
+}
+
+fn question_text(question: &Question, name: &str) -> String {
+    let mut unknown = Vec::new();
+    if !question.is_card {
+        unknown.push("whether all of it is a card");
+    }
+    if !question.camera_known {
+        unknown.push("which camera of the shoot it is");
+    }
+    if !question.day_known {
+        unknown.push("the day of the shoot");
+    }
+    format!(
+        "Nothing was copied: Banc cannot tell {}. Say it, for example:\n  banc ingest \"{name}\" \"{}\" --day {} --camera {}",
+        unknown.join(", nor "),
+        question.source.display(),
+        question.day,
+        question.camera
+    )
+}
+
+pub fn move_card(
+    options: &Options,
+    name: &str,
+    card: &str,
+    (day, camera): (u16, &str),
+) -> anyhow::Result<Exit> {
+    let call = agent(options, &["ingest", "--move", "--day"])
+        .arg(day.to_string())
+        .arg("--camera")
+        .arg(camera)
+        .volume(options)
+        .args(&["--", name, card]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        let folder = answer["ingest"]["folder"].as_str().unwrap_or_default();
+        out::line(&format!("The card is in {folder} now."))?;
+    }
+    Ok(Exit::Good)
+}
+
+/// The same text with `--json`: it is a listing already.
+pub fn list_card(folder: &Path) -> anyhow::Result<Exit> {
+    let listing = banc_agent::project::cameras::listing(folder)
+        .with_context(|| format!("reading {}", folder.display()))?;
+    out::line(listing.trim_end())?;
+    Ok(Exit::Good)
 }
 
 fn destination_text(destination: &Destination) -> String {
@@ -644,6 +738,12 @@ fn details(card: &Summary) -> Vec<String> {
             "NOT SENT, held back: {} ({}). `banc send-rushes` sends them",
             count(card.held, "rush file"),
             size(card.held_bytes)
+        ));
+    }
+    if card.unlinked_total > 0 {
+        lines.push(format!(
+            "proxies left as the camera put them, their original is in doubt: {}",
+            card.unlinked.join(", ")
         ));
     }
     lines

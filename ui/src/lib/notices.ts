@@ -127,7 +127,11 @@ export function notices(now: Situation): Notice[] {
           : GO,
       );
     }
-    if (settings?.state === 'manual' || settings?.state === 'never_started') {
+    // Nothing to set without Resolve: the line above already says it.
+    const has = (status.inventory.resolve ?? null) !== null;
+    if (!has) {
+      // Cards are copied all the same.
+    } else if (settings?.state === 'manual' || settings?.state === 'never_started') {
       say('settings', 'warn', { key: `resolve_settings.short.${settings.state}` });
     } else if (settings?.state === 'resolve_open') {
       say('settings', 'info', { key: 'resolve_settings.short.resolve_open' });

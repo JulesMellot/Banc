@@ -16,13 +16,16 @@ mod depot;
 mod journal;
 mod later;
 mod live;
+mod moved;
 pub(super) mod plan;
 
+use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
@@ -42,6 +45,7 @@ use plan::{Card, Held, Known, Taken};
 pub use later::send as send_rushes;
 pub(super) use later::HeldBack;
 pub use live::copy as copy_live;
+pub use moved::move_to;
 pub use plan::{Problem, ProblemKind};
 
 /// Read and written at once. The only memory that a file costs.
@@ -96,10 +100,12 @@ impl Order {
     }
 
     pub(super) fn read(&self, source: &Path, folder: &str) -> io::Result<Card> {
-        match &self.only {
+        let card = match &self.only {
             Some(only) => Card::of(source, folder, only),
             None => Card::read(source, folder),
-        }
+        }?;
+        // The clips of an existing project know the files by their paths.
+        Ok(if self.existing { card } else { card.arranged() })
     }
 }
 
@@ -282,9 +288,10 @@ impl Asked {
         if copy.same_list {
             return Ok(true);
         }
-        let every = copy.common(&self.card).count().div_ceil(SAMPLE).max(1);
-        for (path, known) in copy.common(&self.card).step_by(every) {
-            let there = place(&self.root, &format!("{folder}/{path}"))?;
+        let asked = self.card.as_in(copy);
+        let every = copy.common(&asked).count().div_ceil(SAMPLE).max(1);
+        for (path, known) in copy.common(&asked).step_by(every) {
+            let there = place(&self.root, &format!("{folder}/{}", asked.place(path)))?;
             // Freed, or never fetched: nothing to compare here.
             let Ok(there) = ends(&there, known.size) else {
                 continue;
@@ -407,7 +414,10 @@ impl Survey {
         let next = plan::next_card(*layout, camera, paths.map(String::as_str))
             .ok_or_else(|| ProjectError::new("ingest_full", "no number left for this camera"))?;
         let mut copies: Vec<_> = copies.into_iter().rev().collect();
-        copies.retain(|(folder, copy)| copy.may_be_of(card) && !taken.has_twins(card, folder));
+        copies.retain(|(folder, copy)| {
+            let card = card.as_in(copy);
+            copy.may_be_of(&card) && !taken.has_twins(&card, folder)
+        });
         copies.sort_by_key(|(_, copy)| !copy.same_list);
         Ok(Self {
             here,
@@ -456,6 +466,38 @@ pub fn destination(
     asked.destination(&survey)
 }
 
+/// What the cards of a project say of the next one.
+#[derive(Debug, Default)]
+pub struct Cameras {
+    /// The camera of each card copied here, and its family, the oldest first.
+    pub copied: Vec<(Option<String>, String)>,
+    /// The folders `CAM_A` of the team, of every day.
+    pub used: BTreeSet<String>,
+}
+
+pub(super) fn cameras(volume: &Path, project: &Project, team: &Team) -> Result<Cameras> {
+    let root = folder_of(volume, &project.name)?;
+    let reports = journal::read_all(&folder_of_reports(&root)).into_iter();
+    let copied: Vec<_> = reports
+        .map(|report| report.started)
+        .filter(|started| !started.existing)
+        .map(|started| (started.family, started.camera))
+        .collect();
+    let of_team = team.files.keys().filter_map(|path| {
+        let day = project.layout.day_of(path)?;
+        let folder = path.split('/').nth(2)?;
+        // `CAM_` or `Cam`: what the layout writes before the name.
+        let sample = project.layout.camera(day, "A")?;
+        let before = sample.rsplit('/').next()?.strip_suffix('A')?;
+        Some(folder.strip_prefix(before)?.to_owned())
+    });
+    let used = of_team.chain(copied.iter().map(|(_, camera)| camera.clone()));
+    Ok(Cameras {
+        used: used.collect(),
+        copied,
+    })
+}
+
 /// What the copy of a card among others would do.
 #[derive(Debug)]
 pub struct Preview {
@@ -480,11 +522,19 @@ pub fn preview(
     let survey = Survey::with(&asked, team, here.clone(), promised)?;
     let destination = asked.destination(&survey)?;
     let folder = &destination.folder;
-    let mut problems = asked.card.problems.clone();
-    problems.extend(asked.card.misplaced(folder));
-    problems.extend(survey.taken.problems(&asked.card, folder));
-    let files = asked.card.files.iter();
-    let missing = files.filter(|(path, _)| !survey.here.contains_key(&format!("{folder}/{path}")));
+    let copy = survey.copies.iter().find(|(name, _)| name == folder);
+    let card = copy.map_or(Cow::Borrowed(&asked.card), |(_, copy)| {
+        asked.card.as_in(copy)
+    });
+    let mut problems = card.problems.clone();
+    problems.extend(card.misplaced(folder));
+    problems.extend(survey.taken.problems(&card, folder));
+    let is_here = |path: &str| {
+        survey
+            .here
+            .contains_key(&format!("{folder}/{}", card.place(path)))
+    };
+    let missing = card.files.iter().filter(|(path, _)| !is_here(path));
     let bytes = missing.map(|(_, stamp)| stamp.size).sum();
     Ok(Preview {
         destination,
@@ -507,7 +557,7 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
         let dates = report
             .files
             .iter()
-            .filter_map(|f| super::sort::date_of(f.stamp));
+            .filter_map(|f| super::cameras::date_of(&f.path, f.stamp));
         if let Some(date) = dates.min() {
             days.known.insert(date, report.started.day);
         }
@@ -516,6 +566,21 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
     let paths = team.files.keys().chain(&on_disk).map(String::as_str);
     days.last = paths.filter_map(|path| project.layout.day_of(path)).max();
     Ok(days)
+}
+
+/// The day and the camera of this very card, the same list of files, when it
+/// was already copied here.
+pub(super) fn before(root: &Path, source: &Path) -> Result<Option<(u16, String)>> {
+    // Any folder does: only the list of the files counts here.
+    let card = Card::read(source, "card").context("reading the card")?;
+    let Some(mark) = card.mark() else {
+        return Ok(None);
+    };
+    let reports = journal::read_all(&folder_of_reports(root)).into_iter();
+    let mut started = reports.map(|report| report.started);
+    let ours = |one: &Started| one.card == Some(mark) && !one.loose && !one.existing;
+    let last = started.rfind(ours);
+    Ok(last.map(|started| (started.day, started.camera)))
 }
 
 /// What a copy for an existing project left of this very list of files: its
@@ -545,17 +610,18 @@ pub fn copy(
     team: &Team,
     progress: impl FnMut(Progress),
 ) -> Result<Outcome> {
-    copy_with((volume, project), order, team, progress, |_, _| {})
+    copy_with((volume, project), order, team, progress, |_, _, _| {})
 }
 
 /// `verified` gets each file once it is at its place and read back, with the
-/// report that says so.
+/// report that says so, and the lock of the copy: whoever still works on the
+/// file keeps it.
 fn copy_with(
     (volume, project): (&Path, &Project),
     order: &Order,
     team: &Team,
     progress: impl FnMut(Progress),
-    mut verified: impl FnMut(&Path, &Copied),
+    mut verified: impl FnMut(&Arc<File>, &Path, &Copied),
 ) -> Result<Outcome> {
     let asked = Asked::new(volume, project, order)?;
     let Asked {
@@ -567,7 +633,7 @@ fn copy_with(
     let reports = folder_of_reports(root);
     fs::create_dir_all(&reports).context("creating the project folder")?;
     // Before the number is chosen: two copies would choose the same.
-    let _lock = lock_for_copy(&reports)?;
+    let lock = Arc::new(lock_for_copy(&reports)?);
     let survey = Survey::new(&asked, team)?;
 
     let work = reports.join("tmp");
@@ -581,15 +647,23 @@ fn copy_with(
         meter: Meter::new(card, progress),
         buffer: vec![0; PIECE],
     };
+    let mut card = Cow::Borrowed(card);
     for (folder, copy) in &survey.copies {
         // Nothing is written before all that is there was compared.
-        if asked.looks_like(folder, copy)? && run.is_in(folder, copy, card)? {
+        let there = asked.card.as_in(copy);
+        if asked.looks_like(folder, copy)? && run.is_in(folder, copy, &there)? {
             run.folder.clone_from(folder);
+            card = there;
             break;
         }
     }
+    let card = &*card;
     let folder = run.folder.clone();
-    let is_here = |path: &String| survey.here.contains_key(&format!("{folder}/{path}"));
+    let is_here = |path: &String| {
+        survey
+            .here
+            .contains_key(&format!("{folder}/{}", card.place(path)))
+    };
     let read_again = run.seen.keys().filter(|path| is_here(path));
     run.meter.read = read_again.map(|path| card.files[path].size).sum();
 
@@ -631,11 +705,14 @@ fn copy_with(
         existing: order.existing,
         proxies: card.proxies(),
         rushes_later: order.rushes_later,
+        unlinked: card.places.unsure.clone(),
+        family: super::cameras::family_of(card.files.keys().map(String::as_str))
+            .map(|camera| camera.id.clone()),
     };
     let (mut journal, report) =
         Journal::create(&reports, &started).context("writing the report")?;
     let ended = run.copy(order, &asked.camera, card, &mut journal, &mut |file| {
-        verified(&report, file);
+        verified(&lock, &report, file);
     });
     let _ = fs::remove_dir_all(&work);
     let (line, outcome) = match ended {
@@ -743,7 +820,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
     /// Whether all that a folder has of the card is what the card has.
     fn is_in(&mut self, folder: &str, copy: &Held, card: &Card) -> Result<bool> {
         for (path, known) in copy.common(card) {
-            let same = self.is_same(folder, path, card.files[path], known);
+            let same = self.is_same((folder, card.place(path)), path, card.files[path], known);
             let same = same.map_err(|fault| {
                 let stopped = fault.stopped(path);
                 let message = format!("{path}: {}", stopped.message);
@@ -758,7 +835,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
 
     fn is_same(
         &mut self,
-        folder: &str,
+        (folder, target): (&str, &str),
         path: &str,
         stamp: Stamp,
         known: Known,
@@ -775,7 +852,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         if let Some(known) = known.hash {
             return Ok(known == hash);
         }
-        let there = place(self.root, &format!("{folder}/{path}")).map_err(Fault::Disk)?;
+        let there = place(self.root, &format!("{folder}/{target}")).map_err(Fault::Disk)?;
         Ok(self.read_back(&there, path)? == hash)
     }
 
@@ -793,7 +870,8 @@ impl<F: FnMut(Progress)> Run<'_, F> {
             noted.map_err(|error| Fault::Disk(error.into()).stopped(path))
         };
         for (path, stamp) in card.in_order() {
-            let copied = self.file(path, stamp).map_err(|f| f.stopped(path))?;
+            let copied = self.file(path, card.place(path), stamp);
+            let copied = copied.map_err(|fault| fault.stopped(path))?;
             note(&Line::File(copied.clone()), path)?;
             verified(&copied);
             self.meter.done += 1;
@@ -803,7 +881,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         let again = order
             .read(self.source, camera)
             .map_err(|error| Fault::Source(error.into()).stopped(""))?;
-        if again != *card {
+        if !again.is_still(card) {
             let changed = again
                 .files
                 .iter()
@@ -814,9 +892,9 @@ impl<F: FnMut(Progress)> Run<'_, F> {
         Ok(())
     }
 
-    /// A file of the card, at its place and verified.
-    fn file(&mut self, path: &str, stamp: Stamp) -> std::result::Result<Copied, Fault> {
-        let target = format!("{}/{path}", self.folder);
+    /// A file of the card, at its place in the folder and verified.
+    fn file(&mut self, path: &str, at: &str, stamp: Stamp) -> std::result::Result<Copied, Fault> {
+        let target = format!("{}/{at}", self.folder);
         let to = place(self.root, &target).map_err(Fault::Disk)?;
         let from = on_disk(self.source, path);
         let published = self.team.get(&target).map(|remote| remote.version.hash);
@@ -858,6 +936,7 @@ impl<F: FnMut(Progress)> Run<'_, F> {
             path: target,
             hash,
             stamp,
+            source: (at != path).then(|| path.to_owned()),
         })
     }
 
@@ -1002,6 +1081,12 @@ pub struct Summary {
     pub held: usize,
     #[serde(default)]
     pub held_bytes: u64,
+    /// Proxies of the camera whose original is in doubt: they stay where the
+    /// camera put them.
+    #[serde(default)]
+    pub unlinked: Vec<String>,
+    #[serde(default)]
+    pub unlinked_total: usize,
 }
 
 /// How far some files of a card are.
@@ -1089,6 +1174,8 @@ fn judge(
         rushes_later: ingest.is_held(),
         held,
         held_bytes,
+        unlinked: named(&mut started.unlinked.iter()),
+        unlinked_total: started.unlinked.len(),
     }
 }
 

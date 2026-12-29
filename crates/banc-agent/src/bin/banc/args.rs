@@ -33,11 +33,18 @@ Projects
                                fetches rushes and exports, --freed what was
                                deleted here to free some space
   media <project>              what it holds, and what is on this machine
-  ingest <project> <folder> --day <n> --camera <name>
-                               copy a card into its rushes, and send each clip
+  ingest <project> <folder>    copy a card into its rushes, and send each clip
                                once it is verified, the proxies of the camera
-                               first; --plan only shows where it would go
+                               first; Banc works out the day and the camera
+      --day <n> --camera <name>
+                               choose them; --plan only shows where it would go
       --rushes-later           only send the proxies for now
+  move-card <project> <card> --day <n> --camera <name>
+                               put a copied card, such as
+                               01_RUSHES/D03/CAM_A/CARD_01, under another day
+                               or camera, as long as the team has nothing of it
+  list-card <folder>           print the names, sizes and dates of a card, and
+                               what Banc reads in them, to add its camera
   send-rushes <project>        send the rushes that --rushes-later held back
   add <project> <path>...      sort files and folders, show where each would
                                go, then copy them: cards and rushes, sounds,
@@ -121,8 +128,8 @@ pub enum Freed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub folder: PathBuf,
-    pub day: u16,
-    pub camera: String,
+    /// The day and the camera. `None`: Banc works them out.
+    pub place: Option<(u16, String)>,
     pub rushes_later: bool,
 }
 
@@ -196,6 +203,15 @@ pub enum Command {
     SendRushes {
         name: String,
     },
+    MoveCard {
+        name: String,
+        card: String,
+        day: u16,
+        camera: String,
+    },
+    ListCard {
+        folder: PathBuf,
+    },
     RefileExports {
         name: String,
     },
@@ -253,7 +269,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 24] = [
+const COMMANDS: [(&str, &[&str]); 26] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -270,6 +286,8 @@ const COMMANDS: [(&str, &[&str]); 24] = [
         &["day", "camera", "plan", "rushes-later", "volume", "yes"],
     ),
     ("send-rushes", &["volume"]),
+    ("move-card", &["day", "camera", "volume"]),
+    ("list-card", &[]),
     (
         "add",
         &[
@@ -453,15 +471,33 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
         "media" => Command::Media {
             name: needs(project)?,
         },
-        "ingest" => Command::Ingest {
+        "ingest" => {
+            let place = match (day, camera) {
+                (Some(day), Some(camera)) => Some((day, camera)),
+                (None, None) if is_given("plan") => {
+                    return Err("--plan needs --day and --camera".into())
+                }
+                (None, None) => None,
+                _ => return Err("--day and --camera go together".into()),
+            };
+            Command::Ingest {
+                name: needs(project)?,
+                card: Card {
+                    folder: needs("the folder of the card")?.into(),
+                    place,
+                    rushes_later: is_given("rushes-later"),
+                },
+                plan: is_given("plan"),
+            }
+        }
+        "move-card" => Command::MoveCard {
             name: needs(project)?,
-            card: Card {
-                folder: needs("the folder of the card")?.into(),
-                day: day.ok_or("`ingest` needs --day")?,
-                camera: camera.ok_or("`ingest` needs --camera")?,
-                rushes_later: is_given("rushes-later"),
-            },
-            plan: is_given("plan"),
+            card: needs("the folder of the card in the project")?,
+            day: day.ok_or("`move-card` needs --day")?,
+            camera: camera.ok_or("`move-card` needs --camera")?,
+        },
+        "list-card" => Command::ListCard {
+            folder: needs("the folder of the card")?.into(),
         },
         "add" => {
             let name = needs(project)?;
@@ -659,8 +695,7 @@ mod tests {
                 name: film(),
                 card: Card {
                     folder: "/media/card".into(),
-                    day: 3,
-                    camera: "a".to_owned(),
+                    place: Some((3, "a".to_owned())),
                     rushes_later: false,
                 },
                 plan: false

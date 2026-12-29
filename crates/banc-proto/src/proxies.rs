@@ -8,9 +8,9 @@ use crate::project::Class;
 /// What a camera or a program writes as one moving picture. Neither sounds,
 /// nor stills, nor the files beside a clip: `A001.sidecar` and `A001.wav` are
 /// no original of `Proxy/A001.mp4`.
-const MOVIES: [&str; 14] = [
-    "avi", "braw", "cine", "crm", "m2ts", "m4v", "mkv", "mov", "mp4", "mpg", "mts", "mxf", "r3d",
-    "webm",
+const MOVIES: [&str; 15] = [
+    "avi", "braw", "cine", "crm", "m2ts", "m4v", "mkv", "mov", "mp4", "mpg", "mts", "mxf", "nev",
+    "r3d", "webm",
 ];
 
 pub fn is_movie(path: &str) -> bool {

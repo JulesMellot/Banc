@@ -35,6 +35,7 @@ export function todo(now: Setup): Todo[] {
   const works = status.enrollment !== null && status.enrollment.machine_role !== 'depot';
   const packages = status.packages?.packages ?? [];
   const resolve = resolveNotice(status) !== null;
+  const absent = (status.inventory.resolve ?? null) === null;
   const phase = status.packages?.resolve_installer?.phase ?? '';
   if (works) {
     if (now.disks !== null && status.volume?.state !== 'ready' && asksForDisk(now.disks)) {
@@ -44,7 +45,8 @@ export function todo(now: Setup): Todo[] {
   }
   if (packages.some((item) => item.state === 'manual')) found.push('packages');
   if (works) {
-    const waits = needsPerson(settings);
+    // Nothing to set without Resolve, as on the laptop of a shoot.
+    const waits = !absent && needsPerson(settings);
     if (waits) found.push('settings');
     // Opening Resolve is what links it, the first time. Not before the rest:
     // it would only have to be closed again.

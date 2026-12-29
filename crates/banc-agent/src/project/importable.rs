@@ -19,9 +19,10 @@ use banc_proto::proxies::{key_of_original, key_of_proxy};
 use banc_proto::review::is_picture;
 use serde::{Deserialize, Serialize};
 
+use super::cameras::is_card_folder;
 use super::consolidate::{AUDIO, CAMERA, GRAPHICS, VIDEO};
 use super::ingest::{self, plan};
-use super::sort::{has, is_card_folder, PRIVATE};
+use super::sort::{has, PRIVATE};
 use super::{ask_server, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 
 /// A card or a sequence that someone else publishes may still be on its way

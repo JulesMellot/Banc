@@ -537,3 +537,82 @@ async fn the_depot_takes_a_proxy_before_the_rushes_that_wait() {
     depot.stop().await;
     studio.close().await;
 }
+
+/// The laptop of a shoot: no Resolve, one folder chosen, and the rest follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_card_copied_in_one_go_without_resolve() {
+    let mut studio = Studio::open().await;
+    studio.agents.remove(0).stop().await;
+    let mut laptop = config(&studio.dir.path().join("paul"), Arc::new(|| false), None);
+    laptop.inventory = Arc::new(|| Inventory {
+        hostname: "laptop".to_owned(),
+        os_version: "Test OS 1".to_owned(),
+        resolve: None,
+        storage: None,
+    });
+    studio.agents.insert(0, Agent::run(laptop));
+    studio.agents[0]
+        .wait_connection(Connection::Connected)
+        .await;
+
+    let files: [(&str, &[u8]); 4] = [
+        ("PRIVATE/M4ROOT/CLIP/C0001.MP4", b"the first clip"),
+        ("PRIVATE/M4ROOT/SUB/C0001S03.MP4", b"its proxy"),
+        ("PRIVATE/M4ROOT/CLIP/C0002.MP4", b"the second clip"),
+        ("PRIVATE/M4ROOT/SUB/C0002S03.MP4", b"another proxy"),
+    ];
+    for folder in ["CLIP", "SUB"] {
+        let folder = studio.card().join("PRIVATE/M4ROOT").join(folder);
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    for (name, content) in files {
+        std::fs::write(studio.card().join(name), content).unwrap();
+    }
+    let run = |args: Vec<String>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_banc-agent"));
+        command
+            .arg("--socket")
+            .arg(&studio.agents[0].socket)
+            .args(["ingest", "--volume"])
+            .arg(studio.volume(0))
+            .args(args);
+        async move {
+            let output = tokio::task::spawn_blocking(move || command.output().unwrap());
+            let text = String::from_utf8(output.await.unwrap().stdout).unwrap();
+            serde_json::from_str::<serde_json::Value>(text.lines().last().unwrap()).unwrap()
+        }
+    };
+    let card = studio.card().to_str().unwrap().to_owned();
+    let again = vec!["Film".to_owned(), card];
+    let answer = run(again.clone()).await;
+    let folder = "Rushes/D01/CamA/Carte01";
+    assert_eq!(answer["ingest"]["folder"], folder, "{answer}");
+    let safe = studio.wait_state(State::Safe).await;
+    assert_eq!((safe.camera.as_str(), safe.day), ("A", 1));
+    assert_eq!((safe.proxies.files, safe.proxies.at_depot), (2, 2));
+    assert_eq!(safe.unlinked_total, 0);
+
+    // The same card goes on in its folder. Another one with the same names may
+    // be of a second camera: one question, with the first one filled in.
+    let answer = run(again.clone()).await;
+    assert_eq!(answer["ingest"]["folder"], folder, "{answer}");
+    std::fs::write(studio.card().join(files[0].0), b"of the other camera").unwrap();
+    let answer = run(again).await;
+    let question = &answer["ingest"]["question"];
+    assert_eq!(
+        (&question["camera"], &question["camera_known"]),
+        (&"A".into(), &false.into())
+    );
+    assert!(!studio.file(0, "Rushes/D01/CamA/Carte02").exists());
+
+    // The editor has each proxy where Resolve looks for it.
+    studio.sync(1, false).await;
+    let proxy = format!("{folder}/PRIVATE/M4ROOT/CLIP/Proxy/C0001.MP4");
+    assert_eq!(studio.read(1, &proxy), files[1].1);
+
+    // The team has it: its place is final.
+    let to = ["--move", "--day", "2", "--camera", "B", "Film", folder];
+    let answer = run(to.map(str::to_owned).to_vec()).await;
+    assert_eq!(answer["code"], "ingest_published", "{answer}");
+    studio.close().await;
+}

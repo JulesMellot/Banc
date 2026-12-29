@@ -60,8 +60,6 @@ pub(super) const VIDEO: &[&str] = &[
 ];
 /// Camera formats: rushes, often in several files.
 pub(super) const CAMERA: &[&str] = &["ari", "arx", "braw", "cine", "crm", "dng", "r3d", "rmf"];
-/// Folders in which a clip has other files beside it.
-pub(super) const CAMERA_FOLDERS: &[&str] = &["avchd", "bdmv", "m4root", "xdroot"];
 
 /// A file that a clip uses, as Resolve gives its path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,7 +398,7 @@ pub(super) fn folder_for(path: &Path) -> Result<Folder, Skip> {
     }
     let in_card = path.ancestors().skip(1).any(|folder| {
         let name = lower(folder.file_name());
-        CAMERA_FOLDERS.contains(&name.as_str())
+        super::cameras::is_whole_folder(&name)
             || name.ends_with(".rdc")
             // P2 cards. Applications of macOS have such a folder too.
             || (name == "contents" && extension == "mxf")

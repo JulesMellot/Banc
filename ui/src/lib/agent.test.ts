@@ -71,12 +71,19 @@ describe('commands', () => {
       calls.push([command, args]);
       return Promise.resolve([] as T);
     });
-    await client.planCard('Film', { source: '/card', day: 3, camera: 'A' });
-    await client.copyCard('Film', { source: '/card', day: 3, camera: 'A' });
+    await client.shootCard('Film', '/card', true);
+    await client.copyCard('Film', { source: '/card', day: 3, camera: 'A' }, false);
+    await client.sendRushes('Film');
+    await client.moveCard('Film', 'Rushes/A', 4, 'B');
     await client.checkCards('Film', true);
     expect(calls).toEqual([
-      ['ingest_plan', { project: 'Film', source: '/card', day: 3, camera: 'A' }],
-      ['ingest_copy', { project: 'Film', source: '/card', day: 3, camera: 'A' }],
+      ['ingest_auto', { project: 'Film', source: '/card', rushesLater: true }],
+      [
+        'ingest_copy',
+        { project: 'Film', source: '/card', day: 3, camera: 'A', rushesLater: false },
+      ],
+      ['ingest_send', { project: 'Film' }],
+      ['ingest_move', { project: 'Film', folder: 'Rushes/A', day: 4, camera: 'B' }],
       ['ingest_check', { project: 'Film', seen: true }],
     ]);
   });

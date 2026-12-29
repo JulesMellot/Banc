@@ -514,7 +514,7 @@ fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
         buffer: vec![0; PIECE],
     };
     let stamp = asked.card.files["CLIP/A002.mov"];
-    let copied = run.file("CLIP/A002.mov", stamp);
+    let copied = run.file("CLIP/A002.mov", "CLIP/A002.mov", stamp);
     assert!(matches!(copied, Err(Fault::Taken)));
     assert!(!bench.here("CLIP/A002.mov").exists());
 }
@@ -819,7 +819,7 @@ fn the_proxies_of_the_camera_are_copied_first() {
         &bench.order(),
         &team,
         |_| {},
-        |report, file| {
+        |_, report, file| {
             // Already there, whole, and in the report.
             let place = bench.volume().join("Film").join(&file.path);
             assert_eq!(Hash::of(&fs::read(place).unwrap()), file.hash);
@@ -882,4 +882,148 @@ fn rushes_held_back_wait_for_a_person() {
     assert!(HeldBack::read(&root).has(rush));
     bench.copy().unwrap();
     assert!(!HeldBack::read(&root).has(rush));
+}
+
+impl Bench {
+    /// A camera that puts its proxies in a folder of its own, under another
+    /// name.
+    fn sony(&self) {
+        fs::remove_dir_all(self.card()).unwrap();
+        self.on_card("PRIVATE/M4ROOT/CLIP/C0001.MP4", b"rush one");
+        self.on_card("PRIVATE/M4ROOT/CLIP/C0002.MP4", b"rush two");
+        self.on_card("PRIVATE/M4ROOT/SUB/C0001S03.MP4", b"light one");
+        self.on_card("PRIVATE/M4ROOT/SUB/C0002S03.MP4", b"light two");
+        self.on_card("PRIVATE/M4ROOT/MEDIAPRO.XML", b"index");
+    }
+
+    fn moved_to(&self, day: u16, camera: &str) -> Result<String> {
+        let team = Team::known(&self.volume(), &self.project)?;
+        let folder = "Rushes/D03/CamA/Carte01";
+        move_to(&self.volume(), &self.project, (folder, day, camera), &team)
+    }
+}
+
+const PROXY: &str = "PRIVATE/M4ROOT/CLIP/Proxy/C0001.MP4";
+const SUB: &str = "PRIVATE/M4ROOT/SUB/C0001S03.MP4";
+
+#[test]
+fn the_proxies_of_a_card_go_where_resolve_finds_them() {
+    let bench = Bench::new();
+    bench.sony();
+    bench.copy_to("Carte01", false);
+    assert_eq!(fs::read(bench.here(PROXY)).unwrap(), b"light one");
+    assert!(!bench.here(SUB).exists());
+
+    let report = bench.reports().pop().unwrap();
+    assert_eq!(report.started.proxies, 2);
+    assert_eq!(report.started.family.as_deref(), Some("sony"));
+    // The report names what was on the card, all of it.
+    let named: BTreeSet<&str> = report.on_card().map(|(path, _)| path).collect();
+    assert!(named.contains(SUB) && !named.contains(PROXY));
+    assert_eq!(named.len(), 5);
+    // Copied first.
+    assert!(report.files[0].path.ends_with(PROXY));
+
+    // The same card again: nothing more, and it covers the first report.
+    bench.copy_to("Carte01", true);
+    let reports = bench.reports();
+    assert!(reports[0].is_covered_by(&reports[1]));
+    assert!(!bench.in_card(2, "").exists());
+}
+
+/// Before the cameras were known, each file stayed where the camera had it.
+#[test]
+fn an_older_copy_of_a_card_is_recognized() {
+    let bench = Bench::new();
+    bench.sony();
+    bench.put("PRIVATE/M4ROOT/CLIP/C0001.MP4", b"rush one");
+    bench.put("PRIVATE/M4ROOT/CLIP/C0002.MP4", b"rush two");
+    bench.put(SUB, b"light one");
+    bench.put("PRIVATE/M4ROOT/SUB/C0002S03.MP4", b"light two");
+    bench.put("PRIVATE/M4ROOT/MEDIAPRO.XML", b"index");
+    bench.copy_to("Carte01", true);
+    assert!(bench.here(SUB).exists() && !bench.here(PROXY).exists());
+
+    // Another content there makes it another card.
+    bench.on_card(SUB, b"another light");
+    bench.copy_to("Carte02", false);
+    assert!(bench.in_card(2, PROXY).exists());
+}
+
+#[test]
+fn a_proxy_whose_original_is_in_doubt_stays_and_is_named() {
+    let bench = Bench::new();
+    fs::remove_dir_all(bench.card()).unwrap();
+    bench.on_card("A001.braw", b"raw");
+    bench.on_card("A001.mov", b"other");
+    bench.on_card("A001.mp4", b"light");
+    bench.copy().unwrap();
+    assert!(bench.here("A001.mp4").exists());
+    let summary = judge(&bench.reports()[0], false, |_| true, |_| false);
+    assert_eq!(
+        (summary.unlinked, summary.unlinked_total),
+        (vec!["A001.mp4".to_owned()], 1)
+    );
+}
+
+/// Its clips know the files by their paths.
+#[test]
+fn an_existing_project_keeps_every_path() {
+    let bench = Bench::new();
+    bench.sony();
+    let order = Order {
+        existing: true,
+        ..bench.order()
+    };
+    bench.copy_as(&order, |_| {}).unwrap();
+    assert!(bench.here(SUB).exists() && !bench.here(PROXY).exists());
+}
+
+#[test]
+fn a_card_changes_place_while_nobody_has_it() {
+    let bench = Bench::new();
+    bench.sony();
+    bench.copy().unwrap();
+    // Nothing to do, then a place that cannot be.
+    assert_eq!(bench.moved_to(3, "a").unwrap(), "Rushes/D03/CamA/Carte01");
+    assert_eq!(bench.moved_to(0, "a").unwrap_err().code, "ingest_place");
+
+    assert_eq!(bench.moved_to(4, "b").unwrap(), "Rushes/D04/CamB/Carte01");
+    let there = bench.volume().join("Film/Rushes/D04/CamB/Carte01");
+    assert_eq!(fs::read(there.join(PROXY)).unwrap(), b"light one");
+    assert!(!bench.volume().join("Film/Rushes/D03").exists());
+    let report = bench.reports().pop().unwrap();
+    assert_eq!((report.started.day, &*report.started.camera), (4, "B"));
+    assert_eq!(report.on_card().count(), 5);
+    let root = bench.volume().join("Film");
+    let unchanged = |file: &Copied| is_unchanged(&root, &Index::default(), file);
+    let state = judge(&report, false, unchanged, |_| false).state;
+    assert_eq!(state, State::Waiting);
+    // It is not there any more.
+    assert_eq!(bench.moved_to(5, "b").unwrap_err().code, "ingest_unknown");
+}
+
+#[test]
+fn a_card_that_the_team_has_stays() {
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    bench.publish(&[("Rushes/D03/CamA/Carte01/INDEX.XML", b"")]);
+    assert_eq!(bench.moved_to(4, "b").unwrap_err().code, "ingest_published");
+
+    // Gone during the copy, before any synchronization.
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    let report = bench.reports().pop().unwrap();
+    let line = Line::Published {
+        path: report.files[0].path.clone(),
+        at: 1,
+    };
+    Journal::open(&report.file).unwrap().add(&line).unwrap();
+    assert_eq!(bench.moved_to(4, "b").unwrap_err().code, "ingest_published");
+    // Nor while a copy or a synchronization runs.
+    let bench = Bench::new();
+    bench.copy().unwrap();
+    let private = bench.volume().join("Film").join(LOCAL_DIR);
+    let _lock = super::super::lock(&private).unwrap();
+    assert_eq!(bench.moved_to(4, "b").unwrap_err().code, "project_syncing");
 }

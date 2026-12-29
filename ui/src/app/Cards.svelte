@@ -7,25 +7,35 @@
   import { isMoving } from '../lib/agent';
   import type {
     Card,
+    CardQuestion,
     Commands,
-    Destination,
     Ingest,
     IngestAnswer,
+    IngestEvent,
     IngestProgress,
   } from '../lib/agent';
-  import { cardAnswer, cardDays, cardDetail, cardName } from '../lib/cards';
+  import {
+    cardAnswer,
+    cardDays,
+    cardDetail,
+    cardName,
+    cardSteps,
+    heldBack,
+    mayMove,
+    questionText,
+  } from '../lib/cards';
   import { errorMessage, reasonText } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { recall, remember } from '../lib/remember';
   import { whenText } from '../lib/when';
+  import Listing from './Listing.svelte';
 
   /** Only while a card waits for something. */
   const LOOK_EVERY_MS = 10_000;
   /** The copy has written its first lines by then. */
   const STARTED_MS = 1500;
   const MAX_PROBLEMS = 20;
-  /** The person may still be typing the camera. */
-  const TYPING_MS = 400;
 
   let {
     banc,
@@ -33,7 +43,9 @@
     now,
     shown,
     copies,
+    main,
     withDisk,
+    onSort,
     onPublished,
     onSend,
   }: {
@@ -44,6 +56,10 @@
     shown: boolean;
     /** Changes when files were copied another way. */
     copies: number;
+    /** Nothing else to do here: there is no Resolve. */
+    main: boolean;
+    /** Shows the plan of what is no card. */
+    onSort: (source: string) => void;
     /** Runs this once the volume has its disk. */
     withDisk: (then: () => void) => void;
     onPublished: () => void;
@@ -56,47 +72,27 @@
   let answer = $state<IngestAnswer | null>(null);
   let progress = $state<IngestProgress | null>(null);
   let error = $state('');
-  let asking = $state(false);
   let copying = $state(false);
-  let source = $state('');
+  let sending = $state(false);
+  /** What Banc cannot know of the card that was chosen. */
+  let question = $state<CardQuestion | null>(null);
+  let notCard = $state(false);
+  /** The card that changes place. */
+  let moving = $state('');
   let day = $state(1);
   let camera = $state('A');
+  let later = $state(recall('rushes_later', false));
   /** The cards whose story is unfolded. */
   let open = $state<string[]>([]);
   let looking = false;
 
   const busy = $derived(copying || cards.some((card) => card.state === 'copying'));
   const days = $derived(cardDays(cards));
-
-  /** Where the card would go. `null`: not known, the copy will say. */
-  let destination = $state<Destination | null>(null);
-  let choosing = $state(false);
-
-  $effect(() => {
-    const card = { source, day, camera: camera.trim() };
-    destination = null;
-    choosing = false;
-    if (!asking || busy || card.source === '' || card.camera === '' || !card.day) {
-      return;
-    }
-    let stale = false;
-    choosing = true;
-    const timer = setTimeout(() => {
-      void banc
-        .planCard(project, card)
-        .catch(() => null)
-        .then((found) => {
-          if (!stale) {
-            destination = found;
-            choosing = false;
-          }
-        });
-    }, TYPING_MS);
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
-  });
+  const held = $derived(heldBack(cards));
+  /** The card that was just copied. */
+  const placed = $derived(
+    answer?.stopped ? undefined : cards.find((card) => card.folder === answer?.folder),
+  );
 
   async function look() {
     if (looking) {
@@ -114,48 +110,82 @@
     looking = false;
   }
 
-  function ask() {
-    asking = !asking;
+  function clear() {
+    question = null;
+    notCard = false;
+    moving = '';
+    answer = null;
     error = '';
-    const last = days[0]?.day;
-    if (asking && source === '' && last !== undefined) {
-      day = last;
-    }
   }
 
   async function choose() {
-    error = '';
+    clear();
     try {
-      source = (await banc.chooseSource()) ?? source;
+      const source = await banc.chooseSource();
+      if (source !== null) {
+        withDisk(() => void copy(() => banc.shootCard(project, source, later), source));
+      }
     } catch (e) {
       error = errorMessage(e);
     }
   }
 
-  async function copy(card: Card) {
+  const copyAs = (card: Card, rushesLater: boolean) =>
+    withDisk(() => void copy(() => banc.copyCard(project, card, rushesLater), card.source));
+
+  async function copy(run: () => Promise<IngestAnswer>, source: string) {
+    clear();
     copying = true;
-    asking = false;
     progress = null;
-    answer = null;
-    error = '';
     const started = setTimeout(() => void look(), STARTED_MS);
     try {
-      answer = await banc.copyCard(project, card);
-      if (answer.refused.length > 0) {
-        asking = true;
-        ({ source, day, camera } = card);
+      const said = await run();
+      if (said.question) {
+        question = said.question;
+        ({ day, camera } = said.question);
+      } else if (said.choose) {
+        notCard = true;
+        onSort(source);
       } else {
-        source = '';
+        answer = said;
       }
     } catch (e) {
       error = errorMessage(e);
-      asking = true;
     }
     clearTimeout(started);
     copying = false;
     progress = null;
     await look();
+    if (answer !== null) {
+      onPublished();
+    }
+  }
+
+  /** The rushes held back leave, or a card changes place. */
+  async function act(run: () => Promise<IngestAnswer>) {
+    clear();
+    sending = true;
+    try {
+      const said = await run();
+      answer = { publish_error: said.publish_error ?? null };
+    } catch (e) {
+      error = errorMessage(e);
+    }
+    sending = false;
+    await look();
     onPublished();
+  }
+
+  function startMove(card: Ingest) {
+    clear();
+    moving = id(card);
+    ({ day, camera } = card);
+  }
+
+  /** All of the question, on a small window too. Enter answers it. */
+  function inSight(form: HTMLFormElement) {
+    form.querySelector('input')?.focus({ preventScroll: true });
+    form.scrollIntoView({ block: 'nearest' });
   }
 
   const id = (card: Ingest) => `${card.started_at} ${card.folder} ${card.source}`;
@@ -171,8 +201,8 @@
 
   onMount(() => {
     let stop: (() => void) | undefined;
-    void listen<IngestProgress>('banc-ingest', (event) => {
-      if (event.payload.project === project) {
+    void listen<IngestEvent>('banc-ingest', (event) => {
+      if (event.payload.project === project && event.payload.step !== 'destination') {
         progress = event.payload;
       }
     }).then((unlisten) => (stop = unlisten));
@@ -189,9 +219,46 @@
 </script>
 
 {#snippet button()}
-  {#if !asking}
-    <button onclick={ask} disabled={busy}>{t('ingest.open')}</button>
-  {/if}
+  <button class:primary={main} onclick={choose} disabled={busy || sending} aria-busy={copying}>
+    {t('ingest.open')}
+  </button>
+{/snippet}
+
+{#snippet laterChoice()}
+  <label class="check later">
+    <input
+      type="checkbox"
+      bind:checked={later}
+      onchange={() => remember('rushes_later', later)}
+      disabled={busy}
+    />
+    {t('ingest.later')}
+  </label>
+  {#if later}<p class="muted">{t('ingest.later.hint')}</p>{/if}
+{/snippet}
+
+{#snippet fields(dayToo: boolean, cameraToo: boolean)}
+  <div class="fields">
+    {#if dayToo}
+      <label>
+        {t('ingest.day')}
+        <input type="number" bind:value={day} min="1" max="999" required />
+      </label>
+    {/if}
+    {#if cameraToo}
+      <label>
+        {t('ingest.camera')}
+        <input
+          bind:value={camera}
+          maxlength="8"
+          pattern="[A-Za-z0-9]+"
+          required
+          autocomplete="off"
+          placeholder={t('ingest.camera_hint')}
+        />
+      </label>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet leftOut(card: Ingest)}
@@ -213,21 +280,49 @@
         {#each card.changed as path (path)}<li>{path}</li>{/each}
       </ul>
     {/if}
-    {#if card.state === 'waiting' && card.published < card.files && !busy}
+    {#if card.state === 'waiting' && card.published + (card.held ?? 0) < card.files && !busy}
       <div class="actions">
-        <p>{t('ingest.unpublished', { n: card.files - card.published })}</p>
+        <p>{t('ingest.unpublished', { n: card.files - card.published - (card.held ?? 0) })}</p>
         <button class="link" onclick={onSend}>{t('ingest.send')}</button>
       </div>
     {/if}
     {#if !card.loose && (card.state === 'interrupted' || card.state === 'stopped')}
       <button
-        onclick={() => copy({ source: card.source, day: card.day, camera: card.camera })}
+        onclick={() =>
+          copyAs(
+            { source: card.source, day: card.day, camera: card.camera },
+            card.rushes_later ?? false,
+          )}
         disabled={busy}
       >
         {t('ingest.resume')}
       </button>
     {/if}
     {@render leftOut(card)}
+    {#if (card.unlinked_total ?? 0) > 0}
+      <Listing text="ingest.unlinked" names={card.unlinked ?? []} n={card.unlinked_total} />
+    {/if}
+    {#if mayMove(card) && !busy && !sending}
+      {#if moving === id(card)}
+        <form
+          class="note"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void act(() => banc.moveCard(project, card.folder, day, camera.trim()));
+          }}
+        >
+          {@render fields(true, true)}
+          <div class="actions">
+            <button type="submit">{t('ingest.move.start')}</button>
+            <button type="button" class="link" onclick={() => (moving = '')}>
+              {t('ingest.cancel')}
+            </button>
+          </div>
+        </form>
+      {:else}
+        <button class="link" onclick={() => startMove(card)}>{t('ingest.move')}</button>
+      {/if}
+    {/if}
     <p class="muted">
       {t('ingest.from', {
         source: card.source,
@@ -242,67 +337,14 @@
   </div>
 {/snippet}
 
-{#if asking && !busy}
-  <div class="part">
-    <h2>{t('ingest.open')}</h2>
-  </div>
-  <form
-    class="note"
-    onsubmit={(event) => {
-      event.preventDefault();
-      const card = { source, day, camera: camera.trim() };
-      withDisk(() => void copy(card));
-    }}
-  >
-    <div class="source">
-      <strong>{t('ingest.source')}</strong>
-      <div class="actions">
-        <button type="button" onclick={choose}>{t('ingest.choose')}</button>
-        {#if source}<code>{source}</code>{/if}
-      </div>
-    </div>
-    <div class="fields">
-      <label>
-        {t('ingest.day')}
-        <input type="number" bind:value={day} min="1" max="999" required />
-      </label>
-      <label>
-        {t('ingest.camera')}
-        <input
-          bind:value={camera}
-          maxlength="8"
-          pattern="[A-Za-z0-9]+"
-          required
-          autocomplete="off"
-          placeholder={t('ingest.camera_hint')}
-        />
-      </label>
-    </div>
-    {#if source}
-      <p class="muted" aria-live="polite">
-        {#if choosing}
-          {t('ingest.place.looking')}
-        {:else if destination}
-          {@const name = cardName({ camera, folder: destination.folder })}
-          {t(destination.again ? 'ingest.place.again' : 'ingest.place.new', {
-            card: t(name.key, name.values),
-          })}
-          <br /><small>{destination.folder}</small>
-        {:else}
-          {t('ingest.place.unknown')}
-        {/if}
-      </p>
-    {/if}
-    <div class="actions">
-      <button type="submit" disabled={source === '' || choosing}>{t('ingest.start')}</button>
-      <button type="button" class="link" onclick={ask}>{t('ingest.cancel')}</button>
-    </div>
-  </form>
-{/if}
-
 <div class="stack messages" aria-live="polite">
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if answer && answer.refused.length > 0}
+  {#if notCard}<p class="warn">{t('ingest.not_a_card')}</p>{/if}
+  {#if placed}
+    {@const name = cardName(placed)}
+    <p class="ok">{t('ingest.placed', { card: t(name.key, name.values), day: placed.day })}</p>
+  {/if}
+  {#if answer?.refused && answer.refused.length > 0}
     <p role="alert">{t('ingest.refused', { n: answer.refused.length })}</p>
     <ul class="names">
       {#each answer.refused.slice(0, MAX_PROBLEMS) as problem, index (index)}
@@ -321,6 +363,52 @@
   {/if}
 </div>
 
+{#if question && !busy}
+  {@const asked = question}
+  {@const text = questionText(asked)}
+  <form
+    class="note apart"
+    use:inSight
+    onsubmit={(event) => {
+      event.preventDefault();
+      copyAs({ source: asked.source, day, camera: camera.trim() }, later);
+    }}
+  >
+    <p>{t(text.key, text.values)}</p>
+    <code>{asked.source}</code>
+    {#if !asked.day_known || !asked.camera_known}
+      {@render fields(!asked.day_known, !asked.camera_known)}
+    {/if}
+    <div class="actions">
+      <button type="submit">{t('ingest.start')}</button>
+      {#if !asked.is_card}
+        <button
+          type="button"
+          class="link"
+          onclick={() => {
+            clear();
+            onSort(asked.source);
+          }}
+        >
+          {t('ingest.sort')}
+        </button>
+      {/if}
+      <button type="button" class="link" onclick={clear}>{t('ingest.cancel')}</button>
+    </div>
+  </form>
+{/if}
+
+{#if held}
+  <div class="note apart">
+    <p class="warn">{t(held.key, held.values)}</p>
+    <div class="actions">
+      <button onclick={() => act(() => banc.sendRushes(project))} disabled={busy || sending}>
+        {t('ingest.send_rushes')}
+      </button>
+    </div>
+  </div>
+{/if}
+
 {#if days.length === 0}
   <div class="part">
     <h2>{t('ingest.cards')}</h2>
@@ -328,15 +416,17 @@
   </div>
   {#if copying}
     <p class="warn">{t('ingest.step.starting')}</p>
-  {:else if looked && !asking}
+  {:else if looked && !question}
     <p class="muted">{t('ingest.none')}</p>
   {/if}
+  {@render laterChoice()}
 {/if}
 {#each days as group, index (group.day)}
   <div class="part">
     <h2>{t('ingest.cards_of_day', { day: group.day })}</h2>
     {#if index === 0}{@render button()}{/if}
   </div>
+  {#if index === 0}{@render laterChoice()}{/if}
   <table>
     <tbody>
       {#each group.cards as card (id(card))}
@@ -357,6 +447,9 @@
               <progress max="100" value={said.percent} aria-label={t(name.key, name.values)}
               ></progress>
             {/if}
+            {#each cardSteps(card) as step (step.key)}
+              <small class="muted">{t(step.key, step.values)}</small>
+            {/each}
           </td>
         </tr>
         {#if card.state === 'copying'}
@@ -387,13 +480,19 @@
     font-size: 14px;
     font-stretch: 100%;
   }
+  .apart {
+    margin-top: 22px;
+  }
+  .later {
+    margin: 8px 0;
+  }
   form.note {
     max-width: 560px;
     gap: 16px;
   }
-  .source {
-    display: grid;
-    gap: 6px;
+  .answer small {
+    display: block;
+    margin-top: 3px;
   }
   .fields {
     display: grid;

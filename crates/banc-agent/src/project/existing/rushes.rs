@@ -12,10 +12,11 @@ use std::rc::Rc;
 
 use banc_proto::folders::Folder;
 
+use super::super::cameras::is_card_folder;
 use super::super::consolidate::{folder_for, Skip, CAMERA};
 use super::super::is_clutter;
 use super::super::originals::Sequence;
-use super::super::sort::{is_card_folder, PRIVATE};
+use super::super::sort::PRIVATE;
 
 /// Beside the folders of [`is_structure`], at the root of a card.
 const BESIDE: &[&str] = &[

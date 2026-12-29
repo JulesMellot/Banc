@@ -70,6 +70,13 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
         Command::Ingest { name, card, plan } => project::ingest(options, &name, &card, plan),
         Command::Add { name, what } => add::run(options, &name, &what),
         Command::Cards { name } => project::cards(options, &name),
+        Command::MoveCard {
+            name,
+            card,
+            day,
+            camera,
+        } => project::move_card(options, &name, &card, (day, &camera)),
+        Command::ListCard { folder } => project::list_card(&folder),
         Command::SendRushes { name } => project::send_rushes(options, &name),
         Command::Keep { name, keep } => project::keep(options, &name, keep),
         Command::Free { name } => project::free(options, &name),

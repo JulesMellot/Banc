@@ -4,19 +4,33 @@ Copies a camera card, a disk or a folder into a project, checks the copy, and sa
 
 ## Using it
 
-In the window, under **Médias** in the project: **Copier une carte**, then the folder, the shoot day and the camera, then **Copier et vérifier**. Each card has its own folder, `01_RUSHES/D03/CAM_A/CARD_01/`, then `CARD_02`, with the folders of the card in it. Banc chooses the number and shows the folder before the copy. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Vous pouvez la formater" beside the card.
+In the window, under **Médias** in the project: **Copier une carte**, then the card. [Banc works out the rest](#one-click) and says where the card went. Each card has its own folder, `01_RUSHES/D03/CAM_A/CARD_01/`, then `CARD_02`, with the folders of the card in it. Resolve is not needed on that computer. The window can be closed, the copy goes on. Leave the card plugged in until the window says "Vous pouvez la formater" beside the card.
 
 The same from a terminal, as the editor. Each command prints JSON, one object per line.
 
 ```sh
+banc-agent ingest "Film" /Volumes/A001                            # day and camera worked out
 banc-agent ingest --plan --day 3 --camera A "Film" /Volumes/A001   # the folder it would go to
 banc-agent ingest --day 3 --camera A "Film" /Volumes/A001
 banc-agent ingest --day 3 --camera A --rushes-later "Film" /Volumes/A001   # only the proxies leave
 banc-agent ingest --send-rushes "Film"                                     # then the rushes
+banc-agent ingest --move --day 2 --camera B "Film" 01_RUSHES/D03/CAM_A/CARD_01   # before it leaves
 banc-agent ingest --check "Film"
 ```
 
 The camera is 1 to 8 letters or digits, written in capitals.
+
+### One click
+
+`banc_agent::project::shoot::decide` is pure, and reads what [the sorting](#the-sorting) and [the cameras](cameras.md) found in the folder. It has three answers:
+
+- **Copy.** The folder is one card, and its day and its camera are known. A value that is only worth checking is no reason to ask: the window says where the card went.
+- **Ask**, once, and only for what cannot be known: the day, the camera, or whether a folder of an unknown camera is a card at all.
+  - *The camera* is known when a name or a folder tells it (Blackmagic, ARRI, RED, GoPro...), or when no camera was used in the project yet. Otherwise it is asked, even with a single camera of that family so far: two cameras of one model both write `C0001.MP4`, and the first clips leave before anyone could correct a wrong folder. The last camera of the family is filled in, so the same camera again is one click.
+  - *A card already copied from this workstation*, with the same list of files, keeps the day and the camera it has, and nothing is asked.
+- **Choose.** There is more than one card in it, as in a whole disk or a home folder. Nothing is copied, and the folder goes to [the plan](#dropping-anything).
+
+**Changing the place** (`ingest::move_to`): another day or camera, as long as the team has nothing of the card. Files leave [as soon as they are verified](#each-clip-leaves-at-once), so on a good connection this lasts a few seconds. It is for a computer with no connection, or that cannot reach the server. Once a file is published, its path is in the team's projects and Banc does not change it.
 
 ## Dropping anything
 
@@ -29,11 +43,11 @@ banc add "Film" /Volumes/SSD/J02 --set 2=D03/CamB --set 4=media
 banc add "Film" --resume                        # after a cut
 ```
 
-**Copier une carte** stays, for one folder that the person knows to be a whole card. Some cameras write their files with no folder that tells a card (BRAW, Atomos), and Banc cannot know that such a folder is whole. The person can.
+**Copier une carte** is for one card. Some cameras write their files with no folder that tells a card. Banc knows [some of them](cameras.md) by their names. For the others it asks.
 
 ### The sorting
 
-`banc_agent::project::sort` is pure: it takes names, sizes and dates, and puts every file in exactly one group. `banc_agent::project::bring` lists the drops, asks the server, shows and copies. The kinds follow the lists of `consolidate`; there is no second list.
+`banc_agent::project::sort` is pure: it takes names, sizes and dates, and puts every file in exactly one group. `banc_agent::project::bring` lists the drops, asks the server, shows and copies. The kinds follow the lists of `consolidate` and [the cameras](cameras.md); there is no second list.
 
 | Group | Goes to | |
 |---|---|---|
@@ -313,6 +327,8 @@ If the render settings do not come back as they were, Banc says so and renders n
 
 ## Limits
 
+- Plugging a card in proposes nothing: a person clicks.
+- The proxies that a camera wrote on another card than its clips are copied and [not linked](cameras.md#where-a-proxy-goes).
 - The server must answer when the copy starts, to know the project.
 - No button to stop a copy. Unplugging the card stops it, and nothing is lost.
 - While the window is closed, a [notification](notifications.md) tells once that a card is safe. It does not come back if the word is taken back later: look in the window before formatting.

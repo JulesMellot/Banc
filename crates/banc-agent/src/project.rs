@@ -39,6 +39,7 @@ use tokio::task::JoinSet;
 use crate::files::SourceBusy;
 
 pub mod bring;
+pub mod cameras;
 pub mod consolidate;
 pub mod existing;
 pub mod free;
@@ -50,6 +51,7 @@ pub mod media;
 pub mod originals;
 pub mod refile;
 mod renders;
+pub mod shoot;
 pub mod sort;
 
 /// Files received at the same time.

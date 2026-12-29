@@ -50,6 +50,12 @@ pub struct Started {
     /// The person sends the rushes later, see [`super::later`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rushes_later: bool,
+    /// See [`cameras::Places::unsure`](super::super::cameras::Places::unsure).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlinked: Vec<String>,
+    /// [`Camera::id`](super::super::cameras::Camera::id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
 }
 
 fn is_zero(number: &usize) -> bool {
@@ -65,6 +71,10 @@ pub struct Copied {
     pub hash: Hash,
     /// Of the file in the project, once verified.
     pub stamp: Stamp,
+    /// Its path on the card, when it is not the one it has in the folder: a
+    /// proxy that Banc put beside its original.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// Why an ingest stopped before its end.
@@ -99,6 +109,14 @@ pub enum Line {
     /// that follows the copy.
     Published {
         path: String,
+        at: i64,
+    },
+    /// A person put the card elsewhere before anyone had it: every path above
+    /// this line changes with it.
+    Moved {
+        folder: String,
+        day: u16,
+        camera: String,
         at: i64,
     },
     /// The rushes held back may leave.
@@ -201,6 +219,12 @@ impl Ingest {
                 Line::Published { path, .. } => {
                     ingest.published.insert(path);
                 }
+                Line::Moved {
+                    folder,
+                    day,
+                    camera,
+                    ..
+                } => ingest.move_to(folder, day, camera),
                 Line::Released { .. } => ingest.released = true,
             }
         }
@@ -209,6 +233,16 @@ impl Ingest {
             ingest.complete = None;
         }
         Some(ingest)
+    }
+
+    fn move_to(&mut self, folder: String, day: u16, camera: String) {
+        let before = std::mem::replace(&mut self.started.folder, folder);
+        for file in &mut self.files {
+            if let Some(rest) = file.path.strip_prefix(&before) {
+                file.path = format!("{}{rest}", self.started.folder);
+            }
+        }
+        (self.started.day, self.started.camera) = (day, camera);
     }
 
     /// Stops a copy whose folder another workstation filled with another card
@@ -255,7 +289,10 @@ impl Ingest {
     pub fn on_card(&self) -> impl Iterator<Item = (&str, Hash)> {
         let start = self.started.folder.len() + 1;
         let files = self.files.iter();
-        files.filter_map(move |file| Some((file.path.get(start..)?, file.hash)))
+        files.filter_map(move |file| {
+            let path = file.source.as_deref().or(file.path.get(start..))?;
+            Some((path, file.hash))
+        })
     }
 }
 

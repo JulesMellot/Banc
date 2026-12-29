@@ -501,6 +501,7 @@
                     me={enrollment.machine_id}
                     mayRetire={enrollment.person_role !== 'colorist'}
                     {resolveOpen}
+                    resolveHere={(status?.inventory.resolve ?? null) !== null}
                     shown={now.name === 'project' && now.id === id}
                     asked={tab?.project === id ? tab.tab : null}
                     seen={seen[id] ?? 0}
