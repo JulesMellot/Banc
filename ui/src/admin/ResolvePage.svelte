@@ -3,7 +3,7 @@
   import type { PackageBuild } from '../lib/api';
   import { t } from '../lib/i18n';
   import { hrefOf } from '../lib/routes';
-  import { stations } from '../lib/software';
+  import { stations, usesResolve } from '../lib/software';
   import { Editing } from './editing.svelte';
   import Head from './Head.svelte';
   import ResolveInstallers from './ResolveInstallers.svelte';
@@ -67,7 +67,7 @@
   <SaveBar {editing} disabled={uploads.sending !== null} />
 </form>
 
-<Stations machines={stations(team.machines)}>
+<Stations machines={stations(team.machines).filter(usesResolve)}>
   {#snippet state(machine)}
     {const report = $derived(team.grid.find((one) => one.machine_id === machine.id)?.report)}
     {#if machine.resolve}

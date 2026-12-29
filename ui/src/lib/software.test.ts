@@ -135,6 +135,9 @@ describe('the workstations', () => {
       line(3, 'installed', { resolve_required: '20.3' }),
     ];
     expect(resolveTally('21.1', team, grid)).toEqual({ ready: 1, total: 4, failed: 0 });
+    // Nobody waits for the Resolve of a camera assistant.
+    const camera = machine(6, { person_role: 'camera', resolve: null });
+    expect(resolveTally('21.1', [...team, camera], grid).total).toBe(4);
   });
 
   it('says "all" when every system is there', () => {

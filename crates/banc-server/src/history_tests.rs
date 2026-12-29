@@ -346,3 +346,70 @@ fn an_export_keeps_its_timeline() {
     let read: Request = serde_json::from_str(&old).unwrap();
     assert!(matches!(read, Request::Commit { timeline: None, .. }));
 }
+
+#[test]
+fn a_camera_assistant_brings_files_and_decides_nothing() {
+    let mut team = Team::new();
+    let project = team.project;
+    team.publish(1, LOGO, b"one", 0);
+    role(&team, 2, "camera");
+    let hash = team.announce(2, b"two");
+    let commit = Request::Commit {
+        project,
+        path: "Rushes/CamA/a.mov".to_owned(),
+        hash,
+        base: 0,
+        timeline: None,
+        on_proxies: None,
+        by_hand: false,
+        in_resolve: false,
+    };
+    assert!(matches!(team.ask(2, commit), Reply::Committed { .. }));
+    // It holds this content, and gives it back.
+    team.announce(2, b"one");
+    assert_eq!(restore(&mut team, 2, 1, 1), committed(LOGO, 1));
+    // It has the clips, so it reads them for the team.
+    let clips = Vec::new();
+    assert_eq!(
+        team.ask(2, Request::ReadClips { project, clips }),
+        Reply::Noted
+    );
+    assert!(matches!(
+        team.ask(2, Request::ClipFacts { project, after: 0 }),
+        Reply::ClipFacts { .. }
+    ));
+
+    let not_allowed = Reply::Refused {
+        reason: Refusal::NotAllowed,
+    };
+    assert_eq!(retire(&mut team, 2, 1, true), not_allowed);
+    let version = team.announce(2, b"version");
+    for request in [
+        Request::PublishVersion {
+            project,
+            hash: version,
+            base: None,
+            comment: String::new(),
+        },
+        Request::VersionMatches {
+            project,
+            version: 1,
+            ago: 0,
+        },
+        Request::OpenInResolve { project },
+        Request::ImportTurn {
+            project,
+            hold: true,
+        },
+        Request::InResolve {
+            project,
+            paths: vec![LOGO.to_owned()],
+        },
+    ] {
+        assert_eq!(team.ask(2, request.clone()), not_allowed, "{request:?}");
+    }
+    assert!(!is_retired(&mut team));
+    // Nothing is lost for the person who becomes an editor again.
+    role(&team, 2, "editor");
+    assert_eq!(retire(&mut team, 2, 1, true), committed(LOGO, 1));
+}

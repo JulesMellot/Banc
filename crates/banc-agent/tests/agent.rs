@@ -149,11 +149,15 @@ impl Server {
     }
 
     fn invite_for(&self, token: u8, role: MachineRole) -> Invite {
+        self.invite_person(token, role, PersonRole::Editor)
+    }
+
+    fn invite_person(&self, token: u8, role: MachineRole, person: PersonRole) -> Invite {
         let token = InviteToken::from_bytes([token; 32]);
         let new = store::NewInvite {
             token_hash: &banc_server::auth::token_hash(token.as_bytes()),
             user_name: "Léa",
-            person_role: PersonRole::Editor,
+            person_role: person,
             machine_role: role,
             admin_key: &self.admin_key.public(),
             created_by: 1,
@@ -309,6 +313,18 @@ impl Agent {
         panic!("the agent never reached {expected:?}");
     }
 
+    async fn wait_person(&self, expected: PersonRole) {
+        for _ in 0..200 {
+            if let Response::Status(status) = self.ask(&Request::Status).await {
+                if status.enrollment.as_ref().map(|e| e.person_role) == Some(expected) {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the person never became {expected}");
+    }
+
     async fn stop(self) {
         let _ = self.stop.send(());
         self.task.await.unwrap().unwrap();
@@ -432,6 +448,59 @@ async fn a_revoked_machine_joins_again_with_a_new_invitation() {
     agent.stop().await;
     let agent = Agent::start(dir.path());
     agent.wait_connection(Connection::Connected).await;
+
+    agent.stop().await;
+    server.running.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_role_of_a_person_changes_without_a_new_connection() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = Agent::start(dir.path());
+    let invite = server.invite_person(1, MachineRole::Workstation, PersonRole::Camera);
+    let answer = agent.ask(&enroll_link(&invite)).await;
+    assert!(matches!(answer, Response::Status(_)), "{answer:?}");
+    agent.wait_connection(Connection::Connected).await;
+    agent.wait_person(PersonRole::Camera).await;
+    // An agent that comes back after an update put back still reads it.
+    let file = || -> serde_json::Value {
+        let text = std::fs::read(dir.path().join("state/agent.json")).unwrap();
+        serde_json::from_slice(&text).unwrap()
+    };
+    assert_eq!(file()["person_role"], "editor");
+    assert_eq!(file()["person_role_exact"], "camera");
+
+    let state = server.running.state.clone();
+    let machine = server.machines()[0].id;
+    let change = |role| {
+        let changed = store::change_person_role(&mut state.db(), machine, 1, role, NOW);
+        assert!(changed.unwrap());
+        state.connections.tell_persons();
+    };
+    let since =
+        |status: banc_proto::local::AgentStatus| status.ways.unwrap().server.unwrap().since_secs;
+    let Response::Status(before) = agent.ask(&Request::Status).await else {
+        panic!("status expected");
+    };
+    change(PersonRole::Colorist);
+    agent.wait_person(PersonRole::Colorist).await;
+    let Response::Status(after) = agent.ask(&Request::Status).await else {
+        panic!("status expected");
+    };
+    // The same connection: a new one would start from zero.
+    assert!(since(after) >= since(before));
+    assert_eq!(file()["person_role"], "colorist");
+    assert_eq!(file().get("person_role_exact"), None);
+
+    // Changed while the workstation is off: it learns it when it comes back.
+    agent.stop().await;
+    change(PersonRole::Camera);
+    let agent = Agent::start(dir.path());
+    agent.wait_person(PersonRole::Camera).await;
+    // Not for a machine that is no longer there.
+    let gone = store::change_person_role(&mut state.db(), 99, 1, PersonRole::Editor, NOW);
+    assert!(!gone.unwrap());
 
     agent.stop().await;
     server.running.shutdown().await.unwrap();

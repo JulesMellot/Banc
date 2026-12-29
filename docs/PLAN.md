@@ -20,12 +20,12 @@ A Banc project is meant to be shared. Everything that enters a project is publis
 
 ### Roles
 
-- **Workstation**: editor or colorist.
+- **Workstation**: editor, colorist or camera assistant.
 - **Depot**: the NAS. Keeps a copy of everything that is published. Docker or Linux binary, no interface.
 - **Render** (optional): a machine dedicated to renders. The product works without it.
 - **Server**: on the VPS. API, web admin, iroh relay, file cache, coordination, PostgreSQL for collaboration.
 
-A user also has a person role: admin, editor, colorist. It sets what they can do and what their workstation downloads.
+A user also has a person role: admin, editor, colorist, camera assistant. It sets what they can do and what their workstation downloads.
 
 ### What Banc does not do (on purpose)
 

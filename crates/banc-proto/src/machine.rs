@@ -74,6 +74,47 @@ named_enum! {
         Admin => "admin",
         Editor => "editor",
         Colorist => "colorist",
+        /// Brings the rushes of a shoot, without Resolve.
+        Camera => "camera",
+    }
+}
+
+/// How the role of a person travels to a program of another version, and stays
+/// on the disk of a workstation: `#[serde(flatten, with = "person")]`.
+///
+/// An older Banc refuses a whole message, or its own `agent.json` after an
+/// update that was put back, for one role it does not know. `person_role`
+/// therefore only holds the first three, and `person_role_exact` the others.
+/// Reading never fails on an unknown role either: it is an editor, and the
+/// server alone says what this person may do.
+pub mod person {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::PersonRole;
+
+    #[derive(Serialize, Deserialize)]
+    struct Travels {
+        person_role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person_role_exact: Option<String>,
+    }
+
+    pub fn serialize<S: Serializer>(role: &PersonRole, serializer: S) -> Result<S::Ok, S::Error> {
+        let (known, exact) = match role {
+            PersonRole::Admin | PersonRole::Editor | PersonRole::Colorist => (*role, None),
+            PersonRole::Camera => (PersonRole::Editor, Some(role.to_string())),
+        };
+        Travels {
+            person_role: known.to_string(),
+            person_role_exact: exact,
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<PersonRole, D::Error> {
+        let read = Travels::deserialize(from)?;
+        let exact = read.person_role_exact.and_then(|role| role.parse().ok());
+        Ok(exact.unwrap_or_else(|| read.person_role.parse().unwrap_or(PersonRole::Editor)))
     }
 }
 
@@ -174,6 +215,55 @@ mod tests {
             assert_eq!(role.as_str().parse::<PersonRole>(), Ok(*role));
         }
         assert_eq!("Macos".parse::<Os>(), Err(UnknownName("Macos".to_owned())));
+    }
+
+    #[test]
+    fn a_role_that_an_older_banc_does_not_know() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Now {
+            name: String,
+            #[serde(flatten, with = "person")]
+            person_role: PersonRole,
+        }
+        /// The role as the versions before the camera assistants read it.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Then {
+            Admin,
+            Editor,
+            Colorist,
+        }
+        #[derive(Deserialize)]
+        struct Before {
+            person_role: Then,
+        }
+        let read = |json: &str| serde_json::from_str::<Now>(json).map(|now| now.person_role);
+        for role in PersonRole::ALL {
+            let now = Now {
+                name: "Station 3".to_owned(),
+                person_role: *role,
+            };
+            let json = serde_json::to_string(&now).unwrap();
+            assert_eq!(serde_json::from_str::<Now>(&json).unwrap(), now);
+            let before = serde_json::from_str::<Before>(&json).unwrap().person_role;
+            let same = matches!(
+                (role, before),
+                (PersonRole::Admin, Then::Admin)
+                    | (PersonRole::Colorist, Then::Colorist)
+                    | (PersonRole::Editor | PersonRole::Camera, Then::Editor)
+            );
+            assert!(same, "{json}");
+            // Nothing new on the wire for the roles that everybody knows.
+            assert_eq!(json.contains("exact"), *role == PersonRole::Camera);
+        }
+        // From an older Banc, then from a later one.
+        let older = r#"{"name":"a","person_role":"colorist"}"#;
+        assert_eq!(read(older).unwrap(), PersonRole::Colorist);
+        let later = r#"{"name":"a","person_role":"editor","person_role_exact":"pilot"}"#;
+        assert_eq!(read(later).unwrap(), PersonRole::Editor);
+        let later = r#"{"name":"a","person_role":"pilot"}"#;
+        assert_eq!(read(later).unwrap(), PersonRole::Editor);
+        assert!(read(r#"{"name":"a"}"#).is_err());
     }
 
     #[test]

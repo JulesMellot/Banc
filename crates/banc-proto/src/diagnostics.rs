@@ -125,6 +125,8 @@ pub enum Code {
     LoopbackAdded,
     MachineKeyMissing,
     MachineRevoked,
+    PersonRoleChanged,
+    StateNotSaved,
     ManifestAccepted,
     ManifestAvailable,
     ManifestFetchFailed,

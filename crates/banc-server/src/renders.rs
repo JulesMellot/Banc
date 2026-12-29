@@ -88,6 +88,10 @@ pub(crate) fn answer(
     if machine.role == MachineRole::Depot {
         return Ok((refused(Refusal::NotAllowed), false));
     }
+    // A job already taken or asked for goes to its end, whatever the role now.
+    if machine.is_camera() && matches!(request, Request::Ask { .. } | Request::Next { .. }) {
+        return Ok((refused(Refusal::NotAllowed), false));
+    }
     let mut memory = context.board.lock();
     let tx = db.transaction()?;
     let round = match request {

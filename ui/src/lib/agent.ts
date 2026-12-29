@@ -35,10 +35,21 @@ export interface Enrollment {
   machine_id: number;
   name: string;
   machine_role: MachineRole;
+  /** Read it through `personOf`. */
   person_role: PersonRole;
+  /** A role that an older Banc does not know: `person_role` is then what
+   * comes closest (`banc_proto::machine::person`). */
+  person_role_exact?: string;
   admin_fingerprint: string;
   connection: ConnectionState;
 }
+
+/** Who works here. */
+export const personOf = (enrollment: Enrollment): PersonRole =>
+  enrollment.person_role_exact === 'camera' ? 'camera' : enrollment.person_role;
+
+/** Whoever decides what the team no longer needs. The server checks it too. */
+export const mayRetire = (role: PersonRole): boolean => role === 'admin' || role === 'editor';
 
 export type UpdatePhase =
   | 'pending'

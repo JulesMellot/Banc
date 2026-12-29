@@ -313,6 +313,11 @@ async fn pass(
         next = found.next;
         // From here on, the manifest says what counts at this moment.
         manifest.resolve = found.now;
+        if shared.is_camera() {
+            // No Resolve is asked of them, now or at a change of version.
+            manifest.resolve = None;
+            (standing, next) = (None, None);
+        }
     }
 
     let Ok(os) = Os::from_str(banc_platform::machine::OS) else {

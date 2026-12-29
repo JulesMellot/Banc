@@ -361,6 +361,7 @@ async fn enrollment_then_control_channel_then_revocation() {
             tunnel: false,
             collaborators: true,
             discovery: Vec::new(),
+            person: Some("editor".to_owned()),
         }
     );
     let online = wait_online(&harness, &cookie, true).await;

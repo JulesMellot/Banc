@@ -91,7 +91,10 @@ fn read(state: &AppState) -> store::Result<Status> {
     let inside = state.switchover.inside(now);
     let machines: Vec<Machine> = store::list_machines(&db)?
         .into_iter()
-        .filter(|machine| machine.revoked_at.is_none() && machine.role != MachineRole::Depot)
+        .filter(|machine| {
+            let concerned = machine.role != MachineRole::Depot && !machine.is_camera();
+            machine.revoked_at.is_none() && concerned
+        })
         .map(|machine| {
             let resolve = machine.resolve.map(|resolve| resolve.version);
             let updated = resolve

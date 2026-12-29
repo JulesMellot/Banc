@@ -84,7 +84,13 @@ pub enum ServerMessage {
         /// [`crate::direct`]. Empty when the admin turned them off.
         #[serde(default)]
         discovery: Vec<String>,
+        /// The role of the person here, which an admin may have changed. A
+        /// name, since it may be one that this version does not know.
+        #[serde(default)]
+        person: Option<String>,
     },
+    /// An admin changed the role of the person here.
+    Person { role: String },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
     ManifestPublished { version: u64 },
@@ -256,10 +262,15 @@ mod tests {
             }
         ));
         // Nobody to ask for an address: the links stay as they were.
-        let ServerMessage::Welcome { discovery, .. } = message else {
+        let ServerMessage::Welcome {
+            discovery, person, ..
+        } = message
+        else {
             unreachable!()
         };
         assert!(discovery.is_empty());
+        // The role stays the one of the enrollment.
+        assert_eq!(person, None);
     }
 
     /// A message that an older agent does not know must read as such: it

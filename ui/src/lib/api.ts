@@ -8,7 +8,9 @@ import type { Way } from './link';
 
 export type Os = 'macos' | 'windows' | 'linux';
 export type MachineRole = 'workstation' | 'depot' | 'render';
-export type PersonRole = 'admin' | 'editor' | 'colorist';
+export type PersonRole = 'admin' | 'editor' | 'colorist' | 'camera';
+/** In the order of a choice. */
+export const PERSON_ROLES: PersonRole[] = ['editor', 'colorist', 'camera', 'admin'];
 export type InviteStatus = 'pending' | 'used' | 'expired' | 'revoked' | 'obsolete';
 
 export interface Info {
@@ -946,6 +948,8 @@ export function client(
     depotUpdates: () => request<DepotUpdates>('GET', '/api/v1/admin/depot-updates'),
     updateDepots: (machines: number[], target: string) =>
       request<void>('POST', '/api/v1/admin/depot-updates', { machines, target }),
+    changePerson: (id: number, role: PersonRole) =>
+      request<void>('POST', `/api/v1/admin/machines/${id}/person`, { person_role: role }),
     revokeMachine: (id: number) => request<void>('POST', `/api/v1/admin/machines/${id}/revoke`),
     cache: () => request<CacheSummary>('GET', '/api/v1/admin/cache'),
     safety: (after?: string) =>

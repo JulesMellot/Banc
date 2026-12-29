@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use banc_platform::secrets::{SecretError, SecretStore};
 use banc_proto::enroll::ServerInfo;
 use banc_proto::keys::{PublicKey, SecretKey};
-use banc_proto::machine::{MachineRole, PersonRole};
+use banc_proto::machine::{person, MachineRole, PersonRole};
 use serde::{Deserialize, Serialize};
 
 const STATE_FILE: &str = "agent.json";
@@ -20,6 +20,7 @@ pub struct Enrolled {
     pub machine_id: i64,
     pub name: String,
     pub machine_role: MachineRole,
+    #[serde(flatten, with = "person")]
     pub person_role: PersonRole,
     /// The team's admin key, checked against the invitation's fingerprint.
     /// Every manifest must be signed by it (phase 2).

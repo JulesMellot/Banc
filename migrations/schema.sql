@@ -176,13 +176,13 @@ CREATE TABLE events (
 
 CREATE INDEX events_at ON events (at);
 
-CREATE TABLE invites (
+CREATE TABLE "invites" (
     id INTEGER PRIMARY KEY,
     -- BLAKE3 of the token.
     token_hash BLOB NOT NULL UNIQUE,
     -- Who the invitation is for, shown in the admin.
     user_name TEXT NOT NULL,
-    person_role TEXT NOT NULL CHECK (person_role IN ('admin', 'editor', 'colorist')),
+    person_role TEXT NOT NULL CHECK (person_role IN ('admin', 'editor', 'colorist', 'camera')),
     machine_role TEXT NOT NULL CHECK (machine_role IN ('workstation', 'depot', 'render')),
     -- Admin key the invitation was made for (its fingerprint is in the link).
     admin_public_key BLOB NOT NULL,
@@ -201,7 +201,7 @@ CREATE TABLE machine_packages (
     reported_at INTEGER NOT NULL
 );
 
-CREATE TABLE machines (
+CREATE TABLE "machines" (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     -- Ed25519 key, also the iroh identifier.
@@ -210,7 +210,7 @@ CREATE TABLE machines (
     arch TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('workstation', 'depot', 'render')),
     user_name TEXT NOT NULL,
-    person_role TEXT NOT NULL CHECK (person_role IN ('admin', 'editor', 'colorist')),
+    person_role TEXT NOT NULL CHECK (person_role IN ('admin', 'editor', 'colorist', 'camera')),
     enrolled_at INTEGER NOT NULL,
     last_seen_at INTEGER,
     agent_version TEXT NOT NULL,
@@ -220,9 +220,10 @@ CREATE TABLE machines (
     resolve_version TEXT,
     -- Last inventory received, as JSON.
     last_report TEXT,
-    revoked_at INTEGER
-, numbered_folders INTEGER NOT NULL DEFAULT 0
-    CHECK (numbered_folders IN (0, 1)));
+    revoked_at INTEGER,
+    numbered_folders INTEGER NOT NULL DEFAULT 0
+        CHECK (numbered_folders IN (0, 1))
+);
 
 CREATE TABLE manifest_draft (
     id INTEGER PRIMARY KEY CHECK (id = 1),

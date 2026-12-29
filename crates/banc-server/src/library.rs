@@ -155,13 +155,13 @@ pub async fn became_available(library: &mut Option<watch::Receiver<bool>>) {
     std::future::pending().await
 }
 
-/// The answer to a machine that is still in the team. A depot does not run
-/// Resolve: it has no use for the password.
+/// The answer to a machine that is still in the team. A depot and a
+/// camera assistant do not run Resolve: they have no use for the password.
 pub(crate) fn password(state: &AppState, machine: &MachineRow) -> Reply {
     let Some(library) = &state.library else {
         return Reply::Refused;
     };
-    if machine.role == MachineRole::Depot || !library.is_offered() {
+    if machine.role == MachineRole::Depot || machine.is_camera() || !library.is_offered() {
         return Reply::Refused;
     }
     match library.password() {

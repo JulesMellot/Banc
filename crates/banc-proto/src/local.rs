@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::direct::{Outside, Way};
 use crate::keys::{Fingerprint, PublicKey};
-use crate::machine::{Inventory, MachineRole, PersonRole};
+use crate::machine::{person, Inventory, MachineRole, PersonRole};
 use crate::packages::WorkstationReport;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -558,6 +558,7 @@ pub struct Enrollment {
     pub machine_id: i64,
     pub name: String,
     pub machine_role: MachineRole,
+    #[serde(flatten, with = "person")]
     pub person_role: PersonRole,
     pub admin_fingerprint: Fingerprint,
     pub connection: Connection,

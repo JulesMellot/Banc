@@ -44,7 +44,7 @@ use banc_platform::secrets::SecretStore;
 use banc_proto::enroll::EnrollResponse;
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{AgentStatus, Connection as ConnectionState, Enrollment, TunnelState};
-use banc_proto::machine::{Inventory, MachineRole, Storage};
+use banc_proto::machine::{Inventory, MachineRole, PersonRole, Storage};
 use banc_proto::packages::WorkstationReport;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayUrl};
@@ -289,6 +289,42 @@ impl Shared {
             .borrow()
             .as_ref()
             .map(|(enrolled, _)| enrolled.clone())
+    }
+
+    /// Whether a camera assistant works here: nothing of Resolve is asked.
+    pub fn is_camera(&self) -> bool {
+        self.enrolled().is_some_and(|enrolled| {
+            enrolled.machine_role == MachineRole::Workstation
+                && enrolled.person_role == PersonRole::Camera
+        })
+    }
+
+    /// The role that the server gives to the person here, kept for the next
+    /// start. It says what is shown and asked, and never deletes anything: it
+    /// comes unsigned. An older server says nothing, and a later one may name
+    /// a role that this version does not know: the last one stays.
+    fn person_is(&self, role: Option<&str>) {
+        let Some(role) = role.and_then(|role| role.parse::<PersonRole>().ok()) else {
+            return;
+        };
+        let mut changed = None;
+        // Without telling the watchers, who would connect again.
+        self.enrollment.send_if_modified(|current| {
+            if let Some((enrolled, _)) = current {
+                if enrolled.person_role != role {
+                    enrolled.person_role = role;
+                    changed = Some(enrolled.clone());
+                }
+            }
+            false
+        });
+        let Some(enrolled) = changed else { return };
+        tracing::info!(name: "person_role_changed", "role of the person here: {role}");
+        if let Err(error) = state::save(&self.state_dir, &enrolled) {
+            // The server says it again at the next connection.
+            tracing::warn!(name: "state_not_saved", "role not saved: {error}");
+        }
+        self.package_wake.notify_one();
     }
 
     pub fn set_connection(&self, state: ConnectionState) {

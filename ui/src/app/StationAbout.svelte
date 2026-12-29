@@ -1,6 +1,6 @@
 <!-- What identifies this workstation, for whoever helps from afar. -->
 <script lang="ts">
-  import type { AgentStatus } from '../lib/agent';
+  import { personOf, type AgentStatus } from '../lib/agent';
   import { t } from '../lib/i18n';
   import { wayText, whyKey } from '../lib/link';
 
@@ -36,7 +36,7 @@
     <dd>{enrollment.server}</dd>
     <dt>{t('workstation.role')}</dt>
     <dd>
-      {t(`person_role.${enrollment.person_role}`)}, {t(`machine_role.${enrollment.machine_role}`)}
+      {t(`person_role.${personOf(enrollment)}`)}, {t(`machine_role.${enrollment.machine_role}`)}
     </dd>
     <dt>{t('workstation.system')}</dt>
     <dd>{status.inventory.os_version}</dd>

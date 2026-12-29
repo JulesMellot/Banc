@@ -13,6 +13,8 @@
     type OpenProgress,
     type Silence,
     type FolderProgress,
+    mayRetire,
+    personOf,
   } from '../lib/agent';
   import type { Project } from '../lib/api';
   import { errorMessage } from '../lib/format';
@@ -505,7 +507,7 @@
                     {projects}
                     {project}
                     me={enrollment.machine_id}
-                    mayRetire={enrollment.person_role !== 'colorist'}
+                    mayRetire={mayRetire(personOf(enrollment))}
                     {resolveOpen}
                     resolveHere={(status?.inventory.resolve ?? null) !== null}
                     shown={now.name === 'project' && now.id === id && !replaying}
@@ -545,7 +547,7 @@
               {renders}
               projects={projects.list ?? []}
               me={enrollment.machine_id}
-              admin={enrollment.person_role === 'admin'}
+              admin={personOf(enrollment) === 'admin'}
               renderMachine={enrollment.machine_role === 'render'}
             />
           {:else if now.name === 'sign'}

@@ -458,6 +458,22 @@ fn who_may_cancel() {
 }
 
 #[test]
+fn a_camera_assistant_neither_asks_for_a_render_nor_makes_one() {
+    let mut queue = Queue::new();
+    let job = queue.ask(PAUL, queue.order());
+    let camera = "UPDATE machines SET person_role = 'camera' WHERE id = 1";
+    queue.studio.db.execute(camera, []).unwrap();
+    let not_allowed = Reply::Refused {
+        reason: Refusal::NotAllowed,
+    };
+    let order = queue.order();
+    assert_eq!(queue.send(PAUL, Request::Ask { order }), not_allowed);
+    // What they asked for before stays theirs.
+    let cancelled = job_of(queue.send(PAUL, Request::Cancel { job }));
+    assert_eq!(cancelled.state, State::Cancelled);
+}
+
+#[test]
 fn orders_that_are_refused() {
     let mut queue = Queue::new();
     let refusal = |reason| Reply::Refused { reason };

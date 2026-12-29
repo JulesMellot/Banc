@@ -1,7 +1,13 @@
 <!-- An invitation, for a person or for the NAS. Its link is shown once. -->
 <script lang="ts">
   import Fold from '../app/Fold.svelte';
-  import { api, type InviteCreated, type MachineRole, type PersonRole } from '../lib/api';
+  import {
+    api,
+    PERSON_ROLES,
+    type InviteCreated,
+    type MachineRole,
+    type PersonRole,
+  } from '../lib/api';
   import { t } from '../lib/i18n';
   import { hrefOf } from '../lib/routes';
   import { whenText } from '../lib/when';
@@ -10,7 +16,6 @@
 
   let { team, nas }: { team: Team; nas: boolean } = $props();
 
-  const ROLES: PersonRole[] = ['editor', 'colorist', 'admin'];
   const MACHINES: MachineRole[] = ['workstation', 'render'];
 
   // svelte-ignore state_referenced_locally
@@ -99,7 +104,9 @@
       <label>
         {t('invites.person_role')}
         <select bind:value={role}>
-          {#each ROLES as one (one)}<option value={one}>{t(`person_role.${one}`)}</option>{/each}
+          {#each PERSON_ROLES as one (one)}<option value={one}>
+              {t(`person_role.${one}`)}
+            </option>{/each}
         </select>
         <small>{t(`invites.role.${role}`)}</small>
       </label>

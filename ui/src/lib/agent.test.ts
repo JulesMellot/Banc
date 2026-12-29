@@ -9,6 +9,7 @@ import {
   handOverNotes,
   isOlder,
   libraryMayChange,
+  mayRetire,
   libraryOffered,
   needsPerson,
   nextLibraryStep,
@@ -21,6 +22,7 @@ import {
   openNotes,
   openProgress,
   notReceived,
+  personOf,
   consolidationGroups,
   jobState,
   machineState,
@@ -763,5 +765,32 @@ describe('handOverNotes', () => {
       'leave.for_absent_depot',
     ]);
     expect(keys(notes('ready', { depot: true, for_depot: some }))).toContain('leave.for_depot');
+  });
+});
+
+describe('who works here', () => {
+  const enrollment = {
+    server: 'https://banc.example.com',
+    machine_id: 3,
+    name: 'Station 3',
+    machine_role: 'workstation',
+    admin_fingerprint: 'abc',
+    connection: 'connected',
+  } as const;
+
+  it('reads a role that older versions take for another', () => {
+    const of = (person_role: 'admin' | 'editor' | 'colorist', person_role_exact?: string) =>
+      personOf({ ...enrollment, person_role, person_role_exact });
+    expect(of('admin')).toBe('admin');
+    expect(of('editor', 'camera')).toBe('camera');
+    // From a later Banc.
+    expect(of('editor', 'pilot')).toBe('editor');
+  });
+
+  it('leaves the files of the team to editors and admins', () => {
+    expect((['admin', 'editor', 'colorist', 'camera'] as const).filter(mayRetire)).toEqual([
+      'admin',
+      'editor',
+    ]);
   });
 });

@@ -158,6 +158,7 @@ pub fn checks(facts: &Facts) -> Vec<Check> {
         .as_ref()
         .and_then(|status| status.enrollment.as_ref())
         .is_some_and(|enrollment| enrollment.machine_role == MachineRole::Depot);
+    let camera = facts.status.as_ref().is_some_and(status::is_camera);
     checks.extend(versions(facts, depot));
     let Some(status) = &facts.status else {
         checks.push(log_files(facts));
@@ -168,10 +169,15 @@ pub fn checks(facts: &Facts) -> Vec<Check> {
     if !depot {
         checks.push(helper(facts));
         checks.push(disk(status));
-        checks.push(resolve(status));
+        if !camera {
+            checks.push(resolve(status));
+        }
         checks.extend(packages(status));
-        checks.push(library(status));
-        checks.push(python(facts));
+        // Python is only there to talk to Resolve.
+        if !camera {
+            checks.push(library(status));
+            checks.push(python(facts));
+        }
     }
     checks.push(update(status));
     checks.push(log_files(facts));
@@ -485,6 +491,7 @@ fn log_files(facts: &Facts) -> Check {
 #[cfg(test)]
 mod tests {
     use banc_proto::local::TunnelState;
+    use banc_proto::machine::PersonRole;
 
     use super::*;
     use crate::status::tests::healthy;
@@ -584,6 +591,24 @@ mod tests {
             for check in bad {
                 assert!(check.hint.is_some(), "{check:?}");
             }
+        }
+    }
+
+    #[test]
+    fn nothing_of_resolve_is_asked_of_a_camera_assistant() {
+        let mut facts = facts();
+        facts.python = None;
+        let status = facts.status.as_mut().unwrap();
+        status.inventory.resolve = None;
+        status.tunnel = TunnelState::PortTaken;
+        status.enrollment.as_mut().unwrap().person_role = PersonRole::Camera;
+        let checks = checks(&facts);
+        assert!(
+            checks.iter().all(|check| check.mark == Mark::Ok),
+            "{checks:#?}"
+        );
+        for name in ["Resolve", "Library", "Python"] {
+            assert!(checks.iter().all(|check| check.name != name), "{name}");
         }
     }
 
