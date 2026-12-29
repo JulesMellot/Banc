@@ -48,7 +48,7 @@
     "id": "panasonic",
     "name": "Panasonic",
     "models": "Lumix GH7, S5II, VariCam, P2",
-    "source": "Manuals of the DC-GH7 and DC-S5M2, 'Proxy Recording': same file name, folder xxx_PRXY, on card slot 2.",
+    "source": "Manuals of the DC-GH7 and DC-S5M2, 'Proxy Recording': same file name, folder xxx_PRXY, on card slot 2. Banc links them when both are on the card that it copies.",
     "unconfirmed": "The proxy folder of the 'CINE Style' names, which ends with S. The extension of the proxy is not in the manual.",
     "folders": [
       { "name": "dcim" },

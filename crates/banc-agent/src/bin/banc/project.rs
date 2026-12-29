@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::args::{Card, Options};
 use crate::child::{part, Call, Ended, Program};
 use crate::out::{self, count, size, Exit};
-use crate::{service, text};
+use crate::{proxies, service, text};
 
 pub fn agent(options: &Options, args: &[&str]) -> Call {
     Call::new(Program::Agent, options).args(args)
@@ -128,16 +128,16 @@ fn project_table(projects: &Vec<Project>) -> String {
         .to_vec()];
     for project in projects {
         let state = match (project.erased, project.archived_at) {
-            (true, _) => "erased",
-            (false, Some(_)) => "archived",
-            _ => "",
+            (true, _) => "erased".to_owned(),
+            (false, Some(_)) => "archived".to_owned(),
+            _ => proxies::left(project.on_proxies).unwrap_or_default(),
         };
         rows.push(vec![
             title(project),
             project.files.to_string(),
             size(project.bytes),
             format!("{} of {}", project.at_depot, project.files),
-            state.to_owned(),
+            state,
         ]);
     }
     out::table(&rows)
@@ -1147,6 +1147,10 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with("archived"));
+        let mut small = projects[0].clone();
+        (small.archived_at, small.on_proxies) = (None, 2);
+        let text = project_table(&vec![small]);
+        assert!(text.ends_with("2 clips still on their proxies"), "{text}");
         let one = |project| Presence {
             project,
             machine_id: 1,

@@ -11,17 +11,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 use std::time::SystemTime;
 
+use banc_proto::folders::PROXY;
+use banc_proto::proxies::is_movie;
 use serde::Deserialize;
 
-use super::consolidate::{CAMERA, VIDEO};
 use super::Stamp;
 pub use listing::of as listing;
 pub use names::Named;
 use names::Pattern;
 
-/// Where Resolve looks for the proxy of a clip by itself, under the name of
-/// the clip.
-const PROXY: &str = "Proxy";
 /// A shooting day ends at 4:00 on the clock of the camera.
 const NIGHT: u16 = 4;
 
@@ -104,7 +102,8 @@ struct Rule {
     /// rule is too common.
     #[serde(default)]
     named: bool,
-    /// The originals may be on the other card of the camera.
+    /// The originals may be on the other card of the camera. Banc does not
+    /// link two cards.
     #[serde(default)]
     other_card: bool,
 }
@@ -201,10 +200,6 @@ pub fn called_in(name: &str) -> Option<String> {
     Some(word.to_uppercase())
 }
 
-fn is_clip(extension: &str) -> bool {
-    CAMERAS.iter().any(|camera| has(&camera.clips, extension))
-}
-
 /// Whether this file at the top of a card is a clip of a camera that makes no
 /// folder.
 pub fn is_clip_at_top(path: &str) -> bool {
@@ -271,7 +266,7 @@ pub(super) fn date_of(path: &str, stamp: Stamp) -> Option<i64> {
 pub struct Places {
     /// By their path on the card. A file that is not there keeps its own.
     pub moved: BTreeMap<String, String>,
-    /// They look like proxies, and Banc cannot tell of which clip. They stay
+    /// They look like proxies, and Banc cannot tell of which clip of this card. They stay
     /// where the camera put them.
     pub unsure: Vec<String>,
 }
@@ -289,9 +284,9 @@ impl<'a> Listing<'a> {
         let mut folders = BTreeMap::new();
         let mut clips: BTreeMap<_, Vec<&str>> = BTreeMap::new();
         for path in paths {
-            let (stem, end) = parts(path);
+            let stem = parts(path).0;
             let mut folder = split(path).0;
-            if VIDEO.contains(&&*end) || CAMERA.contains(&&*end) || is_clip(&end) {
+            if is_movie(path) {
                 let key = (folder.to_lowercase(), stem.to_lowercase());
                 clips.entry(key).or_default().push(path);
             }
@@ -357,7 +352,9 @@ fn original_of(rule: &Rule, stem: &str) -> Option<String> {
 }
 
 /// Puts each proxy that the camera made in `Proxy/`, beside its original and
-/// under its name. Pure, and the same for the same list of names.
+/// under its name: where Resolve looks by itself, and where
+/// [`banc_proto::proxies`] pairs them. One whose original is not on this card
+/// stays: in `Proxy/` it would pass for the proxy of a rush that comes later. Pure, and the same for the same list of names.
 pub fn places<'a>(paths: impl Iterator<Item = &'a str>) -> Places {
     let mut paths: Vec<&str> = paths.collect();
     paths.sort_unstable();
@@ -371,8 +368,8 @@ fn places_with(cameras: &[Camera], paths: &[&str]) -> Places {
         let (stem, end) = parts(path);
         let folder = split(path).0;
         let mut found: BTreeSet<&str> = BTreeSet::new();
-        // Of a proxy whose original may be on another card.
-        let mut alone = None;
+        // Its original may be on the other card of the camera.
+        let mut alone = false;
         for camera in cameras {
             for rule in camera.proxies.iter().filter(|r| has(&r.extensions, &end)) {
                 let Some(name) = original_of(rule, stem) else {
@@ -380,7 +377,7 @@ fn places_with(cameras: &[Camera], paths: &[&str]) -> Places {
                 };
                 let folders = listing.folders_of(rule, folder);
                 if rule.other_card && (!folders.is_empty() || in_proxies(rule, folder)) {
-                    alone.get_or_insert_with(|| name.clone());
+                    alone = true;
                 }
                 for folder in folders {
                     found.extend(listing.clips(folder, &name).filter(|clip| {
@@ -393,24 +390,22 @@ fn places_with(cameras: &[Camera], paths: &[&str]) -> Places {
             }
         }
         let extension = split(path).1.rsplit_once('.').map_or("", |(_, end)| end);
-        let target = match (found.len(), found.first(), alone) {
-            (1, Some(original), _) => {
-                let (at, stem) = (split(original).0, parts(original).0);
-                // Another clip of this name wants the same proxy.
-                let twins = listing.clips(at, stem).filter(|clip| clip != path);
-                if twins.count() > 1 {
-                    places.unsure.push((*path).to_owned());
-                    continue;
-                }
-                format!("{}/{stem}.{extension}", listing.proxies_in(at))
-            }
-            (0, _, Some(name)) => format!("{}/{name}.{extension}", listing.proxies_in(folder)),
-            (0, ..) => continue,
+        let original = match found.first() {
+            Some(original) if found.len() == 1 => *original,
+            None if !alone => continue,
             _ => {
                 places.unsure.push((*path).to_owned());
                 continue;
             }
         };
+        let (at, stem) = (split(original).0, parts(original).0);
+        // Another clip of this name wants the same proxy.
+        let twins = listing.clips(at, stem).filter(|clip| clip != path);
+        if twins.count() > 1 {
+            places.unsure.push((*path).to_owned());
+            continue;
+        }
+        let target = format!("{}/{stem}.{extension}", listing.proxies_in(at));
         if target != *path {
             places.moved.insert((*path).to_owned(), target);
         }

@@ -1,6 +1,9 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use banc_proto::folders::Layout;
+use banc_proto::proxies::{key_of_original, key_of_proxy};
+
 use super::super::sort::{sort, Days, Dropped, Kind};
 use super::*;
 
@@ -23,6 +26,7 @@ struct Sample {
     date: Option<String>,
     files: Vec<String>,
     moved: BTreeMap<String, String>,
+    unsure: Vec<String>,
 }
 
 impl Sample {
@@ -50,7 +54,12 @@ impl Sample {
             date: said("date:"),
             files: Vec::new(),
             moved: BTreeMap::new(),
+            unsure: Vec::new(),
         };
+        let unsure = list
+            .lines()
+            .filter_map(|line| line.strip_prefix(listing::UNSURE));
+        sample.unsure.extend(unsure.map(str::to_owned));
         for line in list
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -80,6 +89,7 @@ fn a_listing_is_a_sample() {
         let again = Sample::of(&listed);
         assert_eq!(again.camera, sample.camera, "{}", camera.id);
         assert_eq!((again.date, again.moved), (sample.date, sample.moved));
+        assert_eq!(again.unsure, sample.unsure);
         assert_eq!(again.files.len(), sample.files.len());
     }
     let odd = listing::write(BTreeMap::from([("a\nb\tc.mov".to_owned(), stamp(NOON))]));
@@ -159,7 +169,18 @@ fn every_entry_reads_its_sample() {
 
         let places = places(paths());
         assert_eq!(places.moved, sample.moved, "{id}");
-        assert_eq!(places.unsure, [""; 0], "{id}");
+        assert_eq!(places.unsure, sample.unsure, "{id}");
+        // The team pairs each of them with the original that is there.
+        let layout = Layout::Numbered;
+        let there = |path: &str| format!("01_RUSHES/D01/CAM_A/CARD_01/{path}");
+        let originals: BTreeSet<_> = paths()
+            .filter(|path| !places.moved.contains_key(*path))
+            .filter_map(|path| key_of_original(layout, &there(path)))
+            .collect();
+        for target in places.moved.values() {
+            let key = key_of_proxy(layout, &there(target)).unwrap();
+            assert!(originals.contains(&key), "{id}: {target}");
+        }
     }
 }
 

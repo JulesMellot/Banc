@@ -52,6 +52,8 @@ pub fn blocked(reason: &str, detail: &[String]) -> String {
         "bins_held" => return format!("Someone else holds these bins: {with}. Banc tries again while the project is open."),
         "settling" => "Some files just came, and may still change. Banc brings them in a few minutes later.",
         "colleague_imports" => return format!("{with} is adding files to this project in Resolve. Try again in a few minutes."),
+        "originals_refused" => "Resolve did not let Banc give the clips their originals. Someone else may hold these bins. Banc tries again while the project is open.",
+        "on_proxies" => return format!("Clips of this timeline are still on their proxies: {with}. Wait until Banc gave them their originals: `banc proxies <project>`."),
         "interrupted" => "The import was cut. Try again.",
         "other_project" => "This project is not the one open in Resolve. Open it, then try again.",
         "resolve_dialog" => "Resolve seems to wait for an answer to a message. Look at Resolve and answer it, then try again.",

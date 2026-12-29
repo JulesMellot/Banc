@@ -93,6 +93,7 @@ pub async fn refile(socket: &Path, volume: &Path, project: &Project) -> Result<V
                 hash: version.hash,
                 base: 0,
                 timeline: None,
+                on_proxies: None,
                 by_hand: true,
                 in_resolve: false,
             };

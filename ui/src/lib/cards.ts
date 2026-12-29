@@ -1,8 +1,9 @@
 // The cards of a camera: one plain answer each, may it be formatted or not.
-import type { Ingest, IngestProgress, Message } from './agent';
+import type { CardQuestion, Ingest, IngestProgress, Message } from './agent';
 import { cardNumber } from './folders';
 import { reasonText } from './format';
 import type { MessageKey } from './i18n';
+import { fileSize } from './manifest';
 
 export function cardName(card: Pick<Ingest, 'camera' | 'folder'>): Message {
   const number = cardNumber(card.folder);
@@ -47,8 +48,10 @@ function wholeAnswer(card: Ingest, progress: IngestProgress | null): Answer {
     // Nothing is wrong, and the card may still be the second copy.
     case 'freed':
       return { text: { key: 'ingest.answer.freed' }, level: 'warn', percent: null };
-    default:
-      return { text: { key: 'ingest.answer.waiting' }, level: 'warn', percent: null };
+    default: {
+      const key = (card.held ?? 0) > 0 ? 'ingest.answer.held' : 'ingest.answer.waiting';
+      return { text: { key }, level: 'warn', percent: null };
+    }
   }
 }
 
@@ -97,4 +100,45 @@ export function cardDays(cards: Ingest[]): { day: number; cards: Ingest[] }[] {
     days.set(card.day, [...(days.get(card.day) ?? []), card]);
   }
   return [...days].map(([day, cards]) => ({ day, cards }));
+}
+
+/** How far the proxies of the camera and the rushes are, while it matters. */
+export function cardSteps(card: Ingest): Message[] {
+  const proxies = card.proxies;
+  if (!proxies || proxies.files === 0 || !['copying', 'waiting'].includes(card.state)) {
+    return [];
+  }
+  const step = (what: 'proxies' | 'rushes', done: number, files: number): Message => ({
+    key: done >= files ? `ingest.${what}.done` : `ingest.${what}`,
+    values: { done, files },
+  });
+  const rushes = card.files - proxies.files;
+  return [
+    step('proxies', proxies.at_depot, proxies.files),
+    ...(rushes > 0 ? [step('rushes', card.at_depot - proxies.at_depot, rushes)] : []),
+  ];
+}
+
+/** The rushes that wait for a person, over all the cards. */
+export function heldBack(cards: Ingest[]): Message | null {
+  const n = cards.reduce((sum, card) => sum + (card.held ?? 0), 0);
+  const bytes = cards.reduce((sum, card) => sum + (card.held_bytes ?? 0), 0);
+  return n > 0 ? { key: 'ingest.held', values: { n, size: fileSize(bytes) } } : null;
+}
+
+/** A card may change place while the team has nothing of it. */
+export function mayMove(card: Ingest): boolean {
+  return card.published === 0 && ['waiting', 'interrupted', 'stopped'].includes(card.state);
+}
+
+/** What Banc asks before it copies: one sentence, whatever is unknown. */
+export function questionText(question: CardQuestion): Message {
+  if (!question.is_card) {
+    return {
+      key: 'ingest.ask.whole',
+      values: { files: question.files, size: fileSize(question.bytes) },
+    };
+  }
+  if (question.camera_known) return { key: 'ingest.ask.day' };
+  return { key: question.day_known ? 'ingest.ask.camera' : 'ingest.ask.both' };
 }

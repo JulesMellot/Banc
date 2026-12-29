@@ -26,6 +26,7 @@ impl Bench {
                 archived_at: None,
                 erased: false,
                 layout: Default::default(),
+                on_proxies: 0,
             },
         };
         fs::create_dir(bench.volume()).unwrap();

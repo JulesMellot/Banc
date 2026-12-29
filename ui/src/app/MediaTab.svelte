@@ -18,6 +18,7 @@
     media,
     atNas,
     resolveOpen,
+    resolveHere,
     dropped,
     shown,
   }: {
@@ -27,6 +28,8 @@
     media: Media | null;
     atNas: boolean;
     resolveOpen: boolean;
+    /** Installed on this workstation. */
+    resolveHere: boolean;
     /** What was last dropped on the window. */
     dropped: { paths: string[] } | null;
     shown: boolean;
@@ -44,6 +47,12 @@
   let originals = $state(0);
   /** Files were copied: the cards and Resolve have something new. */
   let copies = $state(0);
+
+  /** Dropped on the window, or chosen as a card and more than that. */
+  let given = $state.raw<{ paths: string[] } | null>(null);
+  $effect(() => {
+    if (dropped) given = dropped;
+  });
 
   const refresh = () => void projects.load().then(() => projects.lookAtMedia(project));
 </script>
@@ -76,10 +85,25 @@
   {/key}
 {/if}
 
+<Cards
+  {banc}
+  project={project.name}
+  now={projects.now}
+  {shown}
+  {copies}
+  main={!resolveHere}
+  onSort={(source) => (given = { paths: [source] })}
+  withDisk={(then) => projects.withDisk(project, then)}
+  onSend={() => void projects.sync(project)}
+  onPublished={() => {
+    copies += 1;
+    refresh();
+  }}
+/>
 <Arrivals
   {banc}
   project={project.name}
-  {dropped}
+  dropped={given}
   {shown}
   withDisk={(then) => projects.withDisk(project, then)}
   onCopied={() => {
@@ -88,19 +112,14 @@
   }}
   onSend={() => void projects.sync(project)}
 />
-<Cards
-  {banc}
-  project={project.name}
-  now={projects.now}
-  {shown}
-  {copies}
-  withDisk={(then) => projects.withDisk(project, then)}
-  onSend={() => void projects.sync(project)}
-  onPublished={() => {
-    copies += 1;
-    refresh();
-  }}
-/>
 {#if here}
-  <Rushes {banc} project={project.name} {resolveOpen} now={projects.now} {shown} {copies} />
+  <Rushes
+    {banc}
+    project={project.name}
+    onProxies={project.on_proxies}
+    {resolveOpen}
+    now={projects.now}
+    {shown}
+    {copies}
+  />
 {/if}

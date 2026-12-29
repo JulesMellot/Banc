@@ -15,6 +15,7 @@
   import { bringing } from '../lib/bringing';
   import { duration, errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { onProxies as linksOf } from '../lib/on-proxies';
   import { fileSize } from '../lib/manifest';
   import { whenText } from '../lib/when';
   import Listing from './Listing.svelte';
@@ -26,6 +27,7 @@
   let {
     banc,
     project,
+    onProxies,
     resolveOpen,
     now,
     shown,
@@ -33,6 +35,8 @@
   }: {
     banc: Commands;
     project: string;
+    /** Clips that wait for their originals, for the whole team. */
+    onProxies: number | undefined;
     resolveOpen: boolean;
     now: number;
     shown: boolean;
@@ -49,6 +53,8 @@
   const run = $derived(known?.run ?? null);
   const running = $derived(known?.running ?? false);
   const importing = $derived(known?.importing ?? false);
+  const linking = $derived(known?.linking ?? false);
+  const small = $derived(linksOf(onProxies, known));
   const imported = $derived(known?.import?.at ? known.import : null);
   const files = $derived(bringing(known, resolveOpen));
   const blocked = $derived(block === null ? null : rushesBlock(block.reason, block.detail));
@@ -106,7 +112,7 @@
     let count = 0;
     const timer = setInterval(() => {
       count += 1;
-      const isBusy = running || importing || working;
+      const isBusy = running || importing || linking || working;
       if (shown && (isBusy || (resolveOpen && count % QUIET_LOOKS === 0))) {
         void look();
       }
@@ -123,7 +129,7 @@
 
 <div class="part">
   <h3>{t('rushes.title')}</h3>
-  {#if running || importing}
+  {#if running || importing || linking}
     <button onclick={() => does('stop')} disabled={known?.stopping}>
       {t(known?.stopping ? 'rushes.stopping' : 'rushes.stop')}
     </button>
@@ -160,12 +166,17 @@
     <progress max={known.import.total} value={known.import.done} aria-label={t('rushes.title')}
     ></progress>
     <p class="muted">{t('rushes.importing.background')}</p>
+  {:else if linking && known?.import?.links}
+    {@const { tried, total } = known.import.links}
+    <p>{t('rushes.linking', { tried, total })}</p>
+    <progress max={total} value={tried} aria-label={t('rushes.title')}></progress>
+    <p class="muted">{t('rushes.importing.background')}</p>
   {:else}
     <p class="muted">{t(resolveOpen ? 'rushes.intro' : 'rushes.need_resolve')}</p>
   {/if}
 
   {#if files?.line}<p class={files.level}>{t(files.line.key, files.line.values)}</p>{/if}
-  {#if working && !running && !importing}<p>{t('rushes.working')}</p>{/if}
+  {#if working && !running && !importing && !linking}<p>{t('rushes.working')}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if blocked}<p role="alert">{t(blocked.key, blocked.values)}</p>{/if}
 
@@ -183,6 +194,21 @@
       <button class="link" onclick={() => does('stop')} disabled={working || !resolveOpen}>
         {t('rushes.tidy')}
       </button>
+    </div>
+  {/if}
+
+  {#if small.line}<p class="muted">{t(small.line.key, small.line.values)}</p>{/if}
+  {#if small.groups.length > 0 || small.stopped}
+    <div class={small.ask ? 'note' : 'stack'}>
+      {#if small.stopped}<p role="alert">{t('rushes.links_stopped')}</p>{/if}
+      {@render groups(small.groups)}
+      {#if small.ask}
+        <div class="actions">
+          <button onclick={() => does('link')} disabled={working || running || !resolveOpen}>
+            {t('rushes.link_anyway')}
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
 

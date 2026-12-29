@@ -68,13 +68,22 @@ pub struct Item {
     /// A person agreed to copy it, whatever its size.
     #[serde(default)]
     pub agreed: bool,
-    /// Of a render.
-    #[serde(default)]
-    pub timeline: Option<String>,
+    #[serde(flatten)]
+    pub render: Render,
     /// Where it goes in the project, for a file whose type does not tell: a
     /// proxy goes beside its original.
     #[serde(default)]
     pub folder: Option<String>,
+}
+
+/// What is known of the file of a render.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Render {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
+    /// How many of its clips were on their proxies. `None`: nobody looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_proxies: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -210,9 +219,8 @@ struct Copy {
     /// It reached the team. From then on it lives its own life: a new
     /// revision of it is still the file of this source.
     published: bool,
-    /// Of a render.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    timeline: Option<String>,
+    #[serde(flatten)]
+    render: Render,
 }
 
 /// By path of the source, in a file of [`folder`].
@@ -278,14 +286,14 @@ pub(super) fn from_resolve(root: &Path) -> impl Iterator<Item = (String, Hash)> 
     copies.map(|copy| (copy.target, copy.hash))
 }
 
-/// The timeline of an export about to be published, if Banc saw its render.
-pub(super) fn timeline_of(root: &Path, layout: Layout, path: &str, hash: Hash) -> Option<String> {
+/// What Banc saw of the render of an export about to be published.
+pub(super) fn render_of(root: &Path, layout: Layout, path: &str, hash: Hash) -> Render {
     if layout.class_of(path) != Class::Export {
-        return None;
+        return Render::default();
     }
     let mut copies = Copies::load(root, EXPORTS).all.into_values();
-    let copy = copies.find(|copy| copy.target == path && copy.hash == hash)?;
-    copy.timeline
+    let copy = copies.find(|copy| copy.target == path && copy.hash == hash);
+    copy.map(|copy| copy.render).unwrap_or_default()
 }
 
 // --------------------------------------------------------------- the source
@@ -632,7 +640,7 @@ impl Work<'_> {
         source: &Path,
         stamp: Stamp,
         folder: &str,
-        timeline: Option<String>,
+        render: Render,
     ) -> Result<String, Delay> {
         let available = banc_platform::fs::available_space(self.root).map_err(|_| Delay::Disk)?;
         if !fits(stamp.size, available) {
@@ -650,7 +658,7 @@ impl Work<'_> {
             target: target.clone(),
             placed: Stamp::of(&full).map_err(|_| Delay::Disk)?,
             published: false,
-            timeline,
+            render,
         };
         self.remember(raw, copy)?;
         Ok(target)
@@ -671,7 +679,7 @@ impl Work<'_> {
         source: Stamp,
         path: &Path,
         relative: &str,
-        timeline: Option<String>,
+        render: Render,
     ) -> Result<String, Delay> {
         let stamp = Stamp::of(path).map_err(|_| Delay::Unreadable)?;
         let hash = hash_of(path).map_err(|_| Delay::Unreadable)?;
@@ -684,7 +692,7 @@ impl Work<'_> {
             target: relative.to_owned(),
             placed: stamp,
             published: false,
-            timeline,
+            render,
         };
         let team = self.index.team.iter();
         let mut team = team.filter(|(known, _)| same(known) == same(relative));
@@ -943,12 +951,12 @@ impl Work<'_> {
                 });
                 settled.then_some(()).ok_or(Delay::Busy)
             };
-            let (raw, timeline) = (&*item.path, item.timeline.clone());
+            let (raw, render) = (&*item.path, item.render.clone());
             let brought = match (outcome, look) {
                 _ if lost.contains_key(&position) => {
                     let copy = &lost[&position];
                     let at = place(self.root, &copy.target).map_err(|_| Delay::Disk);
-                    at.and_then(|at| self.adopt(raw, copy.source, &at, &copy.target, timeline))
+                    at.and_then(|at| self.adopt(raw, copy.source, &at, &copy.target, render))
                 }
                 (Some(outcome), _) => {
                     done.push(outcome);
@@ -962,7 +970,7 @@ impl Work<'_> {
                         folder,
                     },
                 ) => settled(path, *stamp)
-                    .and_then(|()| self.bring(raw, path, *stamp, folder, timeline)),
+                    .and_then(|()| self.bring(raw, path, *stamp, folder, render)),
                 (
                     None,
                     Look::Export {
@@ -971,7 +979,7 @@ impl Work<'_> {
                         relative,
                     },
                 ) => settled(path, *stamp)
-                    .and_then(|()| self.adopt(raw, *stamp, path, relative, timeline)),
+                    .and_then(|()| self.adopt(raw, *stamp, path, relative, render)),
                 (None, Look::Known(_) | Look::Linked(_)) => {
                     done.push(Outcome::Absent);
                     continue;
@@ -1041,6 +1049,7 @@ mod tests {
             archived_at: None,
             erased: false,
             layout: Layout::Numbered,
+            on_proxies: 0,
         }
     }
 

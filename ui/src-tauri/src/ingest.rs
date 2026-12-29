@@ -47,17 +47,17 @@ fn order(project: &str, source: String, day: u16, camera: &str) -> Vec<String> {
     ]
 }
 
-/// The folder that the card would go to. Changes nothing.
+/// Copies the card, with the day and the camera that Banc works out. The
+/// answer may be a question instead, or that this is no card.
 #[tauri::command]
-pub async fn ingest_plan(
+pub async fn ingest_auto(
+    app: tauri::AppHandle,
     project: String,
     source: String,
-    day: u16,
-    camera: String,
+    rushes_later: bool,
 ) -> CommandResult<Value> {
-    let mut args = order(&project, source, day, &camera);
-    args.insert(0, "--plan".to_owned());
-    run("ingest", args, "destination", |_| {}).await
+    let args = vec!["--".to_owned(), project.clone(), source];
+    copy(app, project, args, rushes_later).await
 }
 
 #[tauri::command]
@@ -67,8 +67,21 @@ pub async fn ingest_copy(
     source: String,
     day: u16,
     camera: String,
+    rushes_later: bool,
 ) -> CommandResult<Value> {
     let args = order(&project, source, day, &camera);
+    copy(app, project, args, rushes_later).await
+}
+
+async fn copy(
+    app: tauri::AppHandle,
+    project: String,
+    mut args: Vec<String>,
+    rushes_later: bool,
+) -> CommandResult<Value> {
+    if rushes_later {
+        args.insert(0, "--rushes-later".to_owned());
+    }
     let answer = run("ingest", args, "ingest", move |line| {
         let progress = json!({
             "project": project,
@@ -80,7 +93,7 @@ pub async fn ingest_copy(
     .await?;
     if answer["stopped"] == false {
         tracing::info!(name: "rushes_copied", "a card was copied");
-    } else {
+    } else if answer["question"].is_null() && answer["choose"].is_null() {
         tracing::warn!(name: "rushes_not_copied", "a card was not copied whole");
     }
     Ok(answer)
@@ -96,4 +109,24 @@ pub async fn ingest_check(project: String, seen: bool) -> CommandResult<Value> {
     }
     args.extend(["--".to_owned(), project]);
     run("ingest", args, "ingests", |_| {}).await
+}
+
+/// Sends the rushes that were held back.
+#[tauri::command]
+pub async fn ingest_send(project: String) -> CommandResult<Value> {
+    let args = ["--send-rushes", "--", &project].map(str::to_owned);
+    run("ingest", args.to_vec(), "ingest", |_| {}).await
+}
+
+/// Puts a card under another day or camera, while the team has nothing of it.
+#[tauri::command]
+pub async fn ingest_move(
+    project: String,
+    folder: String,
+    day: u16,
+    camera: String,
+) -> CommandResult<Value> {
+    let mut args = order(&project, folder, day, &camera);
+    args.insert(0, "--move".to_owned());
+    run("ingest", args, "ingest", |_| {}).await
 }

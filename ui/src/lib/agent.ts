@@ -557,6 +557,15 @@ export interface Ingest {
   left_out_total: number;
   /** No whole card: even `safe` does not allow to format. */
   loose?: boolean;
+  /** Those that the camera made, among the files. */
+  proxies?: { files: number; published: number; at_depot: number };
+  /** Rushes copied here that a person sends later. */
+  rushes_later?: boolean;
+  held?: number;
+  held_bytes?: number;
+  /** Proxies whose original is not known: left as the camera put them. */
+  unlinked?: string[];
+  unlinked_total?: number;
 }
 
 /** What to copy. */
@@ -564,6 +573,19 @@ export interface Card {
   source: string;
   day: number;
   camera: string;
+}
+
+/** What Banc cannot know of a card, with what it would say. */
+export interface CardQuestion {
+  source: string;
+  files: number;
+  bytes: number;
+  /** `false`: a camera that Banc does not know, or no card at all. */
+  is_card: boolean;
+  day: number;
+  day_known: boolean;
+  camera: string;
+  camera_known: boolean;
 }
 
 export type DropKind = 'card' | 'rushes' | 'video' | 'sound' | 'image' | 'other';
@@ -655,15 +677,23 @@ export interface Destination {
   again: boolean;
 }
 
-/** `refused`: nothing was copied. The rest is in the report of the card. */
+/** `refused`, `question` and `choose`: nothing was copied. The rest is in the
+ * report of the card. */
 export interface IngestAnswer {
-  refused: { path: string; kind: 'bad_name' | 'twins' | 'taken' }[];
+  refused?: { path: string; kind: 'bad_name' | 'twins' | 'taken' }[];
   publish_error?: string | null;
+  stopped?: boolean;
+  folder?: string;
+  question?: CardQuestion;
+  /** Not only a card: a person looks at the plan. */
+  choose?: boolean;
 }
 
 export type IngestProgress = { project: string } & (
   | { step: 'copy'; progress: SyncProgress & { percent: number } }
   | { step: 'publish'; progress: SyncProgress }
+  /** Where the card goes, before the first file. */
+  | { step: 'destination'; progress: { folder: string; again: boolean } }
 );
 
 /** An exported project, numbered by the server. */
@@ -844,7 +874,9 @@ export interface RushesState {
   stopping: boolean;
   /** Files are being put in bins, by a program of its own too. */
   importing: boolean;
-  /** A person stopped that. */
+  /** Clips on their proxies get their originals. Absent: an older helper. */
+  linking?: boolean;
+  /** A person stopped one of the two. */
   paused: boolean;
   /** The last import. */
   import: RushesImport | null;
@@ -869,7 +901,25 @@ export interface RushesImport {
   unread: ClipListing;
   /** Folders whose rushes are only on other machines. */
   elsewhere: string[];
+  /** Absent: written by an older helper. */
+  links?: OriginalLinks;
   end: { how: 'done' | 'stopped' } | { how: 'waiting'; reason: string; detail: string[] } | null;
+}
+
+/** The clips on their proxies, whose originals come later. */
+export interface OriginalLinks {
+  /** Clips, while it runs. */
+  total: number;
+  tried: number;
+  linked: number;
+  /** Originals that are not here. */
+  waiting: number;
+  /** By reason: the originals that are here, and stay out. */
+  kept: Partial<Record<string, ClipListing>>;
+  /** Graded on the picture of the proxy. */
+  graded: ClipListing;
+  /** A timeline was not as before: Banc links nothing else. */
+  stopped: boolean;
 }
 
 export interface ProxyRun {
@@ -900,7 +950,7 @@ export interface ProxyPlan {
 export type RushesAnswer =
   RushesState | ProxyPlan | { state: 'blocked'; reason: string; detail: string[] };
 
-export type RushesStep = 'import' | 'plan' | 'render' | 'stop' | 'resume';
+export type RushesStep = 'import' | 'link' | 'plan' | 'render' | 'stop' | 'resume';
 
 /** Why nothing goes on with the rushes, in words. */
 export function rushesBlock(reason: string, detail: string[] = []): Message {
@@ -1303,10 +1353,14 @@ export function commands(call: Invoke = invoke) {
     chooseDrp: () => run<string | null>('existing_choose'),
     existingProject: (name: string, step: ExistingStep, closeProject = false) =>
       run<ExistingAnswer>('existing_project', { name, step, closeProject }),
-    planCard: (project: string, card: Card) =>
-      run<Destination>('ingest_plan', { project, ...card }),
-    copyCard: (project: string, card: Card) =>
-      run<IngestAnswer>('ingest_copy', { project, ...card }),
+    /** Banc works out the day and the camera. */
+    shootCard: (project: string, source: string, rushesLater: boolean) =>
+      run<IngestAnswer>('ingest_auto', { project, source, rushesLater }),
+    copyCard: (project: string, card: Card, rushesLater: boolean) =>
+      run<IngestAnswer>('ingest_copy', { project, ...card, rushesLater }),
+    sendRushes: (project: string) => run<IngestAnswer>('ingest_send', { project }),
+    moveCard: (project: string, folder: string, day: number, camera: string) =>
+      run<IngestAnswer>('ingest_move', { project, folder, day, camera }),
     /** `seen`: someone is looking, and needs no notification. */
     checkCards: (project: string, seen: boolean) =>
       run<Ingest[]>('ingest_check', { project, seen }),

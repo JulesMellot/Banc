@@ -10,6 +10,9 @@ use super::super::sort::{sort, Days, Dropped, Kind};
 use super::super::Stamp;
 use super::{date_of, family_of, places};
 
+/// Before a proxy whose original is not known.
+pub(super) const UNSURE: &str = "# original unknown: ";
+
 pub fn of(folder: &Path) -> io::Result<String> {
     // Like the copy: what a system leaves on every disk is not there.
     let card = Card::read(folder, "")?;
@@ -63,7 +66,7 @@ pub(super) fn write(files: BTreeMap<String, Stamp>) -> String {
         text.push_str(&format!("\t{}\t{date}\n", stamp.size));
     }
     for path in &places.unsure {
-        text.push_str(&format!("# original in doubt: {}\n", plain(path)));
+        text.push_str(&format!("{UNSURE}{}\n", plain(path)));
     }
     text
 }

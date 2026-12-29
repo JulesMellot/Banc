@@ -100,6 +100,8 @@ named_enum! {
         TimelineMissing => "timeline_missing",
         PresetMissing => "preset_missing",
         OriginalsMissing => "originals_missing",
+        /// Clips are on the proxies of a camera, without their originals.
+        OnProxies => "on_proxies",
         PluginMissing => "plugin_missing",
         DiskFull => "disk_full",
         ResolveFailed => "resolve_failed",

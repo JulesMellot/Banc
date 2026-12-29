@@ -300,6 +300,14 @@ pub struct Project {
     /// first ones.
     #[serde(default, skip_serializing_if = "Layout::is_classic")]
     pub layout: Layout,
+    /// Clips of Resolve that still use their proxy as if it was the original.
+    /// 0 from an older server, which makes none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub on_proxies: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// A workstation whose Banc does not know [`Layout::Numbered`]: the server
@@ -340,6 +348,10 @@ pub struct FileSummary {
     /// rendered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<String>,
+    /// How many clips of that timeline were on their proxies when it was
+    /// rendered: a draft, whatever its name says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_proxies: Option<u32>,
     /// The cursor of the next page.
     pub change: i64,
 }
@@ -398,6 +410,10 @@ pub enum Request {
         /// not read it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeline: Option<String>,
+        /// Of an export, see [`FileSummary::on_proxies`]. An older server
+        /// does not read it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on_proxies: Option<u32>,
         /// A person synchronizes from the window, which shows what became of
         /// the file: no need to tell them again.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -509,6 +525,22 @@ pub enum Request {
         project: i64,
         paths: Vec<String>,
     },
+    /// The proxies that matter to the Media Pool, one page, after this
+    /// position: those that may become a clip, since neither they nor their
+    /// original ever had one, and those whose clip waits for its original.
+    /// An older server does not know it: no proxy becomes a clip then, for
+    /// nothing would keep its original from becoming a second one.
+    ProxyClips {
+        project: i64,
+        after: i64,
+    },
+    /// The clips made from these proxies have their original now, or are
+    /// gone, at most a page of them. The originals count as imported.
+    /// Answered with [`Reply::Noted`].
+    ProxiesReplaced {
+        project: i64,
+        paths: Vec<String>,
+    },
     /// The exports of the project that were commented on, after this one, as
     /// many as fit.
     Reviews {
@@ -530,6 +562,18 @@ pub struct Unimported {
     pub path: String,
     /// Seconds since its current content was published, by the clock of the
     /// server.
+    pub age: u32,
+    /// The cursor of the next page.
+    pub position: i64,
+}
+
+/// A proxy that is a clip of the project of Resolve, or may become one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyClip {
+    pub path: String,
+    /// Its clip waits for the original. Otherwise it has none.
+    pub clip: bool,
+    /// Seconds since that clip was made, or since the proxy was published.
     pub age: u32,
     /// The cursor of the next page.
     pub position: i64,
@@ -629,6 +673,9 @@ pub enum Reply {
     },
     NotInResolve {
         files: Vec<Unimported>,
+    },
+    ProxyClips {
+        proxies: Vec<ProxyClip>,
     },
     Reviews {
         reviews: Vec<Reviewed>,
@@ -771,6 +818,7 @@ mod tests {
             archived_at: Some(i64::MAX),
             erased: true,
             layout: Layout::Numbered,
+            on_proxies: u64::MAX,
         };
         let name = "🎬".repeat(crate::enroll::MAX_NAME_LEN);
         let behind = Behind {
@@ -813,6 +861,7 @@ mod tests {
             published_at: i64::MAX,
             retired_at: Some(i64::MAX),
             timeline: Some("é".repeat(MAX_RESOLVE_NAME / 2)),
+            on_proxies: Some(u32::MAX),
             change: i64::MAX,
         };
         let browsed = Reply::Browsed {

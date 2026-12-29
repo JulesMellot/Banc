@@ -3,7 +3,7 @@
 
 use banc_agent::files::{fetch, publish};
 use banc_agent::project::consolidate::{
-    consolidate, Delay, Item, Options as Limits, Outcome, Skip,
+    consolidate, Delay, Item, Options as Limits, Outcome, Render, Skip,
 };
 use banc_proto::project as wire;
 
@@ -35,7 +35,10 @@ impl Studio {
         let items = [Item {
             path: file.to_str().unwrap().to_owned(),
             agreed: false,
-            timeline: Some(timeline.to_owned()),
+            render: Render {
+                timeline: Some(timeline.to_owned()),
+                on_proxies: Some(2),
+            },
             folder: None,
         }];
         let socket = &self.agents[0].socket;
@@ -59,6 +62,9 @@ impl Studio {
         else {
             panic!("a list");
         };
+        // Told by the render, and kept with the timeline.
+        let seen = |f: &wire::FileSummary| f.on_proxies == f.timeline.as_ref().map(|_| 2);
+        assert!(files.iter().all(seen), "{files:?}");
         let mut files: Vec<_> = files.into_iter().map(|f| (f.path, f.timeline)).collect();
         files.sort();
         files

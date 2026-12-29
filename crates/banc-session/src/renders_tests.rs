@@ -123,9 +123,11 @@ impl Fake {
     /// What the session helper does each minute.
     fn minute(&mut self, follower: &mut Follower) {
         self.now += 60;
-        let settled = follower.settled().clone();
+        let (settled, counted) = follower.known();
+        let (settled, counted) = (settled.clone(), counted.clone());
         let watch = Watch {
             renders: Some(&settled),
+            counted: Some(&counted),
             team_project: self.known.as_deref(),
             ..Watch::default()
         };
@@ -200,7 +202,7 @@ fn a_finished_render_is_sent_once() {
     assert_eq!(fake.sent(), sent("film.mov", "j1"));
     assert_eq!(fake.stage("j1"), done());
     assert!(fake.held().is_empty());
-    assert!(follower.settled().contains("j1"), "not asked again");
+    assert!(follower.known().0.contains("j1"), "not asked again");
     assert_eq!(
         list(&fake.volume(), "Film").renders,
         [],
@@ -301,6 +303,67 @@ fn drawings_that_show_in_a_render_are_told_once() {
     fake.queue().last_mut().unwrap().timeline = "Montage j1".to_owned();
     fake.minute(&mut follower);
     assert!(told.try_recv().is_err());
+}
+
+#[test]
+fn a_render_made_from_proxies_is_told_once_and_marked() {
+    let mut fake = Fake::new();
+    let (teller, mut told) = crate::notify::channel();
+    let telling = || Follower {
+        wait: Duration::ZERO,
+        ..Follower::telling(teller.clone())
+    };
+    let project = &mut fake.bridge.world.projects[0];
+    let small = "/volume/Film/Rushes/D01/A1/Proxy/A001.mp4";
+    project.root.add_clip("c1", "A001.mp4", Some(small));
+    let item = fake::Item {
+        track: banc_resolve::bridge::TrackKind::Video,
+        track_index: 1,
+        start: 0,
+        end: 50,
+        source_start: Some(0),
+        source_end: Some(49),
+        clip: Some("c1".to_owned()),
+    };
+    project.timelines.push(fake::Timeline {
+        id: "t1".to_owned(),
+        name: "Montage j1".to_owned(),
+        items: vec![item],
+    });
+    let mut follower = telling();
+    fake.job("j1", "film.mov", 0);
+    fake.minute(&mut follower);
+    assert!(told.try_recv().is_err(), "it did not start");
+    fake.job("j1", "film.mov", 10);
+    fake.minute(&mut follower);
+    let expected = Event::RenderOnProxies {
+        project: "Film".to_owned(),
+        timeline: "Montage j1".to_owned(),
+        count: 1,
+    };
+    assert_eq!(told.try_recv().ok(), Some(expected.clone()));
+    // The clip gets its original meanwhile: the render had begun without it.
+    let clip = &mut fake.bridge.world.projects[0].root.clips[0];
+    clip.path = Some("/volume/Film/Rushes/D01/A1/A001.braw".to_owned());
+    fake.minute(&mut telling());
+    assert!(told.try_recv().is_err());
+    let film = fake.out("film.mov");
+    fake.write(&film, "film", 0);
+    fake.job("j1", "film.mov", 100);
+    fake.minute(&mut follower);
+    assert_eq!(fake.asked.concat()[0].on_proxies, Some(1));
+    assert!(!matches!(
+        told.try_recv(),
+        Ok(Event::RenderOnProxies { .. })
+    ));
+
+    // Rendered again, from the originals this time.
+    fake.now += 600;
+    fake.write(&film, "again", 0);
+    fake.job("j1", "film.mov", 100);
+    fake.minute(&mut follower);
+    fake.minute(&mut follower);
+    assert_eq!(fake.asked.concat()[1].on_proxies, Some(0));
 }
 
 #[test]

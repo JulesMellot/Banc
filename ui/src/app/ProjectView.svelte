@@ -30,6 +30,7 @@
     me,
     mayRetire,
     resolveOpen,
+    resolveHere,
     shown,
     asked,
     seen,
@@ -43,6 +44,8 @@
     me: number;
     mayRetire: boolean;
     resolveOpen: boolean;
+    /** Installed on this workstation. */
+    resolveHere: boolean;
     shown: boolean;
     /** The tab another screen asked for. */
     asked: Tab | null;
@@ -155,7 +158,7 @@
       {/if}
     </p>
   </div>
-  {#if !archived}
+  {#if !archived && resolveHere}
     <button
       class="primary"
       onclick={() => projects.withDisk(project, () => void projects.open(project, false))}
@@ -211,6 +214,7 @@
           {media}
           atNas={isAllAtNas(project)}
           {resolveOpen}
+          {resolveHere}
           {dropped}
           shown={shown && tab === one}
         />

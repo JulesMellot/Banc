@@ -56,6 +56,7 @@ impl Team {
             hash: self.announce(PAUL, content),
             base: 0,
             timeline: None,
+            on_proxies: None,
             by_hand: false,
             in_resolve: true,
         };
@@ -230,4 +231,108 @@ fn a_page_of_the_longest_paths_fits_in_a_frame() {
     };
     let size = serde_json::to_vec(&reply).unwrap().len();
     assert!(size < 60 * 1024, "{size}");
+}
+
+const CARD: &str = "Rushes/D01/CamA/Carte01";
+
+impl Team {
+    fn proxies(&mut self, now: i64) -> Vec<(String, bool, u32)> {
+        let project = self.project;
+        let request = Request::ProxyClips { project, after: 0 };
+        let Reply::ProxyClips { proxies } = self.ask_at(LEA, request, now) else {
+            panic!("proxies expected");
+        };
+        let proxies = proxies.into_iter();
+        proxies.map(|one| (one.path, one.clip, one.age)).collect()
+    }
+
+    fn replaced(&mut self, paths: &[&str]) -> Reply {
+        let project = self.project;
+        let paths = paths.iter().map(|&path| path.to_owned()).collect();
+        self.ask(LEA, Request::ProxiesReplaced { project, paths })
+    }
+
+    fn on_proxies(&self) -> u64 {
+        projects::all(&self.db).unwrap()[0].on_proxies
+    }
+}
+
+#[test]
+fn a_clip_on_its_proxy_keeps_its_original_out_until_it_has_it() {
+    let mut team = Team::new();
+    let proxy = format!("{CARD}/Proxy/A001.mp4");
+    let (original, side) = (format!("{CARD}/A001.braw"), format!("{CARD}/A001.sidecar"));
+    team.publish(PAUL, &proxy, b"proxy", 0);
+    assert_eq!(team.proxies(NOW + 3), [(proxy.clone(), false, 3)]);
+    assert_eq!(team.on_proxies(), 0);
+
+    assert_eq!(team.note(LEA, &[&proxy]), Reply::Noted);
+    assert_eq!(team.proxies(NOW + 9), [(proxy.clone(), true, 9)]);
+    assert_eq!(team.on_proxies(), 1);
+    // The original comes later: no workstation makes a second clip of it.
+    team.publish(PAUL, &original, b"original", 0);
+    team.publish(PAUL, &side, b"side", 0);
+    assert_eq!(team.missing(NOW), [(side.clone(), 0)]);
+    // Nor of another proxy of the same rush.
+    team.publish(PAUL, &format!("{CARD}/Proxy/A001.mov"), b"other", 0);
+    assert_eq!(team.proxies(NOW).len(), 1);
+
+    assert_eq!(team.replaced(&[&proxy]), Reply::Noted);
+    assert_eq!(team.proxies(NOW), []);
+    assert_eq!(team.on_proxies(), 0);
+    assert_eq!(team.missing(NOW), [(side, 0)]);
+}
+
+#[test]
+fn a_proxy_whose_original_had_a_clip_never_becomes_one() {
+    let mut team = Team::new();
+    let proxy = format!("{CARD}/Proxy/A001.mov");
+    let original = format!("{CARD}/A001.mov");
+    team.publish(PAUL, &original, b"original", 0);
+    team.publish(PAUL, &proxy, b"proxy", 0);
+    assert_eq!(team.proxies(NOW).len(), 1);
+    team.note(PAUL, &[&original]);
+    assert_eq!(team.proxies(NOW), []);
+    // A word about a proxy that was no clip changes nothing.
+    team.publish(PAUL, &format!("{CARD}/A002.mov"), b"2", 0);
+    team.publish(PAUL, &format!("{CARD}/Proxy/A002.mov"), b"p2", 0);
+    team.replaced(&[&format!("{CARD}/Proxy/A002.mov")]);
+    assert_eq!(team.missing(NOW).len(), 1);
+}
+
+#[test]
+fn a_clip_whose_original_never_came_is_told_when_its_proxy_is_retired() {
+    let mut team = Team::new();
+    let proxy = format!("{CARD}/Proxy/A001.mov");
+    team.publish(PAUL, &proxy, b"proxy", 0);
+    team.note(PAUL, &[&proxy]);
+    let request = Request::Retire {
+        project: team.project,
+        path: proxy,
+        revision: 1,
+        retired: true,
+    };
+    team.ask(PAUL, request);
+    assert_eq!((team.proxies(NOW).len(), team.on_proxies()), (1, 1));
+}
+
+#[test]
+fn a_version_of_before_the_original_has_the_clip_on_its_proxy() {
+    let mut team = Team::new();
+    let proxy = format!("{CARD}/Proxy/A001.mov");
+    let original = format!("{CARD}/A001.braw");
+    team.publish(PAUL, &proxy, b"proxy", 0);
+    team.publish(PAUL, &original, b"original", 0);
+    team.note(PAUL, &[&proxy]);
+    let project = team.project;
+    let paths = vec![proxy.clone()];
+    team.ask_at(PAUL, Request::ProxiesReplaced { project, paths }, NOW + 5);
+    clear(&team.db, project, NOW + 1).unwrap();
+    assert_eq!(team.proxies(NOW).len(), 1);
+    assert!(team.proxies(NOW)[0].1);
+    assert_eq!(team.missing(NOW), []);
+    // One of before the clip has nothing at all.
+    clear(&team.db, project, NOW - 1).unwrap();
+    assert!(!team.proxies(NOW)[0].1);
+    assert_eq!(team.missing(NOW).len(), 1);
 }

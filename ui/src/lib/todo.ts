@@ -35,16 +35,19 @@ export function todo(now: Setup): Todo[] {
   const works = status.enrollment !== null && status.enrollment.machine_role !== 'depot';
   const packages = status.packages?.packages ?? [];
   const resolve = resolveNotice(status) !== null;
+  const absent = (status.inventory.resolve ?? null) === null;
   const phase = status.packages?.resolve_installer?.phase ?? '';
   if (works) {
     if (now.disks !== null && status.volume?.state !== 'ready' && asksForDisk(now.disks)) {
       found.push('disk');
     }
-    if (resolve && !BY_ITSELF.includes(phase)) found.push('resolve');
+    // An assistant copies cards without Resolve: nobody asked for it here.
+    const wanted = !absent || status.packages?.resolve_mismatch === true;
+    if (resolve && wanted && !BY_ITSELF.includes(phase)) found.push('resolve');
   }
   if (packages.some((item) => item.state === 'manual')) found.push('packages');
   if (works) {
-    const waits = needsPerson(settings);
+    const waits = !absent && needsPerson(settings);
     if (waits) found.push('settings');
     // Opening Resolve is what links it, the first time. Not before the rest:
     // it would only have to be closed again.
