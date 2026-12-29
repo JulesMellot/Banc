@@ -67,6 +67,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
             freed,
         } => project::sync(options, &name, originals, freed),
         Command::Media { name } => project::media(options, &name),
+        Command::Find { name, words } => project::find(options, &name, &words),
         Command::Ingest { name, card, plan } => project::ingest(options, &name, &card, plan),
         Command::Add { name, what } => add::run(options, &name, &what),
         Command::Cards { name } => project::cards(options, &name),
