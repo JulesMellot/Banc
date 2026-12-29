@@ -63,7 +63,11 @@ Avant chaque suppression, le NAS prouve qu'il a le fichier. Banc ne propose jama
 
 ## Revoir un plan et laisser une note
 
-Ouvrez le projet, puis **Médias**, et écrivez dans **Retrouver un rush** : une carte, un jour, un nom ou un timecode. Cliquez sur le plan pour le regarder.
+Ouvrez **Plans** : tous les plans du tournage y sont, par jour, le dernier en haut. Cliquez sur **Jour 2** pour y aller. Pour les plans d'une seule carte, cliquez sur **Voir ses plans** sous cette carte, dans **Aujourd'hui**.
+
+Le champ du haut cherche dans tous les jours : un nom, une caméra, un timecode, un réglage ou les mots d'une note. **Bonnes prises** ne montre qu'elles.
+
+Cliquez sur un plan pour le regarder, puis passez au suivant avec les flèches du clavier. **Pas d'image ici** veut dire que cette fenêtre ne sait pas lire le fichier, souvent un rush sans proxy : **Montrer le fichier** ouvre son dossier.
 
 Cliquez sur **Bonne prise** si c'est la bonne, et écrivez deux mots dans **Note pour le montage**. Rien à enregistrer : Banc le fait tout seul. Le montage retrouve les deux sur le plan, dans Resolve. Sans connexion, la note part dès que possible.
 

@@ -45,6 +45,11 @@ With [this role](server.md#the-role-of-a-person), the window opens on the shoot 
 - **Room** is counted in cards like those of the day. **Libérer de la place** shows there below two cards, and always in **Ce poste**. It only offers the files of cards in the state `safe`, among those that `project free --look` has proven, and says to format these cards first.
 - **A card that becomes safe** gives the usual [notification](notifications.md), and a short sound while the window is open. The sound follows the same answer as the words, so never before the proof of the depot.
 
+**The clips of the shoot** (`ui/src/app/Shots.svelte`, rules in `ui/src/lib/shots.ts`) are [the same list and the same search](projects.md#finding-a-clip) as in a project, by day, the latest first, then by camera and card. **Voir ses plans** on a card shows only its clips.
+
+- **The first image of a clip** comes from its proxy, or else from the rush, through the same door as the player. The page reads three files at a time, and only near what is seen (`ui/src/app/frames.ts`). It keeps 160 images at most, in memory only. What the web view cannot read has no image, and says so.
+- **Thousands of clips**: the ones of a card are only drawn when the card comes near. Their height is known before (`gridHeight`), so a jump to a day ends in the right place.
+
 **The report of a day** (`ui/src/app/Report.svelte`, rules in `ui/src/lib/report.ts`) asks for nothing. It puts together the reports of the cards copied here, the clips of the team and [their notes](#good-takes-and-notes).
 
 - **Copies**: "verified" only for a card in the state `safe`. The cards that another workstation copied are there too, by their clips, and the report says that it does not know their copies.

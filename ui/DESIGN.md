@@ -123,6 +123,9 @@ button does everything.
 - When a card becomes safe, its drawing is let go once, and a short sound plays.
   `src/app/ready.wav` is a real recording, its source is in `public/licenses`.
 - "Plein soleil" is the light theme of the web admin, chosen at the bottom of the bar.
+- `app/Shots.svelte`: the clips by day, as images, since this person knows a clip by
+  its picture. The days stay in sight at the top. A clip opens in place of the list,
+  with the arrows of the keyboard, and closing it gives back the same place.
 - `app/Report.svelte`: the report of a day is a sheet of paper, white in both themes
   (`data-theme="light"`), and what is printed is this sheet alone. It has no field to
   fill in. Look at a change on paper too, with the window dark.

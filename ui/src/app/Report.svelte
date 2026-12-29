@@ -12,23 +12,24 @@
   import { fileSize } from '../lib/manifest';
   import { asFileName, dayReport, lengthText, reportDays, reportTable } from '../lib/report';
   import { dateText, momentText } from '../lib/when';
-  import { Clips } from './clips.svelte';
+  import type { Clips } from './clips.svelte';
   import type { CardDesk } from './desk.svelte';
 
   let {
     banc,
     project,
     desk,
+    clips,
     machine,
   }: {
     banc: Commands;
     project: Project;
     desk: CardDesk;
+    clips: Clips;
     /** The name of this workstation in the team. */
     machine: string;
   } = $props();
 
-  const clips = untrack(() => new Clips(banc, project.name));
   let picked = $state<number | null>(null);
   let working = $state(false);
   let saved = $state(false);

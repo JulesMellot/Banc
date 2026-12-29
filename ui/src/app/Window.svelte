@@ -43,6 +43,7 @@
   import Replay from './Replay.svelte';
   import { Renders } from './renders.svelte';
   import { Shoot } from './shoot.svelte';
+  import Shots from './Shots.svelte';
   import Sign from './Sign.svelte';
   import { Signing } from './signing.svelte';
   import Silent from './Silent.svelte';
@@ -166,6 +167,8 @@
   });
   const online = $derived(connected && silent === null);
   let freeing = $state(false);
+  /** The card whose clips are shown alone. */
+  let shotCard = $state<string | null>(null);
   let sun = $state(recall('sun', false));
 
   const setup = $derived<Setup | null>(
@@ -191,6 +194,7 @@
       setFresh(false);
     }
     unused = false;
+    shotCard = null;
     screen = next;
     if (next.name === 'project') {
       remember('project', next.id);
@@ -439,7 +443,7 @@
   });
   // Something may have been copied on the page of the project.
   $effect(() => {
-    if (now.name === 'today' || now.name === 'report') {
+    if (now.name === 'today' || now.name === 'shots' || now.name === 'report') {
       untrack(() => desk?.looked && void desk.look());
     }
   });
@@ -588,11 +592,26 @@
               {/if}
             {/each}
           {/if}
-          {#if (now.name === 'today' || now.name === 'report') && camera}
+          {#if (now.name === 'today' || now.name === 'shots' || now.name === 'report') && camera}
             {#if day && desk}
               {#key day.id}
-                {#if now.name === 'report'}
-                  <Report {banc} project={day} {desk} machine={enrollment.name} />
+                {#if now.name === 'shots'}
+                  <Shots
+                    {banc}
+                    {projects}
+                    project={day}
+                    {desk}
+                    clips={shoot.clipsOf(day)}
+                    bind:card={shotCard}
+                  />
+                {:else if now.name === 'report'}
+                  <Report
+                    {banc}
+                    project={day}
+                    {desk}
+                    clips={shoot.clipsOf(day)}
+                    machine={enrollment.name}
+                  />
                 {:else}
                   <Today
                     {banc}
@@ -605,6 +624,10 @@
                     bind:freeing
                     onChoose={shoot.choose}
                     onSort={(source) => sortElsewhere(day, source)}
+                    onShots={(card) => {
+                      go({ name: 'shots' });
+                      shotCard = card.folder;
+                    }}
                   />
                 {/if}
               {/key}

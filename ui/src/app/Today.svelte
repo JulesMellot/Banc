@@ -42,6 +42,7 @@
     freeing = $bindable(),
     onChoose,
     onSort,
+    onShots,
   }: {
     banc: Commands;
     projects: Projects;
@@ -54,6 +55,8 @@
     freeing: boolean;
     onChoose: (project: number) => void;
     onSort: (source: string) => void;
+    /** The clips of a card, to look at them. */
+    onShots: (card: Ingest) => void;
   } = $props();
 
   const now = $derived(projects.now);
@@ -248,6 +251,7 @@
         {rate}
         fresh={fresh.includes(card.folder)}
         onSend={send}
+        onShots={() => onShots(card)}
       />
     {/each}
   </div>
