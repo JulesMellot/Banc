@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clip::ReadClip;
 use crate::collaborators::OlderResolve;
 use crate::folders::Layout;
 use crate::hash::Hash;
@@ -22,6 +23,8 @@ pub const MAX_NAME: usize = 200;
 pub const LOCAL_DIR: &str = ".banc";
 /// In [`LOCAL_DIR`], how the last synchronization went, for the window.
 pub const LAST_SYNC: &str = "last.json";
+/// In [`LOCAL_DIR`], what the cameras wrote in the clips of the project.
+pub const CLIPS: &str = "clips.json";
 /// In [`LOCAL_DIR`], what the workstation knows of the project. A project
 /// folder without it was never synchronized here.
 pub const INDEX: &str = "index.json";
@@ -372,7 +375,7 @@ pub struct FileRevision {
     pub at_depot: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     /// The projects after this identifier, one page.
@@ -554,6 +557,19 @@ pub enum Request {
         review: i64,
         after: i64,
     },
+    /// What the cameras wrote in the clips of the project, after this
+    /// position, as many as fit. An older server does not know it.
+    ClipFacts {
+        project: i64,
+        after: i64,
+    },
+    /// What this machine read in clips of the project that it holds, at most
+    /// a page of them, as many as fit in a frame. Those that the server
+    /// cannot take are left out. Answered with [`Reply::Noted`].
+    ReadClips {
+        project: i64,
+        clips: Vec<ReadClip>,
+    },
 }
 
 /// A file that no clip of the project of Resolve ever had.
@@ -606,7 +622,7 @@ pub enum Refusal {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     Projects {
@@ -686,6 +702,14 @@ pub enum Reply {
     ReviewComments {
         comments: Vec<Comment>,
         more: bool,
+    },
+    /// An empty page is the last one.
+    ClipFacts {
+        clips: Vec<ReadClip>,
+        /// [`crate::clip::READER`] of the server. It keeps nothing better.
+        reader: u32,
+        /// As in [`Reply::Files`].
+        restored: i64,
     },
 }
 

@@ -9,6 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::hash::Hash;
+
+/// The version of the readers. One more each time they learn to read
+/// something: the clips are then read again, where they are.
+pub const READER: u32 = 1;
 /// Longest text of a fact, in characters.
 pub const MAX_TEXT: usize = 80;
 
@@ -346,6 +351,19 @@ impl ClipFacts {
         });
         self
     }
+}
+
+/// The facts of a content. They may be empty: it was read, and says nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadClip {
+    pub hash: Hash,
+    /// [`READER`] of the Banc that read it, or of the server if it is older:
+    /// what the server does not know is lost on the way.
+    pub reader: u32,
+    pub facts: ClipFacts,
+    /// The cursor of the next page. Nothing when a workstation sends it.
+    #[serde(default)]
+    pub position: i64,
 }
 
 #[cfg(test)]

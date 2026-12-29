@@ -40,6 +40,7 @@ use crate::files::SourceBusy;
 
 pub mod bring;
 pub mod cameras;
+mod clips;
 pub mod consolidate;
 pub mod existing;
 pub mod facts;
@@ -1058,6 +1059,13 @@ impl Run<'_> {
             self.passes(progress).await?;
             if self.options.publish_only {
                 return Ok(());
+            }
+            // Before a rush leaves this workstation.
+            if let Err(error) =
+                clips::share(self.socket, self.project, &self.root, &self.index).await
+            {
+                // Also a server that does not know them yet.
+                tracing::debug!("the facts of the clips wait: {error}");
             }
             // The files of a list are for someone who waits for them.
             if self.options.listed.is_empty() {

@@ -89,6 +89,8 @@ The class follows from the path and from [the layout of the project](#the-folder
 - **Damaged on the disk**: a file whose content no longer matches its hash is not sent to anyone. The next synchronization reports it.
 - **Unplugged disk**: a missing volume is an error, never an empty project. See [below](#an-unplugged-disk).
 
+- **What the cameras wrote in the clips**: read once the files went, for 10 seconds at most, and told to the team. See [cameras](cameras.md#for-the-whole-team).
+
 `.banc/index.json` in the project keeps what this workstation knows. Deleting it only costs a new hash of every file. `.banc/ingest/` holds the [reports of the cards](ingest.md#the-report). Deleting the index also brings back the [freed](#freeing-space) proxies and media.
 
 ## Without anyone asking
