@@ -185,7 +185,7 @@ impl Scene<'_> {
         self.change(desk, order, changes, tried, state)
     }
 
-    fn clips(&self, desk: &mut dyn Desk) -> Result<Vec<Rush>, Answer> {
+    pub(super) fn clips(&self, desk: &mut dyn Desk) -> Result<Vec<Rush>, Answer> {
         match desk.bridge().rushes(&self.place) {
             Ok(Listed::Clips { clips }) => Ok(clips),
             Ok(Listed::OtherLibrary) => Err(blocked(OTHER_LIBRARY)),
