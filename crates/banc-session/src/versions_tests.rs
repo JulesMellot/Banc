@@ -17,6 +17,9 @@ struct Fake {
     answer_lost: bool,
     /// Nobody can give the published files.
     unavailable: bool,
+    archived: bool,
+    /// The versions said to be the state of the project, and how long ago.
+    matches: Vec<(u32, u32)>,
     fetched: usize,
     now: i64,
     dir: tempfile::TempDir,
@@ -31,6 +34,13 @@ impl Desk for Fake {
         self.answers()?;
         assert_eq!(name, "Film");
         Ok(7)
+    }
+
+    fn find_open(&mut self, name: &str) -> Result<i64, String> {
+        if self.archived {
+            return Err("project_archived".to_owned());
+        }
+        self.find(name)
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
@@ -73,6 +83,14 @@ impl Desk for Fake {
                     return Err("server_unreachable".to_owned());
                 }
                 Ok(Reply::Published { version })
+            }
+            project::Request::VersionMatches {
+                project: 7,
+                version,
+                ago,
+            } => {
+                self.matches.push((version, ago));
+                Ok(Reply::Noted)
             }
             other => panic!("{other:?}"),
         }
@@ -144,7 +162,7 @@ impl Fake {
         self.world().projects[0].root.clips.push(PoolClip {
             id: clip.to_owned(),
             name: clip.to_owned(),
-            path: None,
+            ..PoolClip::default()
         });
     }
 
@@ -202,6 +220,8 @@ fn desk() -> Fake {
         cut: false,
         answer_lost: false,
         unavailable: false,
+        archived: false,
+        matches: Vec::new(),
         fetched: 0,
         now: NOW,
         dir,
@@ -209,6 +229,31 @@ fn desk() -> Fake {
 }
 
 const LONG: i64 = 3600;
+
+#[test]
+fn the_day_a_project_was_last_open_is_kept() {
+    let (mut here, mut keeper) = (desk(), Keeper::default());
+    let file = here.folder().join(LOCAL_DIR).join(OPENED);
+    let set = |days: u64| {
+        let date = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
+        fs::write(&file, b"1").unwrap();
+        let open = fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(date).unwrap();
+        fs::metadata(&file).unwrap().modified().unwrap()
+    };
+    let date = || fs::metadata(&file).unwrap().modified().unwrap();
+    let old = set(40);
+    here.opens(None);
+    here.look(&mut keeper);
+    assert_eq!(date(), old, "not this project");
+    here.opens(Some("film"));
+    here.look(&mut keeper);
+    assert!(date() > old);
+    // At most once a day: the observation comes every minute.
+    let today = date();
+    here.look(&mut keeper);
+    assert_eq!(date(), today);
+}
 
 #[test]
 fn closing_a_project_makes_a_version_if_something_changed() {
@@ -238,6 +283,69 @@ fn closing_a_project_makes_a_version_if_something_changed() {
     let calls = desk.bridge.calls;
     desk.look(&mut keeper);
     assert_eq!(desk.bridge.calls, calls + 1);
+}
+
+/// What an admin needs to know before archiving a project.
+#[test]
+fn the_server_learns_which_version_is_the_state_of_the_project() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.session(&mut keeper);
+    assert_eq!(desk.matches, [(1, 0)]);
+    // Opened and closed without a change: it still is, and later.
+    desk.now += LONG;
+    desk.session(&mut keeper);
+    assert_eq!((desk.versions.len(), &*desk.matches), (1, &[(1, 0); 2][..]));
+    // Published long after its export: someone may have worked meanwhile.
+    desk.works("c1");
+    desk.now += LONG;
+    desk.cut = true;
+    desk.session(&mut keeper);
+    desk.now += 120;
+    desk.cut = false;
+    desk.closed(&mut keeper);
+    assert_eq!(desk.matches[2..], [(2, 120)]);
+
+    // Exported by a version of Banc that did not write when.
+    desk.works("c2");
+    desk.now += LONG;
+    desk.cut = true;
+    desk.session(&mut keeper);
+    desk.cut = false;
+    let file = desk
+        .folder()
+        .join(LOCAL_DIR)
+        .join(VERSIONS)
+        .join("state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    state["pending"][0].as_object_mut().unwrap().remove("at");
+    fs::write(&file, state.to_string()).unwrap();
+    desk.closed(&mut keeper);
+    assert_eq!((desk.versions.len(), desk.matches.len()), (3, 3));
+}
+
+#[test]
+fn a_version_of_an_archived_project_waits_and_is_not_lost() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.session(&mut keeper);
+    desk.archived = true;
+    desk.works("late");
+    desk.now += LONG;
+    desk.session(&mut keeper);
+    assert_eq!((desk.versions.len(), desk.left()), (1, 1));
+    let files = desk.files.len();
+    let reason = "project_archived".to_owned();
+    assert_eq!(desk.asked("mine"), Answer::Waiting { reason });
+    assert_eq!(desk.files.len(), files, "nothing is shared for nothing");
+    // Resolve is not asked again and again meanwhile.
+    desk.now += LONG;
+    let calls = desk.bridge.calls;
+    desk.look(&mut keeper);
+    assert_eq!(desk.bridge.calls, calls + 1);
+
+    desk.archived = false;
+    desk.look(&mut keeper);
+    assert_eq!((desk.versions.len(), desk.left()), (2, 0));
+    assert_eq!(desk.versions[1].comment, "mine");
 }
 
 #[test]
@@ -384,6 +492,46 @@ fn resolve_that_refuses_is_left_alone_after_a_few_tries() {
     assert_eq!(desk.versions.len(), 1);
 }
 
+/// Resolve exports nothing during a render, however long it lasts.
+#[test]
+fn a_render_does_not_use_up_the_tries() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().no_export = true;
+    desk.session(&mut keeper);
+    desk.world().no_export = false;
+    // Another project renders when the export is asked for.
+    desk.opens(Some("pub"));
+    desk.world().rendering = Some("theirs".to_owned());
+    let volume = desk.volume();
+    for _ in 0..10 {
+        keeper.look(&mut desk, &volume, None);
+    }
+    assert!(desk.state().due);
+    desk.world().rendering = None;
+    desk.opens(None);
+    desk.look(&mut keeper);
+    assert_eq!(desk.versions.len(), 1);
+}
+
+#[test]
+fn a_dialog_in_resolve_only_delays_a_version() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().no_export = true;
+    desk.session(&mut keeper);
+    desk.world().no_export = false;
+    desk.opens(None);
+    desk.world().dialog = true;
+    let volume = desk.volume();
+    for _ in 0..10 {
+        keeper.look(&mut desk, &volume, None);
+    }
+    assert!(desk.state().due);
+    assert_eq!(desk.asked(""), blocked("resolve_dialog"));
+    desk.world().dialog = false;
+    desk.look(&mut keeper);
+    assert_eq!(desk.versions.len(), 1);
+}
+
 #[test]
 fn only_the_project_of_the_team_gets_versions() {
     let (mut desk, mut keeper) = (desk(), Keeper::default());
@@ -440,6 +588,9 @@ fn what_prevents_a_version_is_said() {
     desk.world().fault = Some(Fault::Closed);
     assert_eq!(desk.asked(""), blocked("resolve_needed"));
     desk.world().fault = None;
+    desk.world().rendering = Some("theirs".to_owned());
+    assert_eq!(desk.asked(""), blocked("resolve_rendering"));
+    desk.world().rendering = None;
     desk.world().database.address = Some("192.168.1.10".to_owned());
     assert_eq!(desk.asked(""), blocked("library_not_selected"));
     let record = desk.folder().join(LOCAL_DIR).join(RESOLVE_PROJECT);
@@ -534,4 +685,102 @@ fn a_drp_is_compared_by_what_it_holds() {
     assert_ne!(of(&first), of(&renamed));
     // Not a zip: the whole file.
     assert_eq!(of(b"x"), Hash::of(b"x"));
+}
+
+/// An export of a project saved `saves` times. Resolve never writes the same
+/// `noise` twice.
+fn saved(saves: u32, noise: u32) -> Option<Vec<u8>> {
+    let project = format!(
+        "<LastModTimeInSecs>{}</LastModTimeInSecs>\n<DbSavedTime>{saves}</DbSavedTime>\n<FieldsBlob>{noise:08x}</FieldsBlob>\n",
+        1_798_204_289 + saves
+    );
+    Some(drp(&[("project.xml", &project)], 2026))
+}
+
+#[test]
+fn a_project_that_nobody_saved_gets_no_version_when_it_closes() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().drp = saved(1, 1);
+    desk.session(&mut keeper);
+    assert_eq!((desk.versions.len(), &*desk.matches), (1, &[(1, 0)][..]));
+    for noise in 2..5 {
+        desk.now += LONG;
+        desk.world().drp = saved(1, noise);
+        desk.session(&mut keeper);
+        assert_eq!((desk.versions.len(), desk.left()), (1, 0));
+    }
+    // Too weak to let an admin archive the project without another version.
+    assert_eq!(desk.matches.len(), 1);
+    // On a workstation that did not make the version too.
+    fs::remove_dir_all(desk.folder().join(LOCAL_DIR).join(VERSIONS)).unwrap();
+    desk.session(&mut Keeper::default());
+    assert_eq!((desk.versions.len(), desk.fetched), (1, 1));
+
+    desk.world().drp = saved(2, 5);
+    desk.session(&mut keeper);
+    assert_eq!(desk.versions.len(), 2);
+}
+
+/// Resolve can export a change before it saves it, with the date and the
+/// number of the save before.
+#[test]
+fn a_change_that_was_not_saved_yet_is_not_missed() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().drp = saved(1, 1);
+    desk.session(&mut keeper);
+    desk.now += LONG;
+    // Exported while a person opens the project again and changes it.
+    desk.opens(Some("film"));
+    desk.look(&mut keeper);
+    desk.world().drp = saved(1, 2);
+    let volume = desk.volume();
+    keeper.look(&mut desk, &volume, None);
+    assert_eq!(desk.versions.len(), 1);
+    desk.look(&mut keeper);
+    assert!(desk.state().due, "closing it makes the comparison again");
+    desk.world().drp = saved(2, 3);
+    desk.opens(None);
+    desk.look(&mut keeper);
+    assert_eq!(desk.versions.len(), 2);
+}
+
+#[test]
+fn a_version_that_a_person_asks_for_is_only_skipped_for_the_same_bytes() {
+    let mut desk = desk();
+    desk.opens(Some("film"));
+    desk.world().drp = saved(1, 1);
+    assert_eq!(desk.asked(""), Answer::Published { number: 1 });
+    assert_eq!(desk.asked(""), Answer::Unchanged { number: 1 });
+    desk.world().drp = saved(1, 2);
+    assert_eq!(desk.asked(""), Answer::Published { number: 2 });
+}
+
+/// Written by a version of Banc that only knew the bytes.
+#[test]
+fn a_state_without_the_mark_of_a_save_counts_as_a_change() {
+    let (mut desk, mut keeper) = (desk(), Keeper::default());
+    desk.world().drp = saved(1, 1);
+    desk.session(&mut keeper);
+    let file = desk.folder().join(LOCAL_DIR).join(VERSIONS);
+    let file = file.join("state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    state["seen"].as_object_mut().unwrap().remove("saved");
+    fs::write(&file, state.to_string()).unwrap();
+    desk.now += LONG;
+    desk.world().drp = saved(1, 2);
+    desk.session(&mut keeper);
+    assert_eq!(desk.versions.len(), 2);
+}
+
+#[test]
+fn an_unplugged_disk_is_not_a_project_that_is_not_here() {
+    let answer = unplugged(VolumeState::Missing);
+    assert_eq!(answer, Some(blocked_by("error", "volume_missing")));
+    for other in [
+        VolumeState::Ready,
+        VolumeState::Absent,
+        VolumeState::Unknown,
+    ] {
+        assert_eq!(unplugged(other), None);
+    }
 }

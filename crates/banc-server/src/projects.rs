@@ -3,23 +3,29 @@
 //! The server only arbitrates. It never sees a file, and refuses to list
 //! one that the asking machine has not announced.
 
+use banc_proto::folders::Layout;
 use banc_proto::hash::Hash;
 use banc_proto::machine::MachineRole;
 use banc_proto::project::{
-    valid_name, valid_path, Class, Project, ProjectFile, Refusal, Reply, Request,
+    valid_name, valid_path, valid_timeline, Behind, Class, Project, ProjectFile, Refusal, Reply,
+    Request, MAX_BEHIND,
 };
 use banc_proto::services::PAGE;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::presence::Present;
+use crate::review::shared;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{resolve_link, templates, versions};
+use crate::{archive, history, in_resolve, news, resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
         SELECT 1 FROM blob_locations l JOIN machines m ON m.id = l.machine_id
-        WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL))
-    FROM projects p LEFT JOIN project_files f ON f.project_id = p.id
+        WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL)), p.title,
+    p.archived_at, p.erased_at IS NOT NULL, p.layout,
+    (SELECT count(*) FROM project_files c WHERE c.project_id = p.id
+        AND c.proxy_clip_at IS NOT NULL AND c.proxy_replaced_at IS NULL)
+    FROM projects p LEFT JOIN project_files f ON f.project_id = p.id AND f.retired_at IS NULL
     LEFT JOIN blobs b ON b.id = f.blob_id";
 
 fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
@@ -31,13 +37,56 @@ fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
         files: row.get::<_, i64>(4)?.unsigned_abs(),
         bytes: row.get::<_, f64>(5)? as u64,
         at_depot: row.get::<_, i64>(6)?.unsigned_abs(),
+        title: row.get(7)?,
+        archived_at: row.get(8)?,
+        erased: row.get(9)?,
+        layout: parse(row, 10)?,
+        on_proxies: row.get::<_, i64>(11)?.unsigned_abs(),
     })
 }
 
 /// Every project, by name, for the web admin.
 pub fn all(db: &Connection) -> Result<Vec<Project>> {
-    let mut query = db.prepare(&format!("{PROJECT} GROUP BY p.id ORDER BY p.name_key"))?;
+    let mut query = db.prepare(&format!(
+        "{PROJECT} GROUP BY p.id ORDER BY coalesce(p.title_key, p.name_key)"
+    ))?;
     let rows = query.query_map([], project_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The names of the folders of a project, `None` for an unknown one.
+pub(crate) fn layout(db: &Connection, project: i64) -> Result<Option<Layout>> {
+    let mut query = db.prepare_cached("SELECT layout FROM projects WHERE id = ?1")?;
+    Ok(query.query_row([project], |row| parse(row, 0)).optional()?)
+}
+
+/// Whether the Banc of this machine is too old for a project. It would take
+/// every rush for a media file: fetch it everywhere, and publish its changes.
+/// So it is never told that the project exists.
+pub(crate) fn is_beyond(db: &Connection, machine: i64, project: i64) -> Result<bool> {
+    let mut query = db.prepare_cached(
+        "SELECT p.layout <> 'classic' AND NOT m.numbered_folders
+         FROM projects p, machines m WHERE p.id = ?1 AND m.id = ?2",
+    )?;
+    let beyond = query.query_row([project, machine], |row| row.get(0));
+    Ok(beyond.optional()?.unwrap_or(false))
+}
+
+/// The people who have to update before they see every project. A depot only
+/// knows contents, and stores them all the same.
+fn behind(db: &Connection) -> Result<Vec<Behind>> {
+    let mut query = db.prepare(
+        "SELECT user_name, name FROM machines
+         WHERE revoked_at IS NULL AND role <> 'depot' AND NOT numbered_folders
+               AND last_seen_at IS NOT NULL
+         ORDER BY last_seen_at DESC, id LIMIT ?1",
+    )?;
+    let rows = query.query_map([MAX_BEHIND as i64], |row| {
+        Ok(Behind {
+            user: row.get(0)?,
+            machine: row.get(1)?,
+        })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -49,14 +98,27 @@ pub fn answer(
     uid: &str,
     now: i64,
 ) -> Result<Reply> {
+    if let Some((project, _)) = archive::target(&request) {
+        if is_beyond(db, machine.id, project)? {
+            return Ok(refused(Refusal::UnknownProject));
+        }
+    }
+    if let Some(reason) = archive::refusal(db, &request)? {
+        return Ok(refused(reason));
+    }
     match request {
-        Request::List { after } => {
+        Request::List { after, numbered } => {
+            // The agent said it when it connected, and the program that asks
+            // says it here: one of them may be older than the other.
+            let all = numbered && machine.numbered_folders;
             let mut query = db.prepare(&format!(
-                "{PROJECT} WHERE p.id > ?1 GROUP BY p.id ORDER BY p.id LIMIT ?2"
+                "{PROJECT} WHERE p.id > ?1 AND (?3 OR p.layout = 'classic')
+                 GROUP BY p.id ORDER BY p.id LIMIT ?2"
             ))?;
-            let rows = query.query_map(params![after, PAGE as i64], project_row)?;
+            let rows = query.query_map(params![after, PAGE as i64, all], project_row)?;
             Ok(Reply::Projects {
                 projects: rows.collect::<rusqlite::Result<_>>()?,
+                behind: if all { behind(db)? } else { Vec::new() },
             })
         }
         Request::Files { project, after } => files(db, project, after),
@@ -64,11 +126,41 @@ pub fn answer(
         Request::Templates => Ok(Reply::Templates {
             templates: templates::all(db)?,
         }),
-        Request::Present { resolve } => present.report(db, machine, resolve.as_deref(), now),
+        Request::Present { resolve, .. } => present.report(db, machine, resolve.as_deref(), now),
         Request::Presence => present.list(db, machine, None, now),
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),
-        Request::Create { name, template } => create(db, machine, name.trim(), template, uid, now),
+        Request::Create {
+            name,
+            template,
+            layout,
+        } => {
+            // Never a project that its author would not see.
+            let layout = if machine.numbered_folders {
+                layout
+            } else {
+                Layout::Classic
+            };
+            create(db, machine, (name.trim(), layout), template, uid, now)
+        }
+        Request::VersionMatches {
+            project,
+            version,
+            ago,
+        } => archive::matches(db, machine, project, version, ago, now),
+        Request::ImportTurn { project, hold } => in_resolve::turn(db, machine, project, hold, now),
+        Request::NotInResolve { project, after } => in_resolve::missing(db, project, after, now),
+        Request::InResolve { project, paths } => in_resolve::note(db, project, &paths, now),
+        Request::ProxyClips { project, after } => in_resolve::proxies(db, project, after, now),
+        Request::ProxiesReplaced { project, paths } => {
+            in_resolve::replaced(db, project, &paths, now)
+        }
+        Request::Reviews { project, after } => shared::reviews(db, project, after),
+        Request::ReviewComments {
+            project,
+            review,
+            after,
+        } => shared::comments(db, project, review, after),
         Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
         Request::LinkResolve { project, resolve } => {
             resolve_link::record(db, machine, project, resolve, now)
@@ -78,6 +170,10 @@ pub fn answer(
             path,
             hash,
             base,
+            timeline,
+            on_proxies,
+            by_hand,
+            in_resolve,
         } => {
             if !valid_path(&path) {
                 return Ok(refused(Refusal::BadName));
@@ -85,8 +181,50 @@ pub fn answer(
             let Some(blob) = announced(db, machine, &hash)? else {
                 return Ok(refused(Refusal::NotAnnounced));
             };
-            commit(db, machine, project, &path, blob, base, now)
+            let Some(layout) = layout(db, project)? else {
+                return Ok(refused(Refusal::UnknownProject));
+            };
+            let asked = Commit {
+                project,
+                path: &path,
+                blob,
+                base,
+                restored_from: None,
+                // Only information: a strange name is no reason to refuse
+                // the file.
+                timeline: timeline
+                    .as_deref()
+                    .filter(|name| layout.class_of(&path) == Class::Export && valid_timeline(name)),
+                on_proxies: on_proxies
+                    .filter(|count| *count > 0 && layout.class_of(&path) == Class::Export),
+                by_hand,
+                in_resolve,
+            };
+            commit(db, machine, &asked, now)
         }
+        Request::Browse {
+            project,
+            search,
+            retired,
+            before,
+        } => history::browse(db, project, &search, retired, before),
+        Request::History {
+            project,
+            path,
+            before,
+        } => history::list(db, project, &path, before),
+        Request::Restore {
+            project,
+            path,
+            revision,
+            base,
+        } => history::restore(db, machine, project, &path, revision, base, now),
+        Request::Retire {
+            project,
+            path,
+            revision,
+            retired,
+        } => history::retire(db, machine, project, &path, revision, retired, now),
         Request::PublishVersion {
             project,
             hash,
@@ -120,7 +258,7 @@ pub(crate) fn refused(reason: Refusal) -> Reply {
 fn create(
     db: &mut Connection,
     machine: &MachineRow,
-    name: &str,
+    (name, layout): (&str, Layout),
     template: Option<i64>,
     uid: &str,
     now: i64,
@@ -136,10 +274,21 @@ fn create(
         },
         None => None,
     };
+    if history::title_taken(&tx, name, None)? {
+        return Ok(refused(Refusal::NameTaken));
+    }
     let inserted = tx.execute(
-        "INSERT INTO projects (uid, name, name_key, created_by, created_at, template)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (name_key) DO NOTHING",
-        params![uid, name, name.to_lowercase(), machine.id, now, settings],
+        "INSERT INTO projects (uid, name, name_key, created_by, created_at, template, layout)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (name_key) DO NOTHING",
+        params![
+            uid,
+            name,
+            name.to_lowercase(),
+            machine.id,
+            now,
+            settings,
+            layout.as_str()
+        ],
     )?;
     if inserted == 0 {
         return Ok(refused(Refusal::NameTaken));
@@ -178,7 +327,8 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
         return Ok(refused(Refusal::UnknownProject));
     };
     let mut query = db.prepare(
-        "SELECT f.path, b.hash, b.size, f.revision, f.change FROM project_files f
+        "SELECT f.path, b.hash, b.size, f.revision, f.change, f.retired_at IS NOT NULL
+         FROM project_files f
          JOIN blobs b ON b.id = f.blob_id WHERE f.project_id = ?1 AND f.change > ?2
          ORDER BY f.change LIMIT ?3",
     )?;
@@ -189,25 +339,28 @@ fn files(db: &Connection, project: i64, after: i64) -> Result<Reply> {
             size: row.get::<_, i64>(2)?.unsigned_abs(),
             revision: row.get(3)?,
             change: row.get(4)?,
+            retired: row.get(5)?,
         })
     })?;
     Ok(Reply::Files {
         files: rows.collect::<rusqlite::Result<_>>()?,
         latest,
+        restored: crate::backup::restored(db)?,
     })
 }
 
-struct Current {
-    id: i64,
-    path: String,
-    blob: i64,
-    revision: u32,
+pub(crate) struct Current {
+    pub id: i64,
+    pub path: String,
+    pub blob: i64,
+    pub revision: u32,
+    pub retired: bool,
 }
 
-fn current(tx: &Transaction<'_>, project: i64, path: &str) -> Result<Option<Current>> {
-    Ok(tx
+pub(crate) fn current(db: &Connection, project: i64, path: &str) -> Result<Option<Current>> {
+    Ok(db
         .query_row(
-            "SELECT id, path, blob_id, revision FROM project_files
+            "SELECT id, path, blob_id, revision, retired_at IS NOT NULL FROM project_files
              WHERE project_id = ?1 AND path_key = ?2",
             params![project, path.to_lowercase()],
             |row| {
@@ -216,37 +369,87 @@ fn current(tx: &Transaction<'_>, project: i64, path: &str) -> Result<Option<Curr
                     path: row.get(1)?,
                     blob: row.get(2)?,
                     revision: row.get(3)?,
+                    retired: row.get(4)?,
                 })
             },
         )
         .optional()?)
 }
 
-/// The first publication keeps the path. The second one, made without having
-/// seen it, goes next to it under a derived name.
-fn commit(
-    db: &mut Connection,
-    machine: &MachineRow,
-    project: i64,
-    path: &str,
-    blob: i64,
-    base: u32,
-    now: i64,
-) -> Result<Reply> {
-    let tx = db.transaction()?;
-    let next = tx
+/// Moves the project one change further. `None` for an unknown project.
+pub(crate) fn next_change(tx: &Transaction<'_>, project: i64) -> Result<Option<i64>> {
+    Ok(tx
         .query_row(
             "UPDATE projects SET last_change = last_change + 1 WHERE id = ?1
              RETURNING last_change",
             [project],
-            |row| row.get::<_, i64>(0),
+            |row| row.get(0),
         )
-        .optional()?;
-    let Some(next) = next else {
+        .optional()?)
+}
+
+/// The last time a file had this content.
+fn past_revision(tx: &Transaction<'_>, file: i64, blob: i64) -> Result<Option<u32>> {
+    Ok(tx.query_row(
+        "SELECT max(revision) FROM project_file_revisions WHERE file_id = ?1 AND blob_id = ?2",
+        params![file, blob],
+        |row| row.get(0),
+    )?)
+}
+
+/// What is written with a revision.
+pub(crate) struct Commit<'a> {
+    pub project: i64,
+    pub path: &'a str,
+    pub blob: i64,
+    /// The revision its author had seen, 0 for none.
+    pub base: u32,
+    /// The revision whose content comes back.
+    pub restored_from: Option<u32>,
+    /// The timeline an export was rendered from.
+    pub timeline: Option<&'a str>,
+    /// Clips of that timeline that were on their proxies.
+    pub on_proxies: Option<u32>,
+    /// Its author sees at this moment what becomes of the file.
+    pub by_hand: bool,
+    /// The project of Resolve has a clip with this file.
+    pub in_resolve: bool,
+}
+
+/// The first publication keeps the path. The second one, made without having
+/// seen it, goes next to it under a derived name.
+///
+/// A new content brings a retired file back, since someone works with it.
+/// Its path is also free for another file: nobody receives the old one.
+pub(crate) fn commit(
+    db: &mut Connection,
+    machine: &MachineRow,
+    asked: &Commit<'_>,
+    now: i64,
+) -> Result<Reply> {
+    let Commit {
+        project,
+        path,
+        blob,
+        base,
+        restored_from,
+        timeline,
+        on_proxies,
+        by_hand,
+        in_resolve,
+    } = *asked;
+    let tx = db.transaction()?;
+    let Some(next) = next_change(&tx, project)? else {
         return Ok(refused(Refusal::UnknownProject));
     };
+    let layout = layout(&tx, project)?.unwrap_or_default();
     let mut target = path.to_owned();
     let mut copies = 0;
+    let mut returned = false;
+    // The file that kept the name, and its revision.
+    let mut kept = None;
+    // A workstation that has never seen this path.
+    let is_new = base == 0 && restored_from.is_none();
     let (file, revision) = loop {
         match current(&tx, project, &target)? {
             None => {
@@ -259,26 +462,46 @@ fn commit(
                 break (tx.last_insert_rowid(), 1);
             }
             // Already there: a retry, or the same file from two people. The
-            // transaction is dropped, nothing changed.
+            // transaction is dropped, nothing changed in the project.
             Some(file) if file.blob == blob => {
+                drop(tx);
+                if in_resolve {
+                    in_resolve::mark(db, file.id, now)?;
+                }
                 return Ok(Reply::Committed {
                     path: file.path,
                     revision: file.revision,
                 });
             }
-            Some(_) if !Class::of(path).is_mutable() => {
+            Some(_) if !layout.class_of(path).is_mutable() => {
                 return Ok(refused(Refusal::Immutable));
             }
-            Some(file) if copies == 0 && file.path == path && file.revision == base => {
+            Some(file)
+                if copies == 0
+                    && file.path == path
+                    && (file.revision == base || (file.retired && is_new)) =>
+            {
+                // A workstation that lost its index and still has an old
+                // content of a retired file. It is not news.
+                if file.retired && is_new {
+                    if let Some(revision) = past_revision(&tx, file.id, blob)? {
+                        return Ok(Reply::Committed {
+                            path: file.path,
+                            revision,
+                        });
+                    }
+                }
+                returned = file.retired;
                 let revision = file.revision + 1;
                 tx.execute(
-                    "UPDATE project_files SET blob_id = ?2, revision = ?3, change = ?4
-                     WHERE id = ?1",
+                    "UPDATE project_files SET blob_id = ?2, revision = ?3, change = ?4,
+                     retired_at = NULL WHERE id = ?1",
                     params![file.id, blob, revision, next],
                 )?;
                 break (file.id, revision);
             }
-            Some(_) => {
+            Some(file) => {
+                kept = kept.or(Some((file.id, file.revision)));
                 copies += 1;
                 target = conflict_path(path, &machine.user_name, now, copies);
                 if !valid_path(&target) {
@@ -289,18 +512,55 @@ fn commit(
     };
     tx.execute(
         "INSERT INTO project_file_revisions
-         (file_id, revision, blob_id, machine_id, published_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![file, revision, blob, machine.id, now],
-    )?;
-    if copies > 0 {
-        log_event(
-            &tx,
+         (file_id, revision, blob_id, machine_id, published_at, restored_from, timeline, on_proxies)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            file,
+            revision,
+            blob,
+            machine.id,
             now,
-            Actor::Machine(machine.id),
-            "project_conflict",
-            Some(machine.id),
-            &serde_json::json!({ "project": project, "path": path, "kept_as": target }),
-        )?;
+            restored_from,
+            timeline,
+            on_proxies
+        ],
+    )?;
+    if in_resolve {
+        in_resolve::mark(&tx, file, now)?;
+    }
+    let log = |kind: &str, detail: serde_json::Value| {
+        let actor = Actor::Machine(machine.id);
+        log_event(&tx, now, actor, kind, Some(machine.id), &detail)
+    };
+    if let Some(from) = restored_from {
+        let detail = serde_json::json!({
+            "project": project, "path": path, "from": from, "kept_as": target,
+            "revision": revision,
+        });
+        log("project_file_restored", detail)?;
+        tracing::info!(name: "project_file_restored", machine = machine.id, number = project, "an old revision of a file of project {project} is current again");
+    }
+    if returned {
+        let detail = serde_json::json!({ "project": project, "path": path });
+        log("project_file_returned", detail)?;
+        tracing::info!(name: "project_file_returned", machine = machine.id, number = project, "a retired file of project {project} is used again");
+    }
+    if let Some((file, revision)) = kept {
+        let detail = serde_json::json!({ "project": project, "path": path, "kept_as": target });
+        log("project_conflict", detail)?;
+        let conflict = news::Conflict {
+            project,
+            path,
+            author: machine,
+            // A person restores from the window.
+            sees_it: by_hand || restored_from.is_some(),
+            file,
+            revision,
+        };
+        news::conflict(&tx, &conflict, now)?;
+    }
+    if let Some(timeline) = timeline {
+        news::export_published(&tx, machine.id, project, timeline, now)?;
     }
     tx.commit()?;
     Ok(Reply::Committed {
@@ -368,7 +628,7 @@ pub(crate) mod tests {
     pub(crate) struct Team {
         pub(crate) db: Connection,
         pub(crate) project: i64,
-        present: Present,
+        pub(crate) present: Present,
     }
 
     impl Team {
@@ -392,6 +652,7 @@ pub(crate) mod tests {
             let request = Request::Create {
                 name: "Film".to_owned(),
                 template: None,
+                layout: Layout::Classic,
             };
             let present = Present::default();
             let Reply::Created { project } =
@@ -426,7 +687,7 @@ pub(crate) mod tests {
                 .unwrap();
             self.db
                 .execute(
-                    "INSERT INTO blob_locations SELECT id, ?2, 0 FROM blobs WHERE hash = ?1
+                    "INSERT INTO blob_locations (blob_id, machine_id, reported_at) SELECT id, ?2, 0 FROM blobs WHERE hash = ?1
                      ON CONFLICT DO NOTHING",
                     params![hash.to_string(), machine],
                 )
@@ -434,7 +695,13 @@ pub(crate) mod tests {
             hash
         }
 
-        fn publish(&mut self, machine: u8, path: &str, content: &[u8], base: u32) -> Reply {
+        pub(crate) fn publish(
+            &mut self,
+            machine: u8,
+            path: &str,
+            content: &[u8],
+            base: u32,
+        ) -> Reply {
             let hash = self.announce(machine, content);
             let project = self.project;
             let path = path.to_owned();
@@ -445,14 +712,18 @@ pub(crate) mod tests {
                     path,
                     hash,
                     base,
+                    timeline: None,
+                    on_proxies: None,
+                    by_hand: false,
+                    in_resolve: false,
                 },
             )
         }
 
-        fn files(&mut self, after: i64) -> (Vec<(String, u32)>, i64) {
+        pub(crate) fn files(&mut self, after: i64) -> (Vec<(String, u32)>, i64) {
             let project = self.project;
             match self.ask(1, Request::Files { project, after }) {
-                Reply::Files { files, latest } => (
+                Reply::Files { files, latest, .. } => (
                     files.into_iter().map(|f| (f.path, f.revision)).collect(),
                     latest,
                 ),
@@ -461,11 +732,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn key(seed: u8) -> banc_proto::keys::PublicKey {
+    pub(crate) fn key(seed: u8) -> banc_proto::keys::PublicKey {
         SecretKey::from_bytes(&[seed; 32]).public()
     }
 
-    fn committed(path: &str, revision: u32) -> Reply {
+    pub(crate) fn committed(path: &str, revision: u32) -> Reply {
         Reply::Committed {
             path: path.to_owned(),
             revision,
@@ -541,6 +812,10 @@ pub(crate) mod tests {
             path: "Audio/a".to_owned(),
             hash,
             base: 0,
+            timeline: None,
+            on_proxies: None,
+            by_hand: false,
+            in_resolve: false,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::NotAnnounced));
         let hash = team.announce(1, b"mine");
@@ -549,6 +824,10 @@ pub(crate) mod tests {
             path: "Audio/a".to_owned(),
             hash,
             base: 0,
+            timeline: None,
+            on_proxies: None,
+            by_hand: false,
+            in_resolve: false,
         };
         assert_eq!(team.ask(1, request), refused(Refusal::UnknownProject));
         for (name, reason) in [
@@ -562,7 +841,8 @@ pub(crate) mod tests {
                     1,
                     Request::Create {
                         name,
-                        template: None
+                        template: None,
+                        layout: Default::default(),
                     }
                 ),
                 refused(reason)
@@ -576,12 +856,165 @@ pub(crate) mod tests {
         team.publish(1, "Audio/a.wav", b"1234", 0);
         team.publish(1, "Audio/b.wav", b"12", 0);
         team.announce(3, b"1234");
-        let Reply::Projects { projects } = team.ask(2, Request::List { after: 0 }) else {
+        let list = Request::List {
+            after: 0,
+            numbered: false,
+        };
+        let Reply::Projects { projects, .. } = team.ask(2, list) else {
             panic!("projects expected");
         };
         assert_eq!(projects, all(&team.db).unwrap());
         let film = &projects[0];
         assert_eq!((film.files, film.bytes, film.at_depot), (2, 6, 1));
+    }
+
+    /// Paul has updated, Léa has not, and the depot has not either.
+    fn numbered() -> (Team, i64) {
+        let mut team = Team::new();
+        team.db
+            .execute(
+                "UPDATE machines SET numbered_folders = id = 1, last_seen_at = 0",
+                [],
+            )
+            .unwrap();
+        let request = Request::Create {
+            name: "Clip".to_owned(),
+            template: None,
+            layout: Layout::Numbered,
+        };
+        let Reply::Created { project } = team.ask(1, request) else {
+            panic!("project expected");
+        };
+        assert_eq!(project.layout, Layout::Numbered);
+        let id = project.id;
+        (team, id)
+    }
+
+    fn list(team: &mut Team, machine: u8, numbered: bool) -> (Vec<String>, usize) {
+        let request = Request::List { after: 0, numbered };
+        let Reply::Projects { projects, behind } = team.ask(machine, request) else {
+            panic!("projects expected");
+        };
+        let names = projects.into_iter().map(|project| project.name);
+        (names.collect(), behind.len())
+    }
+
+    #[test]
+    fn an_older_banc_never_sees_a_numbered_project() {
+        let (mut team, project) = numbered();
+        // Léa alone has to update: a depot only knows contents.
+        assert_eq!(
+            list(&mut team, 1, true),
+            (vec!["Film".to_owned(), "Clip".to_owned()], 1)
+        );
+        // An older program on an updated workstation, or the other way round.
+        for (machine, numbered) in [(1, false), (2, false), (2, true), (3, true)] {
+            assert_eq!(
+                list(&mut team, machine, numbered),
+                (vec!["Film".to_owned()], 0)
+            );
+        }
+        let hash = team.announce(2, b"rush");
+        for request in [
+            Request::Files { project, after: 0 },
+            Request::Versions {
+                project,
+                before: None,
+            },
+            Request::OpenInResolve { project },
+            Request::NotInResolve { project, after: 0 },
+            Request::Commit {
+                project,
+                path: "01_RUSHES/a.mov".to_owned(),
+                hash,
+                base: 0,
+                timeline: None,
+                on_proxies: None,
+                by_hand: false,
+                in_resolve: false,
+            },
+        ] {
+            assert_eq!(
+                team.ask(2, request),
+                Reply::Refused {
+                    reason: Refusal::UnknownProject
+                }
+            );
+        }
+        let film = team.project;
+        for (machine, project, beyond) in
+            [(1, project, false), (2, project, true), (2, film, false)]
+        {
+            assert_eq!(is_beyond(&team.db, machine, project).unwrap(), beyond);
+        }
+        // Until it is updated.
+        team.db
+            .execute("UPDATE machines SET numbered_folders = 1", [])
+            .unwrap();
+        assert_eq!(list(&mut team, 2, true).0.len(), 2);
+        assert!(matches!(
+            team.ask(2, Request::Files { project, after: 0 }),
+            Reply::Files { .. }
+        ));
+    }
+
+    /// It is told contents, and never needs to know the project.
+    #[test]
+    fn the_copies_of_an_older_depot_count() {
+        let (mut team, project) = numbered();
+        let hash = team.announce(1, b"rush");
+        let request = Request::Commit {
+            project,
+            path: "01_RUSHES/a.mov".to_owned(),
+            hash,
+            base: 0,
+            timeline: None,
+            on_proxies: None,
+            by_hand: false,
+            in_resolve: false,
+        };
+        assert!(matches!(team.ask(1, request), Reply::Committed { .. }));
+        let at_depot = |team: &Team| all(&team.db).unwrap().remove(0).at_depot;
+        assert_eq!(at_depot(&team), 0);
+        team.announce(3, b"rush");
+        assert_eq!(at_depot(&team), 1);
+    }
+
+    #[test]
+    fn a_workstation_behind_makes_a_project_that_it_can_see() {
+        let mut team = Team::new();
+        let request = Request::Create {
+            name: "Clip".to_owned(),
+            template: None,
+            layout: Layout::Numbered,
+        };
+        let Reply::Created { project } = team.ask(1, request) else {
+            panic!("project expected");
+        };
+        assert_eq!(project.layout, Layout::Classic);
+    }
+
+    #[test]
+    fn the_class_of_a_file_follows_the_layout_of_its_project() {
+        let (mut team, clip) = numbered();
+        let film = team.project;
+        for (project, path, refused) in [
+            (clip, "01_RUSHES/D01/CAM_A/CARD_01/a.mov", true),
+            (clip, "05_EXPORTS/v1.mov", true),
+            (clip, "Export/v1.mov", true),
+            (clip, "02_AUDIO/MUSIC/a.wav", false),
+            (film, "Rushes/a.mov", true),
+            (film, "01_RUSHES/a.mov", false),
+            (film, "Export/v1.mov", false),
+        ] {
+            team.project = project;
+            team.publish(1, path, format!("{path} 1").as_bytes(), 0);
+            let second = team.publish(1, path, format!("{path} 2").as_bytes(), 1);
+            let immutable = Reply::Refused {
+                reason: Refusal::Immutable,
+            };
+            assert_eq!(second == immutable, refused, "{path}");
+        }
     }
 
     #[test]

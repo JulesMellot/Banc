@@ -13,6 +13,12 @@ data_dir = "/var/lib/banc"
 # creates the first admin.
 public_url = "https://banc.mycompany.com"
 
+# Page that helps a person install Banc and join: an invitation links to it.
+# The server only checks that it answers. Without this key, or while the page
+# does not answer, an invitation is a banc:// link, which does nothing on a
+# computer without Banc.
+invite_page = "https://julesmellot.github.io/Banc/"
+
 [http]
 # API and web admin. TLS (port 443) is terminated in front of the server.
 listen = "127.0.0.1:8080"
@@ -34,6 +40,20 @@ listen = "0.0.0.0:443"
 # connection. Empty: agents go through the relay.
 # public_addrs = ["203.0.113.5:443"]
 
+# The services that tell the server and the workstations their public
+# address, for direct links without an open port: names separated by commas.
+# Empty: two public relays of n0, asked for the address only. "off": nobody is
+# asked, and links between two homes go through the relay.
+# address_discovery = "off"
+
+# The links to watch an export in a browser.
+[review]
+# The services that tell the browser and the depot their public address (STUN),
+# so that a video goes from one to the other and not through this server.
+# Empty: two public ones, or nobody when iroh.address_discovery is set. "off":
+# nobody is asked, and every video goes through this server.
+# address_discovery = "off"
+
 [relay]
 # The team's iroh relay, run inside the server process. Only enrolled
 # machines may use it.
@@ -51,10 +71,33 @@ listen = "127.0.0.1:3340"
 # PostgreSQL, host:port, as this server reaches it. The only place the
 # workstations' tunnels lead to.
 # postgres = "banc-postgres:5432"
+# Socket file of the relay that runs beside PostgreSQL in Banc's image, and
+# gives each machine its own address there. Without it, or while it is absent,
+# two people cannot have the same project open in Resolve.
+# relay = "/var/lib/banc-postgres/relay.sock"
 # File holding the password of the library's account, handed to a workstation
 # that joins. The library is off until this file exists. Without this key, the
 # library is on at once, and Banc does not know its password.
 # password_file = "/var/lib/banc-postgres/password"
+# Folder of the backups of the library, made by banc-postgres-backup. The
+# latest one goes into the backup of the server that the depot keeps. Needs
+# password_file.
+# backups_dir = "/var/lib/banc-backups"
+# File this server writes to ask banc-postgres-backup for a backup at once,
+# before the team changes its version of Resolve. Without it, the change waits
+# for the hourly one. Needs backups_dir.
+# dump_request = "/var/lib/banc-backup-requests/library"
+
+# Files kept on this server until the depot has them, for the workstations
+# that cannot reach the depot. Without this section, nothing is kept.
+# [cache]
+# Disk space given to it, in GB. 0: no cache. Banc also leaves 1 GB of the
+# disk free, whatever the quota.
+# quota_gb = 50
+# Days without a request after which a file that no project shows any more
+# leaves, once the depot has it. The files of the projects stay while there is
+# room, and those of archived projects leave at once.
+# expire_days = 30
 
 [logs]
 # Log folder, one file per day. Default: /var/log/banc.

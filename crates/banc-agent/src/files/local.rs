@@ -19,9 +19,22 @@ use super::Files;
 #[serde(untagged)]
 enum Response {
     Ranges(transfer::Request),
-    Ready { size: u64 },
-    Failed { error: String },
+    Ready {
+        size: u64,
+    },
+    Failed {
+        error: String,
+        /// See [`SourceBusy`].
+        #[serde(default)]
+        busy: bool,
+    },
 }
+
+/// Nobody sent the file, but a workstation that has it would, were it not
+/// rendering. To ask again later: nothing is lost, and nothing failed.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the workstation that has this file is rendering")]
+pub(crate) struct SourceBusy;
 
 pub(crate) async fn local_request(
     files: Option<Arc<Files>>,
@@ -37,7 +50,7 @@ pub(crate) async fn local_request(
         match request {
             Request::Publish { hash, size } => {
                 ensure!(size <= MAX_SIZE, "file too large");
-                let _slot = files.transfers.try_acquire().context("busy")?;
+                let _slot = files.transfers.of(false).try_acquire().context("busy")?;
                 let (mut recv, mut send) = tokio::io::split(&mut stream);
                 let entry =
                     transfer::receive_upload(&files.store, hash, size, &mut send, &mut recv)
@@ -46,8 +59,8 @@ pub(crate) async fn local_request(
                 drop(_slot);
                 Ok((files, entry, false))
             }
-            Request::Fetch { hash } => {
-                let entry = files.obtain(hash).await?;
+            Request::Fetch { hash, first } => {
+                let entry = files.obtain(hash, first).await?;
                 Ok((files, entry, true))
             }
             _ => anyhow::bail!("invalid file request"),
@@ -56,11 +69,15 @@ pub(crate) async fn local_request(
     let (files, entry, fetch) = match work.await {
         Ok(result) => result,
         Err(error) => {
-            tracing::warn!(name: "local_transfer_failed", "local file transfer: {error:#}");
+            let busy = error.is::<SourceBusy>();
+            if !busy {
+                tracing::warn!(name: "local_transfer_failed", "local file transfer: {error:#}");
+            }
             write_frame(
                 &mut stream,
                 &Response::Failed {
                     error: error.to_string(),
+                    busy,
                 },
             )
             .await?;
@@ -90,7 +107,8 @@ pub(crate) async fn local_request(
 
 async fn response(stream: &mut local::ClientStream) -> anyhow::Result<Response> {
     match read_frame(stream).await?.context("agent disconnected")? {
-        Response::Failed { error } => anyhow::bail!("{error}"),
+        Response::Failed { busy: true, .. } => Err(SourceBusy.into()),
+        Response::Failed { error, .. } => anyhow::bail!("{error}"),
         reply => Ok(reply),
     }
 }
@@ -135,20 +153,37 @@ pub async fn fetch(socket: &Path, hash: Hash, destination: &Path) -> anyhow::Res
         .unwrap_or(Path::new("."));
     let temp = tempfile::tempdir_in(parent)?;
     let store = Store::open(temp.path())?;
-    let entry = receive(socket, &store, hash).await?;
+    let entry = receive(socket, &store, hash, false).await?;
     std::fs::hard_link(entry.path, destination)
         .context("creating destination without overwriting")?;
     Ok(())
 }
 
 /// Asks the agent for a file, wherever it is, and verifies it into `store`.
-pub(crate) async fn receive(socket: &Path, store: &Store, hash: Hash) -> anyhow::Result<Entry> {
+/// `first`: before the files that nobody waits for.
+pub(crate) async fn receive(
+    socket: &Path,
+    store: &Store,
+    hash: Hash,
+    first: bool,
+) -> anyhow::Result<Entry> {
     let mut stream = local::connect(socket).await?;
-    write_frame(&mut stream, &Request::Fetch { hash }).await?;
+    write_frame(&mut stream, &Request::Fetch { hash, first }).await?;
     let Response::Ready { size } = response(&mut stream).await? else {
         anyhow::bail!("size expected")
     };
     ensure!(size <= MAX_SIZE, "invalid file size");
     let (mut recv, mut send) = tokio::io::split(stream);
     Ok(transfer::download(store, hash, size, &mut send, &mut recv).await?)
+}
+
+/// Has the service hold a content, from another machine if needed, and
+/// announce it. Its bytes stay there.
+pub(crate) async fn hold(socket: &Path, hash: Hash) -> anyhow::Result<()> {
+    let mut stream = local::connect(socket).await?;
+    let request = Request::Fetch { hash, first: true };
+    write_frame(&mut stream, &request).await?;
+    let reply = response(&mut stream).await?;
+    ensure!(matches!(reply, Response::Ready { .. }), "size expected");
+    Ok(())
 }

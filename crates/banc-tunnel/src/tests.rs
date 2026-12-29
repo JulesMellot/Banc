@@ -36,6 +36,11 @@ struct Tunnel {
 
 impl Tunnel {
     async fn to(target: &str) -> Self {
+        Self::guarded(target, Arc::new(AtomicUsize::new(usize::MAX))).await
+    }
+
+    /// Lets this many streams in, then none.
+    async fn guarded(target: &str, passes: Arc<AtomicUsize>) -> Self {
         let exit = endpoint().await;
         let accepted = Arc::new(Mutex::new(Vec::new()));
         tokio::spawn({
@@ -46,8 +51,24 @@ impl Tunnel {
                         continue;
                     };
                     accepted.lock().unwrap().push(connection.clone());
-                    let target = target.clone();
-                    tokio::spawn(async move { exit::serve(&connection, &target, |_| {}).await });
+                    let (target, passes) = (target.clone(), passes.clone());
+                    tokio::spawn(async move {
+                        let admit = || {
+                            passes
+                                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                                    left.checked_sub(1)
+                                })
+                                .ok()
+                        };
+                        let connect = move || {
+                            let target = target.clone();
+                            async move {
+                                let tcp = exit::direct(&target).await?;
+                                Ok(Box::new(tcp) as Box<dyn exit::Database>)
+                            }
+                        };
+                        exit::serve(&connection, connect, admit, |_| {}).await
+                    });
                 }
             }
         });
@@ -80,6 +101,7 @@ impl Tunnel {
                     Err(Failure::Server(_)) => "server",
                     Err(Failure::Database) => "database",
                     Err(Failure::Busy) => "busy",
+                    Err(Failure::Held) => "held",
                     Err(Failure::Cut(_)) => "cut",
                 };
                 reports.lock().unwrap().push(text.to_owned());
@@ -87,7 +109,7 @@ impl Tunnel {
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = listener.local_addr().unwrap();
-        let entry = tokio::spawn(entry::serve(listener, dial, report));
+        let entry = tokio::spawn(async move { entry::serve(&listener, None, dial, report).await });
         Self {
             local,
             entry,
@@ -141,7 +163,12 @@ async fn assert_ended(tcp: &mut TcpStream) {
 
 #[test]
 fn status_bytes() {
-    for status in [Status::Connected, Status::DatabaseUnreachable, Status::Busy] {
+    for status in [
+        Status::Connected,
+        Status::DatabaseUnreachable,
+        Status::Busy,
+        Status::Held,
+    ] {
         assert_eq!(Status::from_byte(status as u8), Some(status));
     }
     assert_eq!(Status::from_byte(b'N'), None);
@@ -183,7 +210,39 @@ async fn a_database_that_does_not_answer_is_reported() {
     let mut tcp = tunnel.connect().await;
     tcp.write_all(b"hello").await.unwrap();
     assert_ended(&mut tcp).await;
+    // The client's connection ends just before the report.
+    let reported = async {
+        while tunnel.reports().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), reported).await;
     assert_eq!(tunnel.reports(), ["database"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_that_is_not_admitted_never_reaches_the_database() {
+    let passes = Arc::new(AtomicUsize::new(1));
+    let tunnel = Tunnel::guarded(&echo().await.to_string(), passes.clone()).await;
+    let mut first = tunnel.connect().await;
+    exchange(&mut first, b"in").await;
+    let mut second = tunnel.connect().await;
+    second.write_all(b"out").await.unwrap();
+    assert_ended(&mut second).await;
+    // The one that is in stays in.
+    exchange(&mut first, b"still in").await;
+    passes.store(1, Ordering::SeqCst);
+    exchange(&mut tunnel.connect().await, b"later").await;
+    // The client's connection ends just before the report.
+    let reported = async {
+        while tunnel.reports().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), reported).await;
+    let mut reports = tunnel.reports();
+    reports.sort();
+    assert_eq!(reports, ["held", "ok", "ok"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

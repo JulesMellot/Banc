@@ -9,6 +9,8 @@ export BANC_IMAGE="${1:-banc-server:latest}"
 export BANC_POSTGRES_IMAGE="${2:-banc-server:postgres}"
 export BANC_DOMAIN=localhost
 export BANC_PUBLIC_IP=127.0.0.1
+# Nobody outside is asked anything during a test.
+export BANC_ADDRESS_DISCOVERY=off
 
 # Caddy on 127.0.0.1 only: some of GitHub's machines have a program that
 # listens on 127.0.0.2:443, and Docker then refuses 0.0.0.0:443.
@@ -26,6 +28,7 @@ alone=banc-smoke-alone
 
 # The platforms' file, with the images under test instead of the published ones.
 platform_images=$(mktemp)
+terminal=$(mktemp)
 cat >"$platform_images" <<YAML
 services:
   banc: { image: "$BANC_IMAGE" }
@@ -41,7 +44,7 @@ cleanup() {
   $compose down -v --timeout 10 >/dev/null 2>&1 || true
   $platform down -v --timeout 10 >/dev/null 2>&1 || true
   docker rm -f -v "$alone" >/dev/null 2>&1 || true
-  rm -f "$platform_images" "$loopback"
+  rm -f "$platform_images" "$loopback" "$terminal"
 }
 trap cleanup EXIT
 
@@ -161,6 +164,12 @@ secret=/var/lib/banc-postgres
 if $compose exec -T --user 12345:12345 banc-server cat $secret/password 2>/dev/null; then
   fail "any account can read the library's password"
 fi
+dumps=/var/lib/banc-backups
+[ "$($compose exec -T banc-server stat -c '%a %g' $dumps)" = "2750 10001" ] ||
+  fail "the backups of the library have other rights than expected"
+if $compose exec -T banc-server touch $dumps/new 2>/dev/null; then
+  fail "the server can write in the backups of the library"
+fi
 if $compose exec -T banc-server touch $secret/new 2>/dev/null; then
   fail "the server can write next to the library's password"
 fi
@@ -190,6 +199,42 @@ until $compose exec -T banc-postgres-backup banc-postgres-backup --check; do
   [ "$tries" -lt 30 ] || fail "no backup after the first start"
   sleep 1
 done
+
+# The server reads them, even in a volume made before it did.
+readable() {
+  $1 exec -T "$2" sh -c 'cat /var/lib/banc-backups/*Z.backup | head -c 5' 2>/dev/null | grep -q PGDMP
+}
+readable "$compose" banc-server || fail "the server cannot read the backups of the library"
+$compose exec -T banc-postgres-backup sh -c \
+  'cd /var/lib/banc-backups && chgrp -R postgres . && chmod 0600 -- *.backup && chmod 0700 .'
+if readable "$compose" banc-server; then fail "the old rights are not set up"; fi
+$compose restart banc-postgres-backup
+tries=0
+until readable "$compose" banc-server; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 30 ] || fail "an old volume stays closed to the server"
+  sleep 1
+done
+
+# The server asks for a backup without waiting an hour, and can do no more: the
+# other container only reads the request.
+request=/var/lib/banc-backup-requests/library
+$compose exec -T banc-server sh -c "echo now >$request" || fail "the server cannot ask for a backup"
+if $compose exec -T banc-postgres-backup touch $request 2>/dev/null; then
+  fail "PostgreSQL's container can write a request"
+fi
+tries=0
+until backups | grep -q 'Z-before-switchover\.backup$'; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 60 ] || fail "no backup when the server asks for one"
+  sleep 1
+done
+# Under both names, and a request is answered once.
+asked=$(backups | grep 'before-switchover' | sed 's/-before-switchover//')
+backups | grep -qx "$asked" || fail "the backup asked for is not among the hourly ones"
+$compose restart banc-postgres-backup
+sleep 15
+[ "$(backups | grep -c 'before-switchover')" = 1 ] || fail "a request is answered twice"
 
 # A backup restored into an empty database: the data volume is lost, the
 # password stays.
@@ -227,6 +272,7 @@ $compose run --rm -T --no-deps --entrypoint bash banc-postgres-backup -euc '
   done | xargs touch
   mv /tmp/old/* /var/lib/banc-backups/'
 $compose exec -T banc-postgres-backup banc-postgres-backup >/dev/null
+backups | grep -q 'before-switchover' || fail "the backup before the change of version is gone"
 kept=$(backups | grep -c 'Z\.backup$')
 # The latest 24, then the last one of 12 more days: the days of those 24,
 # today and one in 2020, count among the 14. One less if midnight just passed.
@@ -292,5 +338,41 @@ login() {
 password=$(docker exec "$alone" banc-reset-password | sed -n 's/^New password: //p')
 [ "$(login "$password")" = 200 ] || fail "the reset password is refused"
 [ "$(login "correct horse battery")" = 401 ] || fail "the forgotten password still works"
+
+# One that a person chooses, typed twice in a terminal, which `script` gives.
+shown() {
+  tries=0
+  until grep -q "$1" "$terminal"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || return 1
+    sleep 0.2
+  done
+}
+choose() {
+  : >"$terminal"
+  {
+    shown "New password for smoke" && echo "$1"
+    shown "same password again" && echo "$2"
+    shown "$3"
+  } | docker exec -i "$alone" script -qec "banc-reset-password --choose smoke" /dev/null \
+    >"$terminal" 2>&1
+}
+if docker exec -i "$alone" banc-reset-password --choose </dev/null 2>"$terminal"; then
+  fail "a password is chosen without a terminal"
+fi
+grep -q "needs a terminal" "$terminal" || fail "no word about the terminal: $(cat "$terminal")"
+if docker exec "$alone" banc-reset-password --choose smoke "in the arguments" 2>/dev/null; then
+  fail "a password is taken from the command line"
+fi
+if choose "chosen in a terminal" "chosen in a terminaL" "nothing was changed"; then
+  fail "two different passwords are accepted"
+fi
+[ "$(login "$password")" = 200 ] || fail "a refused choice changed the password"
+choose "chosen in a terminal" "chosen in a terminal" "two-step sign-in is off" ||
+  fail "the chosen password is refused: $(cat "$terminal")"
+if grep -q "chosen in a" "$terminal"; then fail "the password typed is shown"; fi
+[ "$(login "chosen in a terminal")" = 200 ] || fail "the chosen password does not sign in"
+[ "$(login "$password")" = 401 ] || fail "the password before the chosen one still works"
+if docker logs "$alone" 2>&1 | grep -q "chosen in a"; then fail "the password is in the logs"; fi
 
 echo "server and PostgreSQL images: all checks passed"

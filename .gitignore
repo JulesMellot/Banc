@@ -3,6 +3,7 @@
 /.dev/
 node_modules/
 /ui/dist/
+/ui/dist-invite/
 __pycache__/
 *.pyc
 .DS_Store

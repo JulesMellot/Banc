@@ -6,17 +6,19 @@
 mod args;
 
 use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Context;
 use banc_platform::logging::{capture, LogConfig};
 use banc_platform::paths::{self, Scope};
 use banc_proto::diagnostics::Component;
+use banc_proto::direct;
 use banc_server::config::Config;
 use banc_server::{server, state};
 
 const NAME: &str = env!("CARGO_PKG_NAME");
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = banc_proto::VERSION;
 
 fn main() -> ExitCode {
     match run() {
@@ -44,8 +46,15 @@ fn run() -> anyhow::Result<()> {
             serde_json::to_writer(std::io::stdout().lock(), &report)?;
             return print("\n");
         }
-        args::Command::ResetPassword { config, admin } => {
+        args::Command::ResetPassword {
+            config,
+            admin,
+            choose,
+        } => {
             let config = Config::load(&config)?;
+            if choose {
+                return choose_password(&config, admin.as_deref());
+            }
             let login = banc_server::recovery::reset_password(
                 &config.database_path(),
                 admin.as_deref(),
@@ -54,10 +63,14 @@ fn run() -> anyhow::Result<()> {
             return print(&format!(
                 "Admin:        {}\nNew password: {}\n\n\
                  Keep it in a password manager: it is not shown again.\n\
-                 Every open session of this admin is closed, and two-step sign-in is off.\n",
+                 {RESET_EFFECTS}\n\n\
+                 To choose your own, sign in with this one, then open Réglages, Connexion,\n\
+                 Changer le mot de passe.\n",
                 login.name, login.password
             ));
         }
+        args::Command::Restore(path) => return restore(&Config::load(&path)?),
+        args::Command::CheckUdp(path) => return check_udp(path.as_deref()),
         args::Command::Help => return print(args::HELP),
         args::Command::Version => return print(&format!("{NAME} {VERSION}\n")),
     };
@@ -99,6 +112,67 @@ fn run() -> anyhow::Result<()> {
         result
     })?;
     Ok(())
+}
+
+const RESET_EFFECTS: &str = "\
+Every open session of this admin is closed, the browsers they used are
+forgotten, and two-step sign-in is off.";
+
+fn choose_password(config: &Config, admin: Option<&str>) -> anyhow::Result<()> {
+    let name = banc_server::recovery::choose_password(
+        &config.database_path(),
+        admin,
+        state::system_clock()(),
+        banc_platform::terminal::read_hidden,
+    )?;
+    print(&format!(
+        "The password of {name} is changed.\n\n\
+         {RESET_EFFECTS}\n\
+         After many failed attempts, signing in may have to wait up to 15 minutes.\n"
+    ))
+}
+
+/// Opens nothing and changes nothing: the server may run meanwhile.
+fn check_udp(config: Option<&Path>) -> anyhow::Result<()> {
+    let setting = match config {
+        Some(path) => Config::load(path)?.iroh.address_discovery,
+        None => String::new(),
+    };
+    let mut hosts = direct::setting(&setting).context("iroh.address_discovery")?;
+    let off = hosts.is_empty();
+    if off {
+        hosts = direct::setting("")?;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
+    let checked = runtime.block_on(banc_link::check(&hosts))?;
+    print(&banc_server::reach::text(&hosts, off, &checked))
+}
+
+/// See [`banc_server::backup::restore`]. The server that runs meanwhile is
+/// not touched.
+fn restore(config: &Config) -> anyhow::Result<()> {
+    let input = std::io::BufReader::new(std::io::stdin().lock());
+    let found = banc_server::backup::restore::stage(config, input, state::system_clock()())?;
+    let hours = (state::system_clock()() - found.made_at).max(0) / 3600;
+    let mut text = format!(
+        "This backup is complete. It is {hours} hours old, with {} machines and these admins: {}.\n",
+        found.machines,
+        found.admins.join(", ")
+    );
+    if let Some(url) = &found.public_url {
+        text += &format!("Its server answered at {url}.\n");
+    }
+    if !found.missing_packages.is_empty() {
+        text += "Upload these packages again from the web admin, they are not in the backup:\n";
+        for name in &found.missing_packages {
+            text += &format!("  {name}\n");
+        }
+    }
+    text += "Restart the server now: it starts with this backup.\n";
+    print(&text)
 }
 
 fn print(text: &str) -> anyhow::Result<()> {

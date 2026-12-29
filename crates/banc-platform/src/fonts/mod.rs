@@ -22,6 +22,11 @@ pub fn path_of(file_name: &str) -> std::io::Result<PathBuf> {
     Ok(os::folder()?.join(file_name))
 }
 
+/// Where the fonts shared by every user are, whoever installed them.
+pub fn folders() -> std::io::Result<Vec<PathBuf>> {
+    os::folders()
+}
+
 /// Installs a font file and tells the system about it. Returns where it is.
 pub fn install(source: &Path, file_name: &str) -> std::io::Result<PathBuf> {
     let target = path_of(file_name)?;

@@ -24,7 +24,7 @@ const FORGET_SECS: i64 = 3600;
 /// Slots of each kind of key: failures on an account name never reach a
 /// browser or a session by sharing a slot.
 const SLOTS: usize = 4096;
-const KINDS: usize = 4;
+const KINDS: usize = 6;
 /// Attempts that may wait for a password check.
 const QUEUE: usize = 8;
 
@@ -38,6 +38,11 @@ pub enum Key<'a> {
     Browser(&'a [u8; 32]),
     /// An admin already signed in who confirms a change.
     Session(i64),
+    /// The password of a review link, by its number.
+    Link(i64),
+    /// An address that tries such passwords. Apart from `Address`: a client in
+    /// the office of an admin does not slow them down.
+    Viewer(IpAddr),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -64,6 +69,7 @@ pub struct Throttle {
     seed: [u8; 32],
     public: Lane,
     known: Lane,
+    viewers: Lane,
 }
 
 impl Throttle {
@@ -73,6 +79,7 @@ impl Throttle {
             seed: auth::random_bytes()?,
             public: Lane::new(),
             known: Lane::new(),
+            viewers: Lane::new(),
         })
     }
 
@@ -89,13 +96,17 @@ impl Throttle {
                 hasher.update(name.as_bytes());
                 0
             }
-            Key::Address(ip) => {
+            Key::Address(ip) | Key::Viewer(ip) => {
                 match ip {
                     IpAddr::V4(ip) => hasher.update(&ip.octets()),
                     // One subscriber holds a whole /64.
                     IpAddr::V6(ip) => hasher.update(&ip.octets()[..8]),
                 };
-                1
+                if matches!(key, Key::Address(_)) {
+                    1
+                } else {
+                    5
+                }
             }
             Key::Browser(hash) => {
                 hasher.update(hash);
@@ -104,6 +115,10 @@ impl Throttle {
             Key::Session(admin) => {
                 hasher.update(&admin.to_be_bytes());
                 3
+            }
+            Key::Link(link) => {
+                hasher.update(&link.to_be_bytes());
+                4
             }
         };
         let hash = hasher.finalize();
@@ -163,8 +178,13 @@ impl Throttle {
     /// browsers do not queue behind strangers.
     pub async fn room(&self, known: bool) -> Option<OwnedSemaphorePermit> {
         let lane = if known { &self.known } else { &self.public };
-        let _waiting = lane.queue.try_acquire().ok()?;
-        lane.work.clone().acquire_owned().await.ok()
+        lane.enter().await
+    }
+
+    /// The same for the password of a review link: strangers with such a link
+    /// do not take the place of the admins.
+    pub async fn room_for_viewer(&self) -> Option<OwnedSemaphorePermit> {
+        self.viewers.enter().await
     }
 }
 
@@ -180,6 +200,11 @@ impl Lane {
             queue: Semaphore::new(QUEUE),
             work: Arc::new(Semaphore::new(1)),
         }
+    }
+
+    async fn enter(&self) -> Option<OwnedSemaphorePermit> {
+        let _waiting = self.queue.try_acquire().ok()?;
+        self.work.clone().acquire_owned().await.ok()
     }
 }
 
@@ -291,6 +316,18 @@ mod tests {
     }
 
     #[test]
+    fn a_link_does_not_slow_the_admins_down() {
+        let throttle = throttle();
+        let ip = "203.0.113.5".parse().unwrap();
+        let now = fail(&throttle, &[Key::Link(1), Key::Viewer(ip)], 20, NOW);
+        assert!(throttle.begin(&[Key::Link(1)], now).is_err());
+        assert!(throttle.begin(&[Key::Viewer(ip)], now).is_err());
+        for free in [Key::Address(ip), Key::Session(1), Key::Link(2)] {
+            assert!(throttle.begin(&[free], now).is_ok(), "{free:?}");
+        }
+    }
+
+    #[test]
     fn a_cancelled_attempt_leaves_no_trace() {
         let throttle = throttle();
         for _ in 0..20 {
@@ -319,6 +356,7 @@ mod tests {
         // Full for strangers, not for a known browser.
         assert!(throttle.room(false).await.is_none());
         assert!(throttle.room(true).await.is_some());
+        assert!(throttle.room_for_viewer().await.is_some());
         drop(working);
         for task in waiting {
             assert!(task.await.unwrap().is_some());

@@ -1,6 +1,7 @@
 # Banc server on a plain VPS, with Caddy for HTTPS. On Coolify or Dokploy, use
 # docker-compose.yml at the root. Settings are in `.env` (see `.env.example`).
-# Exposed: TCP 80 and 443 (Caddy), UDP 443 (iroh). Nothing else.
+# Exposed: TCP 80 and 443 (Caddy), and UDP 443 (iroh), which the firewall may
+# keep closed: direct links do not need it. Nothing else.
 name: banc
 
 services:
@@ -12,6 +13,10 @@ services:
       BANC_PUBLIC_IP: ${BANC_PUBLIC_IP:-}
       # Caddy, on a network Docker chooses. Nobody else reaches port 8080.
       BANC_TRUSTED_PROXIES: ${BANC_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      BANC_INVITE_PAGE: ${BANC_INVITE_PAGE:-}
+      BANC_CACHE_QUOTA_GB: ${BANC_CACHE_QUOTA_GB:-0}
+      BANC_ADDRESS_DISCOVERY: ${BANC_ADDRESS_DISCOVERY:-}
+      BANC_REVIEW_DISCOVERY: ${BANC_REVIEW_DISCOVERY:-}
     ports:
       - "443:443/udp"
     networks:
@@ -21,6 +26,10 @@ services:
       - banc-data:/var/lib/banc
       # Empty until PostgreSQL has generated the library's password.
       - banc-postgres-secret:/var/lib/banc-postgres:ro
+      # The backups of the library, to send the latest one to the depot.
+      - banc-backups:/var/lib/banc-backups:ro
+      # Where the server asks for a backup before a change of Resolve's version.
+      - banc-backup-requests:/var/lib/banc-backup-requests
     tmpfs:
       - /run/banc:uid=10001,gid=10001,mode=0700
     read_only: true
@@ -99,6 +108,7 @@ services:
       - library
     volumes:
       - banc-backups:/var/lib/banc-backups
+      - banc-backup-requests:/var/lib/banc-backup-requests:ro
       - banc-postgres-socket:/var/run/postgresql
     tmpfs:
       - /tmp
@@ -126,5 +136,6 @@ volumes:
   banc-postgres-secret:
   banc-postgres-socket:
   banc-backups:
+  banc-backup-requests:
   caddy-data:
   caddy-config:

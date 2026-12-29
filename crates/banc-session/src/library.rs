@@ -13,14 +13,14 @@ use banc_platform::logging::capture;
 use banc_platform::paths::{self, Scope};
 use banc_platform::{fs, volume};
 use banc_proto::library;
-use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
+use banc_proto::local::{AgentStatus, Creation, Request, Response, TunnelState};
 use banc_resolve::bridge::{Bridge, BridgeError, Join, Joining};
 use banc_resolve::preferences::{Outcome, Preferences};
 use banc_resolve::script::ScriptBridge;
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
-use crate::{ask, preferences};
+use crate::{ask_agent, preferences};
 
 /// Time given to the agent to take the events before this program ends.
 const REPORT_TIME: Duration = Duration::from_secs(2);
@@ -56,6 +56,9 @@ enum State {
     ProjectOpen,
     ProjectNotSaved,
     NotSelected,
+    /// Scripting waits for the Banc volume, whose disk a person chooses at
+    /// the first synchronization.
+    VolumeNeeded,
     /// Banc cannot see what Resolve does: the person says when it is done.
     Unverified {
         reason: &'static str,
@@ -76,6 +79,7 @@ pub use banc_session::presence::team_library as wanted;
 trait Workstation {
     fn status(&mut self) -> Option<AgentStatus>;
     fn volume_exists(&mut self) -> bool;
+    /// Creates the volume, unless there is a disk to choose.
     fn prepare_volume(&mut self) -> bool;
     /// Whether a PostgreSQL answers at the end of the tunnel.
     fn library_answers(&mut self) -> bool;
@@ -191,6 +195,7 @@ fn next(here: &mut impl Workstation, joined: &Joined, step: Step, prepared: &mut
         }
         Err(BridgeError::ResolveClosed) => State::ResolveClosed,
         Err(BridgeError::ScriptingDisabled) if here.settings_pending() => State::SettingsPending,
+        Err(BridgeError::ScriptingDisabled) if !here.volume_exists() => State::VolumeNeeded,
         Err(error) => State::Unverified {
             reason: error.code(),
         },
@@ -219,20 +224,25 @@ struct Here<'a> {
 
 impl Workstation for Here<'_> {
     fn status(&mut self) -> Option<AgentStatus> {
-        match self.runtime.block_on(ask(self.socket, &Request::Status)) {
+        match self
+            .runtime
+            .block_on(ask_agent(self.socket, &Request::Status))
+        {
             Some(Response::Status(status)) => Some(status),
             _ => None,
         }
     }
 
     fn volume_exists(&mut self) -> bool {
-        volume::path().is_dir()
+        volume::is_present(volume::path())
     }
 
     fn prepare_volume(&mut self) -> bool {
-        let answer = self
-            .runtime
-            .block_on(ask(self.socket, &Request::PrepareVolume));
+        let request = Request::PrepareVolume {
+            disk: None,
+            create: Creation::OnlyDisk,
+        };
+        let answer = self.runtime.block_on(ask_agent(self.socket, &request));
         matches!(answer, Some(Response::Volume { .. }))
     }
 
@@ -284,6 +294,8 @@ mod tests {
         /// The state once the library did not answer.
         after_probe: Option<TunnelState>,
         volume: bool,
+        /// Several disks: a person has to choose.
+        disks_to_choose: bool,
         settings_pending: bool,
         bridge: FakeBridge,
         joined: Joined,
@@ -298,8 +310,8 @@ mod tests {
             self.volume
         }
         fn prepare_volume(&mut self) -> bool {
-            self.volume = true;
-            true
+            self.volume = !self.disks_to_choose;
+            self.volume
         }
         fn library_answers(&mut self) -> bool {
             if let Some(state) = self.after_probe {
@@ -347,9 +359,12 @@ mod tests {
                 update: None,
                 tunnel: TunnelState::Open,
                 latency_ms: None,
+                ways: None,
+                volume: banc_proto::local::VolumeStatus::default(),
             },
             after_probe: None,
             volume: true,
+            disks_to_choose: false,
             settings_pending: false,
             bridge,
             joined: Joined(dir.path().join("state/library-joined")),
@@ -490,6 +505,23 @@ mod tests {
     }
 
     #[test]
+    fn joining_the_library_chooses_no_disk() {
+        let mut here = workstation();
+        here.volume = false;
+        here.disks_to_choose = true;
+        here.bridge.world.fault = Some(Fault::ScriptingDisabled);
+        let joined = Joined(here.joined.0.clone());
+        let answer = take(&mut here, &joined, Step::Join(Join::WhenIdle));
+        assert_eq!(
+            (answer.state, answer.prepared),
+            (State::VolumeNeeded, false)
+        );
+        // Scripting may be on already: then nothing waits for the disk.
+        here.bridge.world.fault = None;
+        assert_eq!(here.look(), State::NotDeclared);
+    }
+
+    #[test]
     fn the_person_answers_where_banc_cannot_see() {
         for (fault, reason) in [
             (Fault::ScriptingDisabled, "scripting_disabled"),
@@ -502,6 +534,10 @@ mod tests {
             assert_eq!(here.step(Step::Confirm), State::Joined);
             assert_eq!(here.look(), State::Joined);
         }
+        let mut here = workstation();
+        here.bridge.world.dialog = true;
+        let reason = "dialog_open";
+        assert_eq!(here.look(), State::Unverified { reason });
         let mut here = workstation();
         here.bridge.world.other_databases.push(Database {
             address: None,

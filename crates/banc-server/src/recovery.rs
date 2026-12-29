@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
+use banc_platform::terminal::HiddenError;
+
 use crate::{auth, store};
 
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +22,20 @@ pub enum RecoveryError {
     SeveralAdmins(Vec<String>),
     #[error("no admin is named {name:?}, the admins are: {}", .known.join(", "))]
     UnknownAdmin { name: String, known: Vec<String> },
+    #[error(
+        "a password needs {} characters at least, nothing was changed",
+        auth::MIN_PASSWORD_LEN
+    )]
+    TooShort,
+    #[error(
+        "a password takes {} characters at most, nothing was changed",
+        auth::MAX_PASSWORD_LEN
+    )]
+    TooLong,
+    #[error("the two passwords are not the same, nothing was changed")]
+    Different,
+    #[error("no password was read, nothing was changed")]
+    Asking(#[from] HiddenError),
     #[error(transparent)]
     Auth(#[from] auth::AuthError),
     #[error(transparent)]
@@ -39,22 +55,59 @@ pub fn reset_password(
     name: Option<&str>,
     now: i64,
 ) -> Result<NewLogin, RecoveryError> {
+    let (mut conn, admin) = open(database, name)?;
+    let password = random_password()?;
+    let hash = auth::hash_password(&password)?;
+    let reset_hash = auth::token_hash(password.as_bytes());
+    store::reset_admin_password(&mut conn, &admin, &hash, Some(&reset_hash), now)?;
+    Ok(NewLogin {
+        name: admin.name,
+        password,
+    })
+}
+
+/// The same as [`reset_password`], with a password that a person chooses.
+/// `ask` shows a question and reads the answer. Returns the admin's name.
+///
+/// Such a password can be guessed, so sign-in slows down after failures as
+/// for any other.
+pub fn choose_password(
+    database: &Path,
+    name: Option<&str>,
+    now: i64,
+    mut ask: impl FnMut(&str) -> Result<String, HiddenError>,
+) -> Result<String, RecoveryError> {
+    let (mut conn, admin) = open(database, name)?;
+    let password = ask(&format!(
+        "New password for {}, {} characters at least: ",
+        admin.name,
+        auth::MIN_PASSWORD_LEN
+    ))?;
+    if !auth::password_acceptable(&password) {
+        return Err(if password.chars().count() < auth::MIN_PASSWORD_LEN {
+            RecoveryError::TooShort
+        } else {
+            RecoveryError::TooLong
+        });
+    }
+    if ask("The same password again: ")? != password {
+        return Err(RecoveryError::Different);
+    }
+    let hash = auth::hash_password(&password)?;
+    store::reset_admin_password(&mut conn, &admin, &hash, None, now)?;
+    Ok(admin.name)
+}
+
+fn open(database: &Path, name: Option<&str>) -> Result<(Connection, store::Admin), RecoveryError> {
     // Never creates a database: a wrong `data_dir` must be an error.
-    let mut conn = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let conn = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(RecoveryError::Open)?;
     // The running server writes to the same file.
     conn.busy_timeout(Duration::from_secs(5))
         .map_err(RecoveryError::Open)?;
 
     let admin = choose(store::admins(&conn)?, name)?;
-    let password = random_password()?;
-    let hash = auth::hash_password(&password)?;
-    let reset_hash = auth::token_hash(password.as_bytes());
-    store::reset_admin_password(&mut conn, &admin, &hash, &reset_hash, now)?;
-    Ok(NewLogin {
-        name: admin.name,
-        password,
-    })
+    Ok((conn, admin))
 }
 
 fn choose(
@@ -152,6 +205,47 @@ mod tests {
         assert_eq!(login.name, "lea");
         assert_ne!(hash_of(&path, "lea"), "old");
         assert_eq!(hash_of(&path, "jules"), "old");
+    }
+
+    #[test]
+    fn a_chosen_password_is_asked_twice() {
+        let (_dir, path) = database(&["jules", "lea"]);
+        let choose = |name, answers: [&str; 2]| {
+            let mut answers = answers.into_iter();
+            choose_password(&path, name, NOW, |_| Ok(answers.next().unwrap().to_owned()))
+        };
+        let good = "correct horse battery";
+        let error = choose(None, [good, good]).err().unwrap();
+        assert!(matches!(error, RecoveryError::SeveralAdmins(_)));
+        let error = choose(Some("lea"), ["short", "short"]).err().unwrap();
+        assert!(matches!(error, RecoveryError::TooShort));
+        let long = "x".repeat(auth::MAX_PASSWORD_LEN + 1);
+        let error = choose(Some("lea"), [&long, &long]).err().unwrap();
+        assert!(matches!(error, RecoveryError::TooLong));
+        let error = choose(Some("lea"), [good, "correct horse batterY"]);
+        assert!(matches!(error, Err(RecoveryError::Different)));
+        let error = choose_password(&path, Some("lea"), NOW, |_| Err(HiddenError::Cancelled));
+        assert!(matches!(error, Err(RecoveryError::Asking(_))));
+        assert_eq!(hash_of(&path, "lea"), "old");
+
+        assert_eq!(choose(Some("lea"), [good, good]).unwrap(), "lea");
+        assert!(auth::verify_password(&hash_of(&path, "lea"), good));
+        assert_eq!(hash_of(&path, "jules"), "old");
+    }
+
+    /// Only 120 random bits may skip the delay after failures.
+    #[test]
+    fn a_chosen_password_does_not_skip_the_delay() {
+        let (_dir, path) = database(&["jules"]);
+        let skips = |password: &str| {
+            let conn = db::open(&path).unwrap();
+            store::is_reset_password(&conn, 1, password).unwrap()
+        };
+        let printed = reset_password(&path, None, NOW).unwrap().password;
+        assert!(skips(&printed));
+        let good = "correct horse battery";
+        choose_password(&path, None, NOW, |_| Ok(good.to_owned())).unwrap();
+        assert!(!skips(good) && !skips(&printed));
     }
 
     #[test]

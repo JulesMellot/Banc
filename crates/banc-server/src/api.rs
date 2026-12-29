@@ -17,18 +17,24 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
+use banc_proto::collaborators::OlderResolve;
+use banc_proto::direct::Way;
 use banc_proto::enroll::{self, EnrollRequest, EnrollResponse, ServerInfo};
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{AdminKeyRegistration, Fingerprint, PublicKey};
 use banc_proto::machine::{MachineRole, PersonRole};
 use banc_proto::manifest::{self, DraftRequest, Manifest, SignedManifest};
-use banc_proto::project::Project;
+use banc_proto::project::{Project, Refusal, Reply};
 use banc_proto::template::{NamedTemplate, Template};
 use serde::{Deserialize, Serialize};
 
+use crate::collaborators::older_resolves;
 use crate::state::AppState;
 use crate::store::{self, EnrollError, EnrollRefusal, StoreError};
-use crate::{auth, packages, relay_proxy, resolve_link, sign_in, templates};
+use crate::switchover::{self, rules::Refused};
+use crate::{
+    auth, backup, history, packages, relay_proxy, resolve_link, safety, sign_in, templates, uploads,
+};
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "banc_session";
@@ -46,6 +52,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/admin/setup", post(setup))
         .route("/api/v1/admin/logout", post(logout))
         .route("/api/v1/admin/me", get(me))
+        .route("/api/v1/admin/server", get(about))
         .route(
             "/api/v1/admin/admin-key",
             get(get_admin_key).put(put_admin_key),
@@ -56,11 +63,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/admin/invites/{id}/revoke", post(revoke_invite))
         .route("/api/v1/admin/machines", get(list_machines))
+        .route(
+            "/api/v1/admin/depot-updates",
+            get(crate::depot_updates::list).post(crate::depot_updates::queue),
+        )
+        .route("/api/v1/admin/cache", get(cache_summary))
         .route("/api/v1/admin/projects", get(list_projects))
         .route(
             "/api/v1/admin/projects/{id}/forget-resolve",
             post(forget_resolve_project),
         )
+        .route("/api/v1/admin/projects/{id}/title", put(rename_project))
+        .route("/api/v1/admin/projects/{id}/files", get(browse_files))
+        .route("/api/v1/admin/projects/{id}/history", get(file_history))
         .route(
             "/api/v1/admin/templates",
             get(list_templates).post(save_template),
@@ -71,11 +86,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(diagnostics).post(interface_error),
         )
         .route("/api/v1/admin/machines/{id}/revoke", post(revoke_machine))
+        .route("/api/v1/admin/packages/files", get(list_package_files))
         .route(
-            "/api/v1/admin/packages/files",
-            get(list_package_files)
-                .post(upload_package_file)
-                .layer(DefaultBodyLimit::disable()),
+            "/api/v1/admin/packages/files/{blake3}",
+            delete(delete_package_file),
+        )
+        .route("/api/v1/admin/packages/uploads", post(start_upload))
+        .route(
+            "/api/v1/admin/packages/uploads/{id}",
+            put(upload_piece).layer(DefaultBodyLimit::disable()),
         )
         .route("/api/v1/admin/packages/grid", get(packages_grid))
         .route(
@@ -89,6 +108,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(relay_proxy::PROBE_PATH, any(relay))
         .route(relay_proxy::CAPTIVE_PORTAL_PATH, any(relay));
     api.merge(sign_in::routes())
+        .merge(backup::api::routes())
+        .merge(crate::switchover::api::routes())
+        .merge(safety::routes())
+        .merge(crate::depot::api::routes())
+        .merge(crate::archive::api::routes())
+        .merge(crate::erasure::api::routes())
+        .merge(crate::webhook::api::routes())
+        .merge(crate::review::api::routes())
         .fallback(fallback)
         .with_state(state)
 }
@@ -128,7 +155,7 @@ impl ApiError {
         &self.message
     }
 
-    fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 
@@ -141,7 +168,7 @@ impl ApiError {
         )
     }
 
-    fn not_found() -> Self {
+    pub(crate) fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "not found")
     }
 }
@@ -303,7 +330,7 @@ impl FromRequestParts<Arc<AppState>> for AdminSession {
 }
 
 /// The session token of the cookie, decoded.
-fn session_token(headers: &HeaderMap) -> Option<Vec<u8>> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<Vec<u8>> {
     cookie_token(headers, SESSION_COOKIE)
 }
 
@@ -491,6 +518,25 @@ async fn me(AdminSession(admin): AdminSession) -> Json<store::Admin> {
     Json(admin)
 }
 
+/// Which build answers, for the admin to see whether a redeployment worked.
+/// Two builds may share a version: the next one is only numbered once the
+/// previous one is released.
+#[derive(Serialize)]
+struct About {
+    version: &'static str,
+    revision: Option<&'static str>,
+    /// Date of its commit.
+    built_at: Option<i64>,
+}
+
+async fn about(_admin: AdminSession) -> Json<About> {
+    Json(About {
+        version: banc_proto::VERSION,
+        revision: crate::diagnostics::server_revision(),
+        built_at: option_env!("BANC_BUILT_AT").and_then(|at| at.parse().ok()),
+    })
+}
+
 // ---------------------------------------------------------------- admin key
 
 #[derive(Serialize)]
@@ -548,6 +594,7 @@ async fn put_admin_key(
         _ => {
             store::set_admin_key(&mut db, &key, admin.id, state.now())?;
             tracing::warn!(name: "admin_key_registered", admin = admin.id, key = %key.fmt_short(), "admin key registered");
+            state.backups.look();
         }
     }
     Ok(Json(AdminKeyResponse {
@@ -574,8 +621,12 @@ fn default_machine_role() -> MachineRole {
 #[derive(Serialize)]
 struct InviteCreated {
     invite: store::InviteRow,
-    /// Shown once: the server only keeps the token's hash.
+    /// Shown once: the server only keeps the token's hash. To the page that
+    /// helps to install Banc, or `banc://` for a depot or without that page.
     link: String,
+    /// The page was wanted and does not answer: this link needs Banc on the
+    /// computer.
+    page_missing: bool,
     key: String,
     server: String,
 }
@@ -593,6 +644,11 @@ async fn create_invite(
             "open the server through its https:// address",
         )
     })?;
+    // The link of a depot is pasted, never clicked.
+    let page = match &state.invite_page {
+        Some(page) if request.machine_role != MachineRole::Depot => Some(page.found().await),
+        _ => None,
+    };
     let db = state.db();
     let admin_key = store::admin_key(&db)?.ok_or_else(|| {
         ApiError::new(
@@ -619,7 +675,11 @@ async fn create_invite(
     };
     Ok(Json(InviteCreated {
         invite: row,
-        link: invite.link(),
+        link: match page {
+            Some(Some(page)) => invite.page_link(page),
+            _ => invite.link(),
+        },
+        page_missing: page == Some(None),
         key: invite.key(),
         server: invite.server,
     }))
@@ -653,6 +713,12 @@ struct MachineView {
     machine: store::MachineRow,
     /// Its control connection is open right now.
     online: bool,
+    /// How this connection travels, seen from the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    way: Option<Way>,
+    /// Set while the library is open there and on a machine with a newer one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    older_resolve: Option<OlderResolve>,
 }
 
 async fn interface_error(
@@ -690,14 +756,20 @@ async fn list_machines(
     _admin: AdminSession,
 ) -> AppResult<Json<Vec<MachineView>>> {
     let machines = store::list_machines(&state.db())?;
+    let mut older = older_resolves(&machines, &state.in_library(state.now()));
+    let mut ways = state.connections.ways();
     let views = machines
         .into_iter()
         .map(|machine| {
-            let online = machine
-                .public_key
-                .parse::<PublicKey>()
-                .is_ok_and(|key| state.connections.is_connected(&key));
-            MachineView { machine, online }
+            let key = machine.public_key.parse::<PublicKey>().ok();
+            let online = key.is_some_and(|key| state.connections.is_connected(&key));
+            let found = older.iter().position(|one| one.machine_id == machine.id);
+            MachineView {
+                older_resolve: found.map(|index| older.swap_remove(index)),
+                machine,
+                online,
+                way: key.filter(|_| online).and_then(|key| ways.remove(&key)),
+            }
         })
         .collect();
     Ok(Json(views))
@@ -709,6 +781,16 @@ struct ProjectView {
     project: Project,
     /// Name of its project in Resolve, once someone opened it.
     resolve: Option<String>,
+    /// The depots that have not deleted its content yet, once it is erased.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    erasing: Vec<String>,
+}
+
+async fn cache_summary(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+) -> AppResult<Json<crate::cache::Summary>> {
+    Ok(Json(crate::cache::summary(&state)?))
 }
 
 async fn list_projects(
@@ -717,9 +799,11 @@ async fn list_projects(
 ) -> AppResult<Json<Vec<ProjectView>>> {
     let db = state.db();
     let mut names: HashMap<_, _> = resolve_link::names(&db)?.into_iter().collect();
+    let mut erasing = crate::erasure::waiting(&db)?;
     let views = crate::projects::all(&db)?
         .into_iter()
         .map(|project| ProjectView {
+            erasing: erasing.remove(&project.id).unwrap_or_default(),
             resolve: names.remove(&project.id),
             project,
         })
@@ -738,6 +822,82 @@ async fn forget_resolve_project(
     } else {
         Err(ApiError::not_found())
     }
+}
+
+#[derive(Deserialize)]
+struct TitleRequest {
+    title: String,
+}
+
+async fn rename_project(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<i64>,
+    Body(request): Body<TitleRequest>,
+) -> AppResult<StatusCode> {
+    let title = request.title.trim();
+    match history::rename(&mut state.db(), admin.id, id, title, state.now())? {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(reason) => Err(refusal(reason)),
+    }
+}
+
+fn refusal(reason: Refusal) -> ApiError {
+    match reason {
+        Refusal::BadName => ApiError::bad_request("bad_name", "invalid name"),
+        Refusal::NameTaken => ApiError::new(
+            StatusCode::CONFLICT,
+            "project_name_taken",
+            "another project has this name",
+        ),
+        _ => ApiError::not_found(),
+    }
+}
+
+/// The lists the workstations also ask for.
+fn history_reply(reply: Reply) -> AppResult<Json<Reply>> {
+    match reply {
+        Reply::Refused { reason } => Err(refusal(reason)),
+        reply => Ok(Json(reply)),
+    }
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    #[serde(default)]
+    search: String,
+    #[serde(default)]
+    retired: bool,
+    before: Option<i64>,
+}
+
+async fn browse_files(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+    Path(id): Path<i64>,
+    Query(query): Query<BrowseQuery>,
+) -> AppResult<Json<Reply>> {
+    let BrowseQuery {
+        search,
+        retired,
+        before,
+    } = query;
+    history_reply(history::browse(&state.db(), id, &search, retired, before)?)
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    path: String,
+    before: Option<u32>,
+}
+
+async fn file_history(
+    State(state): State<Arc<AppState>>,
+    _admin: AdminSession,
+    Path(id): Path<i64>,
+    Query(query): Query<HistoryQuery>,
+) -> AppResult<Json<Reply>> {
+    history_reply(history::list(&state.db(), id, &query.path, query.before)?)
 }
 
 async fn list_templates(
@@ -814,19 +974,93 @@ async fn list_package_files(
 }
 
 #[derive(Deserialize)]
-struct UploadQuery {
+struct NewUpload {
+    name: String,
+    size: u64,
+    /// When the file was last changed, to tell it from another one.
+    modified: i64,
+}
+
+#[derive(Serialize)]
+struct UploadView {
+    /// Goes in the address of the next pieces.
+    id: String,
+    received: u64,
+    /// The stored file, once it is whole.
+    file: Option<store::PackageFileRow>,
+}
+
+fn upload_error(error: uploads::UploadError) -> ApiError {
+    use uploads::UploadError as E;
+    let message = error.to_string();
+    let (status, code) = match error {
+        E::Empty => (StatusCode::BAD_REQUEST, "package_empty"),
+        E::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "package_too_large"),
+        E::NoSpace => (StatusCode::INSUFFICIENT_STORAGE, "server_full"),
+        E::Unknown => (StatusCode::NOT_FOUND, "upload_unknown"),
+        E::Elsewhere => (StatusCode::CONFLICT, "upload_elsewhere"),
+        E::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+            (StatusCode::INSUFFICIENT_STORAGE, "server_full")
+        }
+        E::Io(error) => return ApiError::internal(&error),
+    };
+    ApiError::new(status, code, message)
+}
+
+fn upload_view(
+    id: String,
+    progress: uploads::Progress,
+    file: Option<store::PackageFileRow>,
+) -> UploadView {
+    let (uploads::Progress::Partial(received) | uploads::Progress::Whole { size: received, .. }) =
+        progress;
+    UploadView { id, received, file }
+}
+
+/// Announces a file. The same one, announced again, carries on.
+async fn start_upload(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Body(new): Body<NewUpload>,
+) -> AppResult<Json<UploadView>> {
+    if !manifest::is_file_name(&new.name) {
+        return Err(ApiError::bad_request("bad_file_name", "invalid file name"));
+    }
+    let (admin, modified) = (admin.id.to_string(), new.modified.to_string());
+    // The name last: nothing in it can pass for another part.
+    let key = [admin.as_str(), &modified, &new.name];
+    let started = state.uploads.start(&key, new.size, state.now()).await;
+    let (id, progress) = started.map_err(upload_error)?;
+    let uploads::Progress::Whole { blake3, .. } = &progress else {
+        return Ok(Json(upload_view(id, progress, None)));
+    };
+    let files = store::list_package_files(&state.db())?;
+    if let Some(file) = files.into_iter().find(|file| file.blake3 == *blake3) {
+        return Ok(Json(upload_view(id, progress, Some(file))));
+    }
+    // Deleted since.
+    state.uploads.restart(&id);
+    let started = state.uploads.start(&key, new.size, state.now()).await;
+    let (id, progress) = started.map_err(upload_error)?;
+    Ok(Json(upload_view(id, progress, None)))
+}
+
+#[derive(Deserialize)]
+struct PieceQuery {
+    offset: u64,
     name: String,
 }
 
-/// Stores a file. Its raw content is the body: the content type is one a
+/// Receives a piece. Its raw content is the body: the content type is one a
 /// cross-site form cannot send.
-async fn upload_package_file(
+async fn upload_piece(
     State(state): State<Arc<AppState>>,
     AdminSession(admin): AdminSession,
-    Query(query): Query<UploadQuery>,
+    Path(id): Path<String>,
+    Query(query): Query<PieceQuery>,
     headers: HeaderMap,
     body: axum::body::Body,
-) -> AppResult<Json<store::PackageFileRow>> {
+) -> AppResult<Json<UploadView>> {
     let binary = headers
         .get(CONTENT_TYPE)
         .is_some_and(|value| value.as_bytes() == b"application/octet-stream");
@@ -839,28 +1073,67 @@ async fn upload_package_file(
     if !manifest::is_file_name(&query.name) {
         return Err(ApiError::bad_request("bad_file_name", "invalid file name"));
     }
-    let stored = packages::receive(&state.packages_dir, body.into_data_stream())
-        .await
-        .map_err(|error| match error {
-            packages::ReceiveError::TooLarge => ApiError::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "package_too_large",
-                "the file is larger than the store accepts",
-            ),
-            packages::ReceiveError::Interrupted => {
-                ApiError::bad_request("upload_interrupted", "the upload was interrupted")
+    // On its own: a browser that leaves must not stop a write halfway.
+    let work = async move {
+        let now = state.now();
+        let piece = body.into_data_stream();
+        let progress = state.uploads.append(&id, query.offset, now, piece).await;
+        let progress = progress.map_err(upload_error)?;
+        let file = match &progress {
+            uploads::Progress::Partial(_) => None,
+            uploads::Progress::Whole { blake3, size } => {
+                let row = store::PackageFileRow {
+                    blake3: blake3.clone(),
+                    name: query.name,
+                    size: *size,
+                    uploaded_at: now,
+                };
+                let row = store::add_package_file(&state.db(), &row, admin.id)?;
+                tracing::info!(name: "package_stored", admin = admin.id, file = %row.name, size = row.size, "package file stored");
+                Some(row)
             }
-            packages::ReceiveError::Io(error) => ApiError::internal(&error),
-        })?;
-    let row = store::PackageFileRow {
-        blake3: stored.blake3,
-        name: query.name,
-        size: stored.size,
-        uploaded_at: state.now(),
+        };
+        Ok(Json(upload_view(id, progress, file)))
     };
-    let row = store::add_package_file(&state.db(), &row, admin.id)?;
-    tracing::info!(name: "package_stored", admin = admin.id, file = %row.name, size = row.size, "package file stored");
-    Ok(Json(row))
+    tokio::spawn(work)
+        .await
+        .map_err(|error| ApiError::internal(&error))?
+}
+
+/// Deletes a file that neither the published manifest nor the draft uses.
+async fn delete_package_file(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(blake3): Path<String>,
+) -> AppResult<StatusCode> {
+    let path = packages::file_path(&state.packages_dir, &blake3)
+        .ok_or_else(|| ApiError::bad_request("bad_request", "not a hash"))?;
+    let published = latest_manifest(&state)?.map(|view| view.manifest);
+    {
+        // The same lock for the look and the deletion.
+        let db = state.db();
+        let draft = store::manifest_draft(&db)?.map(|draft| draft.into_manifest(1));
+        let used = [published, draft]
+            .iter()
+            .flatten()
+            .any(|manifest| manifest.files().any(|file| file.blake3 == blake3));
+        if used {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "package_file_used",
+                "a manifest uses this file",
+            ));
+        }
+        store::delete_package_file(&db, &blake3, admin.id, state.now())?;
+    }
+    match tokio::fs::remove_file(path).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(ApiError::internal(&error));
+        }
+        _ => {}
+    }
+    tracing::warn!(name: "package_file_deleted", admin = admin.id, file = %blake3, "package file deleted");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn packages_grid(
@@ -926,7 +1199,7 @@ async fn read_draft_with_key(
     manifest_view(&state).map(Json)
 }
 
-fn registered_admin_key(state: &AppState) -> AppResult<PublicKey> {
+pub(crate) fn registered_admin_key(state: &AppState) -> AppResult<PublicKey> {
     store::admin_key(&state.db())?.ok_or_else(|| {
         ApiError::new(
             StatusCode::CONFLICT,
@@ -942,6 +1215,15 @@ fn manifest_view(state: &AppState) -> AppResult<ManifestView> {
         .as_ref()
         .map(|view| store::ManifestDraft::from(view.manifest.clone()));
     let draft = store::manifest_draft(&state.db())?;
+    // Over, a change leaves something to publish.
+    let settled = published
+        .as_ref()
+        .map(|view| {
+            let mut next = view.manifest.clone();
+            switchover::settle(state, &mut next).map(|()| store::ManifestDraft::from(next))
+        })
+        .transpose()?;
+    let draft = draft.or(settled);
     let changed = draft.is_some() && draft != current;
     let next_version = published.as_ref().map_or(1, |view| view.version + 1);
     Ok(ManifestView {
@@ -952,15 +1234,30 @@ fn manifest_view(state: &AppState) -> AppResult<ManifestView> {
     })
 }
 
+/// The library of the team only changes its version after a backup.
+fn check_switchover(state: &AppState, manifest: &Manifest) -> AppResult<()> {
+    let (code, message) = match switchover::may_publish(state, manifest)? {
+        Ok(()) => return Ok(()),
+        Err(Refused::NeedsSwitchover) => (
+            "resolve_needs_date",
+            "the shared library only changes its version at a date",
+        ),
+        Err(Refused::Running) => (
+            "switchover_running",
+            "a workstation is upgrading the shared library",
+        ),
+        Err(Refused::Cancelled) => (
+            "switchover_cancelled",
+            "this change was cancelled: it needs another date",
+        ),
+    };
+    Err(ApiError::new(StatusCode::CONFLICT, code, message))
+}
+
 /// Every file a manifest lists must be in the store, with the same size.
 fn check_files(state: &AppState, manifest: &Manifest) -> AppResult<()> {
     let db = state.db();
-    let files = manifest
-        .packages
-        .iter()
-        .flat_map(|package| &package.builds)
-        .filter_map(|build| build.file.as_ref());
-    for file in files {
+    for file in manifest.files() {
         if store::package_file_size(&db, &file.blake3)? != Some(file.size) {
             return Err(ApiError::bad_request(
                 "package_file_missing",
@@ -983,6 +1280,7 @@ async fn put_manifest_draft(
         .check()
         .map_err(|error| ApiError::bad_request("bad_manifest", error.to_string()))?;
     check_files(&state, &manifest)?;
+    check_switchover(&state, &manifest)?;
     store::save_manifest_draft(&state.db(), &draft, admin.id, state.now())?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1016,6 +1314,7 @@ fn store_signed_manifest(
         .open(&key, None)
         .map_err(|error| ApiError::bad_request("bad_signature", error.to_string()))?;
     check_files(state, &manifest)?;
+    check_switchover(state, &manifest)?;
     let version = manifest.version;
     {
         let mut db = state.db();
@@ -1110,7 +1409,7 @@ async fn fallback(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
 
 /// The request path as a relative file path, `index.html` for `/`. `None`
 /// for anything that could leave the folder.
-fn safe_relative_path(path: &str) -> Option<String> {
+pub(crate) fn safe_relative_path(path: &str) -> Option<String> {
     let trimmed = path.strip_prefix('/').unwrap_or(path);
     if trimmed.is_empty() {
         return Some("index.html".to_owned());
@@ -1125,7 +1424,7 @@ fn safe_relative_path(path: &str) -> Option<String> {
     safe.then(|| trimmed.to_owned())
 }
 
-fn content_type(path: &std::path::Path) -> &'static str {
+pub(crate) fn content_type(path: &std::path::Path) -> &'static str {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",

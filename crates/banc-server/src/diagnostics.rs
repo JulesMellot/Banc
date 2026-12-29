@@ -106,6 +106,11 @@ pub struct Journal {
     machines: Option<Vec<serde_json::Value>>,
 }
 
+/// The commit this server was built from, when a workflow built it.
+pub(crate) fn server_revision() -> Option<&'static str> {
+    option_env!("BANC_REVISION").and_then(revision)
+}
+
 fn revision(value: &str) -> Option<&str> {
     (value.len() == 40 && value.bytes().all(|c| c.is_ascii_hexdigit())).then_some(value)
 }
@@ -204,7 +209,7 @@ fn query(
         }).collect());
     Ok(Journal {
         format: 1,
-        server_revision: option_env!("BANC_REVISION").and_then(revision),
+        server_revision: server_revision(),
         generated_at: now,
         events,
         more,

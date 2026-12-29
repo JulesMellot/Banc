@@ -1,0 +1,5 @@
+camera: B
+date: 2026-08-15
+
+DCIM/B001/B001C003.mov
+DCIM/B001/B001C004.mov

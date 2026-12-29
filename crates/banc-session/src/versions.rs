@@ -13,17 +13,19 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
+use banc_platform::volume::is_present;
 use banc_proto::hash::Hash;
-use banc_proto::local::{Request, Response};
+use banc_proto::local::{Request, Response, VolumeState};
 use banc_proto::project::{
     self, is_restored, restored_name, valid_comment, valid_name, Reply, ResolveProject, Version,
-    INDEX, LOCAL_DIR, RESOLVE_PROJECT, VERSIONS, VERSIONS_PAGE,
+    INDEX, LOCAL_DIR, OPENED, RESOLVE_PROJECT, VERSIONS, VERSIONS_PAGE,
 };
 use banc_resolve::bridge::{
     Bridge, BridgeError, Export, Exported, Import, Imported, Project, Watch,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::exports::{content, saved_state};
 use crate::presence::team_library;
 use crate::sync;
 
@@ -46,6 +48,8 @@ pub trait Desk {
     fn bridge(&mut self) -> &mut dyn Bridge;
     /// The number of a project.
     fn find(&mut self, name: &str) -> Result<i64, String>;
+    /// The same, to publish something in it: refused for an archived one.
+    fn find_open(&mut self, name: &str) -> Result<i64, String>;
     fn server(&mut self, request: project::Request) -> Result<Reply, String>;
     /// Shares a file with the team, and gives its hash.
     fn publish(&mut self, file: &Path) -> Result<Hash, String>;
@@ -76,6 +80,9 @@ struct Pending {
     /// Name of the file, beside the state.
     file: String,
     content: Hash,
+    /// See [`saved_state`].
+    #[serde(default)]
+    saved: Option<Hash>,
     comment: String,
     /// A person asked for it.
     asked: bool,
@@ -84,6 +91,10 @@ struct Pending {
     base: Option<Base>,
     /// Unix time before which an automatic version waits.
     not_before: i64,
+    /// Unix time just before the export. 0 for one of an older version of
+    /// Banc, which did not write it.
+    #[serde(default)]
+    at: i64,
 }
 
 /// The newest version when this one was sent, if there was one.
@@ -96,6 +107,8 @@ struct Base {
 struct Seen {
     hash: Hash,
     content: Hash,
+    #[serde(default)]
+    saved: Option<Hash>,
 }
 
 /// The versions of a project, in its folder.
@@ -154,8 +167,15 @@ impl Shelf {
 
     /// Keeps an exported file until it is published. It takes the place of an
     /// automatic one, which is older.
-    fn keep(&self, state: &mut State, file: &Path, comment: &str, asked: bool) -> io::Result<()> {
-        let content = content(file)?;
+    fn keep(
+        &self,
+        state: &mut State,
+        file: &Path,
+        comment: &str,
+        asked: bool,
+        at: i64,
+    ) -> io::Result<()> {
+        let (content, saved) = (content(file)?, saved_state(file));
         let free = (1u32..)
             .map(|number| format!("{number}.drp"))
             .find(|name| !self.dir.join(name).exists());
@@ -168,10 +188,12 @@ impl Shelf {
         state.pending.push(Pending {
             file: name,
             content,
+            saved,
             comment: comment.to_owned(),
             asked,
             base: None,
             not_before: 0,
+            at,
         });
         self.save(state)?;
         for old in replaced {
@@ -182,7 +204,7 @@ impl Shelf {
 }
 
 /// The project of Resolve that the team uses for this one.
-fn linked(project: &Path) -> Option<ResolveProject> {
+pub(crate) fn linked(project: &Path) -> Option<ResolveProject> {
     #[derive(Deserialize)]
     struct Record {
         #[serde(flatten)]
@@ -194,28 +216,6 @@ fn linked(project: &Path) -> Option<ResolveProject> {
     (record.shared && record.project.is_valid()).then_some(record.project)
 }
 
-/// What tells two exports apart: the files in the `.drp`, by name, size and
-/// checksum, without their dates. A `.drp` is a zip as far as anyone knows.
-/// If it is not, the whole file counts. In doubt the answer is "different",
-/// which costs a version and loses nothing.
-fn content(file: &Path) -> io::Result<Hash> {
-    let entries = || -> zip::result::ZipResult<Vec<String>> {
-        let mut archive = zip::ZipArchive::new(fs::File::open(file)?)?;
-        let mut entries = Vec::new();
-        for index in 0..archive.len() {
-            let entry = archive.by_index_raw(index)?;
-            let (name, size, sum) = (entry.name(), entry.size(), entry.crc32());
-            entries.push(format!("{name:?} {size} {sum}\n"));
-        }
-        entries.sort_unstable();
-        Ok(entries)
-    };
-    match entries() {
-        Ok(entries) if !entries.is_empty() => Ok(Hash::of(entries.concat().as_bytes())),
-        _ => Ok(Hash::of(&fs::read(file)?)),
-    }
-}
-
 // ---------------------------------------------------------------- publishing
 
 #[derive(Debug, PartialEq, Eq)]
@@ -223,6 +223,8 @@ enum Sent {
     Published(u32),
     /// The newest version holds the same thing.
     Unchanged(u32),
+    /// Nobody saved the project since the newest version.
+    NotSaved(u32),
     /// Too soon after the last one.
     Held,
 }
@@ -235,18 +237,21 @@ fn page(desk: &mut dyn Desk, project: i64, before: Option<u32>) -> Result<Vec<Ve
 }
 
 /// What a published version holds. `None` if it cannot be had now.
-fn content_of(desk: &mut dyn Desk, shelf: &Shelf, state: &mut State, hash: Hash) -> Option<Hash> {
+fn seen(desk: &mut dyn Desk, shelf: &Shelf, state: &mut State, hash: Hash) -> Option<Seen> {
     if let Some(seen) = state.seen.filter(|seen| seen.hash == hash) {
-        return Some(seen.content);
+        return Some(seen);
     }
     let file = shelf.empty("latest.drp").ok()?;
     desk.fetch(hash, &file).ok()?;
-    let content = content(&file).ok();
+    let (content, saved) = (content(&file).ok(), saved_state(&file));
     let _ = fs::remove_file(&file);
-    let content = content?;
-    state.seen = Some(Seen { hash, content });
+    state.seen = Some(Seen {
+        hash,
+        content: content?,
+        saved,
+    });
     let _ = shelf.save(state);
-    Some(content)
+    state.seen
 }
 
 /// Which automatic versions go. Those that a person asked for always do, and
@@ -283,13 +288,24 @@ fn send_one(
     if let Some(latest) = &latest {
         // Also the end of an attempt whose answer was lost.
         let said = pending.comment.is_empty() || pending.comment == latest.comment;
-        if said && content_of(desk, shelf, state, latest.hash) == Some(pending.content) {
-            return Ok(Sent::Unchanged(latest.number));
+        let by_itself = !pending.asked && pending.base.is_none();
+        if let Some(seen) = said
+            .then(|| seen(desk, shelf, state, latest.hash))
+            .flatten()
+        {
+            if seen.content == pending.content {
+                return Ok(Sent::Unchanged(latest.number));
+            }
+            // `seen` stays what was published: small differences that were
+            // left out never add up.
+            if by_itself && pending.saved.is_some() && seen.saved == pending.saved {
+                return Ok(Sent::NotSaved(latest.number));
+            }
         }
         // A date in the future comes from another clock: no reason to wait.
         let age = desk.now() - latest.published_at;
         let between = BETWEEN.as_secs() as i64;
-        let waits = automatic != Automatic::Now && !pending.asked && pending.base.is_none();
+        let waits = automatic != Automatic::Now && by_itself;
         if waits && (0..between).contains(&age) {
             state.pending[index].not_before = latest.published_at + between;
             shelf.save(state).map_err(disk)?;
@@ -314,9 +330,25 @@ fn send_one(
     state.seen = Some(Seen {
         hash,
         content: pending.content,
+        saved: pending.saved,
     });
     tracing::info!(name: "version_published", number = project, "version {} of project {project} published", version.number);
     Ok(Sent::Published(version.number))
+}
+
+/// Lets the server know that this version was the state of the project at that
+/// time: an admin who archives the project then needs no other. An older
+/// server does not understand it, and another version tells it again.
+fn tell_match(desk: &mut dyn Desk, project: i64, version: u32, at: i64) {
+    let Some(ago) = (at > 0).then(|| desk.now().saturating_sub(at).max(0)) else {
+        return;
+    };
+    let ago = u32::try_from(ago).unwrap_or(u32::MAX);
+    let _ = desk.server(project::Request::VersionMatches {
+        project,
+        version,
+        ago,
+    });
 }
 
 /// Publishes what waits. Gives what became of the last one that a person
@@ -333,7 +365,7 @@ fn send(
     if !state.pending.iter().any(ready) {
         return Ok(sent);
     }
-    let project = desk.find(&shelf.name)?;
+    let project = desk.find_open(&shelf.name)?;
     let mut index = 0;
     while index < state.pending.len() {
         if !ready(&state.pending[index]) {
@@ -347,6 +379,10 @@ fn send(
         }
         let done = state.pending.remove(index);
         shelf.save(state).map_err(|_| "project_disk".to_owned())?;
+        // Not for `NotSaved`: an admin may delete the project on that word.
+        if let Sent::Published(version) | Sent::Unchanged(version) = sent {
+            tell_match(desk, project, version, done.at);
+        }
         let _ = fs::remove_file(shelf.dir.join(done.file));
     }
     Ok(sent)
@@ -375,6 +411,9 @@ impl Keeper {
             // A version brought back that would have kept the identifier.
             if open.is_some_and(|open| is_restored(&shelf.name, &open.name)) {
                 continue;
+            }
+            if open.is_some() {
+                seen_open(&folder);
             }
             let state = shelf.load();
             let settled = match open {
@@ -441,11 +480,11 @@ impl Keeper {
         let now = desk.now();
         let old = |one: &Pending| !one.asked && one.base.is_none() && one.not_before <= now;
         // Resolve is not disturbed while the server does not answer.
-        if !state.pending.iter().any(old) || desk.find(&shelf.name).is_err() {
+        if !state.pending.iter().any(old) || desk.find_open(&shelf.name).is_err() {
             return;
         }
         if let Ok((Exported::Exported { .. }, file)) = export(desk, shelf, closed, false) {
-            let kept = shelf.keep(state, &file, "", false);
+            let kept = shelf.keep(state, &file, "", false, now);
             self.disk(shelf, kept);
         }
     }
@@ -461,12 +500,13 @@ impl Keeper {
         if *tries >= TRIES {
             return;
         }
+        let now = desk.now();
         let exported = export(desk, shelf, closed, false);
         match exported {
             Ok((Exported::Exported { .. }, file)) => {
                 *tries = 0;
                 state.due = false;
-                let kept = shelf.keep(state, &file, "", false);
+                let kept = shelf.keep(state, &file, "", false, now);
                 self.disk(shelf, kept);
             }
             // Renamed or deleted since. The next opening starts again.
@@ -475,7 +515,9 @@ impl Keeper {
                 self.disk(shelf, shelf.save(state));
                 tracing::warn!(name: "version_not_made", fault = "not_found", "a project closed in Resolve was not found again: no version");
             }
-            Ok((Exported::OtherLibrary, _)) => {}
+            // Later, for as long as it takes: Resolve did not refuse.
+            Ok((Exported::OtherLibrary, _))
+            | Err(BridgeError::Rendering | BridgeError::DialogOpen) => {}
             Ok(_) | Err(_) => {
                 *tries += 1;
                 if *tries == TRIES {
@@ -514,9 +556,27 @@ impl Keeper {
     }
 }
 
+/// The date of a file is enough to know, to the day, when the project was last
+/// open here: the window then offers to free the space of an old one.
+fn seen_open(folder: &Path) {
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    let file = folder.join(LOCAL_DIR).join(OPENED);
+    let date = fs::metadata(&file).and_then(|metadata| metadata.modified());
+    // A date in the future is wrong too.
+    let recent = date.is_ok_and(|date| {
+        SystemTime::now()
+            .duration_since(date)
+            .is_ok_and(|age| age < DAY)
+    });
+    if !recent {
+        let _ = fs::write(file, b"1");
+    }
+}
+
 /// Banc has just opened the project in Resolve: a version is due, even if it
 /// closes before the next observation.
 pub fn opened(folder: &Path, name: &str) {
+    seen_open(folder);
     let Some(shelf) = Shelf::of(folder) else {
         return;
     };
@@ -530,7 +590,11 @@ pub fn opened(folder: &Path, name: &str) {
 }
 
 /// The projects synchronized on this workstation.
-fn folders(volume: &Path) -> Vec<PathBuf> {
+pub(crate) fn folders(volume: &Path) -> Vec<PathBuf> {
+    // Another disk at the same place is not this workstation's.
+    if !is_present(volume) {
+        return Vec::new();
+    }
     let entries = fs::read_dir(volume).into_iter().flatten().flatten();
     entries
         .map(|entry| entry.path())
@@ -538,7 +602,7 @@ fn folders(volume: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_synchronized(folder: &Path) -> bool {
+pub(crate) fn is_synchronized(folder: &Path) -> bool {
     folder.join(LOCAL_DIR).join(INDEX).is_file()
 }
 
@@ -623,6 +687,12 @@ fn blocked_by(reason: &'static str, detail: impl Into<String>) -> Answer {
     Answer::Blocked { reason, detail }
 }
 
+/// With its disk unplugged, no project of the volume is known to be here or
+/// not.
+pub fn unplugged(volume: VolumeState) -> Option<Answer> {
+    (volume == VolumeState::Missing).then(|| blocked_by("error", "volume_missing"))
+}
+
 pub fn answer(desk: &mut dyn Desk, volume: &Path, name: &str, step: Step) -> Answer {
     let done = match step {
         Step::List { before } => list(desk, volume, name, before),
@@ -672,20 +742,31 @@ fn shelf(volume: &Path, name: &str) -> Result<(PathBuf, Shelf), Answer> {
 /// The project open in Resolve, which must be on the team's library.
 fn observe(desk: &mut dyn Desk) -> Result<Option<Project>, Answer> {
     let seen = desk.bridge().observe(&Watch::default()).map_err(failed)?;
-    if !seen.database.is(&team_library()) {
+    if seen.is_rendering() {
+        // Nothing can be saved nor exported before the end.
+        return Err(failed(BridgeError::Rendering));
+    }
+    if !seen.is_on(&team_library()) {
         return Err(blocked("library_not_selected"));
     }
     Ok(seen.project)
 }
 
 fn failed(error: BridgeError) -> Answer {
-    blocked(match error {
+    blocked(reason(&error))
+}
+
+/// What a person can do about it, as a key of the interface text.
+pub(crate) fn reason(error: &BridgeError) -> &'static str {
+    match error {
         BridgeError::ResolveClosed => "resolve_needed",
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
+        BridgeError::Rendering => "resolve_rendering",
+        BridgeError::DialogOpen => "resolve_dialog",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
-    })
+    }
 }
 
 fn publish(
@@ -713,6 +794,7 @@ fn publish(
         // Perhaps renamed since it was last opened from Banc.
         project.name.clone_from(seen);
     }
+    let now = desk.now();
     let (exported, file) = export(desk, &shelf, &project, true).map_err(failed)?;
     match exported {
         Exported::Exported { .. } => {}
@@ -723,11 +805,11 @@ fn publish(
     }
     state.due &= open.is_some();
     shelf
-        .keep(&mut state, &file, comment, true)
+        .keep(&mut state, &file, comment, true, now)
         .map_err(|_| blocked_by("error", "project_disk"))?;
     Ok(match send(desk, &shelf, &mut state, Automatic::Wait) {
         Ok(Sent::Published(number)) => Answer::Published { number },
-        Ok(Sent::Unchanged(number)) => Answer::Unchanged { number },
+        Ok(Sent::Unchanged(number) | Sent::NotSaved(number)) => Answer::Unchanged { number },
         Ok(Sent::Held) => Answer::Waiting {
             reason: "internal".to_owned(),
         },
@@ -786,11 +868,11 @@ fn restore(desk: &mut dyn Desk, volume: &Path, name: &str, number: u32) -> Resul
 
 /// This workstation. Only on a thread that may block, inside a runtime.
 pub struct Workstation {
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     /// `banc-agent`, run as the user.
-    agent: PathBuf,
+    pub(crate) agent: PathBuf,
     pub bridge: Box<dyn Bridge>,
-    runtime: tokio::runtime::Handle,
+    pub(crate) runtime: tokio::runtime::Handle,
 }
 
 impl Workstation {
@@ -804,32 +886,66 @@ impl Workstation {
         }
     }
 
-    /// Runs `banc-agent` and gives what it prints, a line at most.
-    fn run(&self, command: &str, args: &[&std::ffi::OsStr]) -> anyhow::Result<String> {
-        let mut program = Command::new(&self.agent);
-        program
-            .arg(command)
-            .arg("--socket")
-            .arg(&self.socket)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        banc_platform::process::without_console(&mut program);
-        let mut child = program.spawn()?;
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if start.elapsed() >= TRANSFER {
-                let _ = child.kill();
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        anyhow::ensure!(status.success(), "banc-agent {command} failed");
-        let output = child.stdout.take().context("no output")?;
-        Ok(io::read_to_string(output)?)
+    fn project(&self, name: &str) -> Result<project::Project, String> {
+        let projects = self.runtime.block_on(sync::projects(&self.socket));
+        projects
+            .map_err(|_| "server_unreachable".to_owned())?
+            .into_iter()
+            .find(|one| one.name.to_lowercase() == name.to_lowercase())
+            .ok_or_else(|| "project_unknown".to_owned())
+    }
+}
+
+/// Runs `banc-agent` and gives what it prints, a line at most.
+fn run(
+    agent: &Path,
+    socket: &Path,
+    command: &str,
+    args: &[&std::ffi::OsStr],
+) -> anyhow::Result<String> {
+    let mut program = Command::new(agent);
+    program
+        .arg(command)
+        .arg("--socket")
+        .arg(socket)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    banc_platform::process::without_console(&mut program);
+    let mut child = program.spawn()?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= TRANSFER {
+            let _ = child.kill();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    anyhow::ensure!(status.success(), "banc-agent {command} failed");
+    let output = child.stdout.take().context("no output")?;
+    Ok(io::read_to_string(output)?)
+}
+
+/// Gets a file of the team, to a place where there is none.
+pub fn fetch(agent: &Path, socket: &Path, hash: Hash, to: &Path) -> Result<(), String> {
+    let hash = hash.to_string();
+    run(agent, socket, "fetch", &[hash.as_ref(), to.as_os_str()])
+        .map(|_| ())
+        .map_err(|_| "server_unreachable".to_owned())
+}
+
+/// The interface text for a refusal of the server.
+pub fn refused(reason: project::Refusal) -> &'static str {
+    match reason {
+        project::Refusal::UnknownProject => "project_unknown",
+        project::Refusal::Archived => "project_archived",
+        project::Refusal::Erased => "project_erased",
+        project::Refusal::NameTaken => "project_name_taken",
+        project::Refusal::BadName => "bad_name",
+        _ => "bad_request",
     }
 }
 
@@ -839,13 +955,19 @@ impl Desk for Workstation {
     }
 
     fn find(&mut self, name: &str) -> Result<i64, String> {
-        let projects = self.runtime.block_on(sync::projects(&self.socket));
-        projects
-            .map_err(|_| "server_unreachable".to_owned())?
-            .into_iter()
-            .find(|(_, one)| one.to_lowercase() == name.to_lowercase())
-            .map(|(number, _)| number)
-            .ok_or_else(|| "project_unknown".to_owned())
+        Ok(self.project(name)?.id)
+    }
+
+    fn find_open(&mut self, name: &str) -> Result<i64, String> {
+        let project = self.project(name)?;
+        let refusal = if project.erased {
+            project::Refusal::Erased
+        } else if project.archived_at.is_some() {
+            project::Refusal::Archived
+        } else {
+            return Ok(project.id);
+        };
+        Err(refused(refusal).to_owned())
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
@@ -853,11 +975,7 @@ impl Desk for Workstation {
         match self.runtime.block_on(sync::ask(&self.socket, &request)) {
             Ok(Response::Project {
                 reply: Reply::Refused { reason },
-            }) => Err(match reason {
-                project::Refusal::UnknownProject => "project_unknown",
-                _ => "bad_request",
-            }
-            .to_owned()),
+            }) => Err(refused(reason).to_owned()),
             Ok(Response::Project { reply }) => Ok(reply),
             Ok(Response::Error { code, .. }) => Err(code),
             Ok(_) => Err("bad_request".to_owned()),
@@ -866,7 +984,7 @@ impl Desk for Workstation {
     }
 
     fn publish(&mut self, file: &Path) -> Result<Hash, String> {
-        let output = self.run("publish", &[file.as_os_str()]);
+        let output = run(&self.agent, &self.socket, "publish", &[file.as_os_str()]);
         output
             .ok()
             .and_then(|hash| hash.trim().parse().ok())
@@ -874,10 +992,7 @@ impl Desk for Workstation {
     }
 
     fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String> {
-        let hash = hash.to_string();
-        self.run("fetch", &[hash.as_ref(), to.as_os_str()])
-            .map(|_| ())
-            .map_err(|_| "server_unreachable".to_owned())
+        fetch(&self.agent, &self.socket, hash, to)
     }
 
     fn now(&self) -> i64 {

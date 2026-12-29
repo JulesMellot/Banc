@@ -2,6 +2,7 @@
 //! Python interpreters.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -64,6 +65,13 @@ pub fn resolve_state() -> Option<bool> {
     os::resolve_running()
 }
 
+/// Whether nobody has used this session for `after`, or it is locked. `false`
+/// when the OS cannot tell, and when the screen shows the session of someone
+/// else. May start a program: not for an async thread.
+pub fn is_unattended(after: Duration) -> bool {
+    os::unused_for().is_some_and(|unused| unused >= after)
+}
+
 /// Returns once the Resolve that is running now has closed, at once if there
 /// is none. The OS wakes this thread up: nothing runs meanwhile. Not
 /// available on Linux, where nothing needs it yet.
@@ -90,6 +98,12 @@ fn start_detached(program: &std::path::Path) -> std::io::Result<()> {
         .stderr(std::process::Stdio::null());
     crate::process::detach(&mut command);
     command.spawn().map(|_| ())
+}
+
+/// Opens an installer in front of the person, who answers the system's
+/// request for administrator rights and follows its windows.
+pub fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
+    os::open_installer(path)
 }
 
 /// The Python 3 interpreters found on this machine, the preferred one first.

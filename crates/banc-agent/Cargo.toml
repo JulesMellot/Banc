@@ -7,30 +7,44 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+default-run = "banc-agent"
 
 [lints]
 workspace = true
 
+[features]
+# Shows an export straight to a browser. Only a depot does it, so only its
+# image is built with it (packaging/server/Dockerfile): the workstations do
+# not carry WebRTC.
+viewers = ["dep:banc-viewers"]
+
 [dependencies]
+banc-backup.workspace = true
 banc-blobs.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true
+banc-link.workspace = true
 banc-platform.workspace = true
 banc-proto.workspace = true
 banc-resolve.workspace = true
 banc-tunnel.workspace = true
+banc-viewers = { workspace = true, optional = true }
 blake3.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
+icu_normalizer.workspace = true
 iroh.workspace = true
 lexopt.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
+tokio = { workspace = true, features = ["io-util", "rt", "time", "macros", "sync", "net"] }
 tracing.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+# The checks and the tests cover the feature.
+banc-agent = { path = ".", features = ["viewers"] }
 banc-server = { path = "../banc-server" }
 banc-session = { path = "../banc-session" }
 tokio = { workspace = true, features = ["rt-multi-thread", "io-util"] }

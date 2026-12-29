@@ -16,6 +16,8 @@ use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 pub type ServerStream = NamedPipeServer;
 pub type ClientStream = NamedPipeClient;
 
+pub(super) const CLOSES_BY_HALVES: bool = false;
+
 /// LocalSystem and administrators: full control. Authenticated users: read
 /// and write, so that the interface of any session can talk to the agent.
 const SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";

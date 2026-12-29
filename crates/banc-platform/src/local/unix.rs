@@ -6,6 +6,8 @@ use tokio::net::{UnixListener, UnixStream};
 pub type ServerStream = UnixStream;
 pub type ClientStream = UnixStream;
 
+pub(super) const CLOSES_BY_HALVES: bool = true;
+
 pub(super) struct Listener {
     listener: UnixListener,
 }

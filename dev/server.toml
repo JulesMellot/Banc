@@ -9,6 +9,8 @@ listen = "127.0.0.1:8080"
 admin_ui = "../ui/dist"
 
 [iroh]
+# Everything is on one machine: nobody outside is asked for an address.
+address_discovery = "off"
 # Not 7842: iroh probes that port on the relay host for address discovery.
 listen = "127.0.0.1:4433"
 public_addrs = ["127.0.0.1:4433"]

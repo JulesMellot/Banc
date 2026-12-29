@@ -8,7 +8,9 @@ use std::str::FromStr;
 
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::{Inventory, MachineRole, Os, PersonRole, ResolveInstall};
-use banc_proto::manifest::{Manifest, Package, RequiredResolve, SignedManifest};
+use banc_proto::manifest::{
+    Limits, Manifest, NextResolve, Package, RequiredResolve, SignedManifest,
+};
 use banc_proto::packages::WorkstationReport;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -115,12 +117,13 @@ pub fn admins(conn: &Connection) -> Result<Vec<Admin>> {
 
 /// Replaces an admin's password from the server's command line, and closes
 /// their sessions: whoever knew the old password is out. The second factor
-/// goes too, since the admin may have lost it.
+/// goes too, since the admin may have lost it. `reset_hash` is only for a
+/// password that nobody can guess, see [`is_reset_password`].
 pub fn reset_admin_password(
     conn: &mut Connection,
     admin: &Admin,
     password_hash: &str,
-    reset_hash: &[u8; 32],
+    reset_hash: Option<&[u8; 32]>,
     now: i64,
 ) -> Result<()> {
     let tx = conn.transaction()?;
@@ -141,6 +144,45 @@ pub fn reset_admin_password(
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// Replaces the password of an admin who has just proved that they know it.
+/// `false`: `old_hash` or `session` went meanwhile, and nothing changes. Only
+/// this session stays, and every known browser is forgotten: whoever knew the
+/// old password keeps neither.
+pub fn change_admin_password(
+    conn: &mut Connection,
+    admin_id: i64,
+    old_hash: &str,
+    new_hash: &str,
+    session: &[u8; 32],
+    now: i64,
+) -> Result<bool> {
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE admins SET password_hash = ?3, reset_hash = NULL
+         WHERE id = ?1 AND password_hash = ?2 AND EXISTS (
+             SELECT 1 FROM admin_sessions WHERE token_hash = ?4 AND admin_id = ?1)",
+        params![admin_id, old_hash, new_hash, session],
+    )?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    tx.execute("DELETE FROM admin_browsers WHERE admin_id = ?1", [admin_id])?;
+    tx.execute(
+        "DELETE FROM admin_sessions WHERE admin_id = ?1 AND token_hash <> ?2",
+        params![admin_id, session],
+    )?;
+    log_event(
+        &tx,
+        now,
+        Actor::Admin(admin_id),
+        "admin_password_changed",
+        None,
+        &serde_json::json!({}),
+    )?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// The admin and their password hash.
@@ -665,11 +707,13 @@ pub struct MachineRow {
     pub hostname: Option<String>,
     pub resolve: Option<ResolveInstall>,
     pub revoked_at: Option<i64>,
+    /// Its Banc knows [`banc_proto::folders::Layout::Numbered`].
+    pub numbered_folders: bool,
 }
 
 const MACHINE_COLUMNS: &str = "id, name, public_key, os, arch, role, user_name, person_role,
     enrolled_at, last_seen_at, agent_version, os_version, hostname, resolve_edition,
-    resolve_version, revoked_at";
+    resolve_version, revoked_at, numbered_folders";
 
 fn machine_row(row: &Row<'_>) -> rusqlite::Result<MachineRow> {
     let key: Vec<u8> = row.get(2)?;
@@ -695,6 +739,7 @@ fn machine_row(row: &Row<'_>) -> rusqlite::Result<MachineRow> {
         hostname: row.get(12)?,
         resolve,
         revoked_at: row.get(15)?,
+        numbered_folders: row.get(16)?,
     })
 }
 
@@ -721,19 +766,20 @@ pub fn active_machine(conn: &Connection, key: &PublicKey) -> Result<Option<Machi
         .optional()?)
 }
 
-/// The agent connected: records its version and inventory. Logs an event
+/// The agent connected: records its version, what it knows and its inventory. Logs an event
 /// when the Resolve version changes.
 pub fn record_hello(
     conn: &mut Connection,
     machine_id: i64,
-    agent_version: &str,
+    (agent_version, numbered_folders): (&str, bool),
     inventory: &Inventory,
     now: i64,
 ) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute(
-        "UPDATE machines SET agent_version = ?2, last_seen_at = ?3 WHERE id = ?1",
-        params![machine_id, agent_version, now],
+        "UPDATE machines SET agent_version = ?2, last_seen_at = ?3, numbered_folders = ?4
+         WHERE id = ?1",
+        params![machine_id, agent_version, now, numbered_folders],
     )?;
     record_inventory(&tx, machine_id, inventory, now)?;
     tx.commit()?;
@@ -920,6 +966,22 @@ pub fn list_package_files(conn: &Connection) -> Result<Vec<PackageFileRow>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Forgets a file. The caller checked that no manifest uses it.
+pub fn delete_package_file(conn: &Connection, blake3: &str, admin_id: i64, now: i64) -> Result<()> {
+    let deleted = conn.execute("DELETE FROM package_files WHERE blake3 = ?1", [blake3])?;
+    if deleted > 0 {
+        log_event(
+            conn,
+            now,
+            Actor::Admin(admin_id),
+            "package_file_deleted",
+            None,
+            &serde_json::json!({ "blake3": blake3 }),
+        )?;
+    }
+    Ok(())
+}
+
 /// The size of a stored file, `None` if the store does not have it.
 pub fn package_file_size(conn: &Connection, blake3: &str) -> Result<Option<u64>> {
     Ok(conn
@@ -937,8 +999,12 @@ pub fn package_file_size(conn: &Connection, blake3: &str) -> Result<Option<u64>>
 pub struct ManifestDraft {
     #[serde(default)]
     pub resolve: Option<RequiredResolve>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_next: Option<NextResolve>,
     #[serde(default)]
     pub packages: Vec<Package>,
+    #[serde(default)]
+    pub limits: Limits,
 }
 
 impl ManifestDraft {
@@ -946,7 +1012,9 @@ impl ManifestDraft {
         Manifest {
             version,
             resolve: self.resolve,
+            resolve_next: self.resolve_next,
             packages: self.packages,
+            limits: self.limits,
         }
     }
 }
@@ -955,7 +1023,9 @@ impl From<Manifest> for ManifestDraft {
     fn from(manifest: Manifest) -> Self {
         Self {
             resolve: manifest.resolve,
+            resolve_next: manifest.resolve_next,
             packages: manifest.packages,
+            limits: manifest.limits,
         }
     }
 }

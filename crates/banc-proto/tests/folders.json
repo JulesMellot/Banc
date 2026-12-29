@@ -1,0 +1,58 @@
+{
+  "folders": [
+    {
+      "layout": "classic",
+      "rushes": "Rushes",
+      "audio": "Audio",
+      "graphics": "Graphics",
+      "media": "Media",
+      "exports": "Exports"
+    },
+    {
+      "layout": "numbered",
+      "rushes": "01_RUSHES",
+      "audio": "02_AUDIO",
+      "graphics": "03_GRAPHICS",
+      "media": "04_VIDEOS",
+      "exports": "05_EXPORTS"
+    }
+  ],
+  "paths": [
+    { "layout": "classic", "path": "Rushes/D03/CamA/A001.braw", "class": "original" },
+    { "layout": "classic", "path": "Rushes/D03/CamA/Proxy/A001.mov", "class": "proxy" },
+    { "layout": "classic", "path": "Rushes/D03/Proxy", "class": "original" },
+    { "layout": "classic", "path": "rushes/D03/proxy/A001.mov", "class": "proxy" },
+    { "layout": "classic", "path": "Audio/music.wav", "class": "media" },
+    { "layout": "classic", "path": "Audio/Proxy/music.wav", "class": "media" },
+    { "layout": "classic", "path": "notes.txt", "class": "media" },
+    { "layout": "classic", "path": "Exports/v1.mov", "class": "export" },
+    { "layout": "classic", "path": "exports/v1.mov", "class": "export" },
+    { "layout": "classic", "path": "Media/Exports/v1.mov", "class": "media" },
+    { "layout": "classic", "path": "01_RUSHES/D01/CAM_A/A001.mov", "class": "media" },
+    { "layout": "classic", "path": "Rush/A001.mov", "class": "media" },
+    {
+      "layout": "classic",
+      "path": "Export/client/v1.mov",
+      "class": "media",
+      "belongs": "Exports/client/v1.mov"
+    },
+    { "layout": "classic", "path": "05_EXPORTS/v1.mov", "class": "media", "belongs": "Exports/v1.mov" },
+    { "layout": "classic", "path": "Exporters/v1.mov", "class": "media" },
+    { "layout": "classic", "path": "Export", "class": "media" },
+    { "layout": "numbered", "path": "01_RUSHES/D03/CAM_A/CARD_01/A001.braw", "class": "original" },
+    { "layout": "numbered", "path": "01_rushes/D03/CAM_A/proxy/A001.mov", "class": "proxy" },
+    { "layout": "numbered", "path": "01_RUSH/A001.mov", "class": "original" },
+    { "layout": "numbered", "path": "Rushes/Proxy/A001.mov", "class": "proxy" },
+    { "layout": "numbered", "path": "Rushmore/A001.mov", "class": "media" },
+    { "layout": "numbered", "path": "02_AUDIO/MUSIC/theme.wav", "class": "media" },
+    { "layout": "numbered", "path": "03_GRAPHICS/logo.png", "class": "media" },
+    { "layout": "numbered", "path": "04_VIDEOS/stock.mov", "class": "media" },
+    { "layout": "numbered", "path": "04_VIDEOS/Export/stock.mov", "class": "media" },
+    { "layout": "numbered", "path": "05_EXPORTS/v1.mov", "class": "export" },
+    { "layout": "numbered", "path": "Export/v1.mov", "class": "export" },
+    { "layout": "numbered", "path": "05-export/v1.mov", "class": "export" },
+    { "layout": "numbered", "path": "EXPORTS/v1.mov", "class": "export" },
+    { "layout": "numbered", "path": "Exporters/v1.mov", "class": "media" },
+    { "layout": "numbered", "path": "notes.txt", "class": "media" }
+  ]
+}

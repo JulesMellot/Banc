@@ -15,6 +15,8 @@ workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
+banc-backup.workspace = true
+banc-blobs.workspace = true
 banc-proto.workspace = true
 banc-tunnel.workspace = true
 blake3.workspace = true
@@ -25,9 +27,11 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 iroh.workspace = true
 iroh-relay.workspace = true
+banc-link.workspace = true
 banc-platform.workspace = true
 include_dir.workspace = true
 lexopt.workspace = true
+reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
@@ -39,6 +43,8 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros"] }
+tokio-rustls.workspace = true
 tower = { workspace = true, features = ["util"] }

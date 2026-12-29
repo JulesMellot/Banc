@@ -2,10 +2,10 @@
 
 ## Send one report
 
-1. Sign in to the web admin and open **Diagnostics**. The first page refreshes every five seconds. Expand an event to see its fields.
+1. Sign in to the web admin and open **Réglages**, then **Journal**. The first page refreshes every five seconds. Expand an event to see its fields.
 2. Reproduce the problem. After a network outage, let the agent reconnect and check that its latest events have arrived.
-3. Choose **Réinitialiser** to clear any filters, then **Tout télécharger en JSON**. Share `banc-diagnostics.json` privately with the person investigating, along with the approximate time, time zone and what you expected.
-4. To narrow a report, select a machine, component or exact level and use **Exporter la sélection en JSON**. The download includes every matching retained event, even when viewing an older page. Filtering by machine also narrows the machine snapshot. Team storage totals always cover the whole catalog.
+3. Choose **Tout afficher** to clear any filters, then **Tout télécharger en JSON**. Share `banc-diagnostics.json` privately with the person investigating, along with the approximate time, time zone and what you expected.
+4. To narrow a report, select a machine, component or exact level and use **Télécharger la sélection**. The download includes every matching retained event, even when viewing an older page. Filtering by machine also narrows the machine snapshot. Team storage totals always cover the whole catalog.
 
 The web view uses machine names from the admin's existing machine list. The report uses numeric machine IDs. Review the report before sharing. Timings, versions, sizes and correlated activity can still identify a workstation or a project.
 
@@ -41,6 +41,14 @@ An upgraded agent negotiates extra streams on its authenticated `banc/control/1`
 - `code` and optional `fault` describe the operation and failure category. `line` locates the Rust call site. For `interface_error`, `number` and `item` are the JavaScript line and column when available. `unhandled_rejection` carries no exception details. The web admin reports with its admin session through the server. The desktop window reports through the local agent.
 - For transfers, compare the same `item` across upload, download and publication. A short 32-bit tag can collide. Only the full content hash verifies a file. `bytes`, `elapsed_ms` and `relayed` are present when known.
 - `machines` includes roles, OS families, numeric versions, last contact, revocation, manifest and package states. `storage` counts unique published files, bytes and reported copies. See [peer files](peer-files.md) for what those counts mean.
+
+## Backups and damaged files
+
+On the server, `backup_made` then `backup_stored` (with the depot) every night. `backup_failed`, `backup_refused` and `backup_lost` are errors, and `backup_restored` marks the first start of a rebuilt server. On the depot, `files_checked` sums up a round of the [monthly check](peer-files.md#monthly-check-of-the-depot), `file_damaged` is an error and `file_repaired` its end. None of them names a file or a project: the page "Sauvegardes" of the web admin does.
+
+## Notifications
+
+`notification_failed` on a workstation: the system took no notification. `webhook_failed` on the server: a message was not delivered, with the kind of failure and never the address. `webhook_changed`: an admin changed the setting.
 
 ## Coverage and limits
 

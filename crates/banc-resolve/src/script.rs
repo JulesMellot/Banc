@@ -20,7 +20,16 @@ use serde_json::{json, Value};
 
 use crate::bridge::{
     Bridge, BridgeError, Database, Export, Exported, Import, Imported, Join, Joining, Observation,
-    Opening, Order, Settled, Setup, Watch, CLIPS_PER_CALL,
+    Opening, Order, Replace, Replacing, Settled, Setup, Sourced, Sources, Watch, CLIPS_PER_CALL,
+    RENDERS_PER_CALL,
+};
+use crate::links::{LinkOriginals, Linking};
+use crate::media::{Compare, Comparing, Pool};
+use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
+use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
+use crate::rushes::{
+    AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
+    StartProxy, Starting, SweepProxy, Sweeping,
 };
 
 /// Time given to one observation, everything included.
@@ -29,8 +38,12 @@ const OBSERVE_LIMIT: Duration = Duration::from_secs(60);
 /// which stops by itself after [`SEARCH_LIMIT`].
 const OPEN_LIMIT: Duration = Duration::from_secs(180);
 const SEARCH_LIMIT: Duration = Duration::from_secs(90);
+/// After this long, no other clip is replaced in the same call.
+const REPLACE_LIMIT: Duration = Duration::from_secs(60);
+/// After this long, no other rush is imported or compared in the same call.
+const RUSHES_LIMIT: Duration = Duration::from_secs(60);
 /// The self-test stops by itself before, to clean up.
-const CHECK_LIMIT: Duration = Duration::from_secs(360);
+const CHECK_LIMIT: Duration = Duration::from_secs(480);
 /// Time given to one Python to load Resolve's module.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
 /// How long the Pythons that did not work are not tried again.
@@ -43,6 +56,14 @@ const MAX_ERROR_TEXT: u64 = 64 << 10;
 type Module = (&'static str, &'static str);
 
 const BRIDGE: Module = ("bridge", include_str!("../../../resolve-scripts/bridge.py"));
+const RUSHES: Module = ("rushes", include_str!("../../../resolve-scripts/rushes.py"));
+const MEDIA: Module = ("media", include_str!("../../../resolve-scripts/media.py"));
+const LINKS: Module = ("links", include_str!("../../../resolve-scripts/links.py"));
+const RENDERS: Module = (
+    "renders",
+    include_str!("../../../resolve-scripts/renders.py"),
+);
+const REVIEW: Module = ("review", include_str!("../../../resolve-scripts/review.py"));
 const BRIDGE_CHECK: Module = (
     "bridge_check",
     include_str!("../../../resolve-scripts/bridge_check.py"),
@@ -69,7 +90,8 @@ pub struct Settings {
     pub lock: PathBuf,
     /// Time given to one observation.
     pub limit: Duration,
-    /// Time given to open, export or import a project.
+    /// Time given to open, export or import a project, and to go
+    /// through its timelines, which may hold thousands of clips.
     pub open_limit: Duration,
 }
 
@@ -144,7 +166,11 @@ impl ScriptBridge {
     /// Resolve, and returns a report. It closes the open project, after
     /// saving it, and opens it again: only when a person asks for it.
     pub fn check(&mut self) -> Result<Value, BridgeError> {
-        self.call(&[BRIDGE, BRIDGE_CHECK], &json!({}), CHECK_LIMIT)
+        self.call(
+            &[BRIDGE, RUSHES, REVIEW, RENDERS, MEDIA, LINKS, BRIDGE_CHECK],
+            &json!({}),
+            CHECK_LIMIT,
+        )
     }
 
     /// One command of `bridge.py`.
@@ -157,9 +183,59 @@ impl ScriptBridge {
         request: &Value,
         limit: Duration,
     ) -> Result<T, BridgeError> {
-        let answer = self.call(&[BRIDGE], request, limit)?;
-        serde_json::from_value(answer)
-            .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
+        read(self.call(&[BRIDGE], request, limit)?)
+    }
+
+    /// One command of `rushes.py`.
+    fn ask_rushes<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+        limit: Duration,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        if request["seconds"].is_null() {
+            request["seconds"] = json!(RUSHES_LIMIT.as_secs());
+        }
+        read(self.call(&[BRIDGE, RUSHES], &request, limit)?)
+    }
+
+    /// One command of `media.py`.
+    fn ask_media<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        request["seconds"] = json!(RUSHES_LIMIT.as_secs());
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, MEDIA], &request, limit)?)
+    }
+
+    /// One command of `renders.py`.
+    fn ask_renders<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, REVIEW, RENDERS], &request, limit)?)
+    }
+
+    /// One command of `review.py`.
+    fn ask_review<T: serde::de::DeserializeOwned>(
+        &mut self,
+        command: &str,
+        order: &impl serde::Serialize,
+    ) -> Result<T, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!(command);
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, REVIEW], &request, limit)?)
     }
 
     fn call(
@@ -331,10 +407,18 @@ impl Bridge for ScriptBridge {
             "command": "observe",
             "timeline": watch.timeline,
             "local_projects": watch.local_projects,
+            "team_project": watch.team_project,
         });
         if let Some(index) = watch.clips {
             request["clips"] = json!(index);
             request["clips"]["limit"] = json!(CLIPS_PER_CALL);
+        }
+        if let Some(finished) = watch.renders {
+            request["renders"] = json!({
+                "finished": finished,
+                "limit": RENDERS_PER_CALL,
+                "counted": watch.counted,
+            });
         }
         self.ask(&request)
     }
@@ -371,6 +455,95 @@ impl Bridge for ScriptBridge {
         request["command"] = json!("import");
         self.ask_within(&request, self.settings.open_limit)
     }
+
+    fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError> {
+        let mut request = json!(wanted);
+        request["command"] = json!("sources");
+        self.ask_within(&request, self.settings.open_limit)
+    }
+
+    fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!("replace");
+        request["seconds"] = json!(REPLACE_LIMIT.as_secs());
+        self.ask_within(&request, self.settings.open_limit)
+    }
+
+    fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError> {
+        self.ask_rushes("import_rushes", order, self.settings.open_limit)
+    }
+
+    fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError> {
+        self.ask_rushes("list_rushes", place, self.settings.open_limit)
+    }
+
+    fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError> {
+        self.ask_rushes("start_proxy", order, self.settings.open_limit)
+    }
+
+    fn follow_proxy(&mut self, job: &FollowProxy) -> Result<Following, BridgeError> {
+        self.ask_rushes("follow_proxy", job, self.settings.limit)
+    }
+
+    fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError> {
+        self.ask_rushes("sweep_proxy", order, self.settings.open_limit)
+    }
+
+    fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError> {
+        self.ask_rushes("attach_proxies", order, self.settings.open_limit)
+    }
+
+    fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError> {
+        let mut request = json!(order);
+        request["command"] = json!("link_originals");
+        let limit = self.settings.open_limit;
+        read(self.call(&[BRIDGE, RUSHES, MEDIA, LINKS], &request, limit)?)
+    }
+
+    fn media(&mut self, place: &Place) -> Result<Pool, BridgeError> {
+        self.ask_media("list_media", place)
+    }
+
+    fn compare(&mut self, order: &Compare) -> Result<Comparing, BridgeError> {
+        self.ask_media("compare_media", order)
+    }
+
+    fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError> {
+        self.ask_renders("look_at_renders", look)
+    }
+
+    fn start_render(&mut self, order: &StartRender) -> Result<RenderStart, BridgeError> {
+        self.ask_renders("start_render", order)
+    }
+
+    fn remove_project(&mut self, order: &RemoveProject) -> Result<Removing, BridgeError> {
+        self.ask_renders("remove_project", order)
+    }
+
+    fn quit(&mut self) -> Result<Quitting, BridgeError> {
+        match self.ask_renders("quit", &json!({})) {
+            // Closed before the script could answer.
+            Err(BridgeError::ResolveClosed) => Ok(Quitting::Quitting),
+            answer => answer,
+        }
+    }
+
+    fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError> {
+        self.ask_review("look_at_review", place)
+    }
+
+    fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError> {
+        self.ask_review("add_review", order)
+    }
+
+    fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError> {
+        self.ask_review("remove_review", order)
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(answer: Value) -> Result<T, BridgeError> {
+    serde_json::from_value(answer)
+        .map_err(|error| BridgeError::Failed(format!("unexpected answer: {error}")))
 }
 
 fn failure(kind: &str, detail: String) -> Failure {
@@ -378,6 +551,8 @@ fn failure(kind: &str, detail: String) -> Failure {
         "module_not_loaded" => Failure::Python(detail),
         "no_answer" => BridgeError::ScriptingDisabled.into(),
         "refused" => BridgeError::Refused(detail).into(),
+        "rendering" => BridgeError::Rendering.into(),
+        "dialog" => BridgeError::DialogOpen.into(),
         _ => BridgeError::Failed(detail).into(),
     }
 }

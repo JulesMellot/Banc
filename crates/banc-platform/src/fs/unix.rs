@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Mode 0600, set at creation: the file is never readable by others, even
@@ -26,6 +26,25 @@ pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
+/// Whatever the process's umask is.
+pub(super) fn create_protected_dir(path: &Path) -> std::io::Result<()> {
+    create_private_dir(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+pub(super) fn is_protected_dir(path: &Path) -> std::io::Result<bool> {
+    let found = std::fs::symlink_metadata(path)?;
+    Ok(found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o022 == 0)
+}
+
+pub(super) fn open_held(path: &Path) -> std::io::Result<File> {
+    File::open(path)
+}
+
+pub(super) fn create_user_dir(path: &Path) -> std::io::Result<()> {
+    create_private_dir(path)
+}
+
 pub(super) fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
@@ -34,9 +53,12 @@ pub(super) fn plain_path(path: PathBuf) -> PathBuf {
     path
 }
 
-pub(super) fn available_space(path: &Path) -> std::io::Result<u64> {
+pub(super) fn disk_space(path: &Path) -> std::io::Result<super::Space> {
     let disk = rustix::fs::statvfs(path)?;
-    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+    Ok(super::Space {
+        available: disk.f_bavail.saturating_mul(disk.f_frsize),
+        total: disk.f_blocks.saturating_mul(disk.f_frsize),
+    })
 }
 
 pub(super) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -73,6 +95,14 @@ pub(super) fn avoid_cache(file: &File) {
 #[cfg(target_os = "macos")]
 pub(super) fn avoid_cache(file: &File) {
     let _ = rustix::fs::fcntl_nocache(file, true);
+}
+
+pub(super) fn is_mount_root(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return true;
+    };
+    let device = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.dev()).ok();
+    device(path).is_some_and(|ours| device(parent).is_some_and(|above| ours != above))
 }
 
 #[cfg(test)]

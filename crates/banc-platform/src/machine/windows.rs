@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::io::Error;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INVALID_PARAMETER, ERROR_SUCCESS, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
@@ -13,9 +14,16 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
     HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
 };
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSActive, WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW, WTS_CURRENT_SESSION,
+};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::ResolveFact;
 
@@ -65,6 +73,73 @@ const PROGRAM: &str = r"Blackmagic Design\DaVinci Resolve\Resolve.exe";
 pub(super) fn start_resolve() -> std::io::Result<()> {
     let programs = std::env::var_os("ProgramFiles").ok_or(std::io::ErrorKind::NotFound)?;
     super::start_detached(&PathBuf::from(programs).join(PROGRAM))
+}
+
+/// Windows keeps the time of the last input of each session. A session that
+/// is not on a screen has none that means anything.
+pub(super) fn unused_for() -> Option<Duration> {
+    if !is_on_screen() {
+        return None;
+    }
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: the structure is valid and says its own size.
+    if unsafe { GetLastInputInfo(&mut last) } == 0 {
+        return None;
+    }
+    // SAFETY: no argument. Both counts start again together after 49 days.
+    let now = unsafe { GetTickCount() };
+    Some(Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
+}
+
+fn is_on_screen() -> bool {
+    let mut buffer = std::ptr::null_mut();
+    let mut size = 0;
+    // SAFETY: both pointers are valid. A null server is this machine.
+    let answered = unsafe {
+        WTSQuerySessionInformationW(
+            std::ptr::null_mut(),
+            WTS_CURRENT_SESSION,
+            WTSConnectState,
+            &mut buffer,
+            &mut size,
+        )
+    } != 0;
+    if !answered || buffer.is_null() {
+        return false;
+    }
+    let active = size as usize >= std::mem::size_of::<i32>()
+        // SAFETY: the answer is one number, and Windows gave its size.
+        && unsafe { buffer.cast::<i32>().read_unaligned() } == WTSActive;
+    // SAFETY: allocated by the call above, not used again.
+    unsafe { WTSFreeMemory(buffer.cast()) };
+    active
+}
+
+/// The verb of a double click: Windows asks for administrator rights if the
+/// program wants them.
+pub(super) fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
+    let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open".as_ref()), wide(path.as_os_str()));
+    // SAFETY: both strings end with a zero, the rest may be left out.
+    let answer = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32 means success, for historical reasons.
+    if answer as isize > 32 {
+        Ok(())
+    } else {
+        Err(Error::last_os_error())
+    }
 }
 
 pub(super) fn resolve_pids() -> std::io::Result<Vec<u32>> {

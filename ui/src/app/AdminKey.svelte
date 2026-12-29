@@ -1,3 +1,4 @@
+<!-- The key that signs what Banc installs on the workstations. -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
@@ -77,26 +78,34 @@
   };
 </script>
 
-<section>
-  <h2>{t('adminkey.title')}</h2>
+<h1>{t('adminkey.title')}</h1>
+<div class="stack page">
   {#if error}<p role="alert">{error}</p>{/if}
 
   {#if !loaded}
-    <p>{t('common.loading')}</p>
+    <p class="muted">{t('common.loading')}</p>
   {:else if created}
     <p>{t('adminkey.write_down')}</p>
     <p class="code"><code>{created.recovery_code}</code></p>
     <form onsubmit={confirm}>
       <label>
         {t('adminkey.confirm_label')}
-        <input bind:value={lastGroup} required autocomplete="off" maxlength="5" />
+        <input
+          bind:value={lastGroup}
+          required
+          autocomplete="off"
+          maxlength="5"
+          spellcheck="false"
+        />
       </label>
-      <button type="submit" disabled={busy}>{t('adminkey.confirm')}</button>
+      <div>
+        <button type="submit" class="primary" disabled={busy}>{t('adminkey.confirm')}</button>
+      </div>
     </form>
   {:else if held}
     <p>{t('adminkey.held', { fingerprint: held.fingerprint })}</p>
-    <h3>{t('adminkey.register_title')}</h3>
-    <p>{t('adminkey.register_intro')}</p>
+    <h2>{t('adminkey.register_title')}</h2>
+    <p class="muted">{t('adminkey.register_intro')}</p>
     <form onsubmit={register}>
       <label>
         {t('invites.server')}
@@ -111,38 +120,54 @@
         {t('login.code_optional')}
         <input bind:value={code} autocomplete="one-time-code" maxlength="64" spellcheck="false" />
       </label>
-      <label class="inline">
+      <label class="check">
         <input type="checkbox" bind:checked={replace} />
         {t('adminkey.replace')}
       </label>
-      {#if registered}<p>{t('adminkey.registered')}</p>{/if}
-      <button type="submit" disabled={busy}>{t('adminkey.register')}</button>
+      {#if registered}<p class="ok">{t('adminkey.registered')}</p>{/if}
+      <div>
+        <button type="submit" class="primary" disabled={busy}>{t('adminkey.register')}</button>
+      </div>
     </form>
   {:else if restoring}
     <form onsubmit={restore}>
       <label>
         {t('adminkey.recovery_code')}
-        <textarea bind:value={recoveryCode} required rows="3"></textarea>
+        <textarea bind:value={recoveryCode} required rows="3" spellcheck="false"></textarea>
       </label>
-      <button type="submit" disabled={busy}>{t('adminkey.restore')}</button>
+      <div class="actions">
+        <button type="submit" class="primary" disabled={busy}>{t('adminkey.restore')}</button>
+        <button type="button" class="link" onclick={() => (restoring = false)}>
+          {t('window.back')}
+        </button>
+      </div>
     </form>
   {:else}
-    <p>{t('adminkey.none_here')}</p>
-    <button onclick={generate} disabled={busy}>{t('adminkey.create')}</button>
-    <button onclick={() => (restoring = true)} disabled={busy}>{t('adminkey.restore')}</button>
+    <p class="muted">{t('adminkey.none_here')}</p>
+    <div class="actions">
+      <button class="primary" onclick={generate} disabled={busy}>{t('adminkey.create')}</button>
+      <button onclick={() => (restoring = true)} disabled={busy}>{t('adminkey.restore')}</button>
+    </div>
   {/if}
-</section>
+</div>
 
 <style>
-  .code {
-    font-size: 1.2rem;
-    background: #f0f0f3;
-    padding: 0.8rem;
-    border-radius: 6px;
+  .page {
+    gap: 14px;
+    margin-top: 10px;
   }
-  .inline {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
+  h2 {
+    margin-top: 12px;
+  }
+  form {
+    width: 420px;
+  }
+  .code {
+    padding: 14px 16px;
+    font-size: 17px;
+    line-height: 1.7;
+    background: var(--raised);
+    border-radius: var(--radius);
+    user-select: all;
   }
 </style>

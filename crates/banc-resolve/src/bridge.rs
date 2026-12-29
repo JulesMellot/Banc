@@ -8,10 +8,22 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::links::{LinkOriginals, Linking};
+use crate::media::{Compare, Comparing, Pool};
+use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
+use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
+use crate::rushes::{
+    AttachProxies, Attaching, FollowProxy, Following, ImportRushes, Importing, Listed, Place,
+    StartProxy, Starting, SweepProxy, Sweeping,
+};
 use crate::settings::{Key, Setting};
 
 /// Clips returned by one [`Bridge::observe`]. The next call gives the rest.
 pub const CLIPS_PER_CALL: usize = 1000;
+
+/// Jobs of the render queue whose state is asked in one [`Bridge::observe`],
+/// the last ones added first.
+pub const RENDERS_PER_CALL: usize = 200;
 
 /// A conversation with the Resolve of the user session.
 ///
@@ -46,6 +58,193 @@ pub trait Bridge: Send {
     /// Adds the project of a `.drp` file to the library, under a name that
     /// no project has. Never replaces one, and does not open it.
     fn import(&mut self, import: &Import) -> Result<Imported, BridgeError>;
+
+    /// The files that the current timeline uses, those of the timelines
+    /// nested in it included. Changes nothing in Resolve, and reads nothing
+    /// of another project or library than the one in `wanted`.
+    fn sources(&mut self, wanted: &Sources) -> Result<Sourced, BridgeError>;
+
+    /// Points clips at other files with the same content, in the open
+    /// project. Compares, before and after, what every timeline does with
+    /// the clips and what a person gave to each: after the first clip, then
+    /// after groups that grow. On a difference the group goes back to its
+    /// files and its clips are tried one by one. The one that moves something
+    /// goes back, and the clips after it are not tried. Does not save the
+    /// project.
+    fn replace(&mut self, order: &Replace) -> Result<Replacing, BridgeError>;
+
+    /// Adds verified rushes to their bin, as Resolve groups them. What the
+    /// Media Pool holds already, wherever it is, is not added again. Stops
+    /// after some seconds, so that Resolve is never held for long. The
+    /// person's page, timeline, bin and selected clip come back. Does not
+    /// save the project.
+    fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError>;
+
+    /// The clips that use rushes, with what their proxies must be like.
+    /// Changes nothing.
+    fn rushes(&mut self, place: &Place) -> Result<Listed, BridgeError>;
+
+    /// Starts the render of one clip in a timeline of its own, and returns.
+    /// The jobs of the queue are not touched, and the render settings are
+    /// back, compared, before the render starts. Does nothing during another
+    /// render.
+    fn start_proxy(&mut self, order: &StartProxy) -> Result<Starting, BridgeError>;
+
+    /// Where the job of [`Bridge::start_proxy`], or of
+    /// [`Bridge::start_render`], stands.
+    fn follow_proxy(&mut self, job: &FollowProxy) -> Result<Following, BridgeError>;
+
+    /// Deletes what a tag left in Resolve, even after a call that was cut,
+    /// and puts the render settings back if that call did not.
+    fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError>;
+
+    /// Compares files with the clips they are the proxies of, and links them.
+    fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
+
+    /// Gives clips that were made from their proxies the originals of the
+    /// camera, with the proxies linked. Every timeline is compared before and
+    /// after, and a clip that would not be the same goes back. Saves nothing.
+    fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError>;
+
+    /// Everything in the Media Pool, with what Resolve knows of each file,
+    /// even of one that is gone. Changes nothing.
+    fn media(&mut self, place: &Place) -> Result<Pool, BridgeError>;
+
+    /// Whether files are the media that clips use, by what Resolve reads in
+    /// them. Each file is in the Media Pool for as long as it takes.
+    fn compare(&mut self, order: &Compare) -> Result<Comparing, BridgeError>;
+
+    /// The names of the timelines and of the render presets of the open
+    /// project, and the files of one of the timelines. Changes nothing.
+    fn look_at_renders(&mut self, look: &Look) -> Result<Looked, BridgeError>;
+
+    /// Starts the render of a timeline in one file, in a temporary project
+    /// that Banc made, and returns. The other jobs of its queue stay there.
+    fn start_render(&mut self, order: &StartRender) -> Result<RenderStart, BridgeError>;
+
+    /// Deletes a temporary project that Banc made, and no other project.
+    fn remove_project(&mut self, order: &RemoveProject) -> Result<Removing, BridgeError>;
+
+    /// Closes Resolve if no project is open. Says the same if it was closed.
+    fn quit(&mut self) -> Result<Quitting, BridgeError>;
+
+    /// What the open timeline is, and what Banc added to it from a review.
+    /// Changes nothing.
+    fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError>;
+
+    /// Adds markers and pictures to the open timeline. Everything else of it
+    /// is compared before and after: with a difference, what was just added
+    /// goes away again.
+    fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError>;
+
+    /// Takes away from the open timeline what [`Bridge::add_review`] added,
+    /// whoever added it, and nothing else.
+    fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replace {
+    pub library: Database,
+    /// Identifier of the project, which must be the open one.
+    pub project: String,
+    pub clips: Vec<Replacement>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Replacement {
+    /// [`Clip::id`].
+    pub id: String,
+    /// The path it has, as Resolve gave it. With another one, it is not
+    /// touched.
+    pub from: String,
+    pub to: String,
+    /// The proxy that the clip has. Without this, a clip with a proxy is left
+    /// alone.
+    pub proxy: Option<ProxySwap>,
+    /// Its file is not on this workstation, and a person agreed to this one.
+    /// The clip could not go back.
+    pub offline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProxySwap {
+    /// As Resolve gave it. With another one, the clip is not touched.
+    pub from: String,
+    /// The copy to link, compared with the clip before. `None`: the clip may
+    /// lose its proxy.
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Replacing {
+    /// In the order of the request. The clips at its end that have no
+    /// outcome were not tried: a clip before them moved something, or the
+    /// time was over.
+    Tried {
+        outcomes: Vec<Swap>,
+    },
+    OtherLibrary,
+    /// Another project is open, or none.
+    OtherProject,
+}
+
+/// What became of one clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Swap {
+    /// It has the new path, and nothing moved.
+    Replaced,
+    /// It had the new path before the call. Nothing was compared.
+    Already,
+    /// It is not in the project any more, or has another path.
+    Changed,
+    /// It has synchronized sound, or a proxy that nobody spoke of. It could
+    /// lose them.
+    Attached,
+    /// One of the files is not on this workstation: the clip could not go
+    /// back.
+    FileMissing,
+    /// Resolve did not do it, as in a bin that a colleague holds.
+    Refused,
+    /// Something moved. The clip is back on its file, and all is as before.
+    Undone,
+    /// Something moved, and is not as before.
+    NotUndone,
+    /// The project closed before the comparison.
+    Unchecked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Sources {
+    pub library: Database,
+    /// Identifier of the project, which must be the open one.
+    pub project: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Sourced {
+    Timeline(TimelineSources),
+    /// The project shows no timeline.
+    NoTimeline,
+    OtherLibrary,
+    /// Another project is open, or none.
+    OtherProject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TimelineSources {
+    pub name: String,
+    /// Each one once, as Resolve gives it: in the form of any system, and
+    /// `name.[0001-0240].dpx` for an image sequence. The sound files
+    /// synchronized with a clip are there too.
+    pub paths: Vec<String>,
+    /// Items without a clip: titles, generators, adjustment clips.
+    pub generated: usize,
+    /// Names of the clips without a file that Resolve's interface does not
+    /// open: compound and multicam clips.
+    pub unopened: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -158,6 +357,8 @@ pub struct Setup {
     pub provisional: String,
     /// The name it gets, if no project of the library has it.
     pub name: String,
+    /// Also when it holds something: it was just imported from a version.
+    pub imported: bool,
     /// For a project that has its provisional name and holds nothing.
     pub first: Vec<Setting>,
     /// For any project.
@@ -238,18 +439,31 @@ pub struct Watch<'a> {
     pub clips: Option<&'a ClipIndex>,
     /// The items of the current timeline.
     pub timeline: bool,
+    /// The render queue. The jobs given here are known to be finished, and
+    /// are not described again.
+    pub renders: Option<&'a BTreeSet<String>>,
+    /// With the renders: the jobs whose timeline was read already, to know how
+    /// many of its clips are on their proxies. `None`: do not look.
+    pub counted: Option<&'a BTreeSet<String>>,
     /// Also describe a project of a local database. Banc only looks at the
     /// projects of the shared one: leave this off outside a self-test.
     pub local_projects: bool,
+    /// Identifier of a project that the caller saw in the team's library,
+    /// from an observation that named the library. During a render, it is the
+    /// only project that is described.
+    pub team_project: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Observation {
     pub resolve: ResolveInfo,
-    pub database: Database,
+    /// `None` during a render, and only then: Resolve does not say which
+    /// library is open. Nothing may be changed in it meanwhile.
+    pub database: Option<Database>,
     /// `None` if no project is open, or if it is withheld.
     pub project: Option<Project>,
-    /// A project of a local database is open. Nothing about it was read.
+    /// A project of a local database is open, or one that nobody can place
+    /// during a render. Nothing about it was read.
     pub project_withheld: bool,
     /// The clips [`Watch::clips`] does not hold, in no particular order.
     pub clips: Vec<Clip>,
@@ -257,6 +471,62 @@ pub struct Observation {
     pub more_clips: bool,
     /// `None` if it was not asked for, or if no timeline is open.
     pub timeline: Option<Timeline>,
+    /// `None` if it was not asked for, or if this Resolve does not tell:
+    /// never to be taken for an empty queue.
+    pub renders: Option<Renders>,
+    /// With the renders: the name of the open timeline, if the drawings of a
+    /// review show in it ([`crate::review`]).
+    #[serde(default)]
+    pub review_shown: Option<String>,
+}
+
+impl Observation {
+    /// Resolve renders, whatever it renders.
+    pub fn is_rendering(&self) -> bool {
+        self.database.is_none() || self.renders.as_ref().is_some_and(|queue| queue.rendering)
+    }
+
+    /// Resolve says that this library is open. During a render, it does not.
+    pub fn is_on(&self, library: &Database) -> bool {
+        self.database.as_ref().is_some_and(|open| open.is(library))
+    }
+}
+
+/// The render queue of the open project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Renders {
+    /// Resolve renders at this moment, a job of this queue or another.
+    pub rendering: bool,
+    /// Identifiers of all the jobs, in the order of the queue.
+    pub queue: Vec<String>,
+    /// Those that [`Watch::renders`] does not hold, in the same order.
+    pub jobs: Vec<RenderJob>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RenderJob {
+    pub id: String,
+    pub timeline: String,
+    /// The file it writes, or the first one, as Resolve names it.
+    pub path: Option<String>,
+    /// `None` if Resolve does not say.
+    pub percent: Option<u8>,
+    /// Resolve gave an error with its state.
+    pub failed: bool,
+    /// How long the render lasted, in milliseconds, once it is over.
+    pub took_ms: Option<u64>,
+    /// How many clips of its timeline are on their proxies, read once it
+    /// renders. `None`: not asked for ([`Watch::counted`]), or unknown.
+    #[serde(default)]
+    pub on_proxies: Option<u32>,
+}
+
+impl RenderJob {
+    /// Resolve says that all of it is written. Its status has a text too,
+    /// which is translated: nothing depends on it.
+    pub fn is_finished(&self) -> bool {
+        self.percent == Some(100) && !self.failed
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -379,11 +649,23 @@ pub enum BridgeError {
     #[error("DaVinci Resolve is not running")]
     ResolveClosed,
     /// Resolve runs and does not answer. It gives the same silence while it
-    /// starts, and in the free edition: say so to the user only if it lasts.
+    /// starts, while only its project manager is on the screen, after the
+    /// computer slept, and in the free edition: say so to the user only if it
+    /// lasts, and never as if the setting were the only cause.
     #[error("DaVinci Resolve does not accept external scripting")]
     ScriptingDisabled,
     #[error("no usable Python 3: {0}")]
     PythonMissing(String),
+    /// Resolve renders. It does not say which library is open, and saves and
+    /// imports nothing: ask again once the render is over. Nothing was done.
+    #[error("DaVinci Resolve is rendering")]
+    Rendering,
+    /// Resolve hides its library as in a render, and renders nothing: most
+    /// likely a dialog waits for a person. That is deduced, so say it with
+    /// caution. Banc never answers a dialog. It says nothing of what was
+    /// asked for: ask again later.
+    #[error("DaVinci Resolve seems to wait for an answer to a dialog")]
+    DialogOpen,
     /// Resolve answered no, or nothing.
     #[error("refused by DaVinci Resolve: {0}")]
     Refused(String),
@@ -402,6 +684,8 @@ impl BridgeError {
             Self::ResolveClosed => "resolve_closed",
             Self::ScriptingDisabled => "scripting_disabled",
             Self::PythonMissing(_) => "python_missing",
+            Self::Rendering => "rendering",
+            Self::DialogOpen => "dialog_open",
             Self::Refused(_) => "refused",
             Self::TimedOut(_) => "timed_out",
             Self::Failed(_) => "failed",

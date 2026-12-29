@@ -1,0 +1,15 @@
+[Unit]
+Description=Banc agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart="/opt/banc/bin/banc-agent" --service
+Restart=always
+RestartSec=5
+RuntimeDirectory=banc
+StateDirectory=banc
+LogsDirectory=banc
+
+[Install]
+WantedBy=multi-user.target

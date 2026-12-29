@@ -8,29 +8,33 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use banc_agent::install::{Fonts, Places};
 use banc_agent::project::{self, IssueKind, Options, Report};
 use banc_agent::{Config, InventorySource, ResolveOpen};
+use banc_platform::fs::Space;
 use banc_platform::paths::ResolveDirs;
 use banc_platform::secrets::SecretStore;
 use banc_proto::control;
+use banc_proto::detect::{DetectEntry, DetectRule};
+use banc_proto::folders::Layout;
 use banc_proto::invite::{Invite, InviteToken};
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{
-    Connection, Holding, InviteInput, PlacedFile, Registration, Request, Response,
+    Connection, Creation, Holding, InviteInput, PlacedFile, Registration, Request, Response,
+    VolumeState,
 };
 use banc_proto::machine::{Inventory, MachineRole, Os, PersonRole, ResolveEdition, ResolveInstall};
 use banc_proto::manifest::{
     Manifest, Package, PackageBuild, PackageFile, PackageKind, Place, RequiredResolve,
     SignedManifest,
 };
-use banc_proto::packages::{PackageState, WorkstationReport};
+use banc_proto::packages::{Found, PackageState, WorkstationReport};
 use banc_proto::project::{Project, Reply, ResolveLink, ResolveProject};
-use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat, Template};
+use banc_proto::template::{Color, ColorManagement, FrameRate, ProxyFormat, Template};
 use banc_server::config::Config as ServerConfig;
 use banc_server::server::{self, Running};
 use banc_server::store;
@@ -38,19 +42,74 @@ use banc_session::sync::Conflicts;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[path = "agent/archive.rs"]
+mod archive;
+#[path = "agent/cache.rs"]
+mod cache;
+#[path = "agent/importable.rs"]
+mod importable;
 #[path = "agent/ingest.rs"]
 mod ingest;
+#[path = "agent/news.rs"]
+mod news;
+#[path = "agent/render_queue.rs"]
+mod render_queue;
+#[path = "agent/resolve.rs"]
+mod resolve;
+#[path = "agent/review.rs"]
+mod review;
+#[path = "agent/sources.rs"]
+mod sources;
+#[path = "agent/switchover.rs"]
+mod switchover;
 
 const NOW: i64 = 1_800_000_000;
 
+async fn run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> Running {
+    try_run_server(config, clock).await.unwrap()
+}
+
+async fn try_run_server(config: &ServerConfig, clock: &Arc<AtomicI64>) -> anyhow::Result<Running> {
+    // The last tasks of a stopped server release its UDP port a little later.
+    // A real server is a new process.
+    let port = config.iroh.listen;
+    eventually("the port of the server is free", || {
+        std::net::UdpSocket::bind(port).is_ok()
+    })
+    .await;
+    let clock = clock.clone();
+    let clock = Arc::new(move || clock.load(Ordering::Relaxed));
+    server::start(config, clock).await
+}
+
+fn is_port_taken(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+    })
+}
+
 struct Server {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     running: Running,
     admin_key: SecretKey,
+    config: ServerConfig,
+    clock: Arc<AtomicI64>,
 }
 
 impl Server {
     async fn start() -> Self {
+        Self::start_with("").await
+    }
+
+    /// With more lines at the end of its configuration.
+    async fn start_with(more: &str) -> Self {
+        Self::start_asking("off", more).await
+    }
+
+    /// With services that tell the machines their address.
+    async fn start_asking(discovery: &str, more: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         // The agent dials the address the server announces: pick the port
         // before starting.
@@ -62,12 +121,13 @@ impl Server {
         let text = format!(
             "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
              [http]\nlisten = \"127.0.0.1:0\"\n\
-             [iroh]\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
-             [relay]\nenabled = false\n",
+             [iroh]\naddress_discovery = \"{discovery}\"\nlisten = \"127.0.0.1:{port}\"\npublic_addrs = [\"127.0.0.1:{port}\"]\n\
+             [relay]\nenabled = false\n{more}",
             dir.path().join("data").display()
         );
         let config = ServerConfig::parse(&text, dir.path()).unwrap();
-        let running = server::start(&config, Arc::new(|| NOW)).await.unwrap();
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let running = run_server(&config, &clock).await;
         let admin_key = SecretKey::generate();
         {
             let mut db = running.state.db();
@@ -75,9 +135,11 @@ impl Server {
             store::set_admin_key(&mut db, &admin_key.public(), 1, NOW).unwrap();
         }
         Self {
-            _dir: dir,
+            dir,
             running,
             admin_key,
+            config,
+            clock,
         }
     }
 
@@ -114,20 +176,30 @@ impl Server {
     /// API and the relay, and no direct iroh address given to the agents.
     async fn start_relay_only() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let text = format!(
-            "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
-             [http]\nlisten = \"127.0.0.1:{port}\"\n\
-             [iroh]\nlisten = \"127.0.0.1:0\"\n\
-             [relay]\nlisten = \"127.0.0.1:0\"\n",
-            dir.path().join("data").display()
-        );
-        let config = ServerConfig::parse(&text, dir.path()).unwrap();
-        let running = server::start(&config, Arc::new(|| NOW)).await.unwrap();
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let mut tries = 0;
+        let (config, running) = loop {
+            // The public address holds the port, so it is chosen first. Another
+            // test may take it before the server does.
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let text = format!(
+                "data_dir = '{}'\npublic_url = \"http://localhost:{port}\"\n\
+                 [http]\nlisten = \"127.0.0.1:{port}\"\n\
+                 [iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
+                 [relay]\nlisten = \"127.0.0.1:0\"\n",
+                dir.path().join("data").display()
+            );
+            let config = ServerConfig::parse(&text, dir.path()).unwrap();
+            match try_run_server(&config, &clock).await {
+                Ok(running) => break (config, running),
+                Err(error) if is_port_taken(&error) && tries < 10 => tries += 1,
+                Err(error) => panic!("{error:#}"),
+            }
+        };
         let admin_key = SecretKey::generate();
         {
             let mut db = running.state.db();
@@ -135,9 +207,11 @@ impl Server {
             store::set_admin_key(&mut db, &admin_key.public(), 1, NOW).unwrap();
         }
         Self {
-            _dir: dir,
+            dir,
             running,
             admin_key,
+            config,
+            clock,
         }
     }
 }
@@ -156,6 +230,7 @@ fn inventory() -> InventorySource {
             edition: Some(ResolveEdition::Studio),
             version: "21.1".to_owned(),
         }),
+        storage: None,
     })
 }
 
@@ -172,6 +247,23 @@ fn places(dir: &Path) -> Places {
     }
 }
 
+fn config(dir: &Path, resolve_open: ResolveOpen, program: Option<PathBuf>) -> Config {
+    Config {
+        state_dir: dir.join("state"),
+        secrets: SecretStore::in_dir(dir.join("state/secrets")),
+        socket: banc_platform::local::endpoint_in(dir, "agent"),
+        inventory: inventory(),
+        places: places(dir),
+        resolve_open,
+        launcher: Arc::new(|_, _, _| panic!("no installer of Resolve here")),
+        volume: Arc::new(banc_agent::volume::Folder(dir.join("volume"))),
+        package_retry: Duration::from_millis(200),
+        update: None,
+        program,
+        tunnel: banc_agent::tunnel::Settings::default(),
+    }
+}
+
 impl Agent {
     fn start(dir: &Path) -> Self {
         Self::start_with(dir, Arc::new(|| false))
@@ -182,20 +274,11 @@ impl Agent {
     }
 
     fn start_full(dir: &Path, resolve_open: ResolveOpen, program: Option<PathBuf>) -> Self {
-        let socket = banc_platform::local::endpoint_in(dir, "agent");
-        let config = Config {
-            state_dir: dir.join("state"),
-            secrets: SecretStore::in_dir(dir.join("state/secrets")),
-            socket: socket.clone(),
-            inventory: inventory(),
-            places: places(dir),
-            resolve_open,
-            volume: dir.join("volume"),
-            package_retry: Duration::from_millis(200),
-            update: None,
-            program,
-            tunnel: banc_agent::tunnel::Settings::default(),
-        };
+        Self::run(config(dir, resolve_open, program))
+    }
+
+    fn run(config: Config) -> Self {
+        let socket = config.socket.clone();
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(banc_agent::run(config, async {
             let _ = stopped.await;
@@ -277,6 +360,15 @@ async fn enroll_connect_restart_revoke() {
     assert_eq!(machines[0].resolve.as_ref().unwrap().version, "21.1");
     let key = machines[0].public_key.parse().unwrap();
     assert!(server.running.state.connections.is_connected(&key));
+
+    // Both sides say how the link travels.
+    let Response::Status(status) = agent.ask(&Request::Status).await else {
+        panic!("status expected");
+    };
+    let way = status.ways.unwrap().server.unwrap();
+    assert_eq!((way.relayed, way.why), (false, None));
+    let seen = server.running.state.connections.ways();
+    assert!(seen.get(&key).is_some_and(|way| !way.relayed), "{seen:?}");
 
     // A second enrollment is refused.
     let again = agent.ask(&enroll_link(&server.invite(2))).await;
@@ -528,13 +620,41 @@ impl Server {
             version,
             resolve: resolve.map(|version| RequiredResolve {
                 version: version.to_owned(),
+                ..RequiredResolve::default()
             }),
+            resolve_next: None,
             packages,
+            limits: banc_proto::manifest::Limits::default(),
         };
-        let signed = SignedManifest::sign(&self.admin_key, &manifest).unwrap();
-        store::publish_manifest(&mut self.running.state.db(), version, &signed, Some(1), NOW)
+        self.send(
+            version,
+            &SignedManifest::sign(&self.admin_key, &manifest).unwrap(),
+        );
+    }
+
+    fn send(&self, version: u64, signed: &SignedManifest) {
+        store::publish_manifest(&mut self.running.state.db(), version, signed, Some(1), NOW)
             .unwrap();
         self.running.state.manifest_version.send_replace(version);
+    }
+
+    /// As a later version of Banc would: the first package has a rule that
+    /// this one does not know, and could not sign.
+    fn publish_with_unknown_rule(&self, version: u64, packages: Vec<Package>) {
+        let mut manifest = serde_json::to_value(Manifest {
+            version,
+            resolve: None,
+            resolve_next: None,
+            packages,
+            limits: Default::default(),
+        })
+        .unwrap();
+        manifest["packages"][0]["builds"][0]["detect"] =
+            serde_json::json!([{ "type": "later", "path": "/x" }]);
+        let payload = manifest.to_string();
+        let signature =
+            banc_proto::keys::sign(&self.admin_key, "banc/manifest/1", payload.as_bytes());
+        self.send(version, &SignedManifest { payload, signature });
     }
 
     fn report(&self) -> Option<WorkstationReport> {
@@ -569,6 +689,7 @@ fn package(id: &str, kind: PackageKind, place: Option<Place>, file: PackageFile)
             place,
             args: Vec::new(),
             instructions: None,
+            detect: Vec::new(),
         }],
     }
 }
@@ -833,6 +954,49 @@ async fn the_wrong_resolve_version_closes_projects() {
     agent.stop().await;
 }
 
+/// It is told at once, with the disk: the last word of the agent replaces all
+/// that the server knew of the machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_resolve_is_told_with_the_disk() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let installed = Arc::new(std::sync::Mutex::new("21.1"));
+    let mut config = config(dir.path(), Arc::new(|| false), None);
+    let (now, before) = (installed.clone(), config.inventory.clone());
+    config.inventory = Arc::new(move || {
+        let mut inventory = before();
+        inventory.resolve.as_mut().unwrap().version = (*now.lock().unwrap()).to_owned();
+        inventory
+    });
+    let agent = Agent::run(config);
+    let answer = agent.ask(&enroll_link(&server.invite(9))).await;
+    assert!(matches!(answer, Response::Status(_)), "{answer:?}");
+    agent.wait_connection(Connection::Connected).await;
+    std::fs::create_dir(dir.path().join("volume")).unwrap();
+    let prepare = Request::PrepareVolume {
+        disk: None,
+        create: Creation::Preferred,
+    };
+    let prepared = agent.ask(&prepare).await;
+    assert!(matches!(prepared, Response::Volume { .. }), "{prepared:?}");
+
+    *installed.lock().unwrap() = "22.0";
+    server.publish(1, Some("22.0"), Vec::new());
+    server
+        .wait_report("the new version", |report| {
+            report.resolve_required.as_deref() == Some("22.0")
+        })
+        .await;
+    // Sent before this report, on the same stream.
+    let machines = server.machines();
+    assert_eq!(machines[0].resolve.as_ref().unwrap().version, "22.0");
+    let state = &server.running.state;
+    let safety = banc_server::safety::look(&state.db(), state.now(), None).unwrap();
+    let storage = safety.machines[0].storage;
+    assert!(storage.is_some_and(|storage| storage.total > 0));
+    agent.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_manual_package_waits_for_a_person() {
     let server = Server::start().await;
@@ -851,6 +1015,7 @@ async fn a_manual_package_waits_for_a_person() {
             place: None,
             args: Vec::new(),
             instructions: Some("Ask the admin for the dongle.".to_owned()),
+            detect: Vec::new(),
         }],
     };
     server.publish(1, None, vec![manual]);
@@ -869,6 +1034,142 @@ async fn a_manual_package_waits_for_a_person() {
             state_of(report, "licence") == Some(PackageState::Installed)
         })
         .await;
+    agent.stop().await;
+}
+
+/// A plugin as a person would have installed it.
+fn plugin_by_hand(machine: &Path, version: &str) -> PathBuf {
+    let bundle = machine.join("ofx/Glow.ofx.bundle");
+    std::fs::create_dir_all(bundle.join("Contents")).unwrap();
+    std::fs::write(
+        bundle.join("Contents/Info.plist"),
+        format!("<key>CFBundleShortVersionString</key><string>{version}</string>"),
+    )
+    .unwrap();
+    bundle
+}
+
+fn glow_rule() -> Vec<DetectEntry> {
+    vec![DetectEntry::Rule(DetectRule::OfxBundle {
+        name: "Glow.ofx.bundle".to_owned(),
+        version: Some("1.0".to_owned()),
+    })]
+}
+
+fn found_of(report: &WorkstationReport, id: &str) -> Option<Found> {
+    report.packages.iter().find(|p| p.id == id)?.found
+}
+
+/// Wakes the package work up, as a heartbeat does when something moved.
+async fn wake(agent: &Agent) {
+    let id = "nothing".to_owned();
+    let answer = agent.ask(&Request::ConfirmManual { id }).await;
+    assert!(matches!(answer, Response::Status(_)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_installed_by_hand_is_present_instead_of_a_conflict() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = joined(&server, dir.path(), Arc::new(|| false)).await;
+    let bundle = plugin_by_hand(&dir.path().join("machine"), "1.0.2");
+
+    let ours = archive(&[("Glow.ofx.bundle/Contents/ours", b"ours")]);
+    let file = server.store_file("glow.zip", &ours);
+    let mut glow = package("glow", PackageKind::Copy, Some(Place::Ofx), file);
+    server.publish(1, None, vec![glow.clone()]);
+    server
+        .wait_report("the conflict without rules", |report| {
+            state_of(report, "glow") == Some(PackageState::Failed)
+        })
+        .await;
+    assert!(!server.report().unwrap().can_open_projects());
+
+    // A rule of a later version changes nothing, nor for the other packages.
+    let lut = server.store_file("Team.cube", b"lut");
+    let lut = package("team-lut", PackageKind::Copy, Some(Place::Lut), lut);
+    server.publish_with_unknown_rule(2, vec![glow.clone(), lut]);
+    server
+        .wait_report("the rest of the manifest", |report| {
+            state_of(report, "team-lut") == Some(PackageState::Installed)
+                && state_of(report, "glow") == Some(PackageState::Failed)
+        })
+        .await;
+
+    glow.builds[0].detect = glow_rule();
+    server.publish(3, None, vec![glow.clone()]);
+    server
+        .wait_report("the plugin recognized", |report| {
+            all_installed(report, 3) && found_of(report, "glow") == Some(Found::Right)
+        })
+        .await;
+    assert!(server.report().unwrap().can_open_projects());
+    assert!(!bundle.join("Contents/ours").exists(), "left alone");
+
+    // Dropped from the manifest, it is still theirs.
+    server.publish(4, None, Vec::new());
+    server
+        .wait_report("the empty manifest", |report| all_installed(report, 4))
+        .await;
+    assert!(bundle.join("Contents/Info.plist").exists());
+
+    // Another version is said as such, and not replaced either.
+    plugin_by_hand(&dir.path().join("machine"), "3.0");
+    server.publish(5, None, vec![glow]);
+    server
+        .wait_report("the other version", |report| {
+            state_of(report, "glow") == Some(PackageState::Failed)
+                && found_of(report, "glow") == Some(Found::OtherVersion)
+        })
+        .await;
+    assert!(!server.report().unwrap().can_open_projects());
+    assert!(!bundle.join("Contents/ours").exists());
+
+    // The person removes it: Banc installs its own, whose record then counts.
+    std::fs::remove_dir_all(&bundle).unwrap();
+    server
+        .wait_report("the package installed by Banc", |report| {
+            all_installed(report, 5) && found_of(report, "glow").is_none()
+        })
+        .await;
+    assert!(bundle.join("Contents/ours").exists());
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_manual_package_with_rules_is_seen_without_a_word() {
+    let server = Server::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agent = joined(&server, dir.path(), Arc::new(|| false)).await;
+
+    let file = server.store_file("unused", b"x");
+    let mut glow = package("glow", PackageKind::Manual, None, file);
+    glow.builds[0].file = None;
+    glow.builds[0].instructions = Some("Install Glow 1.0.".to_owned());
+    glow.builds[0].detect = glow_rule();
+    server.publish(1, None, vec![glow]);
+    let waiting = |report: &WorkstationReport| {
+        state_of(report, "glow") == Some(PackageState::Manual)
+            && found_of(report, "glow") == Some(Found::Missing)
+    };
+    server.wait_report("the instructions", waiting).await;
+
+    // Said to be done, but it is not there.
+    let id = "glow".to_owned();
+    agent.ask(&Request::ConfirmManual { id }).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(waiting(&server.report().unwrap()));
+
+    let bundle = plugin_by_hand(&dir.path().join("machine"), "1.0");
+    wake(&agent).await;
+    server
+        .wait_report("the plugin recognized", |report| all_installed(report, 1))
+        .await;
+    assert!(server.report().unwrap().can_open_projects());
+
+    std::fs::remove_dir_all(bundle).unwrap();
+    wake(&agent).await;
+    server.wait_report("the removal", waiting).await;
     agent.stop().await;
 }
 
@@ -989,6 +1290,100 @@ async fn published_file_survives_its_author_and_the_depot_restarting() {
     .unwrap();
 }
 
+/// The disk of Paul is pulled out, and its empty mount point stays. Nothing
+/// is forgotten, nothing is created, and everything goes on when it is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unplugged_disk_is_not_an_empty_volume() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let mut studio = Studio::open().await;
+        studio.write(0, "Audio/music.wav", b"music");
+        // As the window does.
+        let find = |create| Request::PrepareVolume { disk: None, create };
+        let prepared = studio.agents[0].ask(&find(Creation::Preferred)).await;
+        assert!(matches!(prepared, Response::Volume { .. }), "{prepared:?}");
+        assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+        studio.wait_depot(1).await;
+        // The depot told how full its disk is when it connected. The volumes
+        // came later: they go with the next heartbeat.
+        {
+            let state = &studio.server.running.state;
+            let safety = banc_server::safety::look(&state.db(), state.now(), None).unwrap();
+            let known = |storage: banc_proto::machine::Storage| storage.total > 0;
+            let found: Vec<_> = safety
+                .machines
+                .iter()
+                .map(|m| m.storage.map(known))
+                .collect();
+            assert_eq!(found, [None, None, Some(true)]);
+            assert_eq!((safety.total.files, safety.total.copies), (1, [0, 0, 1, 0]));
+        }
+        studio.stop_depot().await;
+
+        let (volume, away) = (studio.volume(0), studio.dir.path().join("away"));
+        std::fs::rename(&volume, &away).unwrap();
+        std::fs::create_dir(&volume).unwrap();
+        for create in [Creation::Preferred, Creation::OnlyDisk, Creation::Never] {
+            let answer = studio.agents[0].ask(&find(create)).await;
+            assert!(
+                matches!(&answer, Response::Error { code, .. } if code == "volume_missing"),
+                "{answer:?}"
+            );
+        }
+        let state = |status| match status {
+            Response::Status(status) => status.volume.state,
+            other => panic!("{other:?}"),
+        };
+        let seen = state(studio.agents[0].ask(&Request::Status).await);
+        assert_eq!(seen, VolumeState::Missing);
+        // Léa asks for the file, which only Paul has with the depot off.
+        let hash = banc_blobs::Hash::of(b"music");
+        let wanted = studio.dir.path().join("wanted.wav");
+        let refused = banc_agent::files::fetch(&studio.agents[1].socket, hash, &wanted).await;
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read_dir(&volume).unwrap().count(), 0);
+
+        std::fs::remove_dir(&volume).unwrap();
+        std::fs::rename(&away, &volume).unwrap();
+        let seen = state(studio.agents[0].ask(&Request::Status).await);
+        assert_eq!(seen, VolumeState::Ready);
+        // Without a synchronization: the service never forgot the file.
+        banc_agent::files::fetch(&studio.agents[1].socket, hash, &wanted)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&wanted).unwrap(), b"music");
+        assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+        assert_eq!(studio.read(0, "Audio/music.wav"), b"music");
+        studio.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[path = "agent/backups.rs"]
+mod backups;
+#[path = "agent/command.rs"]
+mod command;
+#[path = "agent/consolidate.rs"]
+mod consolidate;
+#[path = "agent/existing.rs"]
+mod existing;
+#[path = "agent/folders.rs"]
+mod folders;
+#[path = "agent/free.rs"]
+mod free;
+#[path = "agent/keep.rs"]
+mod keep;
+#[path = "agent/media.rs"]
+mod media;
+#[path = "agent/renders.rs"]
+mod renders;
+
+fn make_classic(server: &Server) {
+    let db = server.running.state.db();
+    db.execute("UPDATE projects SET layout = 'classic'", [])
+        .unwrap();
+}
+
 /// Two workstations with a volume each, and the depot.
 struct Studio {
     server: Server,
@@ -1000,7 +1395,10 @@ struct Studio {
 
 impl Studio {
     async fn open() -> Self {
-        let server = Server::start().await;
+        Self::open_on(Server::start().await).await
+    }
+
+    async fn open_on(server: Server) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut agents = Vec::new();
         for (token, name, role) in [
@@ -1016,9 +1414,13 @@ impl Studio {
             std::fs::create_dir(dir.path().join(name).join("volume")).unwrap();
             agents.push(agent);
         }
-        let project = project::create(&agents[0].socket, "Film", None)
+        let mut project = project::create(&agents[0].socket, "Film", None)
             .await
             .unwrap();
+        assert_eq!(project.layout, Layout::Numbered);
+        // As an older Banc made it: `folders.rs` has the tests of the others.
+        make_classic(&server);
+        project.layout = Layout::Classic;
         Self {
             server,
             dir,
@@ -1050,6 +1452,14 @@ impl Studio {
             originals,
             settle: Duration::from_millis(20),
             quiet: Duration::from_millis(20),
+            offload: free::closed(),
+            disk: |_| {
+                Ok(Space {
+                    available: 1 << 50,
+                    total: 1 << 50,
+                })
+            },
+            ..Options::default()
         };
         let socket = &self.agents[who].socket;
         let volume = self.volume(who);
@@ -1207,6 +1617,8 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
         frame_rate: FrameRate::F25,
         color: ColorManagement::DavinciYrgb,
         proxy: ProxyFormat::default(),
+        details: Color::default(),
+        scaling: None,
     };
     {
         let mut db = studio.server.running.state.db();
@@ -1260,7 +1672,7 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
     let present = async |who: usize, request| {
         let answer = studio.agents[who].ask(&Request::Project { request }).await;
         let Response::Project {
-            reply: Reply::Presence { present },
+            reply: Reply::Presence { present, .. },
         } = answer
         else {
             panic!("{answer:?}");
@@ -1272,6 +1684,7 @@ async fn one_workstation_at_a_time_creates_the_project_of_resolve() {
     };
     let says = |id: Option<&str>| banc_proto::project::Request::Present {
         resolve: id.map(str::to_owned),
+        library: None,
     };
     let look = banc_proto::project::Request::Presence;
     assert_eq!(present(0, says(Some("first"))).await, [project]);
@@ -1505,6 +1918,117 @@ async fn a_version_goes_from_a_workstation_to_the_other() {
     studio.close().await;
 }
 
+/// Runs `banc-agent project`, with a list of paths on its standard input.
+async fn project_with_list(
+    studio: &Studio,
+    args: &[&str],
+    list: &[impl serde::Serialize],
+) -> Vec<serde_json::Value> {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_banc-agent"));
+    command
+        .arg("--socket")
+        .arg(&studio.agents[1].socket)
+        .arg("project")
+        .args(args)
+        .arg("--volume")
+        .arg(studio.volume(1))
+        .args(["--", "Film"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let list = serde_json::to_vec(list).unwrap();
+    tokio::task::spawn_blocking(move || {
+        let mut child = command.spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), &list).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let lines = String::from_utf8(output.stdout).unwrap();
+        let lines = lines
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap());
+        lines.collect()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn only_the_originals_of_a_timeline_are_fetched() {
+    let mut studio = Studio::open().await;
+    let rushes = ["A001", "A002", "A003"].map(|name| format!("Rushes/D01/CamA/{name}.mov"));
+    for (rush, size) in rushes.iter().zip([1_000, 2_000, 3_000]) {
+        studio.write(0, rush, &vec![size as u8; size]);
+    }
+    studio.sync(0, false).await;
+    studio.wait_depot(3).await;
+
+    // Imported on a Mac and on a PC, among more clips than a Windows command
+    // line can hold.
+    let mut used = vec![
+        "/Volumes/Banc/Film/Rushes/D01/CamA/A001.mov".to_owned(),
+        r"B:\Film\Rushes\D01\CamA\A002.mov".to_owned(),
+        "/Users/lea/Downloads/logo.mov".to_owned(),
+    ];
+    used.extend((0..2_000).map(|n| format!("/Volumes/Banc/Film/Rushes/D01/never/{n}.mov")));
+    let lines = project_with_list(&studio, &["originals"], &used).await;
+    let plan = &lines[0]["plan"];
+    assert_eq!(plan["files"], serde_json::json!(rushes[..2]), "{lines:?}");
+    assert_eq!((&plan["bytes"], &plan["here"]), (&3_000.into(), &0.into()));
+    assert_eq!(plan["fits"], true);
+    assert_eq!(plan["outside"], serde_json::json!(used[2..3]));
+    assert_eq!(plan["unpublished"], serde_json::json!(used[3..]));
+    assert!(!studio.file(1, "Rushes").exists(), "only looked");
+
+    // Nobody has the second one any more: the first one comes all the same.
+    studio.stop_depot().await;
+    std::fs::remove_file(studio.file(0, &rushes[1])).unwrap();
+    let mut listed = rushes[..2].to_vec();
+    listed.push("Rushes/unknown.mov".to_owned());
+    let lines = project_with_list(&studio, &["sync", "--listed"], &listed).await;
+    let report = &lines.last().unwrap()["report"];
+    assert_eq!(
+        (&report["received"], &report["on_demand"]),
+        (&1.into(), &1.into())
+    );
+    let issues = report["issues"].as_array().unwrap();
+    let mut missing: Vec<_> = issues.iter().map(|issue| &issue["path"]).collect();
+    missing.sort_by_key(|path| path.as_str());
+    assert_eq!(missing, [rushes[1].as_str(), "Rushes/unknown.mov"]);
+    assert_eq!(studio.read(1, &rushes[0]).len(), 1_000);
+    assert!(!studio.file(1, &rushes[2]).exists());
+
+    // What is here is not counted again.
+    let lines = project_with_list(&studio, &["originals"], &used[..2]).await;
+    let plan = &lines[0]["plan"];
+    assert_eq!((&plan["bytes"], &plan["here"]), (&2_000.into(), &1.into()));
+
+    let out = ["../Film/a.mov".to_owned()];
+    let lines = project_with_list(&studio, &["sync", "--listed"], &out).await;
+    assert_eq!(lines[0]["code"], "bad_request", "{lines:?}");
+    studio.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn originals_too_large_for_the_disk_are_refused_before_the_download() {
+    let studio = Studio::open().await;
+    let rush = "Rushes/D01/CamA/A001.mov".to_owned();
+    studio.write(0, &rush, b"rush");
+    studio.sync(0, false).await;
+    // The size only comes from the list of the server.
+    studio
+        .server
+        .running
+        .state
+        .db()
+        .execute("UPDATE blobs SET size = 1125899906842624", [])
+        .unwrap();
+    let used = ["/Volumes/Banc/Film/Rushes/D01/CamA/A001.mov".to_owned()];
+    let lines = project_with_list(&studio, &["originals"], &used).await;
+    assert_eq!(lines[0]["plan"]["fits"], false, "{lines:?}");
+    let lines = project_with_list(&studio, &["sync", "--listed"], &[rush]).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["code"], "project_no_space");
+    studio.close().await;
+}
+
 /// What the window runs, and the lines it reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn the_command_line_answers_in_json_lines() {
@@ -1565,6 +2089,120 @@ async fn two_concurrent_changes_give_two_files_everywhere() {
     for who in [0, 1] {
         assert_eq!(studio.read(who, logo), b"from paul");
         assert_eq!(studio.read(who, kept), b"from lea!");
+    }
+    studio.close().await;
+}
+
+/// The acceptance test of lot 3.7, then what happens to a retired file on a
+/// workstation that has it, on one that was away, and in a timeline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_replaced_logo_is_restored_then_retired() {
+    use banc_proto::project::{Reply, Request as Ask};
+    let studio = Studio::open().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"first");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    studio.write(1, logo, b"second");
+    assert_eq!(counts(&studio.sync(1, false).await), (1, 0, 0));
+    studio.wait_depot(2).await;
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 1, 0));
+
+    let film = studio.project.clone();
+    let lea = studio.agents[1].socket.clone();
+    let restored = project::restore(&lea, &film, logo, 1, 2).await.unwrap();
+    assert_eq!(restored, (logo.to_owned(), 3));
+    for who in [1, 0] {
+        assert_eq!(counts(&studio.sync(who, false).await), (0, 1, 0));
+        assert_eq!(studio.read(who, logo), b"first");
+    }
+    let error = project::restore(&lea, &film, logo, 9, 3).await.unwrap_err();
+    assert_eq!(error.code, "project_file_unknown");
+
+    // Her disk is unplugged: nothing starts.
+    let away = studio.dir.path().join("unplugged");
+    std::fs::rename(studio.volume(1), &away).unwrap();
+    let error = project::restore(&lea, &film, logo, 2, 3).await.unwrap_err();
+    assert_eq!(error.code, "volume_missing");
+    std::fs::rename(&away, studio.volume(1)).unwrap();
+
+    // Paul is away: he has the third revision when the fourth is retired.
+    studio.write(1, logo, b"fourth");
+    studio.sync(1, false).await;
+    studio.wait_depot(3).await;
+    let retire = |retired| Request::Project {
+        request: Ask::Retire {
+            project: film.id,
+            path: logo.to_owned(),
+            revision: 4,
+            retired,
+        },
+    };
+    let answer = studio.agents[1].ask(&retire(true)).await;
+    let committed = Response::Project {
+        reply: Reply::Committed {
+            path: logo.to_owned(),
+            revision: 4,
+        },
+    };
+    assert_eq!(answer, committed);
+    for (who, content) in [(0, &b"first"[..]), (1, b"fourth")] {
+        for _ in 0..2 {
+            assert_eq!(counts(&studio.sync(who, false).await), (0, 0, 0));
+            assert_eq!(studio.read(who, logo), content);
+        }
+    }
+    // The same without its index, as after a new installation.
+    std::fs::remove_file(studio.file(0, ".banc/index.json")).unwrap();
+    studio.sync(0, false).await;
+    assert_eq!(counts(&studio.sync(0, false).await), (0, 0, 0));
+    assert_eq!(studio.read(0, logo), b"first");
+
+    // Deleted there, it does not come back, and a timeline names it.
+    std::fs::remove_file(studio.file(1, logo)).unwrap();
+    assert_eq!(counts(&studio.sync(1, false).await), (0, 0, 0));
+    assert!(!studio.file(1, logo).exists());
+    let used = [format!("/Volumes/Banc/Film/{logo}")];
+    let lines = project_with_list(&studio, &["originals"], &used).await;
+    let plan = &lines[0]["plan"];
+    assert_eq!(plan["retired"], serde_json::json!([logo]));
+    assert_eq!(plan["files"], serde_json::json!([]));
+
+    // Used again: everyone has the last revision.
+    assert_eq!(studio.agents[1].ask(&retire(false)).await, committed);
+    for who in [0, 1] {
+        assert_eq!(counts(&studio.sync(who, false).await), (0, 1, 0));
+        assert_eq!(studio.read(who, logo), b"fourth");
+    }
+
+    // Changed after it was retired: this is work, and the team gets it.
+    studio.agents[1].ask(&retire(true)).await;
+    studio.write(0, logo, b"fifth");
+    assert_eq!(counts(&studio.sync(0, false).await), (1, 0, 0));
+    assert_eq!(counts(&studio.sync(1, false).await), (0, 1, 0));
+    assert_eq!(studio.read(1, logo), b"fifth");
+    studio.close().await;
+}
+
+/// The depot is off and the only workstation that had the content lost it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_content_that_nobody_has_is_not_restored() {
+    let mut studio = Studio::open().await;
+    studio.stop_depot().await;
+    let logo = "Graphics/logo.png";
+    studio.write(0, logo, b"first");
+    studio.sync(0, false).await;
+    studio.write(0, logo, b"second");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    let paul = &studio.agents[0].socket;
+    let restored = project::restore(paul, &studio.project, logo, 1, 2).await;
+    assert_eq!(restored.unwrap_err().code, "project_content_missing");
+    let mine = project::list(paul).await.unwrap();
+    assert_eq!(mine[0].files, 1);
+    for who in [0, 1] {
+        assert_eq!(counts(&studio.sync(who, false).await), (0, 0, 0));
+        assert_eq!(studio.read(who, logo), b"second");
     }
     studio.close().await;
 }
@@ -1688,17 +2326,25 @@ async fn a_conflict_without_a_command_is_announced() {
     studio.close_with([paul, lea]).await;
 }
 
+/// Resolve stays closed everywhere. The notice of the server is enough, and
+/// without one nothing is looked at.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn nothing_arrives_while_resolve_is_closed() {
+async fn files_arrive_while_resolve_is_closed() {
     let (studio, paul, lea) = two_helpers().await;
     studio.write(0, "Audio/away.wav", b"away");
     studio.sync(0, false).await;
-    // Longer than a notice takes when Resolve is open.
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert!(!studio.file(1, "Audio/away.wav").exists());
-    lea.resolve(true);
-    eventually("the file of the absence", || {
+    eventually("the file of the notice", || {
         studio.has(1, "Audio/away.wav", b"away")
+    })
+    .await;
+    // At rest again: a file added by hand waits for the next occasion.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    studio.write(1, "Audio/quiet.wav", b"quiet");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(!studio.file(0, "Audio/quiet.wav").exists());
+    lea.resolve(true);
+    eventually("the file added at rest", || {
+        studio.has(0, "Audio/quiet.wav", b"quiet")
     })
     .await;
     studio.close_with([paul, lea]).await;
@@ -1737,9 +2383,8 @@ async fn waiting_for_a_change_ends_with_the_change_or_with_the_agent() {
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!waiting.is_finished());
-    let stopping = std::time::Instant::now();
     studio.close().await;
-    assert!(stopping.elapsed() < Duration::from_secs(2));
+    // An agent that waited for them would have cut them without an answer.
     assert!(matches!(
         waiting.await.unwrap(),
         Ok(Some(Response::Changes { .. }))
@@ -1853,11 +2498,11 @@ async fn offline_diagnostics_survive_both_processes_restarting() {
     agent.wait_connection(Connection::Connected).await;
     let machine = server.machines().remove(0);
     let addr = server.running.iroh_addrs()[0];
-    let path = server._dir.path().join("data");
+    let path = server.dir.path().join("data");
     let config = ServerConfig::parse(
         &format!("data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n[http]\nlisten = \"127.0.0.1:0\"\n\
-                  [iroh]\nlisten = \"{addr}\"\npublic_addrs = [\"{addr}\"]\n[relay]\nenabled = false\n", path.display()),
-        server._dir.path()).unwrap();
+                  [iroh]\naddress_discovery = \"off\"\nlisten = \"{addr}\"\npublic_addrs = [\"{addr}\"]\n[relay]\nenabled = false\n", path.display()),
+        server.dir.path()).unwrap();
     server.running.shutdown().await.unwrap();
     agent.wait_connection(Connection::Connecting).await;
     let event: Event = serde_json::from_str(

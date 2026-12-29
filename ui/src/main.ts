@@ -7,6 +7,14 @@ import App from './App.svelte';
 import { inWindow } from './lib/agent';
 import { api } from './lib/api';
 
+// The window sits beside Resolve, which is dark. The browser follows the system.
+const dark = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  document.documentElement.dataset.theme = inWindow() || dark.matches ? 'dark' : 'light';
+}
+applyTheme();
+dark.addEventListener('change', applyTheme);
+
 let nextReport = 0;
 function report(rejection: boolean, line = 0, column = 0) {
   // Avoid loops if rendering the error state itself fails.

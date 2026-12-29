@@ -34,6 +34,10 @@ pub enum AgentMessage {
     Hello {
         agent_version: String,
         inventory: Inventory,
+        /// It knows [`crate::folders::Layout::Numbered`]. An older agent says
+        /// nothing, and the server keeps such projects from it.
+        #[serde(default)]
+        numbered_folders: bool,
     },
     Heartbeat,
     /// The inventory changed (Resolve installed or updated, for example).
@@ -65,6 +69,21 @@ pub enum ServerMessage {
         /// tunnels to it. Which one is the server's business.
         #[serde(default)]
         tunnel: bool,
+        /// The server knows the requests of [`crate::backup`], and those that
+        /// report the monthly check of the files.
+        #[serde(default)]
+        backups: bool,
+        /// The server knows the requests of [`crate::erase`].
+        #[serde(default)]
+        erasures: bool,
+        /// The server gives each machine its own address in the shared
+        /// library, and knows the requests of [`crate::collaborators`].
+        #[serde(default)]
+        collaborators: bool,
+        /// The services that tell a machine its public address, see
+        /// [`crate::direct`]. Empty when the admin turned them off.
+        #[serde(default)]
+        discovery: Vec<String>,
     },
     /// A new manifest is available. Only a notice: the agent fetches the
     /// manifest and checks its signature.
@@ -79,6 +98,36 @@ pub enum ServerMessage {
     /// The server now has a database for the shared library, as if the
     /// welcome had said `tunnel: true`.
     LibraryAvailable,
+    /// Renders wait for a machine. Only a notice: a workstation that can
+    /// render asks with [`crate::render::Request::Next`], and may get none.
+    RendersWaiting,
+    /// A backup of the server waits. Only a notice, for a depot: it asks for
+    /// it with [`crate::backup::Request::Latest`].
+    BackupReady,
+    /// The change of the version of Resolve went one step further. Only a
+    /// notice: the workstation asks with
+    /// [`crate::packages::Request::Switchover`].
+    SwitchoverChanged,
+    /// The admin signed the deletion of an archived project. Only a notice,
+    /// for a depot: it asks for the order with [`crate::erase::Request::Next`]
+    /// and checks its signature.
+    ErasureReady,
+    /// Something happened that the person here may want to know. Only a
+    /// notice: the session helper asks with [`crate::services::Request::News`],
+    /// and looks again at the cards that waited for the depot.
+    NewsWaiting,
+    /// What the server knows of its own way out, for a workstation to say why
+    /// its link is relayed.
+    Outside { outside: crate::direct::Outside },
+    /// The server is about to show its public address to every machine. One
+    /// whose link is relayed says where it is first, then
+    /// [`crate::services::Request::Calling`]: the server must have sent to it
+    /// before it sends to the server.
+    CallsWanted,
+    /// Another machine opened or closed the shared library, or changed its
+    /// network. Only a notice: a workstation whose Resolve runs asks with
+    /// [`crate::services::Request::Collaborators`].
+    CollaboratorsChanged,
 }
 
 /// Close codes of the control connection.
@@ -159,6 +208,7 @@ mod tests {
             AgentMessage::Hello {
                 agent_version: "0.1.0".to_owned(),
                 inventory: Inventory::default(),
+                numbered_folders: true,
             },
             AgentMessage::Heartbeat,
         ];
@@ -176,6 +226,21 @@ mod tests {
     }
 
     #[test]
+    fn an_older_agent_does_not_know_the_numbered_folders() {
+        let hello = r#"{"type":"hello","agent_version":"0.1.0","inventory":INVENTORY}"#.replace(
+            "INVENTORY",
+            &serde_json::to_string(&Inventory::default()).unwrap(),
+        );
+        let AgentMessage::Hello {
+            numbered_folders, ..
+        } = serde_json::from_str(&hello).unwrap()
+        else {
+            panic!("not a hello");
+        };
+        assert!(!numbered_folders);
+    }
+
+    #[test]
     fn older_servers_do_not_enable_additional_streams() {
         let message = serde_json::from_str::<ServerMessage>(
             r#"{"type":"welcome","machine_id":17,"heartbeat_secs":300,"packages":true}"#,
@@ -190,6 +255,28 @@ mod tests {
                 ..
             }
         ));
+        // Nobody to ask for an address: the links stay as they were.
+        let ServerMessage::Welcome { discovery, .. } = message else {
+            unreachable!()
+        };
+        assert!(discovery.is_empty());
+    }
+
+    /// A message that an older agent does not know must read as such: it
+    /// goes on after an unknown word, and ends the connection for the rest.
+    #[tokio::test]
+    async fn an_older_agent_skips_what_it_does_not_know() {
+        let json = br#"{"type":"of_a_later_version","outside":"open"}"#;
+        let mut buffer = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
+        buffer.extend_from_slice(json);
+        write_frame(&mut buffer, &ServerMessage::CatalogChanged)
+            .await
+            .unwrap();
+        let mut reader = buffer.as_slice();
+        let first = read_frame::<_, ServerMessage>(&mut reader).await;
+        assert!(matches!(first, Err(FrameError::Json(_))));
+        let next = read_frame::<_, ServerMessage>(&mut reader).await.unwrap();
+        assert_eq!(next, Some(ServerMessage::CatalogChanged));
     }
 
     #[tokio::test]

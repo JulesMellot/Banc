@@ -3,7 +3,14 @@
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
 
-  let { onDone }: { onDone: (admin: Admin) => void } = $props();
+  let {
+    expired,
+    onDone,
+  }: {
+    /** The session ended while someone was working. */
+    expired: boolean;
+    onDone: (admin: Admin) => void;
+  } = $props();
 
   let name = $state('');
   let password = $state('');
@@ -30,32 +37,41 @@
   }
 </script>
 
-<section>
-  <h2>{t('login.title')}</h2>
-  <form onsubmit={submit}>
+<div class="stack">
+  <h1>{t('login.title')}</h1>
+  {#if expired}<p class="muted">{t('login.expired')}</p>{/if}
+</div>
+<form onsubmit={submit}>
+  <label>
+    {t('login.name')}
+    <input bind:value={name} required autocomplete="username" spellcheck="false" />
+  </label>
+  <label>
+    {t('login.password')}
+    <input type="password" bind:value={password} required autocomplete="current-password" />
+  </label>
+  {#if codeNeeded}
     <label>
-      {t('login.name')}
-      <input bind:value={name} required autocomplete="username" spellcheck="false" />
+      {t('login.code')}
+      <input
+        bind:value={code}
+        required
+        autocomplete="one-time-code"
+        maxlength="64"
+        spellcheck="false"
+        {@attach (input: HTMLInputElement) => input.focus()}
+      />
+      <small>{t('login.code_hint')}</small>
     </label>
-    <label>
-      {t('login.password')}
-      <input type="password" bind:value={password} required autocomplete="current-password" />
-    </label>
-    {#if codeNeeded}
-      <label>
-        {t('login.code')}
-        <input
-          bind:value={code}
-          required
-          autocomplete="one-time-code"
-          maxlength="64"
-          spellcheck="false"
-          {@attach (input: HTMLInputElement) => input.focus()}
-        />
-        <small>{t('login.code_hint')}</small>
-      </label>
-    {/if}
-    {#if error}<p role="alert">{error}</p>{/if}
-    <button type="submit" disabled={busy}>{t('login.submit')}</button>
-  </form>
-</section>
+  {/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  <button type="submit" class="primary" disabled={busy} aria-busy={busy}>
+    {t(busy ? 'login.working' : 'login.submit')}
+  </button>
+</form>
+
+<style>
+  form {
+    margin-top: 24px;
+  }
+</style>

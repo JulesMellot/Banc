@@ -25,6 +25,8 @@ pub enum Failure {
     Database,
     #[error("too many connections from this workstation")]
     Busy,
+    #[error("the server keeps the library closed for this workstation")]
+    Held,
     /// The connection worked, then was cut.
     #[error("connection cut: {0}")]
     Cut(#[from] std::io::Error),
@@ -35,7 +37,7 @@ pub type Report = Arc<dyn Fn(Result<(), Failure>) + Send + Sync>;
 
 /// The single iroh connection that all the streams share. Opened for the
 /// first TCP connection, and again after a cut.
-struct Shared<D> {
+pub(crate) struct Shared<D> {
     dial: D,
     connection: Mutex<Option<Connection>>,
 }
@@ -45,8 +47,29 @@ where
     D: Fn() -> F,
     F: Future<Output = Result<Connection, String>>,
 {
+    pub(crate) fn new(dial: D) -> Self {
+        Self {
+            dial,
+            connection: Mutex::new(None),
+        }
+    }
+
+    /// Opens the iroh connection ahead of the first stream, or again after a
+    /// cut.
+    pub(crate) async fn prepare(&self) -> Result<(), Failure> {
+        let mut current = self.connection.lock().await;
+        if !current
+            .as_ref()
+            .is_some_and(|connection| connection.close_reason().is_none())
+        {
+            *current = None;
+            *current = Some((self.dial)().await.map_err(Failure::Server)?);
+        }
+        Ok(())
+    }
+
     /// Simultaneous callers wait for the same attempt.
-    async fn open(&self) -> Result<(SendStream, RecvStream), Failure> {
+    pub(crate) async fn open(&self) -> Result<(SendStream, RecvStream), Failure> {
         let mut current = self.connection.lock().await;
         if let Some(connection) = current.as_ref() {
             if let Ok(streams) = connection.open_bi().await {
@@ -66,7 +89,7 @@ where
 
 /// Closes the iroh connection with the tunnel, without waiting for the
 /// streams to let go of it.
-struct CloseOnDrop<D>(Arc<Shared<D>>);
+pub(crate) struct CloseOnDrop<D>(pub(crate) Arc<Shared<D>>);
 
 impl<D> Drop for CloseOnDrop<D> {
     fn drop(&mut self) {
@@ -80,21 +103,30 @@ impl<D> Drop for CloseOnDrop<D> {
 }
 
 /// Carries the connections of `listener` through the connection that `dial`
-/// opens. Never ends by itself: dropping the future closes the port, every
-/// TCP connection and the iroh connection.
+/// opens, `first` before them if it was already accepted. Never ends by itself:
+/// dropping the future closes every TCP connection and the iroh connection. The
+/// port is the caller's.
 ///
 /// `report` gets `Ok` when the database answers, and the reason otherwise.
-pub async fn serve<D, F>(listener: TcpListener, dial: D, report: Report)
+pub async fn serve<D, F>(listener: &TcpListener, first: Option<TcpStream>, dial: D, report: Report)
 where
     D: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = Result<Connection, String>> + Send + 'static,
 {
-    let shared = Arc::new(Shared {
-        dial,
-        connection: Mutex::new(None),
-    });
+    let shared = Arc::new(Shared::new(dial));
     let _close = CloseOnDrop(shared.clone());
     let mut carried = JoinSet::new();
+    let start = |carried: &mut JoinSet<()>, tcp: TcpStream| {
+        let (shared, report) = (shared.clone(), report.clone());
+        carried.spawn(async move {
+            if let Err(failure) = carry(tcp, &shared, &report).await {
+                report(Err(failure));
+            }
+        });
+    };
+    if let Some(tcp) = first {
+        start(&mut carried, tcp);
+    }
     loop {
         tokio::select! {
             Some(_) = carried.join_next(), if !carried.is_empty() => {}
@@ -104,12 +136,7 @@ where
                     tokio::time::sleep(ACCEPT_PAUSE).await;
                     continue;
                 };
-                let (shared, report) = (shared.clone(), report.clone());
-                carried.spawn(async move {
-                    if let Err(failure) = carry(tcp, &shared, &report).await {
-                        report(Err(failure));
-                    }
-                });
+                start(&mut carried, tcp);
             }
         }
     }
@@ -131,6 +158,7 @@ where
             Some(Status::Connected) => report(Ok(())),
             Some(Status::DatabaseUnreachable) => return Err(Failure::Database),
             Some(Status::Busy) => return Err(Failure::Busy),
+            Some(Status::Held) => return Err(Failure::Held),
             None => return Err(Failure::Server("unknown answer".to_owned())),
         }
         Ok(download(&mut recv, &mut write).await?)

@@ -8,7 +8,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use banc_link::{Discovery, Links};
 use banc_proto::control::{self, close, AgentMessage, ServerMessage, HEARTBEAT_INTERVAL};
+use banc_proto::direct::{Outside, Way};
 use banc_proto::keys::PublicKey;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -16,6 +18,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::library::{self, Library};
+use crate::news::{self, Calls};
 use crate::notices::{self, ProjectChanges};
 use crate::state::AppState;
 use crate::store;
@@ -27,21 +30,46 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: Duration = Duration::from_secs(HEARTBEAT_INTERVAL.as_secs() * 3);
 
 /// The open control connections, by machine key.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Registry {
     connections: Mutex<HashMap<PublicKey, Session>>,
+    /// How each of these connections travels.
+    pub(crate) links: Arc<Links<()>>,
+    /// How the server is reached from outside.
+    pub(crate) discovery: Arc<Discovery>,
     pub(crate) catalog: watch::Sender<()>,
     permissions: watch::Sender<()>,
     pub(crate) projects: watch::Sender<ProjectChanges>,
+    /// Told when renders wait for a machine.
+    pub(crate) renders: watch::Sender<()>,
+    /// Told when a backup of the server waits for the depots.
+    pub(crate) backups: watch::Sender<()>,
+    /// Told when an admin signed the deletion of an archived project.
+    pub(crate) erasures: watch::Sender<()>,
+    /// Told when the change of the version of Resolve went further.
+    pub(crate) switchover: watch::Sender<()>,
+    /// The machines that have news.
+    pub(crate) news: watch::Sender<Calls>,
 }
 
 #[derive(Debug)]
 struct Session {
     connection: Connection,
     addresses: Option<Vec<SocketAddr>>,
+    /// What the machine says of its own way out.
+    outside: Outside,
 }
 
 impl Registry {
+    /// The server keeps its address for itself until machines call, unlike
+    /// the discovery of a workstation, which is the default one.
+    pub fn new() -> Self {
+        Self {
+            discovery: Arc::new(Discovery::default().called()),
+            ..Self::default()
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PublicKey, Session>> {
         self.connections
             .lock()
@@ -51,11 +79,13 @@ impl Registry {
     /// Records a connection. An older connection of the same machine is
     /// closed: an agent only keeps one.
     fn register(&self, key: PublicKey, connection: Connection) {
+        self.links.follow((), false, &connection);
         if let Some(old) = self.lock().insert(
             key,
             Session {
                 connection,
                 addresses: None,
+                outside: Outside::Unknown,
             },
         ) {
             old.connection
@@ -83,6 +113,7 @@ impl Registry {
         key: &PublicKey,
         session: usize,
         addresses: Vec<SocketAddr>,
+        outside: Outside,
     ) -> bool {
         let mut connections = self.lock();
         let Some(current) = connections.get_mut(key) else {
@@ -91,12 +122,40 @@ impl Registry {
         if current.connection.stable_id() != session {
             return false;
         }
-        current.addresses = Some(addresses);
+        (current.addresses, current.outside) = (Some(addresses), outside);
         true
     }
 
     pub(crate) fn addresses(&self, key: &PublicKey) -> Option<Vec<SocketAddr>> {
         self.lock().get(key)?.addresses.clone()
+    }
+
+    /// The way to each connected machine now. `why` is seen from the server.
+    pub fn ways(&self) -> HashMap<PublicKey, Way> {
+        let outside: HashMap<_, _> = {
+            let open = self.lock();
+            open.iter().map(|(key, one)| (*key, one.outside)).collect()
+        };
+        let there = |key: &PublicKey| outside.get(key).copied().unwrap_or_default();
+        let (here, searching) = (self.discovery.outside(), self.discovery.is_searching());
+        let mut ways = HashMap::<PublicKey, Way>::new();
+        for link in self.links.list(here, searching, there) {
+            // The latest one, while a machine replaces its connection.
+            let newer = ways
+                .get(&link.remote)
+                .is_none_or(|known| link.way.since_secs < known.since_secs);
+            if newer {
+                ways.insert(link.remote, link.way);
+            }
+        }
+        ways
+    }
+
+    /// An admin changed something about a project: every workstation looks.
+    pub(crate) fn project_changed(&self, project: i64) {
+        // No machine has this number.
+        self.projects
+            .send_modify(|changes| changes.record(project, 0));
     }
 
     /// Told each time the access of a machine may have changed.
@@ -176,6 +235,8 @@ async fn serve(state: &AppState, connection: Connection) {
     let manifests = state.manifest_version.subscribe();
     let projects = state.connections.projects.subscribe();
     let seen = projects.borrow().latest();
+    let news = state.connections.news.subscribe();
+    let called = news.borrow().count();
     let library = state.library.as_ref().map(Library::subscribe);
     match handshake(state, &connection, machine.id).await {
         Ok((send, mut recv)) => {
@@ -191,7 +252,7 @@ async fn serve(state: &AppState, connection: Connection) {
             tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests, library, &state.connections, &machine, (projects, seen)) => End::Closed,
+                () = announce(send, manifests, library, state, &machine, (projects, seen), (news, called)) => End::Closed,
                 () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
@@ -222,18 +283,19 @@ async fn handshake(
     let hello = tokio::time::timeout(HANDSHAKE_TIMEOUT, control::read_frame(&mut recv))
         .await
         .map_err(|_| timed_out)?;
-    let (agent_version, inventory) = match hello {
+    let (agent_version, inventory, numbered_folders) = match hello {
         Ok(Some(AgentMessage::Hello {
             agent_version,
             inventory,
-        })) => (agent_version, inventory),
+            numbered_folders,
+        })) => (agent_version, inventory, numbered_folders),
         Ok(None) => return Err(End::Closed),
         Ok(Some(_)) | Err(_) => return Err(End::Refused(close::PROTOCOL, "hello expected")),
     };
     let recorded = store::record_hello(
         &mut state.db(),
         machine_id,
-        &agent_version,
+        (&agent_version, numbered_folders),
         &inventory,
         state.now(),
     );
@@ -247,6 +309,10 @@ async fn handshake(
         packages: true,
         services: true,
         tunnel: state.library.as_ref().is_some_and(Library::is_offered),
+        backups: true,
+        erasures: true,
+        collaborators: true,
+        discovery: state.discovery_hosts.clone(),
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -259,19 +325,38 @@ async fn announce(
     mut send: SendStream,
     mut manifests: watch::Receiver<u64>,
     mut library: Option<watch::Receiver<bool>>,
-    registry: &Registry,
+    state: &AppState,
     machine: &store::MachineRow,
     (mut projects, mut seen): (watch::Receiver<ProjectChanges>, u64),
+    (mut calls, mut called): (watch::Receiver<Calls>, u64),
 ) {
     let depot = machine.role == banc_proto::machine::MachineRole::Depot;
+    let registry = &state.connections;
     let mut quiet_until = Instant::now();
     let mut catalog = registry.catalog.subscribe();
     let mut permissions = registry.permissions.subscribe();
+    let mut renders = registry.renders.subscribe();
+    let mut backups = registry.backups.subscribe();
+    let mut erasures = registry.erasures.subscribe();
+    let mut switchover = registry.switchover.subscribe();
+    let mut collaborators = state.collaborators.subscribe();
+    let mut outside = registry.discovery.subscribe();
+    outside.mark_changed();
+    let mut gathering = registry.discovery.gathering();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
             _ = catalog.changed(), if depot => ServerMessage::CatalogChanged,
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
+            _ = renders.changed(), if !depot => ServerMessage::RendersWaiting,
+            _ = backups.changed(), if depot => ServerMessage::BackupReady,
+            _ = erasures.changed(), if depot => ServerMessage::ErasureReady,
+            _ = switchover.changed(), if !depot => ServerMessage::SwitchoverChanged,
+            _ = collaborators.changed(), if !depot => ServerMessage::CollaboratorsChanged,
+            Some(count) = news::called(&mut calls, machine.id, called), if !depot => {
+                called = count;
+                ServerMessage::NewsWaiting
+            }
             // The depot follows the catalog instead.
             changes = notices::next(&mut projects, seen, quiet_until), if !depot => {
                 let Some(changes) = changes else { return };
@@ -279,6 +364,10 @@ async fn announce(
                 seen = changes.latest();
                 quiet_until = Instant::now() + notices::QUIET;
                 for project in news {
+                    let beyond = crate::projects::is_beyond(&state.db(), machine.id, project);
+                    if beyond.unwrap_or(true) {
+                        continue;
+                    }
                     let notice = ServerMessage::ProjectChanged { project };
                     if control::write_frame(&mut send, &notice).await.is_err() {
                         return;
@@ -286,6 +375,8 @@ async fn announce(
                 }
                 continue;
             }
+            _ = gathering.changed() => ServerMessage::CallsWanted,
+            _ = outside.changed() => ServerMessage::Outside { outside: *outside.borrow_and_update() },
             () = library::became_available(&mut library) => ServerMessage::LibraryAvailable,
         };
         if control::write_frame(&mut send, &notice).await.is_err() {

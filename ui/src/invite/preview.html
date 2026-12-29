@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- The picture that a chat shows beside a link to the page. Not part of the
+     page: it is the drawing of `preview.png`. After a change, run `pnpm dev`,
+     open /src/invite/preview.html in a window of 1200 by 630, and save a
+     screenshot as `preview.png`. No text but the name: it has no language. -->
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Preview</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 30px;
+        height: 262px;
+        padding-inline: 72px;
+        font-size: 124px;
+        font-weight: 700;
+        font-stretch: 118%;
+        letter-spacing: -0.02em;
+      }
+      header small {
+        margin-left: auto;
+        font-size: 30px;
+        font-weight: 600;
+        line-height: 1.35;
+        letter-spacing: 0;
+        text-align: right;
+      }
+      svg {
+        display: block;
+        width: 100%;
+      }
+      .a {
+        fill: var(--clip-a);
+        stroke: var(--clip-a);
+      }
+      .b {
+        fill: var(--clip-b);
+        stroke: var(--clip-b);
+      }
+      .away {
+        fill: none;
+      }
+      .line {
+        stroke: var(--line);
+      }
+      .go {
+        stroke: var(--fg);
+        stroke-width: 2;
+      }
+      .head {
+        fill: var(--fg);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="/favicon.svg" alt="" width="132" height="132" />
+      Banc
+      <small>DaVinci Resolve<br />Mac, Windows, Linux</small>
+    </header>
+    <svg viewBox="0 0 1200 368" stroke-width="2">
+      <path class="line" d="M0 1h1200M0 92h1200M0 184h1200M0 276h1200" />
+      <path class="go" d="M206 46v92M242 46v276M476 46v276M700 46v276M790 138v184" />
+      <g class="b">
+        <rect x="72" y="22" width="206" height="48" rx="6" />
+        <rect x="206" y="114" width="150" height="48" rx="6" />
+        <rect x="242" y="298" width="150" height="48" rx="6" />
+        <rect class="away" x="1000" y="206" width="240" height="48" rx="6" />
+      </g>
+      <g class="a">
+        <rect x="430" y="22" width="180" height="48" rx="6" />
+        <rect x="618" y="22" width="160" height="48" rx="6" />
+        <rect x="476" y="298" width="214" height="48" rx="6" />
+        <rect x="700" y="298" width="130" height="48" rx="6" />
+        <rect class="away" x="790" y="114" width="180" height="48" rx="6" />
+        <rect x="790" y="114" width="84" height="48" rx="6" />
+        <rect class="away" x="980" y="114" width="150" height="48" rx="6" />
+      </g>
+      <g class="head">
+        <rect x="872" y="0" width="5" height="368" />
+        <path d="M862 0h25v16l-12.500 14l-12.500-14z" />
+      </g>
+    </svg>
+  </body>
+</html>

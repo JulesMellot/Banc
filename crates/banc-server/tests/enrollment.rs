@@ -17,7 +17,7 @@ use banc_proto::control::{self, close, AgentMessage, ServerMessage};
 use banc_proto::enroll::{EnrollRequest, EnrollResponse, ENROLL_PATH, INFO_PATH};
 use banc_proto::invite::Invite;
 use banc_proto::keys::{AdminKeyRegistration, SecretKey};
-use banc_proto::machine::{Inventory, Os, ResolveEdition, ResolveInstall};
+use banc_proto::machine::{Inventory, Os, ResolveEdition, ResolveInstall, Storage};
 use banc_server::config::Config;
 use banc_server::server::{self, Running};
 use iroh::endpoint::{presets, ConnectionError};
@@ -38,15 +38,31 @@ struct Harness {
 
 impl Harness {
     async fn start(relay: bool) -> Self {
+        Self::start_with(relay, "").await
+    }
+
+    /// `settings`: more lines for the top of the configuration.
+    async fn start_with(relay: bool, settings: &str) -> Self {
+        Self::launch(relay, settings, "off").await
+    }
+
+    /// With direct links on, and this service to ask.
+    async fn start_asking(relay: bool, service: &str) -> Self {
+        Self::launch(relay, "", service).await
+    }
+
+    async fn launch(relay: bool, settings: &str, discovery: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("data");
         let text = format!(
             r#"
             data_dir = '{}'
             public_url = "http://localhost:8080"
+            {settings}
             [http]
             listen = "127.0.0.1:0"
             [iroh]
+            address_discovery = "{discovery}"
             listen = "127.0.0.1:0"
             [relay]
             enabled = {relay}
@@ -234,6 +250,11 @@ fn inventory(version: &str) -> Inventory {
             edition: Some(ResolveEdition::Studio),
             version: version.to_owned(),
         }),
+        storage: Some(Storage {
+            missing: false,
+            available: 5,
+            total: 100,
+        }),
     }
 }
 
@@ -250,6 +271,7 @@ async fn say_hello(
     let connection = endpoint.connect(addr, control::ALPN).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let hello = AgentMessage::Hello {
+        numbered_folders: true,
         agent_version: "0.1.0".to_owned(),
         inventory: inventory("21.1"),
     };
@@ -330,15 +352,38 @@ async fn enrollment_then_control_channel_then_revocation() {
     assert_eq!(
         welcome,
         ServerMessage::Welcome {
+            backups: true,
+            erasures: true,
             machine_id: enrolled.machine_id,
             heartbeat_secs: 300,
             packages: true,
             services: true,
             tunnel: false,
+            collaborators: true,
+            discovery: Vec::new(),
         }
     );
     let online = wait_online(&harness, &cookie, true).await;
     assert_eq!(online["resolve"]["version"], "21.1");
+
+    // The first page of the admin knows its disk, through a connection to
+    // the database of its own.
+    let path = "/api/v1/admin/safety";
+    let (status, _, _) = harness.call(Method::GET, path, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, safety) = harness.call(Method::GET, path, None, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{safety}");
+    assert_eq!(safety["machines"][0]["storage"]["available"], 5);
+    assert_eq!(safety["machines"][0]["low"], true);
+    assert_eq!(safety["machines"][0]["silent"], false);
+    assert_eq!(
+        (&safety["total"]["files"], &safety["next"]),
+        (&0.into(), &Value::Null)
+    );
+    let path = "/api/v1/admin/traffic";
+    let (status, _, months) = harness.call(Method::GET, path, None, Some(&cookie)).await;
+    assert_eq!((status, months), (StatusCode::OK, serde_json::json!([])));
+
     assert_eq!(online["hostname"], "station-3.local");
     assert_eq!(online["last_seen_at"], START);
 
@@ -386,6 +431,59 @@ async fn enrollment_then_control_channel_then_revocation() {
     harness.server.shutdown().await.unwrap();
 }
 
+/// A link to the page only while the page is there, and never for a depot,
+/// whose link is pasted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invitation_links_to_the_page_once_it_answers() {
+    let there = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shown = there.clone();
+    let page = axum::Router::new().route(
+        "/Banc/",
+        axum::routing::get(move || {
+            let there = shown.load(Ordering::SeqCst);
+            async move {
+                if there {
+                    (
+                        StatusCode::OK,
+                        r#"<meta name="banc-invitation" content="1" />"#,
+                    )
+                } else {
+                    (StatusCode::NOT_FOUND, "")
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let page_url = format!("http://{}/Banc/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, page).await });
+
+    let harness = Harness::start_with(false, &format!("invite_page = '{page_url}'")).await;
+    let cookie = harness.first_admin().await;
+    let admin = SecretKey::generate();
+    harness.register_admin_key(&cookie, &admin).await;
+    for (answers, role, start, missing) in [
+        (false, "workstation", "banc://join?", true),
+        (true, "workstation", page_url.as_str(), false),
+        (true, "render", page_url.as_str(), false),
+        (true, "depot", "banc://join?", false),
+    ] {
+        there.store(answers, Ordering::SeqCst);
+        let body = json!({ "user_name": "Léa", "person_role": "editor", "machine_role": role });
+        let path = "/api/v1/admin/invites";
+        let (status, _, json) = harness
+            .call(Method::POST, path, Some(body), Some(&cookie))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        let link = json["link"].as_str().unwrap();
+        assert!(link.starts_with(start), "{role}: {link}");
+        assert_eq!(json["page_missing"], missing, "{role}");
+        let (server, key) = (json["server"].as_str(), json["key"].as_str());
+        let by_hand = Invite::from_server_and_key(server.unwrap(), key.unwrap()).unwrap();
+        assert_eq!(Invite::parse_link(link), Ok(by_hand));
+    }
+    harness.server.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unknown_machine_refused_on_the_control_channel() {
     let harness = Harness::start(false).await;
@@ -423,6 +521,7 @@ async fn protocol_errors_close_the_connection() {
     // A second hello.
     let (connection, mut send, _recv, _) = say_hello(&endpoint, harness.direct_addr()).await;
     let hello = AgentMessage::Hello {
+        numbered_folders: true,
         agent_version: "0.1.0".to_owned(),
         inventory: Inventory::default(),
     };
@@ -467,11 +566,59 @@ async fn relay_serves_the_team_only() {
     harness.server.shutdown().await.unwrap();
 }
 
+/// It must send to each of them before they learn its address: see
+/// `dev/direct-links.sh`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_has_the_other_relayed_machines_call_too() {
+    // A service without an address: the discovery is on, and asks nobody.
+    let harness = Harness::start_asking(true, "nobody.invalid").await;
+    let relay_addr = harness.server.relay_addr.unwrap();
+    let relay_url: RelayUrl = format!("http://{relay_addr}").parse().unwrap();
+    let server = EndpointAddr::new(harness.server.endpoint_id).with_relay_url(relay_url.clone());
+    let mut machines = Vec::new();
+    let keys = [SecretKey::generate(), SecretKey::generate()];
+    let (cookie, _) = harness.enrolled(&keys[0]).await;
+    let invite = harness.invite(&cookie).await;
+    let (status, _) = harness.enroll(&invite, &keys[1]).await;
+    assert_eq!(status, StatusCode::OK);
+    for machine in keys {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(machine)
+            .relay_mode(RelayMode::Custom(RelayMap::from(relay_url.clone())))
+            // Never a direct path.
+            .clear_ip_transports()
+            .bind()
+            .await
+            .unwrap();
+        let streams = say_hello(&endpoint, server.clone()).await;
+        machines.push((endpoint, streams));
+    }
+    let calling = banc_proto::services::Request::Calling;
+    assert!(matches!(
+        rpc(&machines[0].1 .0, &calling).await,
+        banc_proto::services::Reply::Ok
+    ));
+    let (_, (_, _, notices, _)) = &mut machines[1];
+    let wanted = async {
+        loop {
+            let notice = control::read_frame::<_, ServerMessage>(notices).await;
+            if matches!(notice.unwrap().unwrap(), ServerMessage::CallsWanted) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wanted)
+        .await
+        .unwrap();
+    harness.server.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_api_needs_a_session() {
     let harness = Harness::start(false).await;
     for (method, path) in [
         (Method::GET, "/api/v1/admin/me"),
+        (Method::GET, "/api/v1/admin/server"),
         (Method::GET, "/api/v1/admin/machines"),
         (Method::GET, "/api/v1/admin/invites"),
         (Method::GET, "/api/v1/admin/admin-key"),
@@ -535,6 +682,13 @@ async fn admin_api_needs_a_session() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["name"], "jules");
+    let (status, _, json) = harness
+        .call(Method::GET, "/api/v1/admin/server", None, Some(&cookie))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["version"], banc_proto::VERSION);
+    // A build made by hand has no date, and says so.
+    assert!(json.as_object().unwrap().contains_key("built_at"));
 
     // The session expires after 12 hours.
     harness.advance(12 * 3600);
@@ -724,7 +878,7 @@ async fn server_key_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let text = format!(
         "data_dir = '{}'\npublic_url = \"http://localhost:8080\"\n\
-         [http]\nlisten = \"127.0.0.1:0\"\n[iroh]\nlisten = \"127.0.0.1:0\"\n\
+         [http]\nlisten = \"127.0.0.1:0\"\n[iroh]\naddress_discovery = \"off\"\nlisten = \"127.0.0.1:0\"\n\
          [relay]\nenabled = false\n",
         dir.path().join("data").display()
     );
@@ -769,6 +923,9 @@ async fn diagnostics_are_authenticated_bounded_and_safe_to_share() {
         events: vec![event, event],
     };
     assert!(matches!(rpc(&connection, &batch).await, Reply::Ok));
+    // With the discovery off as with it on: the machine does not know.
+    let calling = banc_proto::services::Request::Calling;
+    assert!(matches!(rpc(&connection, &calling).await, Reply::Ok));
     for events in [
         vec![Event {
             component: Component::Server,
@@ -863,7 +1020,14 @@ async fn catalog_only_authorizes_active_peers_for_an_announced_hash() {
         hash,
     };
     assert!(matches!(
-        rpc(&connection, &Service::Missing { after: 0 }).await,
+        rpc(
+            &connection,
+            &Service::Missing {
+                after: 0,
+                light: false
+            }
+        )
+        .await,
         Reply::Refused
     ));
     assert!(matches!(
@@ -982,6 +1146,7 @@ mod versions {
             .ask(Ask::Create {
                 name,
                 template: None,
+                layout: Default::default(),
             })
             .await
         else {
@@ -1047,6 +1212,100 @@ mod versions {
         harness.server.shutdown().await.unwrap();
     }
 
+    /// Two render machines that ask at the same instant, over the network.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_render_is_announced_then_goes_to_one_machine() {
+        use banc_proto::render::{Offer, Order, Reply as Given, Request as Render};
+
+        let mut harness = Harness::start(false).await;
+        let (one, two) = (SecretKey::generate(), SecretKey::generate());
+        let (cookie, _) = harness.enrolled(&one).await;
+        let invite = harness.invite(&cookie).await;
+        harness.enroll(&invite, &two).await;
+        let db = |sql: &str, harness: &Harness| {
+            harness.server.state.db().execute_batch(sql).unwrap();
+        };
+        db("UPDATE machines SET role = 'render'", &harness);
+        let first = Station::connect(&harness, &one).await;
+        let name = "Film".to_owned();
+        let template = None;
+        let Reply::Created { project } = first
+            .ask(Ask::Create {
+                name,
+                template,
+                layout: Default::default(),
+            })
+            .await
+        else {
+            panic!("project expected");
+        };
+        let hash = first.announce(b"drp").await;
+        first.publish(project.id, hash, None).await;
+        let ask = |timeline: &str| Service::Render {
+            request: Render::Ask {
+                order: Order {
+                    project: project.id,
+                    version: 1,
+                    timeline: timeline.to_owned(),
+                    preset: "ProRes".to_owned(),
+                    not_before: None,
+                    own_only: false,
+                },
+            },
+        };
+        let next = Service::Render {
+            request: Render::Next {
+                offer: Offer {
+                    idle: true,
+                    for_others: true,
+                },
+            },
+        };
+        let mut second = Station::connect(&harness, &two).await;
+        for round in 0..5 {
+            let answer = rpc(&first.connection, &ask(&format!("Montage {round}"))).await;
+            assert!(matches!(answer, Answer::Render { .. }), "{answer:?}");
+            loop {
+                let notice = control::read_frame(&mut second._streams.1).await.unwrap();
+                if notice == Some(ServerMessage::RendersWaiting) {
+                    break;
+                }
+            }
+            let (a, b) = tokio::join!(
+                rpc(&first.connection, &next),
+                rpc(&second.connection, &next)
+            );
+            let taken = [a, b].into_iter().filter(|answer| {
+                matches!(
+                    answer,
+                    Answer::Render {
+                        reply: Given::Job { .. }
+                    }
+                )
+            });
+            assert_eq!(taken.count(), 1);
+            db("UPDATE render_jobs SET state = 'done'", &harness);
+        }
+
+        // Both cut at once: only the machine that asks now is there.
+        let answer = rpc(&first.connection, &ask("Dernier")).await;
+        assert!(matches!(answer, Answer::Render { .. }));
+        first.endpoint.close().await;
+        second.endpoint.close().await;
+        harness = harness.restart().await;
+        let second = Station::connect(&harness, &two).await;
+        let answer = rpc(&second.connection, &next).await;
+        let Answer::Render {
+            reply: Given::Job { job },
+        } = answer
+        else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(job.order.timeline, "Dernier");
+        second.endpoint.close().await;
+        harness.server.shutdown().await.unwrap();
+    }
+
     /// What a server of today does with a request of tomorrow: no answer on
     /// that stream, and the connection goes on.
     #[tokio::test]
@@ -1063,7 +1322,12 @@ mod versions {
         send.finish().unwrap();
         let answer = control::read_frame::<_, Answer>(&mut recv).await;
         assert!(!matches!(answer, Ok(Some(_))), "{answer:?}");
-        let reply = station.ask(Ask::List { after: 0 }).await;
+        let reply = station
+            .ask(Ask::List {
+                after: 0,
+                numbered: true,
+            })
+            .await;
         assert!(matches!(reply, Reply::Projects { .. }));
         station.endpoint.close().await;
         harness.server.shutdown().await.unwrap();

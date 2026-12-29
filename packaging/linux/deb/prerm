@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# Not before an upgrade: the new package decides what is replaced.
+if [ "$1" = remove ]; then
+  /opt/banc/package/banc-agent package-remove || true
+fi

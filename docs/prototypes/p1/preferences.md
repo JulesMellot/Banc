@@ -11,6 +11,8 @@ Written by hand with Resolve closed, on 2026-12-10, after a backup copy of each 
 
 Both files are per user, owned by the user and writable without administrator rights. Plain ASCII text, one `key = value` per line, LF line endings on both OSes. No checksum, no version line, no signature.
 
+Counted again on 2026-12-25 with 21.1: `config.dat` ends with a path alone, on both systems. See [the preferences](../../resolve-preferences.md#what-is-written).
+
 ## `config.dat`
 
 One block per Media Storage entry. The entries are numbered from 1 and `Site.1.FS.Count` holds their number. The existing entries were two on each workstation (macOS: `~/Movies` and `/Volumes`; Windows: a cache folder on `E:\` and `ResolveVirtual`), so the Banc volume became entry 3.

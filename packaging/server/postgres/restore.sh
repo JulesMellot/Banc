@@ -4,6 +4,7 @@
 #   banc-postgres-restore           lists the backups
 #   banc-postgres-restore latest    restores the last hourly one
 #   banc-postgres-restore <name>    restores that one, or a file by its path
+#   banc-postgres-restore -         restores the one given on standard input
 #
 # The backup is loaded next to the library, which stays in use meanwhile and
 # is untouched if anything fails. Then every connection is closed, the library
@@ -19,6 +20,12 @@ if [ "$#" -eq 0 ]; then
 fi
 
 case "$1" in
+  -)
+    # On the volume: /tmp is in memory.
+    file="$dir/received-$$.partial"
+    trap 'rm -f -- "$file"' EXIT
+    cat >"$file"
+    ;;
   latest) file=$(find "$dir" -maxdepth 1 -name '*Z.backup' | sort | tail -n 1) ;;
   */*) file=$1 ;;
   *) file="$dir/$1" ;;
@@ -47,7 +54,7 @@ if ! pg_restore --dbname=banc_restoring --exit-on-error --single-transaction \
 fi
 
 # Workstations reconnect by themselves: keep them out until the swap is done.
-trap 'sql --command "ALTER ROLE banc LOGIN"' EXIT
+trap 'sql --command "ALTER ROLE banc LOGIN"; rm -f -- "$dir/received-$$.partial"' EXIT
 trap 'exit 1' HUP INT TERM
 close_connections() {
   sql --output=/dev/null --command \

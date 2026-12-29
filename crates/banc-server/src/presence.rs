@@ -60,6 +60,9 @@ impl Present {
                 .optional()?,
             None => None,
         };
+        if let Some(project) = project {
+            crate::archive::opened(db, project, now)?;
+        }
         {
             let mut entries = self.lock();
             match project {
@@ -68,6 +71,22 @@ impl Present {
             };
         }
         self.list(db, machine, project, now)
+    }
+
+    /// The machines that have this project open.
+    pub(crate) fn inside(&self, project: i64, now: i64) -> Vec<i64> {
+        let entries = self.lock();
+        let inside = entries
+            .iter()
+            .filter(|(_, entry)| entry.project == project && entry.holds(now));
+        inside.map(|(machine, _)| *machine).collect()
+    }
+
+    /// The machines that have any project open.
+    pub(crate) fn machines(&self, now: i64) -> Vec<i64> {
+        let entries = self.lock();
+        let open = entries.iter().filter(|(_, entry)| entry.holds(now));
+        open.map(|(machine, _)| *machine).collect()
     }
 
     /// The people in `first`, then the others.
@@ -106,12 +125,16 @@ impl Present {
                 machine_id,
                 user,
                 machine,
+                apart: None,
             });
             if present.len() == MAX_PRESENT {
                 break;
             }
         }
-        Ok(Reply::Presence { present })
+        Ok(Reply::Presence {
+            present,
+            older: Vec::new(),
+        })
     }
 }
 

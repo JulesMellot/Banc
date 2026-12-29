@@ -12,12 +12,27 @@ services:
       - BANC_DOMAIN=${BANC_DOMAIN:-}
       # Optional, see "Address behind a proxy" in docs/server.md.
       - BANC_TRUSTED_PROXIES=${BANC_TRUSTED_PROXIES:-}
+      # Optional: the page that an invitation links to, `off` for none. See
+      # docs/server.md.
+      - BANC_INVITE_PAGE=${BANC_INVITE_PAGE:-}
+      # Optional: disk space of the media cache, in GB. See docs/server.md.
+      - BANC_CACHE_QUOTA_GB=${BANC_CACHE_QUOTA_GB:-0}
+      # Optional: who tells the machines their public address, for direct
+      # links without an open port, `off` for nobody. See docs/server.md.
+      - BANC_ADDRESS_DISCOVERY=${BANC_ADDRESS_DISCOVERY:-}
+      # Optional: the same for the browsers that watch an export straight from
+      # the NAS, `off` for none. See docs/server.md.
+      - BANC_REVIEW_DISCOVERY=${BANC_REVIEW_DISCOVERY:-}
     expose:
       - "8080"
     volumes:
       - banc-data:/var/lib/banc
       # Empty until PostgreSQL has generated the library's password.
       - banc-postgres-secret:/var/lib/banc-postgres:ro
+      # The backups of the library, to send the latest one to the depot.
+      - banc-backups:/var/lib/banc-backups:ro
+      # Where the server asks for a backup before a change of Resolve's version.
+      - banc-backup-requests:/var/lib/banc-backup-requests
     tmpfs:
       - /run/banc:uid=10001,gid=10001,mode=0700
     read_only: true
@@ -70,6 +85,7 @@ services:
       - BANC_BACKUP_KEEP_DAILY=${BANC_BACKUP_KEEP_DAILY:-14}
     volumes:
       - banc-backups:/var/lib/banc-backups
+      - banc-backup-requests:/var/lib/banc-backup-requests:ro
       - banc-postgres-socket:/var/run/postgresql
     tmpfs:
       - /tmp
@@ -91,3 +107,4 @@ volumes:
   banc-postgres-secret:
   banc-postgres-socket:
   banc-backups:
+  banc-backup-requests:

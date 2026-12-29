@@ -4,6 +4,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
+use serde::Deserialize;
 use serde_json::Value;
 use tauri::Emitter;
 
@@ -13,13 +14,22 @@ use crate::error::{CommandError, CommandResult};
 /// Where the opening is, for the page.
 const PROGRESS: &str = "banc-open";
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreedChoice {
+    Fetch,
+    Leave,
+}
+
 /// Returns the last state, `opened` or `blocked`. `close_project`: the
-/// person agreed to save and close the project open in Resolve.
+/// person agreed to save and close the project open in Resolve. `freed`: what
+/// they chose about the files deleted here to free some space.
 #[tauri::command]
 pub async fn project_open(
     app: tauri::AppHandle,
     name: String,
     close_project: bool,
+    freed: Option<FreedChoice>,
 ) -> CommandResult<Value> {
     let program = session_binary()?;
     let work = move || {
@@ -27,6 +37,15 @@ pub async fn project_open(
         command.arg("open").arg("--socket").arg(endpoint());
         if close_project {
             command.arg("--close-project");
+        }
+        match freed {
+            Some(FreedChoice::Fetch) => {
+                command.arg("--fetch-freed");
+            }
+            Some(FreedChoice::Leave) => {
+                command.arg("--leave-freed");
+            }
+            None => {}
         }
         command
             .args(["--", &name])

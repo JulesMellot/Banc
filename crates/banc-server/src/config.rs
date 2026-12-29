@@ -15,13 +15,15 @@ use serde::Deserialize;
 const DATABASE_FILE: &str = "banc.sqlite";
 /// Folder of the package files in `data_dir`.
 const PACKAGES_DIR: &str = "packages";
+/// Folder of the file cache in `data_dir`.
+const CACHE_DIR: &str = "cache";
 /// Name of the server's iroh key in `data_dir`.
 const SERVER_KEY_FILE: &str = "server.key";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Server data folder (SQLite database, server key, later the file
+    /// Server data folder (SQLite database, server key, packages, file
     /// cache).
     pub data_dir: PathBuf,
     /// Address at which workstations and admins reach the server, written
@@ -30,6 +32,11 @@ pub struct Config {
     /// creates the first admin.
     #[serde(default)]
     pub public_url: Option<String>,
+    /// Page that helps a person install Banc and join. An invitation links to
+    /// it as long as it answers. When absent, invitations are `banc://` links,
+    /// which do nothing on a computer without Banc.
+    #[serde(default)]
+    pub invite_page: Option<String>,
     #[serde(default)]
     pub http: HttpConfig,
     #[serde(default)]
@@ -37,7 +44,11 @@ pub struct Config {
     #[serde(default)]
     pub relay: RelayConfig,
     #[serde(default)]
+    pub review: ReviewConfig,
+    #[serde(default)]
     pub collaboration: CollaborationConfig,
+    #[serde(default)]
+    pub cache: CacheConfig,
     #[serde(default)]
     pub logs: LogsConfig,
 }
@@ -73,6 +84,10 @@ pub struct IrohConfig {
     /// Public addresses of that endpoint, given to agents so that they can
     /// try a direct connection before the relay. Empty: relay only.
     pub public_addrs: Vec<SocketAddr>,
+    /// The services that tell a machine its public address, for the server
+    /// and the whole team: empty for the default ones, "off" for none, or
+    /// names separated by commas. See [`banc_proto::direct`].
+    pub address_discovery: String,
 }
 
 impl Default for IrohConfig {
@@ -80,8 +95,21 @@ impl Default for IrohConfig {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 443)),
             public_addrs: Vec::new(),
+            address_discovery: String::new(),
         }
     }
+}
+
+/// The links to watch an export in a browser.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReviewConfig {
+    /// The services that tell a browser and a depot their public address
+    /// (STUN), for a video that does not go through the server: empty for two
+    /// public ones, "off" for none, or names separated by commas. With
+    /// another `iroh.address_discovery` than the default, empty is "off". See
+    /// [`banc_proto::direct::for_browsers`].
+    pub address_discovery: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -112,11 +140,45 @@ pub struct CollaborationConfig {
     /// reaches it. The only place the workstations' tunnels lead to. When
     /// absent, there is no tunnel.
     pub postgres: Option<String>,
+    /// Socket file of the relay that runs beside the database and gives each
+    /// machine its own address there (`banc_tunnel::relay`). While it does
+    /// not exist, or without this key, the machines reach the database at
+    /// `postgres`, all from the address of this server: one person at a time
+    /// in a project.
+    pub relay: Option<PathBuf>,
     /// File that holds the password of the library, written by the database's
     /// container. The library is offered to the workstations once this file
     /// exists, even if that is after the server started. When absent, the
     /// library is offered at once, and its password is not handed out.
     pub password_file: Option<PathBuf>,
+    /// Folder where the database's container leaves its backups. The latest
+    /// goes into the backup of the server. Needs `password_file`, which says
+    /// whether the library is turned on.
+    pub backups_dir: Option<PathBuf>,
+    /// File this server writes to ask the database's container for a backup
+    /// at once, before a change of the version of Resolve. Without it, the
+    /// change waits for the hourly backup. Needs `backups_dir`.
+    pub dump_request: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CacheConfig {
+    /// Space for the proxies and media that wait for the depot, in GB (10^9
+    /// bytes). 0: no cache.
+    pub quota_gb: u32,
+    /// A file nobody asked for during this many days leaves, once the depot
+    /// has it.
+    pub expire_days: u32,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            quota_gb: 0,
+            expire_days: 30,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -199,6 +261,9 @@ impl Config {
         if config.logs.keep_days == 0 {
             return Err(ConfigError::Invalid("logs.keep_days must be at least 1"));
         }
+        if config.cache.expire_days == 0 {
+            return Err(ConfigError::Invalid("cache.expire_days must be at least 1"));
+        }
         if matches!(&config.logs.dir, Some(dir) if dir.as_os_str().is_empty()) {
             return Err(ConfigError::Invalid("logs.dir is empty"));
         }
@@ -208,6 +273,11 @@ impl Config {
             .map(normalize_server)
             .transpose()
             .map_err(|_| ConfigError::Invalid("public_url must be an https:// address"))?;
+        config.invite_page = config
+            .invite_page
+            .as_deref()
+            .map(page_address)
+            .transpose()?;
         if let Some(url) = &config.relay.url {
             let url = normalize_server(url)
                 .map_err(|_| ConfigError::Invalid("relay.url must be an https:// address"))?;
@@ -221,6 +291,14 @@ impl Config {
                 "collaboration.postgres must be host:port",
             ));
         }
+        if let Some(socket) = &config.collaboration.relay {
+            if config.collaboration.postgres.is_none() || socket.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.relay needs a path, and collaboration.postgres",
+                ));
+            }
+            config.collaboration.relay = Some(base.join(socket));
+        }
         if let Some(file) = &config.collaboration.password_file {
             if config.collaboration.postgres.is_none() || file.as_os_str().is_empty() {
                 return Err(ConfigError::Invalid(
@@ -228,6 +306,22 @@ impl Config {
                 ));
             }
             config.collaboration.password_file = Some(base.join(file));
+        }
+        if let Some(dir) = &config.collaboration.backups_dir {
+            if config.collaboration.password_file.is_none() || dir.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.backups_dir needs a path, and collaboration.password_file",
+                ));
+            }
+            config.collaboration.backups_dir = Some(base.join(dir));
+        }
+        if let Some(file) = &config.collaboration.dump_request {
+            if config.collaboration.backups_dir.is_none() || file.as_os_str().is_empty() {
+                return Err(ConfigError::Invalid(
+                    "collaboration.dump_request needs a path, and collaboration.backups_dir",
+                ));
+            }
+            config.collaboration.dump_request = Some(base.join(file));
         }
         config.data_dir = base.join(&config.data_dir);
         config.logs.dir = config.logs.dir.map(|dir| base.join(dir));
@@ -244,6 +338,10 @@ impl Config {
         self.data_dir.join(PACKAGES_DIR)
     }
 
+    pub fn cache_dir(&self) -> PathBuf {
+        self.data_dir.join(CACHE_DIR)
+    }
+
     pub fn server_key_path(&self) -> PathBuf {
         self.data_dir.join(SERVER_KEY_FILE)
     }
@@ -256,6 +354,14 @@ impl Config {
         }
         self.relay.url.clone().or_else(|| self.public_url.clone())
     }
+}
+
+/// The address of the page, with the slash at its end that its host would
+/// otherwise add with a redirect.
+fn page_address(url: &str) -> Result<String, ConfigError> {
+    normalize_server(url)
+        .map(|url| format!("{url}/"))
+        .map_err(|_| ConfigError::Invalid("invite_page must be an https:// address"))
 }
 
 /// `localhost:5432`, `10.0.0.2:5432`, `[::1]:5432`. The name itself is only
@@ -309,6 +415,27 @@ mod tests {
             config.relay_url().as_deref(),
             Some("https://banc.example.com")
         );
+    }
+
+    #[test]
+    fn page_of_the_invitations() {
+        assert_eq!(parse(MINIMAL).unwrap().invite_page, None);
+        let with = |page: &str| parse(&format!("{MINIMAL}invite_page = \"{page}\"\n"));
+        for page in [
+            "https://example.github.io/Banc",
+            "https://example.github.io/Banc/",
+        ] {
+            let page = with(page).unwrap().invite_page;
+            assert_eq!(page.as_deref(), Some("https://example.github.io/Banc/"));
+        }
+        for page in [
+            "",
+            "example.github.io",
+            "http://example.com/",
+            "https://a/#b",
+        ] {
+            assert!(with(page).is_err(), "{page}");
+        }
     }
 
     #[test]
@@ -382,9 +509,21 @@ mod tests {
             config.collaboration.password_file,
             Some(PathBuf::from("/etc/banc/secret/password"))
         );
+        let config = with(
+            "db:5432\"\npassword_file = \"/p\"\nbackups_dir = \"b\"\ndump_request = \"asked/now",
+        )
+        .unwrap();
+        assert_eq!(
+            config.collaboration.dump_request,
+            Some(PathBuf::from("/etc/banc/asked/now"))
+        );
         for bad in [
             "password_file = \"/p\"",
+            "relay = \"/r\"",
+            "postgres = \"db:5432\"\nrelay = \"\"",
             "postgres = \"db:5432\"\npassword_file = \"\"",
+            "postgres = \"db:5432\"\npassword_file = \"/p\"\ndump_request = \"/r\"",
+            "postgres = \"db:5432\"\npassword_file = \"/p\"\nbackups_dir = \"/b\"\ndump_request = \"\"",
         ] {
             let config = parse(&format!("{MINIMAL}\n[collaboration]\n{bad}"));
             assert!(matches!(config, Err(ConfigError::Invalid(_))), "{bad}");
@@ -484,6 +623,18 @@ mod tests {
             invalid(r#"level = "chatty""#),
             Err(ConfigError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn no_cache_without_a_quota() {
+        let base = "data_dir = \"/d\"\n";
+        assert_eq!(parse(base).unwrap().cache.quota_gb, 0);
+        let cache = parse(&format!("{base}[cache]\nquota_gb = 40"))
+            .unwrap()
+            .cache;
+        assert_eq!((cache.quota_gb, cache.expire_days), (40, 30));
+        let never = parse(&format!("{base}[cache]\nquota_gb = 40\nexpire_days = 0"));
+        assert!(matches!(never, Err(ConfigError::Invalid(_))));
     }
 
     #[test]

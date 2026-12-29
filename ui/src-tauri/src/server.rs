@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use banc_proto::keys::SecretKey;
 use banc_proto::manifest::{
-    DraftRequest, Manifest, Package, RequiredResolve, SignedManifest, DRAFT_PATH, PUBLISH_PATH,
+    DraftRequest, Limits, Manifest, NextResolve, Package, RequiredResolve, SignedManifest,
+    DRAFT_PATH, PUBLISH_PATH,
 };
 use reqwest::header::{COOKIE, SET_COOKIE};
 use serde::Deserialize;
@@ -39,6 +40,30 @@ async fn refusal(response: reqwest::Response, fallback: &str) -> CommandError {
 
 fn unreachable(error: reqwest::Error) -> CommandError {
     CommandError::new("network", error)
+}
+
+/// Unix time, for what is signed.
+pub fn now() -> CommandResult<i64> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| CommandError::new("internal", e))?
+        .as_secs();
+    i64::try_from(now).map_err(|e| CommandError::new("internal", e))
+}
+
+/// Sends what the admin key signed: the signature is all the server asks for.
+pub async fn post(url: &str, body: &impl serde::Serialize) -> CommandResult<reqwest::Response> {
+    let response = client()?
+        .post(url)
+        .json(body)
+        .send()
+        .await
+        .map_err(unreachable)?;
+    if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(refusal(response, "internal").await)
+    }
 }
 
 /// Opens an admin session and returns its cookie.
@@ -121,7 +146,11 @@ pub struct Draft {
     #[serde(default)]
     pub resolve: Option<RequiredResolve>,
     #[serde(default)]
+    pub resolve_next: Option<NextResolve>,
+    #[serde(default)]
     pub packages: Vec<Package>,
+    #[serde(default)]
+    pub limits: Limits,
 }
 
 /// The manifest to sign, from what the server proposes. It is only a
@@ -130,7 +159,9 @@ pub fn manifest_to_sign(view: ManifestView) -> CommandResult<Manifest> {
     let manifest = Manifest {
         version: view.next_version,
         resolve: view.draft.resolve,
+        resolve_next: view.draft.resolve_next,
         packages: view.draft.packages,
+        limits: view.draft.limits,
     };
     manifest
         .check()
@@ -151,21 +182,9 @@ pub async fn prepare_publication(
     server: &str,
     key: &SecretKey,
 ) -> CommandResult<(PublishSession, bool)> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| CommandError::new("internal", e))?
-        .as_secs();
-    let now = i64::try_from(now).map_err(|e| CommandError::new("internal", e))?;
-    let response = client()?
-        .post(format!("{server}{DRAFT_PATH}"))
-        .json(&DraftRequest::signed(key, now))
-        .send()
-        .await
-        .map_err(unreachable)?;
-    if !response.status().is_success() {
-        return Err(refusal(response, "internal").await);
-    }
-    let view: ManifestView = response
+    let request = DraftRequest::signed(key, now()?);
+    let view: ManifestView = post(&format!("{server}{DRAFT_PATH}"), &request)
+        .await?
         .json()
         .await
         .map_err(|e| CommandError::new("internal", e))?;
@@ -179,17 +198,8 @@ pub async fn prepare_publication(
 
 /// Sends the signed manifest. Its signature is all the server asks for.
 pub async fn publish(session: &PublishSession, signed: &SignedManifest) -> CommandResult<()> {
-    let response = client()?
-        .post(format!("{}{PUBLISH_PATH}", session.server))
-        .json(signed)
-        .send()
-        .await
-        .map_err(unreachable)?;
-    if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(refusal(response, "internal").await)
-    }
+    post(&format!("{}{PUBLISH_PATH}", session.server), signed).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -219,6 +229,27 @@ mod tests {
             { "id": "Not Valid", "version": "1", "required": true, "builds": [] }
         ]);
         let error = manifest_to_sign(view(packages)).unwrap_err();
+        assert_eq!(error.code, "bad_manifest");
+    }
+
+    #[test]
+    fn detection_rules_are_signed_as_read_or_not_at_all() {
+        let packages = |rule: serde_json::Value| {
+            serde_json::json!([{
+                "id": "glow", "version": "1", "required": true,
+                "builds": [{
+                    "os": "linux", "kind": "manual", "instructions": "Install it.",
+                    "detect": [rule],
+                }],
+            }])
+        };
+        let rule = serde_json::json!({ "type": "file_exists", "path": "/opt/glow" });
+        let manifest = manifest_to_sign(view(packages(rule.clone()))).unwrap();
+        let shown = serde_json::to_value(&manifest).unwrap();
+        assert_eq!(shown["packages"][0]["builds"][0]["detect"][0], rule);
+
+        let later = serde_json::json!({ "type": "later", "path": "/opt/glow" });
+        let error = manifest_to_sign(view(packages(later))).unwrap_err();
         assert_eq!(error.code, "bad_manifest");
     }
 }

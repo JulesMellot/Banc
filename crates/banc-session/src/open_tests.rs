@@ -3,7 +3,8 @@ use banc_proto::local::{Connection, Enrollment};
 use banc_proto::machine::{Inventory, MachineRole, PersonRole, ResolveInstall};
 use banc_proto::packages::{PackageReport, PackageState, WorkstationReport};
 use banc_proto::project::Presence;
-use banc_proto::template::{ColorManagement, FrameRate, ProxyFormat};
+use banc_proto::switchover::Standing;
+use banc_proto::template::{Color, ColorManagement, FrameRate, ProxyFormat};
 use banc_resolve::bridge::{Database, DatabaseKind};
 use banc_resolve::fake::{FakeBridge, Fault, World};
 
@@ -17,6 +18,13 @@ struct Fake {
     status: AgentStatus,
     /// What the synchronizations answer, then all is well.
     syncs: Vec<Result<Synced, String>>,
+    /// Files freed here, until someone asks for them.
+    freed: usize,
+    /// Nothing of the project is kept here. `Some(n)`: chosen after `n`
+    /// synchronizations.
+    offloaded: Option<usize>,
+    synced: usize,
+    answer: Missing,
     running: bool,
     starts: usize,
     start_fails: bool,
@@ -38,6 +46,15 @@ struct Fake {
     /// The server does not answer the next records.
     deaf: bool,
     template: Option<Template>,
+    /// The project was archived, and this is its last version: the server
+    /// gives this hash, and the team this file.
+    version: Option<(Hash, Vec<u8>)>,
+    /// Whether the team has the project, and what happens to someone who
+    /// creates it.
+    unknown: bool,
+    creation: Creation,
+    /// Files of the project.
+    files: u64,
     /// Who else has the project open. `None`: an older server.
     others: Option<Vec<(i64, &'static str)>>,
     told: Vec<Option<String>>,
@@ -46,10 +63,32 @@ struct Fake {
     dir: tempfile::TempDir,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Creation {
+    Done,
+    /// It is, and nobody hears of it.
+    Unheard,
+    /// Someone was faster.
+    Taken,
+}
+
 fn resolve(id: &str, name: &str) -> ResolveProject {
     ResolveProject {
         id: id.to_owned(),
         name: name.to_owned(),
+    }
+}
+
+fn version(hash: Hash) -> Version {
+    Version {
+        number: 12,
+        hash,
+        size: 1,
+        user: "Paul".to_owned(),
+        machine: "Station".to_owned(),
+        published_at: 0,
+        comment: String::new(),
+        base: Some(11),
     }
 }
 
@@ -77,8 +116,14 @@ fn workstation() -> Fake {
             update: None,
             tunnel: TunnelState::Open,
             latency_ms: None,
+            ways: None,
+            volume: banc_proto::local::VolumeStatus::default(),
         },
         syncs: Vec::new(),
+        freed: 0,
+        offloaded: None,
+        synced: 0,
+        answer: Missing::Ask,
         running: false,
         starts: 0,
         start_fails: false,
@@ -99,7 +144,13 @@ fn workstation() -> Fake {
             frame_rate: FrameRate::F25,
             color: ColorManagement::DavinciYrgb,
             proxy: ProxyFormat::DnxhrLb,
+            details: Color::default(),
+            scaling: None,
         }),
+        version: None,
+        unknown: false,
+        creation: Creation::Done,
+        files: 0,
         others: Some(Vec::new()),
         told: Vec::new(),
         clock: Duration::ZERO,
@@ -120,6 +171,23 @@ impl Fake {
         self.dir.path().join("Film")
     }
 
+    fn project(&self) -> Project {
+        Project {
+            id: 7,
+            uid: "3f2a9c1b0d4e5f60".to_owned(),
+            name: "Film".to_owned(),
+            title: None,
+            files: self.files,
+            bytes: 0,
+            at_depot: 0,
+            created_at: 0,
+            archived_at: None,
+            erased: false,
+            layout: Default::default(),
+            on_proxies: 0,
+        }
+    }
+
     fn record(&self) -> PathBuf {
         self.folder().join(LOCAL_DIR).join(RESOLVE_PROJECT)
     }
@@ -134,7 +202,8 @@ impl Fake {
 
     fn open_with(&mut self, agreed: bool) -> State {
         let mut said = Vec::new();
-        let state = open(self, "Film", agreed, &mut |state| said.push(state));
+        let answer = self.answer;
+        let state = open(self, "Film", agreed, answer, &mut |state| said.push(state));
         self.said = said;
         state
     }
@@ -148,6 +217,7 @@ impl Fake {
             unchecked: false,
             duplicate: None,
             kept: Vec::new(),
+            restored: None,
         };
         assert_eq!(self.open(), expected);
     }
@@ -164,25 +234,28 @@ impl Station for Fake {
     }
 
     fn find(&mut self, name: &str) -> Result<Project, String> {
-        if name != "Film" {
+        if name != "Film" || self.unknown {
             return Err("project_unknown".to_owned());
         }
-        Ok(Project {
-            id: 7,
-            uid: "3f2a9c1b0d4e5f60".to_owned(),
-            name: "Film".to_owned(),
-            files: 0,
-            bytes: 0,
-            at_depot: 0,
-            created_at: 0,
-        })
+        Ok(self.project())
     }
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
-        if let project::Request::Present { resolve } = &request {
+        if let project::Request::Present { resolve, .. } = &request {
             self.told.push(resolve.clone());
         }
         let link = match request {
+            project::Request::Create { .. } => {
+                assert!(self.unknown, "created twice");
+                self.unknown = self.creation == Creation::Taken;
+                return match self.creation {
+                    Creation::Done => Ok(Reply::Created {
+                        project: self.project(),
+                    }),
+                    Creation::Unheard => Err("server_unreachable".to_owned()),
+                    Creation::Taken => Err("project_name_taken".to_owned()),
+                };
+            }
             project::Request::Present { .. } | project::Request::Presence => {
                 let others = self.others.clone();
                 let others = others.ok_or_else(|| "server_unreachable".to_owned())?;
@@ -195,9 +268,11 @@ impl Station for Fake {
                     machine_id,
                     user: user.to_owned(),
                     machine: "Station".to_owned(),
+                    apart: None,
                 });
                 return Ok(Reply::Presence {
                     present: present.collect(),
+                    older: Vec::new(),
                 });
             }
             project::Request::OpenInResolve { project: 7 } => match &self.link {
@@ -207,7 +282,12 @@ impl Station for Fake {
                 None if self.clock < self.creating_until => ResolveLink::Creating {
                     by: "Léa".to_owned(),
                 },
-                None => ResolveLink::Create,
+                None => match &self.version {
+                    Some((hash, _)) => ResolveLink::Restore {
+                        version: version(*hash),
+                    },
+                    None => ResolveLink::Create,
+                },
             },
             project::Request::LinkResolve {
                 project: 7,
@@ -232,15 +312,29 @@ impl Station for Fake {
         Ok(Reply::Resolve { link, template })
     }
 
-    fn sync(&mut self, name: &str, _say: &mut dyn FnMut(State)) -> Result<Synced, String> {
+    fn sync(
+        &mut self,
+        name: &str,
+        freed: bool,
+        _say: &mut dyn FnMut(State),
+    ) -> Result<Synced, String> {
         assert_eq!(name, "Film");
+        self.synced += 1;
+        if freed {
+            self.freed = 0;
+        }
         if self.syncs.is_empty() {
             return Ok(Synced {
                 folder: self.folder(),
                 missing: Vec::new(),
+                freed: self.freed,
             });
         }
         self.syncs.remove(0)
+    }
+
+    fn is_offloaded(&self, _name: &str) -> bool {
+        self.offloaded.is_some_and(|after| self.synced >= after)
     }
 
     fn resolve_running(&mut self) -> Option<bool> {
@@ -279,6 +373,18 @@ impl Station for Fake {
             self.bridge.world.fault = (!ready).then_some(self.until_ready);
         }
         &mut self.bridge
+    }
+
+    fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String> {
+        assert!(!to.exists());
+        let (known, content) = self.version.as_ref().unwrap();
+        assert_eq!(*known, hash);
+        if content.is_empty() {
+            return Err("server_unreachable".to_owned());
+        }
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, content).unwrap();
+        Ok(())
     }
 
     fn pause(&mut self, time: Duration) {
@@ -327,6 +433,77 @@ fn from_a_closed_resolve_to_a_project_that_is_set_up() {
     // Later, on the same project.
     here.opens("Film", false);
     assert_eq!((here.starts, here.world().projects.len()), (1, 1));
+}
+
+/// A project that was archived, reopened, and that the library no longer has.
+fn reopened() -> Fake {
+    let mut here = at_work();
+    let mut world = World::default();
+    let project = world.open_new("old", "Film");
+    project
+        .root
+        .add_clip("c1", "a.mov", Some("/B/Film/Rushes/a.mov"));
+    let rate = ("timelineFrameRate".to_owned(), "24".to_owned());
+    project.settings.extend([rate]);
+    let content = serde_json::to_vec(project).unwrap();
+    here.version = Some((Hash::of(&content), content));
+    here
+}
+
+#[test]
+fn an_archived_project_comes_back_from_its_last_version() {
+    let mut here = reopened();
+    let state = here.open();
+    let State::Opened {
+        name,
+        created,
+        restored,
+        ..
+    } = &state
+    else {
+        panic!("{state:?}");
+    };
+    assert_eq!((&**name, *created, *restored), ("Film", false, Some(12)));
+    let project = here.world().projects[0].clone();
+    assert_eq!(project.name, "Film");
+    assert_eq!(project.root.clips.len(), 1, "its content");
+    // The template is for a new project.
+    assert_eq!(project.settings["timelineFrameRate"], "24");
+    assert_eq!(here.link.clone().unwrap(), resolve(&project.id, "Film"));
+    let record = Record::load(&here.record()).unwrap();
+    assert!(record.shared);
+    assert!(!here.folder().join(LOCAL_DIR).join("reopen.drp").exists());
+    // From now on, like any other.
+    here.opens("Film", false);
+    assert_eq!(here.world().projects.len(), 1);
+}
+
+#[test]
+fn a_reopening_that_was_cut_makes_no_second_copy() {
+    // Another project keeps Resolve busy: the person has to agree.
+    let mut here = reopened();
+    here.world().open_new("other", "Other");
+    assert_eq!(here.open(), blocked("project_open"));
+    assert_eq!(here.world().projects.len(), 2, "already in the library");
+    let state = here.open_with(true);
+    assert!(matches!(state, State::Opened { .. }), "{state:?}");
+    assert_eq!(here.world().projects.len(), 2);
+    assert_eq!(here.world().projects[1].name, "Film");
+}
+
+#[test]
+fn a_version_that_cannot_be_used_leaves_the_library_alone() {
+    let mut here = reopened();
+    here.version.as_mut().unwrap().1.clear();
+    assert_eq!(here.open(), blocked("version_not_received"));
+    let mut here = reopened();
+    here.version.as_mut().unwrap().1.push(b' ');
+    assert_eq!(here.open(), blocked("version_damaged"));
+    let mut here = reopened();
+    here.world().no_import = true;
+    assert_eq!(here.open(), blocked("not_imported"));
+    assert!(here.world().projects.is_empty());
+    assert_eq!(here.link, None);
 }
 
 #[test]
@@ -386,6 +563,7 @@ fn a_project_created_twice_loses_nothing() {
         unchecked: false,
         duplicate: Some(PROVISIONAL.to_owned()),
         kept: Vec::new(),
+        restored: None,
     };
     assert_eq!(state, expected);
     let world = here.world();
@@ -515,6 +693,7 @@ fn what_the_workstation_lacks_is_said_first() {
             error: None,
             instructions: None,
             required: true,
+            found: None,
         });
     });
     assert_eq!(here.open(), blocked_by("packages", "team-lut"));
@@ -543,6 +722,7 @@ fn files_come_before_resolve() {
     here.syncs = vec![Ok(Synced {
         folder: here.folder(),
         missing: vec!["Audio/a.wav".to_owned()],
+        freed: 0,
     })];
     assert_eq!(here.open(), blocked_by("files_missing", "Audio/a.wav"));
     assert_eq!(here.starts, 0);
@@ -554,6 +734,48 @@ fn files_come_before_resolve() {
     here.opens("Film", true);
     here.syncs = (0..1000).map(|_| syncing()).collect();
     assert_eq!(here.open(), blocked_by("error", "project_syncing"));
+}
+
+#[test]
+fn freed_files_are_announced_before_anything_opens() {
+    let mut here = workstation();
+    here.freed = 3;
+    assert_eq!(here.open(), blocked_by("files_freed", "3"));
+    assert_eq!(here.starts, 0);
+    here.answer = Missing::Leave;
+    here.opens("Film", true);
+    assert_eq!(here.freed, 3);
+
+    let mut here = workstation();
+    (here.freed, here.answer) = (3, Missing::Fetch);
+    here.opens("Film", true);
+    assert_eq!(here.freed, 0);
+}
+
+#[test]
+fn an_offloaded_project_waits_for_a_person_to_come_back() {
+    let mut here = workstation();
+    here.offloaded = Some(0);
+    assert_eq!(here.open(), blocked("project_offloaded"));
+    assert_eq!((here.synced, here.starts), (0, 0), "nothing is fetched");
+
+    // The choice changed while the files were coming.
+    here.offloaded = Some(1);
+    assert_eq!(here.open(), blocked("project_offloaded"));
+    assert_eq!((here.synced, here.starts), (1, 0));
+
+    let volume = tempfile::tempdir().unwrap();
+    let private = volume.path().join("Film").join(LOCAL_DIR);
+    fs::create_dir_all(&private).unwrap();
+    assert!(!keeps_nothing(volume.path(), "Film"), "never chosen");
+    for (json, nothing) in [
+        (r#"{"keep":"nothing","number":3}"#, true),
+        (r#"{"keep":"proxies","number":4}"#, false),
+        ("{", false),
+    ] {
+        fs::write(private.join(project::KEEP), json).unwrap();
+        assert_eq!(keeps_nothing(volume.path(), "Film"), nothing, "{json}");
+    }
 }
 
 #[test]
@@ -582,6 +804,17 @@ fn a_resolve_that_does_not_come() {
         assert_eq!(here.starts, 1);
         assert!(here.clock <= STARTS + POLL);
     }
+}
+
+#[test]
+fn nothing_is_opened_during_a_render() {
+    let mut here = at_work();
+    here.world().open_new("p9", "Pub");
+    here.world().rendering = Some("theirs".to_owned());
+    let before = here.world().clone();
+    assert_eq!(here.open(), blocked("resolve_rendering"));
+    assert_eq!(here.starts, 0);
+    assert_eq!(*here.world(), before);
 }
 
 #[test]
@@ -669,6 +902,30 @@ fn a_project_resolve_does_not_share_says_who_has_it() {
     assert!(here.told.is_empty(), "it is not open here");
 }
 
+/// The collaboration is off: Resolve shows a dialog, and never answers.
+#[test]
+fn a_project_open_elsewhere_says_who_has_it() {
+    let at_work = || {
+        let mut here = at_work();
+        here.link = Some(resolve("p1", "Film"));
+        here.world().open_new("p1", "Film").in_use = true;
+        here.world().current_project = None;
+        here
+    };
+    let mut here = at_work();
+    here.others = Some(vec![(2, "Léa")]);
+    assert_eq!(here.open(), blocked_by("in_use", "Léa"));
+    assert!(here.told.is_empty(), "it is not open here");
+    // Nobody is known to have it.
+    let mut here = at_work();
+    assert_eq!(here.open(), blocked("resolve_busy"));
+    // The dialog is still there at the next try.
+    assert_eq!(here.open(), blocked("resolve_dialog"));
+    here.world().dialog = false;
+    here.world().projects[0].in_use = false;
+    assert!(matches!(here.open(), State::Opened { .. }));
+}
+
 #[test]
 fn the_lines_of_a_synchronization() {
     let dir = tempfile::tempdir().unwrap();
@@ -716,11 +973,64 @@ fn json_for_the_window() {
         unchecked: false,
         duplicate: None,
         kept: vec!["stills"],
+        restored: None,
     };
     assert_eq!(
         line(&opened),
-        r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null,"kept":["stills"]}"#
+        r#"{"state":"opened","name":"Film","created":true,"refused":["color"],"unchecked":false,"duplicate":null,"kept":["stills"],"restored":null}"#
     );
+}
+
+#[test]
+fn a_change_of_version_holds_people_and_renders() {
+    let here = |step, waits_for: Option<&str>| {
+        let mut here = workstation();
+        here.status.packages = Some(Box::new(WorkstationReport {
+            switchover: Some(Standing {
+                version: "22.0".to_owned(),
+                starts_at: 0,
+                step,
+                ready: true,
+                waits_for: waits_for.map(str::to_owned),
+                clock_off: false,
+            }),
+            ..WorkstationReport::default()
+        }));
+        here
+    };
+    for (step, turn, person, alone) in [
+        (Step::Planned, None, None, None),
+        (
+            Step::Closing,
+            None,
+            Some("switchover_closing"),
+            Some("switchover_closing"),
+        ),
+        (
+            Step::BackingUp,
+            None,
+            Some("switchover_saving"),
+            Some("switchover_saving"),
+        ),
+        // Resolve upgrades the library, and may have a question.
+        (Step::Open, None, None, Some("switchover_closing")),
+        (Step::Upgrading, None, None, Some("switchover_closing")),
+        (
+            Step::Upgrading,
+            Some("Mac"),
+            Some("switchover_turn"),
+            Some("switchover_turn"),
+        ),
+        (Step::Done, None, None, None),
+    ] {
+        let reason = |gate: Result<(), State>| match gate {
+            Err(State::Blocked { reason, .. }) => Some(reason),
+            _ => None,
+        };
+        let mut here = here(step, turn);
+        assert_eq!(reason(gate(&mut here).map(|_| ())), person, "{step:?}");
+        assert_eq!(reason(gate_alone(&mut here)), alone, "{step:?}, a render");
+    }
 }
 
 /// The window has nothing to say for a reason without a text.
@@ -728,7 +1038,12 @@ fn json_for_the_window() {
 fn every_reason_has_its_text() {
     let texts: serde_json::Value =
         serde_json::from_str(include_str!("../../../ui/src/lib/i18n/fr.json")).unwrap();
-    let source = include_str!("open.rs");
+    let source = [
+        include_str!("open.rs"),
+        include_str!("open/existing.rs"),
+        include_str!("existing.rs"),
+    ]
+    .concat();
     let mut reasons = 0;
     for part in source.split("blocked").skip(1) {
         let Some(rest) = part
@@ -747,8 +1062,11 @@ fn every_reason_has_its_text() {
         assert!(texts[&key].is_string(), "{key}");
         reasons += 1;
     }
-    assert!(reasons > 15, "{reasons}");
+    assert!(reasons > 25, "{reasons}");
     for key in ["packages", "files_missing", "in_use"] {
         assert!(texts[format!("open.blocked.{key}")].is_string());
     }
 }
+
+#[path = "open/existing_tests.rs"]
+mod begun_without_banc;

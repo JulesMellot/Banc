@@ -47,6 +47,11 @@ pub fn state_dir(scope: Scope) -> Result<PathBuf, PathError> {
     os::state_dir(scope, &|name| std::env::var_os(name))
 }
 
+/// Held by the session helper of this user as long as it runs.
+pub fn session_lock() -> Result<PathBuf, PathError> {
+    Ok(state_dir(Scope::User)?.join("session.lock"))
+}
+
 /// Where the agent listens for the interface: a Unix socket, or a named
 /// pipe on Windows.
 pub fn agent_socket() -> PathBuf {

@@ -13,6 +13,9 @@ use super::{Tray, TrayError, TrayStatus};
 enum UserEvent {
     Status(TrayStatus),
     Menu(MenuEvent),
+    /// A click on the icon itself, on Windows.
+    #[cfg(windows)]
+    Open,
     Quit,
 }
 
@@ -40,10 +43,16 @@ where
     MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         let _ = menu_proxy.send_event(UserEvent::Menu(event));
     })));
+    #[cfg(windows)]
+    open_on_click(proxy.clone());
     watch(proxy, interval, status);
 
-    let icon =
-        Icon::from_rgba(tray.icon_rgba, tray.icon_size, tray.icon_size).map_err(|e| failed(&e))?;
+    let pixels = if cfg!(target_os = "macos") {
+        tray.mask_rgba
+    } else {
+        tray.icon_rgba
+    };
+    let icon = Icon::from_rgba(pixels, tray.icon_size, tray.icon_size).map_err(|e| failed(&e))?;
     let line = MenuItem::new("…", false, None);
     let open_item = MenuItem::new(&tray.open_label, true, None);
     let quit_item = MenuItem::new(&tray.quit_label, true, None);
@@ -65,13 +74,21 @@ where
             // macOS wants the icon created once the loop runs.
             Event::NewEvents(StartCause::Init) => {
                 if let Some((icon, menu)) = setup.take() {
-                    match TrayIconBuilder::new()
+                    let builder = TrayIconBuilder::new();
+                    #[cfg(target_os = "macos")]
+                    let builder = builder.with_icon_templated(icon);
+                    #[cfg(not(target_os = "macos"))]
+                    let builder = builder.with_icon(icon).with_menu_on_left_click(false);
+                    match builder
                         .with_menu(Box::new(menu))
-                        .with_icon(icon)
                         .with_tooltip("Banc")
                         .build()
                     {
-                        Ok(created) => icon_slot = Some(created),
+                        Ok(created) => {
+                            #[cfg(windows)]
+                            crate::notify::set_window(created.window_handle());
+                            icon_slot = Some(created);
+                        }
                         Err(e) => {
                             error = Some(failed(&e));
                             *control_flow = ControlFlow::Exit;
@@ -95,12 +112,33 @@ where
                     *control_flow = ControlFlow::Exit;
                 }
             }
+            #[cfg(windows)]
+            Event::UserEvent(UserEvent::Open) => open(),
             Event::UserEvent(UserEvent::Quit) => *control_flow = ControlFlow::Exit,
             _ => {}
         }
     });
+    #[cfg(windows)]
+    crate::notify::set_window(std::ptr::null_mut());
     drop(icon_slot);
     error.map_or(Ok(()), Err)
+}
+
+/// Windows opens a program with a left click on its icon, and shows its menu
+/// with a right click. On macOS any click shows the menu.
+#[cfg(windows)]
+fn open_on_click(proxy: EventLoopProxy<UserEvent>) {
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            let _ = proxy.send_event(UserEvent::Open);
+        }
+    }));
 }
 
 /// Background thread: the status every `interval`, and the OS's request to

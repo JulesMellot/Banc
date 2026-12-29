@@ -1,5 +1,5 @@
-//! Automatic synchronization of the projects while Resolve is open (sections
-//! 5 and 10 of the plan).
+//! Automatic synchronization of the projects (sections 5 and 10 of the plan):
+//! regularly while Resolve is open, and on a notice of the server otherwise.
 //!
 //! The helper only decides when. The work is `banc-agent project sync`, the
 //! program that the window starts too, run as the user. The server's notices
@@ -15,9 +15,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::Context;
+use banc_platform::volume::is_present;
 use banc_proto::control;
 use banc_proto::local::{Position, Request, Response, WAIT_LIMIT};
-use banc_proto::project::{self, valid_name, INDEX, LOCAL_DIR};
+use banc_proto::project::{self, valid_name, Project, INDEX, LOCAL_DIR};
 use serde::Deserialize;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -86,9 +87,14 @@ impl Conflicts {
     }
 
     /// Without a tray icon nobody clears them: only the last ones stay.
-    fn add(&self, paths: Vec<String>) {
+    /// The server tells some that this workstation already knows.
+    pub(crate) fn add(&self, paths: Vec<String>) {
         let mut waiting = self.lock();
-        waiting.extend(paths);
+        for path in paths {
+            if !waiting.contains(&path) {
+                waiting.push(path);
+            }
+        }
         let extra = waiting.len().saturating_sub(MAX_CONFLICTS);
         waiting.drain(..extra);
     }
@@ -109,9 +115,10 @@ pub async fn run(settings: Settings) {
     let mut names: BTreeMap<i64, String> = BTreeMap::new();
     let mut failing = BTreeSet::new();
     let mut runs = JoinSet::new();
-    // One wait at most, only while Resolve is open.
+    // One wait at most, only with a project here.
     let mut waits = JoinSet::new();
     let mut position = None;
+    let mut here = false;
     let mut check = Instant::now();
     loop {
         while let Some(project) = plan.start() {
@@ -125,19 +132,20 @@ pub async fn run(settings: Settings) {
                 (project, ended.unwrap_or_else(|_| Ended::failed("internal")))
             });
         }
-        if plan.is_open() && waits.is_empty() {
+        if here && waits.is_empty() {
             waits.spawn(next_change(settings.socket.clone(), position));
         }
         tokio::select! {
             () = tokio::time::sleep_until(check) => {
                 check = Instant::now() + settings.check;
-                if let Some(open) = resolve(&settings) {
+                here = has_projects(&settings.volume);
+                if let Some(open) = resolve(&settings, here) {
                     plan.resolve(open, now());
                 }
                 settings.open.send_if_modified(|open| {
                     std::mem::replace(open, plan.is_open()) != plan.is_open()
                 });
-                if !plan.is_open() {
+                if !here {
                     waits.abort_all();
                     position = None;
                 }
@@ -179,8 +187,8 @@ async fn until(wake: Option<std::time::Instant>) {
 ///
 /// The process list is read on the helper's background thread, where nothing
 /// else is in a hurry: another thread would cost more.
-fn resolve(settings: &Settings) -> Option<bool> {
-    if has_projects(&settings.volume) {
+fn resolve(settings: &Settings, here: bool) -> Option<bool> {
+    if here {
         (settings.resolve)()
     } else {
         Some(false)
@@ -188,8 +196,9 @@ fn resolve(settings: &Settings) -> Option<bool> {
 }
 
 fn has_projects(volume: &Path) -> bool {
-    std::fs::read_dir(volume)
-        .is_ok_and(|entries| entries.flatten().any(|entry| is_project(&entry.path())))
+    is_present(volume)
+        && std::fs::read_dir(volume)
+            .is_ok_and(|entries| entries.flatten().any(|entry| is_project(&entry.path())))
 }
 
 fn is_project(folder: &Path) -> bool {
@@ -211,6 +220,9 @@ async fn look(
     };
     *names = listed
         .into_iter()
+        // Nothing moves any more in one whose content was deleted.
+        .filter(|project| !project.erased)
+        .map(|project| (project.id, project.name))
         // The name comes from the server.
         .filter(|(_, name)| valid_name(name) && is_project(&settings.volume.join(name)))
         .collect();
@@ -225,15 +237,18 @@ pub(crate) async fn ask(socket: &Path, request: &Request) -> anyhow::Result<Resp
         .context("the agent closed the connection")
 }
 
-pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<(i64, String)>> {
+pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<Project>> {
     let mut found = Vec::new();
     let mut after = 0;
     loop {
         let request = Request::Project {
-            request: project::Request::List { after },
+            request: project::Request::List {
+                after,
+                numbered: true,
+            },
         };
         let Response::Project {
-            reply: project::Reply::Projects { projects },
+            reply: project::Reply::Projects { projects, .. },
         } = ask(socket, &request).await?
         else {
             anyhow::bail!("no list of projects");
@@ -244,7 +259,7 @@ pub(crate) async fn projects(socket: &Path) -> anyhow::Result<Vec<(i64, String)>
         }
         for project in projects {
             after = after.max(project.id);
-            found.push((project.id, project.name));
+            found.push(project);
         }
     }
 }
@@ -287,6 +302,7 @@ fn command(settings: &Settings, name: &str) -> Command {
 struct Ended {
     outcome: Outcome,
     moved: usize,
+    freed: usize,
     conflicts: Vec<String>,
     /// Code of the error, when it failed.
     error: Option<String>,
@@ -297,6 +313,7 @@ impl Ended {
         Self {
             outcome: Outcome::Failed,
             moved: 0,
+            freed: 0,
             conflicts: Vec::new(),
             error: Some(code.to_owned()),
         }
@@ -323,6 +340,14 @@ struct Report {
     received: usize,
     conflicts: Vec<Conflict>,
     issues: Vec<Issue>,
+    #[serde(default)]
+    offload: Option<Offload>,
+}
+
+#[derive(Deserialize)]
+struct Offload {
+    files: usize,
+    waiting: bool,
 }
 
 #[derive(Deserialize)]
@@ -348,22 +373,46 @@ fn synchronize(mut command: Command) -> Ended {
     ended
 }
 
+/// How a synchronization ended, from all that it printed. What did not come
+/// is for the caller to notice.
+pub(crate) fn ended(output: &[u8]) -> Result<(), String> {
+    read(output).error.map_or(Ok(()), Err)
+}
+
+fn is_put_away(code: &str) -> bool {
+    matches!(code, "project_archived" | "project_erased")
+}
+
 fn read(output: impl BufRead) -> Ended {
     for line in output.lines().map_while(Result::ok) {
         match serde_json::from_str(&line) {
             Ok(Line::Done { report }) => {
-                // The other issues wait for a person.
-                let left = |issue: &Issue| matches!(issue.kind.as_str(), "busy" | "failed");
+                // The other issues wait for a person, or for Resolve.
+                let left = |issue: &Issue| {
+                    matches!(issue.kind.as_str(), "busy" | "failed" | "source_renders")
+                };
+                let waits = report.offload.as_ref().is_some_and(|one| one.waiting);
                 return Ended {
-                    outcome: if report.issues.iter().any(left) {
+                    outcome: if waits {
+                        Outcome::Waiting
+                    } else if report.issues.iter().any(left) {
                         Outcome::Partial
                     } else {
                         Outcome::Complete
                     },
                     moved: report.published + report.received,
+                    freed: report.offload.map_or(0, |one| one.files),
                     conflicts: report.conflicts.into_iter().map(|c| c.path).collect(),
                     error: None,
                 };
+            }
+            // Archived or erased since the list was read: trying again
+            // changes nothing.
+            Ok(Line::Error { code }) if is_put_away(&code) => {
+                return Ended {
+                    outcome: Outcome::Complete,
+                    ..Ended::failed(&code)
+                }
             }
             Ok(Line::Error { code }) => return Ended::failed(&code),
             Ok(Line::Other) | Err(_) => {}
@@ -373,11 +422,12 @@ fn read(output: impl BufRead) -> Ended {
 }
 
 /// Only what changed something is written down: this runs every five
-/// minutes. A failure that lasts is said once.
+/// minutes with Resolve open. A failure that lasts is said once.
 fn report(project: i64, ended: &Ended, failing: &mut BTreeSet<i64>) {
     if let Some(code) = &ended.error {
-        // A person synchronizes this project from the window: not a failure.
-        if code != "project_syncing" && failing.insert(project) {
+        // A person synchronizes this project from the window, or an admin put
+        // it away: not a failure.
+        if code != "project_syncing" && !is_put_away(code) && failing.insert(project) {
             tracing::warn!(name: "project_sync_failed", number = project, fault = code.as_str(), "project {project} not synchronized: {code}");
         }
         return;
@@ -385,6 +435,9 @@ fn report(project: i64, ended: &Ended, failing: &mut BTreeSet<i64>) {
     failing.remove(&project);
     if ended.moved > 0 {
         tracing::info!(name: "project_synced", number = project, files = ended.moved, "project {project} synchronized");
+    }
+    if ended.freed > 0 {
+        tracing::info!(name: "project_offloaded", number = project, files = ended.freed, "files of project {project} deleted here, as chosen");
     }
     if !ended.conflicts.is_empty() {
         tracing::warn!(name: "project_conflict", number = project, files = ended.conflicts.len(), "files of project {project} changed by two people: both versions are kept");
@@ -410,10 +463,28 @@ mod tests {
         let issue = |kind| format!(r#"{{"path":"a","kind":"{kind}","detail":""}}"#);
         assert_eq!(done(&issue("busy")).outcome, Outcome::Partial);
         assert_eq!(done(&issue("failed")).outcome, Outcome::Partial);
+        assert_eq!(done(&issue("source_renders")).outcome, Outcome::Partial);
         assert_eq!(done(&issue("damaged")).outcome, Outcome::Complete);
+        assert_eq!(done(&issue("unfinished")).outcome, Outcome::Complete);
+
+        let freed = |waiting: bool, issues: &str| {
+            let line = format!(
+                r#"{{"type":"done","report":{{"published":0,"received":0,"conflicts":[],"issues":[{issues}],"offload":{{"files":4,"waiting":{waiting}}}}}}}"#
+            );
+            let ended = read(line.as_bytes());
+            (ended.outcome, ended.freed)
+        };
+        assert_eq!(freed(false, ""), (Outcome::Complete, 4));
+        assert_eq!(freed(true, &issue("busy")), (Outcome::Waiting, 4));
 
         let error = r#"{"type":"error","code":"project_syncing","message":"x"}"#;
         assert_eq!(read(error.as_bytes()), Ended::failed("project_syncing"));
+        for code in ["project_archived", "project_erased"] {
+            let ended = read(error.replace("project_syncing", code).as_bytes());
+            assert_eq!(ended.outcome, Outcome::Complete, "nothing to try again");
+            assert_eq!(ended.error.as_deref(), Some(code));
+        }
+        assert_eq!(done(&issue("archived")).outcome, Outcome::Complete);
         assert_eq!(read(progress.as_bytes()).outcome, Outcome::Failed, "cut");
         assert_eq!(read(&b""[..]).outcome, Outcome::Failed);
     }
@@ -447,14 +518,15 @@ mod tests {
             Conflicts::default(),
         );
         settings.resolve = Arc::new(|| panic!("looked for Resolve"));
-        assert_eq!(resolve(&settings), Some(false), "unplugged");
+        let look = |settings: &Settings| resolve(settings, has_projects(&settings.volume));
+        assert_eq!(look(&settings), Some(false), "unplugged");
         let private = dir.path().join("volume/Film").join(LOCAL_DIR);
         std::fs::create_dir_all(&private).unwrap();
-        assert_eq!(resolve(&settings), Some(false), "never synchronized");
+        assert_eq!(look(&settings), Some(false), "never synchronized");
         std::fs::write(private.join(INDEX), b"{}").unwrap();
         settings.resolve = Arc::new(|| None);
-        assert_eq!(resolve(&settings), None);
+        assert_eq!(look(&settings), None);
         settings.resolve = Arc::new(|| Some(true));
-        assert_eq!(resolve(&settings), Some(true));
+        assert_eq!(look(&settings), Some(true));
     }
 }

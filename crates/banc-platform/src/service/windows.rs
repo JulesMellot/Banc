@@ -105,6 +105,14 @@ fn open(access: ServiceAccess) -> std::io::Result<windows_service::service::Serv
         .map_err(error)
 }
 
+/// Only a Linux package needs these two: the installers of this system do the
+/// work themselves.
+pub(super) fn restart_if_enabled() -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub(super) fn stop_updater() {}
+
 pub(super) fn stop() -> std::io::Result<()> {
     let service = open(ServiceAccess::QUERY_STATUS | ServiceAccess::STOP)?;
     // Already stopped: the wait below ends at once.
@@ -198,6 +206,22 @@ static MAIN: Mutex<Option<Main>> = Mutex::new(None);
 static EXIT: Mutex<u32> = Mutex::new(0);
 
 define_windows_service!(ffi_service_main, service_main);
+
+/// Only launchd keeps an old registration: what is written here counts from
+/// the next start of the service.
+pub(super) fn needs_reload() -> bool {
+    false
+}
+
+pub(super) fn launch_reload(_program: &Path, _args: &[OsString]) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub(super) fn reload() -> std::io::Result<super::Reloaded> {
+    Ok(super::Reloaded::NotNeeded)
+}
+
+pub(super) fn finish_reload() {}
 
 pub(super) fn run(main: impl FnOnce() -> u32 + Send + 'static) -> std::io::Result<u32> {
     *MAIN.lock().unwrap_or_else(|p| p.into_inner()) = Some(Box::new(main));

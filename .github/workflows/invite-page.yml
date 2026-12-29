@@ -1,0 +1,86 @@
+# The page that an invitation links to (ui/src/invite), on GitHub Pages, with
+# the installers of one version. After each release, or by hand on `main` to
+# put the page of the latest release back. The version is already published
+# when this runs: whatever happens here cannot stop it.
+name: Invitation page
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version whose installers the page gives
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: invite-page
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      hosted: ${{ steps.pages.outputs.hosted }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Without Pages, the servers find no page and give links that open Banc.
+      - name: Look for GitHub Pages
+        id: pages
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type || true)" = workflow ]; then
+            echo "hosted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Pages is off, or not set to GitHub Actions: the page is not deployed."
+          fi
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      # The names come from the release itself: a missing installer stops here,
+      # and the page of the version before stays.
+      - name: Build the page
+        working-directory: ui
+        env:
+          ASKED: ${{ inputs.version }}
+        run: |
+          tag=${ASKED:+v$ASKED}
+          tag=${tag:-$(gh release view --json tagName --jq .tagName)}
+          BANC_FILES=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          export BANC_FILES BANC_VERSION=${tag#v}
+          pnpm install --frozen-lockfile
+          pnpm build:invite
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.pages.outputs.hosted == 'true'
+        with:
+          path: ui/dist-invite
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: needs.build.outputs.hosted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

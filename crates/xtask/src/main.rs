@@ -92,6 +92,17 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// The files of an update, from a folder of programs (used by
+    /// packaging/linux/smoke-test.sh)
+    Payload {
+        /// The NAS agent, built with direct video support.
+        #[arg(long)]
+        depot: bool,
+        #[arg(long)]
+        programs: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Real update on this machine: --build, then --run with administrator rights
     UpdateE2e {
         #[arg(long)]
@@ -185,6 +196,22 @@ fn execute() -> anyhow::Result<()> {
                 .with_context(|| format!("{} is not set", release::KEY_VARIABLE))?;
             let secret = release::parse_secret(&key)?;
             release::sign_manifest(&payloads, version.parse()?, &secret, &out)
+        }
+        Command::Payload {
+            programs,
+            out,
+            depot,
+        } => {
+            let files = release::files_under(&programs)?;
+            let mut platform = release::platform();
+            if depot {
+                anyhow::ensure!(
+                    files.len() == 1 && files[0].0 == "banc-agent",
+                    "expected only banc-agent"
+                );
+                platform = format!("depot-{platform}");
+            }
+            release::write_payload(&files, &platform, &out).map(drop)
         }
         Command::UpdateE2e { build, run } => {
             if build {

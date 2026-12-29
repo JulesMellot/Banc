@@ -1,0 +1,4 @@
+Name: javascriptcoregtk-4.1
+Description: The 4.0 interface under the name that wry asks for
+Version: 2.54.0
+Requires: javascriptcoregtk-4.0

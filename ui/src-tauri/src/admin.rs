@@ -70,6 +70,12 @@ fn info(key: &SecretKey) -> KeyInfo {
     }
 }
 
+/// The admin key, for what cannot be done without it.
+pub fn held() -> CommandResult<SecretKey> {
+    load(&store()?)?
+        .ok_or_else(|| CommandError::new("no_admin_key", "create or restore the key first"))
+}
+
 /// The admin key held by this workstation, if any.
 #[tauri::command]
 pub fn admin_key_status() -> CommandResult<Option<KeyInfo>> {
@@ -161,8 +167,7 @@ pub async fn admin_key_register(
     code: String,
     replace: bool,
 ) -> CommandResult<KeyInfo> {
-    let key = load(&store()?)?
-        .ok_or_else(|| CommandError::new("no_admin_key", "create or restore the key first"))?;
+    let key = held()?;
     let server = banc_proto::invite::normalize_server(&server)
         .map_err(|e| CommandError::new("bad_server", e))?;
     crate::server::register_admin_key(&server, &name, &password, &code, &key, replace).await?;
@@ -184,8 +189,7 @@ pub async fn manifest_prepare(
     pending: tauri::State<'_, PendingManifest>,
     server: String,
 ) -> CommandResult<Proposal> {
-    let key = load(&store()?)?
-        .ok_or_else(|| CommandError::new("no_admin_key", "create or restore the key first"))?;
+    let key = held()?;
     let server = banc_proto::invite::normalize_server(&server)
         .map_err(|e| CommandError::new("bad_server", e))?;
     let (session, changed) = crate::server::prepare_publication(&server, &key).await?;
@@ -200,8 +204,7 @@ pub async fn manifest_publish(pending: tauri::State<'_, PendingManifest>) -> Com
     let session = pending
         .replace(None)
         .ok_or_else(|| CommandError::new("no_pending_manifest", "read the manifest first"))?;
-    let key = load(&store()?)?
-        .ok_or_else(|| CommandError::new("no_admin_key", "create or restore the key first"))?;
+    let key = held()?;
     let signed = SignedManifest::sign(&key, &session.manifest)
         .map_err(|e| CommandError::new("bad_manifest", e))?;
     crate::server::publish(&session, &signed).await?;

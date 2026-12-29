@@ -7,20 +7,28 @@
 //! At rest the agent waits: on its local endpoint, on its connection to the
 //! server, and on a 5-minute timer for the heartbeat. Nothing else runs.
 
+pub mod backup;
 pub mod changes;
+pub mod collaborators;
 pub mod control;
+pub mod detect;
 mod diagnostics;
 pub mod enroll;
 pub mod files;
 pub mod install;
 mod library;
 pub mod local;
+pub mod package;
 pub mod packages;
 pub mod project;
+pub mod reload;
+mod renders;
+pub mod resolve_install;
 pub mod state;
 pub mod sync;
 pub mod tunnel;
 pub mod update;
+pub mod volume;
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -29,16 +37,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
+use banc_link::Discovery;
 use banc_platform::local::LocalListener;
 use banc_platform::logging::capture;
 use banc_platform::secrets::SecretStore;
 use banc_proto::enroll::EnrollResponse;
 use banc_proto::keys::{Fingerprint, SecretKey};
 use banc_proto::local::{AgentStatus, Connection as ConnectionState, Enrollment, TunnelState};
-use banc_proto::machine::Inventory;
+use banc_proto::machine::{Inventory, MachineRole, Storage};
 use banc_proto::packages::WorkstationReport;
 use iroh::endpoint::presets;
-use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
+use iroh::{Endpoint, RelayUrl};
 use tokio::sync::{watch, Notify};
 
 use crate::install::{Fonts, Places};
@@ -88,6 +97,7 @@ pub fn system_inventory() -> InventorySource {
         hostname: hostname.clone(),
         os_version: os_version.clone(),
         resolve: banc_resolve::installed(),
+        storage: None,
     })
 }
 
@@ -101,9 +111,11 @@ pub struct Config {
     /// Where packages are installed.
     pub places: Places,
     pub resolve_open: ResolveOpen,
-    /// The Banc volume: the service opens project files under this folder
+    /// Starts the installer of Resolve: [`install::launch_resolve`].
+    pub launcher: resolve_install::Launcher,
+    /// The Banc volume: the service opens project files under its folder
     /// and nowhere else.
-    pub volume: PathBuf,
+    pub volume: Arc<dyn volume::Station>,
     /// See [`PACKAGE_RETRY`].
     pub package_retry: Duration,
     /// The automatic update, for a service that updates itself.
@@ -128,6 +140,8 @@ pub struct Shared {
     package_retry: Duration,
     /// Asks the package work to look at the manifest again.
     package_wake: Notify,
+    /// The packages that someone else installed.
+    detect: detect::Watch,
     /// Manual packages a person just confirmed.
     confirmed: Mutex<Vec<String>>,
     report: watch::Sender<Option<WorkstationReport>>,
@@ -139,6 +153,13 @@ pub struct Shared {
     files: Mutex<Option<Arc<files::Files>>>,
     tunnel: Mutex<TunnelState>,
     changes: changes::Changes,
+    /// The notices of the render queue. They are about no project.
+    render_notices: changes::Changes,
+    /// The same for the news of this machine.
+    news_notices: changes::Changes,
+    volume: Arc<volume::Keeper>,
+    resolve: resolve_install::Board,
+    usage: reload::Usage,
 }
 
 /// Held during an enrollment.
@@ -173,6 +194,7 @@ impl Shared {
             resolve_open: config.resolve_open.clone(),
             package_retry: config.package_retry,
             package_wake: Notify::new(),
+            detect: detect::Watch::new(config.places.clone()),
             confirmed: Mutex::new(Vec::new()),
             report: watch::Sender::new(None),
             update: config.update.clone(),
@@ -185,6 +207,14 @@ impl Shared {
             files: Mutex::new(None),
             tunnel: Mutex::new(TunnelState::Off),
             changes: changes::Changes::default(),
+            render_notices: changes::Changes::default(),
+            news_notices: changes::Changes::default(),
+            volume: Arc::new(volume::Keeper::new(
+                config.volume.clone(),
+                &config.state_dir,
+            )),
+            resolve: resolve_install::Board::new(config.launcher.clone()),
+            usage: reload::Usage::default(),
         }
     }
 
@@ -194,6 +224,9 @@ impl Shared {
         let Some((path, started)) = &self.program else {
             return;
         };
+        if self.resolve.is_installing() {
+            return;
+        }
         if modified(path).is_some_and(|now| is_replaced(*started, now, SystemTime::now())) {
             self.replaced.notify_one();
         }
@@ -217,8 +250,38 @@ impl Shared {
         })
     }
 
+    /// Read again at each call. Another version of Resolve since the last
+    /// one wakes the work that depends on it.
     pub fn inventory(&self) -> Inventory {
-        (self.inventory)()
+        let inventory = (self.inventory)();
+        if self.resolve.has_changed(&inventory.resolve) {
+            self.package_wake.notify_one();
+        }
+        inventory
+    }
+
+    /// What the server learns of this machine: the inventory, and the disk of
+    /// its files.
+    fn described(&self) -> Inventory {
+        let depot = self
+            .enrollment
+            .borrow()
+            .as_ref()
+            .is_some_and(|(enrolled, _)| enrolled.machine_role == MachineRole::Depot);
+        let storage = if depot {
+            let space = banc_platform::fs::disk_space(&self.state_dir).ok();
+            space.map(|space| Storage {
+                missing: false,
+                available: space.available,
+                total: space.total,
+            })
+        } else {
+            self.volume.storage()
+        };
+        Inventory {
+            storage,
+            ..self.inventory()
+        }
     }
 
     pub fn enrolled(&self) -> Option<Enrolled> {
@@ -243,8 +306,13 @@ impl Shared {
         self.enrolled().is_none() || *lock(&self.connection) == ConnectionState::Revoked
     }
 
+    /// Without the state of the volume, which means reading its disk.
     pub fn status(&self) -> AgentStatus {
         let connection = *lock(&self.connection);
+        let ways = lock(&self.files)
+            .as_ref()
+            .map(|files| files.ways())
+            .unwrap_or_default();
         AgentStatus {
             version: banc_proto::VERSION.to_owned(),
             enrollment: self.enrolled().map(|enrolled| Enrollment {
@@ -257,12 +325,29 @@ impl Shared {
                 connection,
             }),
             inventory: self.inventory(),
-            packages: self.report.borrow().clone().map(Box::new),
+            packages: self.report.borrow().clone().map(|mut report| {
+                report.resolve_installer = self.resolve.detailed();
+                Box::new(report)
+            }),
             update: self.update.as_ref().map(|monitor| monitor.status()),
             tunnel: *lock(&self.tunnel),
-            latency_ms: lock(&self.files)
-                .as_ref()
-                .and_then(|files| files.latency_ms()),
+            latency_ms: ways.server.and_then(|way| way.latency_ms),
+            ways: Some(Box::new(ways)),
+            volume: banc_proto::local::VolumeStatus::default(),
+        }
+    }
+
+    /// Looks again for the packages that someone else installed, on a
+    /// thread of its own, and wakes the package work up if one of them was
+    /// installed, updated or removed.
+    fn detect_again(self: &Arc<Self>) {
+        if !self.detect.is_idle() {
+            let shared = self.clone();
+            tokio::task::spawn_blocking(move || {
+                if shared.detect.changed() {
+                    shared.package_wake.notify_one();
+                }
+            });
         }
     }
 
@@ -328,6 +413,14 @@ pub async fn run_with_diagnostics(
         tracing::info!(name: "waiting_for_invite", "not enrolled yet, waiting for an invitation");
     }
     let shared = Arc::new(Shared::new(&config, enrolled, tx));
+    // Before the first answer, so that nobody takes the volume of an older
+    // version for a missing one.
+    let volume = shared.volume.clone();
+    tokio::task::spawn_blocking(move || volume.start()).await?;
+    if let Some(program) = config.program.clone() {
+        let shared = shared.clone();
+        tokio::spawn(async move { reload::run(shared, &program).await });
+    }
     let mut replaced = false;
     let stop = async {
         tokio::select! {
@@ -370,7 +463,7 @@ async fn serve(
                 () = &mut shutdown => break Ok(()),
             }
         };
-        let bound = match bind(key, &enrolled).await {
+        let (bound, discovery) = match bind(key, &enrolled).await {
             Ok(bound) => bound,
             Err(error) => break Err(error),
         };
@@ -380,13 +473,19 @@ async fn serve(
             .join("identities")
             .join(bound.id().to_string());
         let pending = root.join("diagnostics.json");
-        let link = Arc::new(control::Link::default());
-        let files = files::Files::open(&root, &config.volume, &bound, &enrolled, link.clone())
-            .inspect_err(
-                |error| tracing::error!(name: "storage_failed", "opening file store: {error:#}"),
-            )
-            .ok()
-            .map(Arc::new);
+        let link = Arc::new(control::Link::new(discovery));
+        let files = files::Files::open(
+            &root,
+            shared.volume.clone(),
+            &bound,
+            &enrolled,
+            link.clone(),
+        )
+        .inspect_err(
+            |error| tracing::error!(name: "storage_failed", "opening file store: {error:#}"),
+        )
+        .ok()
+        .map(Arc::new);
         *lock(&shared.files) = files.clone();
         let services = async {
             if let Some(files) = files {
@@ -397,12 +496,25 @@ async fn serve(
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let mut journal = Box::pin(diagnostics::run(&link, &mut rx, &pending, stopped));
         tokio::select! {
-            () = sync::run(&bound, &enrolled, &shared), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+            () = sync::run(&bound, &enrolled, &shared), if enrolled.machine_role != MachineRole::Depot => {
                 // Never ends by itself.
                 break Ok(());
             }
+            () = resolve_install::run(&bound, &enrolled, &shared), if enrolled.machine_role != MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
+            () = update::depot::follow(&shared, &link), if enrolled.machine_role == MachineRole::Depot => {}
             () = services => break Ok(()),
-            () = tunnel::run(&bound, &enrolled, &shared, &link, &config.tunnel), if enrolled.machine_role != banc_proto::machine::MachineRole::Depot => {
+            () = tunnel::run(&bound, &enrolled, &shared, &link, &config.tunnel), if enrolled.machine_role != MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
+            () = collaborators::run(&bound, relay_url(&enrolled), &config.state_dir, &link, config.tunnel.check), if enrolled.machine_role != MachineRole::Depot => {
+                // Never ends by itself.
+                break Ok(());
+            }
+            () = link.discovery.keep(&bound, &link.links, link.library_used.subscribe()) => {
                 // Never ends by itself.
                 break Ok(());
             }
@@ -411,6 +523,7 @@ async fn serve(
                 drop(journal);
                 *lock(&shared.files) = None;
                 shared.set_tunnel(TunnelState::Off);
+                collaborators::clean(&config.state_dir).await;
                 // Revoked: nothing left to do until a new invitation.
                 tokio::select! {
                     changed = receiver.changed() => {
@@ -436,6 +549,7 @@ async fn serve(
             }
         }
     };
+    collaborators::clean(&config.state_dir).await;
     // The agent only ends once its endpoint is gone: a client must not reach
     // an agent that will never answer.
     let _ = stop_local.send(());
@@ -465,8 +579,14 @@ fn load(config: &Config) -> anyhow::Result<Option<(Enrolled, SecretKey)>> {
     }
 }
 
+/// The relay of the team. [`bind`] refuses an address that is not one.
+fn relay_url(enrolled: &Enrolled) -> Option<RelayUrl> {
+    let url = enrolled.server_info.relay_url.as_deref()?;
+    RelayUrl::from_str(url).ok()
+}
+
 /// The machine's iroh endpoint, with the team's relay as home relay.
-async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
+async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<(Endpoint, Discovery)> {
     let relay = enrolled
         .server_info
         .relay_url
@@ -474,17 +594,23 @@ async fn bind(key: SecretKey, enrolled: &Enrolled) -> anyhow::Result<Endpoint> {
         .map(RelayUrl::from_str)
         .transpose()
         .context("relay URL from the server")?;
-    let relay_mode = match relay {
-        Some(url) => RelayMode::Custom(RelayMap::from(url)),
-        None => RelayMode::Disabled,
-    };
-    Endpoint::builder(presets::Minimal)
+    let discovery = Discovery::new(relay);
+    let mut protocols = vec![banc_blobs::transfer::ALPN.to_vec()];
+    if enrolled.machine_role != MachineRole::Depot {
+        protocols.push(banc_tunnel::peer::ALPN.to_vec());
+    }
+    #[cfg(feature = "viewers")]
+    if enrolled.machine_role == MachineRole::Depot {
+        protocols.push(banc_proto::viewer::ALPN.to_vec());
+    }
+    let endpoint = discovery
+        .configure(Endpoint::builder(presets::Minimal))
         .secret_key(key)
-        .alpns(vec![banc_blobs::transfer::ALPN.to_vec()])
-        .relay_mode(relay_mode)
+        .alpns(protocols)
         .bind()
         .await
-        .context("starting the iroh endpoint")
+        .context("starting the iroh endpoint")?;
+    Ok((endpoint, discovery))
 }
 
 #[cfg(test)]

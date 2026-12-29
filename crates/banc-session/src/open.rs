@@ -5,6 +5,8 @@
 //!
 //! See `docs/projects.md` for what happens when two people do it at once.
 
+pub mod existing;
+
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -16,24 +18,28 @@ use banc_platform::local_media;
 use banc_platform::logging::capture;
 use banc_platform::machine;
 use banc_platform::paths::{self, Scope};
+use banc_proto::hash::Hash;
 use banc_proto::local::{AgentStatus, Request, Response, TunnelState};
 use banc_proto::packages::Block;
 use banc_proto::project::{
-    self, provisional_name, valid_name, valid_path, Project, Refusal, Reply, ResolveLink,
-    ResolveProject, LOCAL_DIR, RESOLVE_PROJECT,
+    self, provisional_name, valid_name, valid_path, Project, Reply, ResolveLink, ResolveProject,
+    Version, LOCAL_DIR, RESOLVE_PROJECT,
 };
+use banc_proto::switchover::Step;
 use banc_proto::template::Template;
 use banc_resolve::bridge::{
-    Bridge, BridgeError, Join, Joining, Leave, Opening, Order, SettingOutcome, Settled, Setup,
-    Target,
+    Bridge, BridgeError, Import, Imported, Join, Joining, Leave, Opening, Order, SettingOutcome,
+    Settled, Setup, Target,
 };
 use banc_resolve::preferences::{Outcome, Preferences};
 use banc_resolve::script::ScriptBridge;
 use banc_resolve::settings::{self, Key, LocalFolders};
+use banc_session::jobs::{Ask, Blocked};
+use banc_session::versions;
 use serde::{Deserialize, Serialize};
-use tokio::runtime::Runtime;
 
-use crate::{agent_program, ask, library, preferences};
+use crate::rushes::import;
+use crate::{agent_program, ask_agent, library, preferences};
 
 /// Time given to the agent to take the events before this program ends.
 const REPORT_TIME: Duration = Duration::from_secs(2);
@@ -80,6 +86,8 @@ enum State {
         duplicate: Option<String>,
         /// Folders left on another system's disk ([`Setup::keep`]).
         kept: Vec<&'static str>,
+        /// The version it was made from, for a project that was archived.
+        restored: Option<u32>,
     },
     /// `reason` is a key of the interface text, `detail` what goes with it:
     /// a code, names or paths.
@@ -99,12 +107,24 @@ fn blocked_by(reason: &'static str, detail: impl Into<String>) -> State {
     State::Blocked { reason, detail }
 }
 
+/// What to do about the proxies and media that a person deleted here to free
+/// some space: Resolve would show them offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// Say so, and open nothing.
+    Ask,
+    Fetch,
+    Leave,
+}
+
 /// What a synchronization left.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Synced {
     folder: PathBuf,
     /// Automatic files that did not arrive.
     missing: Vec<String>,
+    /// How many were freed here, and are absent on purpose.
+    freed: usize,
 }
 
 /// What the opening needs from the workstation, replaced in tests. The
@@ -113,7 +133,15 @@ trait Station {
     fn status(&mut self) -> Option<AgentStatus>;
     fn find(&mut self, name: &str) -> Result<Project, String>;
     fn server(&mut self, request: project::Request) -> Result<Reply, String>;
-    fn sync(&mut self, name: &str, say: &mut dyn FnMut(State)) -> Result<Synced, String>;
+    /// `freed`: also fetches the proxies and media that were freed here.
+    fn sync(
+        &mut self,
+        name: &str,
+        freed: bool,
+        say: &mut dyn FnMut(State),
+    ) -> Result<Synced, String>;
+    /// Whether a person chose to keep nothing of this project here.
+    fn is_offloaded(&self, name: &str) -> bool;
     /// `None` when the OS cannot tell.
     fn resolve_running(&mut self) -> Option<bool>;
     fn start_resolve(&mut self) -> io::Result<()>;
@@ -124,15 +152,58 @@ trait Station {
     /// every machine of an OS.
     fn local_folders(&mut self) -> io::Result<LocalFolders>;
     fn bridge(&mut self) -> &mut dyn Bridge;
+    /// Gets a file of the team, to a place where there is none.
+    fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String>;
     fn pause(&mut self, time: Duration);
     /// Time since the program started.
     fn now(&mut self) -> Duration;
+}
+
+/// What must be right before this workstation renders for the team.
+pub fn ready(ask: Ask<'_>) -> Result<(), Blocked> {
+    gate_alone(&mut Here::new(ask)?).map_err(why)
+}
+
+/// Starts Resolve and selects the team's library, for a render that someone
+/// asked. It is closed, and never started twice.
+pub fn start(ask: Ask<'_>) -> Result<(), Blocked> {
+    let busy = || why(blocked("already_opening"));
+    let lock = lock().map_err(|_| busy())?;
+    lock.try_lock().map_err(|_| busy())?;
+    let mut here = Here::new(ask)?;
+    // The files of the render may have taken hours to come.
+    gate_alone(&mut here).map_err(why)?;
+    if here.resolve_running() != Some(false) {
+        return Err(why(blocked("project_open")));
+    }
+    reach_library(&mut here, false, &mut |_| {}).map_err(why)
+}
+
+fn why(state: State) -> Blocked {
+    match state {
+        State::Blocked { reason, detail } => Blocked {
+            reason: reason.to_owned(),
+            detail,
+        },
+        _ => Blocked {
+            reason: "error".to_owned(),
+            detail: vec!["internal".to_owned()],
+        },
+    }
+}
+
+/// One at a time: a second one could start Resolve twice.
+fn lock() -> anyhow::Result<fs::File> {
+    let dir = paths::state_dir(Scope::User)?;
+    fs::create_dir_all(&dir).context("creating the data folder")?;
+    fs::File::create(dir.join("open.lock")).context("creating the lock")
 }
 
 /// `banc-session open`: one state per line of JSON.
 pub fn run(
     name: &str,
     agreed: bool,
+    freed: Missing,
     events: capture::Receiver,
     socket: PathBuf,
     volume: Option<PathBuf>,
@@ -141,9 +212,7 @@ pub fn run(
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    let dir = paths::state_dir(Scope::User)?;
-    fs::create_dir_all(&dir).context("creating the data folder")?;
-    let lock = fs::File::create(dir.join("open.lock")).context("creating the lock")?;
+    let lock = lock()?;
     // The window may be gone: that is no reason to stop half way.
     let mut say = |state: State| {
         if let Ok(line) = serde_json::to_string(&state) {
@@ -151,20 +220,25 @@ pub fn run(
             let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
         }
     };
-    // One at a time: a second one could start Resolve twice.
     let state = if lock.try_lock().is_ok() {
+        let request = |request: &Request| runtime.block_on(ask_agent(&socket, request));
         let mut here = Here {
-            runtime: &runtime,
+            ask: &request,
             socket: &socket,
-            volume,
+            volume: volume.clone(),
             bridge: ScriptBridge::new()?,
             started: Instant::now(),
         };
-        open(&mut here, name, agreed, &mut say)
+        open(&mut here, name, agreed, freed, &mut say)
     } else {
         blocked("already_opening")
     };
+    let is_open = matches!(state, State::Opened { .. });
     say(state);
+    if is_open {
+        let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+        import::start_for_opening(&socket, &volume, name);
+    }
 
     // `forward` only returns when the program ends.
     if !events.is_empty() {
@@ -175,8 +249,14 @@ pub fn run(
     Ok(())
 }
 
-fn open(here: &mut impl Station, name: &str, agreed: bool, say: &mut dyn FnMut(State)) -> State {
-    let state = steps(here, name, agreed, say).unwrap_or_else(|blocked| blocked);
+fn open(
+    here: &mut impl Station,
+    name: &str,
+    agreed: bool,
+    freed: Missing,
+    say: &mut dyn FnMut(State),
+) -> State {
+    let state = steps(here, name, agreed, freed, say).unwrap_or_else(|blocked| blocked);
     if let State::Blocked { reason, .. } = &state {
         tracing::info!(name: "resolve_project_blocked", fault = reason, "project not opened in Resolve: {reason}");
     }
@@ -188,25 +268,48 @@ fn steps(
     here: &mut impl Station,
     name: &str,
     agreed: bool,
+    freed: Missing,
     say: &mut dyn FnMut(State),
 ) -> Result<State, State> {
     gate(here)?;
     let project = here.find(name).map_err(|code| blocked_by("error", code))?;
-    let synced = synchronize(here, &project.name, say)?;
+    // Nothing is fetched until the person comes back to it.
+    if here.is_offloaded(&project.name) {
+        return Err(blocked("project_offloaded"));
+    }
+    let synced = synchronize(here, &project.name, freed == Missing::Fetch, say)?;
+    if here.is_offloaded(&project.name) {
+        return Err(blocked("project_offloaded"));
+    }
     if !synced.missing.is_empty() {
         return Err(State::Blocked {
             reason: "files_missing",
             detail: synced.missing,
         });
     }
+    if synced.freed > 0 && freed != Missing::Leave {
+        return Err(blocked_by("files_freed", synced.freed.to_string()));
+    }
     // The synchronization may have taken hours.
     gate(here)?;
     reach_library(here, agreed, say)?;
-    enter(here, &project, &synced.folder, agreed, say)
+    enter(here, &project, &synced.folder, None, agreed, say)
+}
+
+/// The same as [`gate`] for a Resolve that nobody asked for here. During a
+/// change of version it stays closed: the one that upgrades the library needs
+/// a person in front of it.
+fn gate_alone(here: &mut impl Station) -> Result<(), State> {
+    let status = gate(here)?;
+    let step = status.packages.and_then(|report| report.switchover);
+    match step.map(|change| change.step) {
+        Some(Step::Open | Step::Upgrading) => Err(blocked("switchover_closing")),
+        _ => Ok(()),
+    }
 }
 
 /// What must be right on the workstation before anything is started.
-fn gate(here: &mut impl Station) -> Result<(), State> {
+fn gate(here: &mut impl Station) -> Result<AgentStatus, State> {
     let status = here
         .status()
         .ok_or_else(|| blocked_by("error", "agent_unreachable"))?;
@@ -220,13 +323,19 @@ fn gate(here: &mut impl Station) -> Result<(), State> {
         Some(Block::ResolveVersion(required)) => {
             return Err(blocked_by("resolve_version", required.unwrap_or_default()))
         }
+        Some(Block::Switchover(_, Some(machine))) => {
+            return Err(blocked_by("switchover_turn", machine))
+        }
+        Some(Block::Switchover(Step::BackingUp, None)) => return Err(blocked("switchover_saving")),
+        Some(Block::Switchover(..)) => return Err(blocked("switchover_closing")),
         Some(Block::Packages(detail)) => {
             let reason = "packages";
             return Err(State::Blocked { reason, detail });
         }
         None => {}
     }
-    tunnel(status.tunnel)
+    tunnel(status.tunnel)?;
+    Ok(status)
 }
 
 /// The states of the tunnel that no wait can change.
@@ -246,6 +355,7 @@ fn no_way(state: TunnelState) -> State {
             TunnelState::PortTaken => "port_taken",
             TunnelState::PortFailed => "port_failed",
             TunnelState::ServerUnreachable => "server_unreachable",
+            TunnelState::Held => "held",
             _ => "database_unreachable",
         },
     )
@@ -254,12 +364,13 @@ fn no_way(state: TunnelState) -> State {
 fn synchronize(
     here: &mut impl Station,
     name: &str,
+    freed: bool,
     say: &mut dyn FnMut(State),
 ) -> Result<Synced, State> {
     let start = here.now();
     say(State::Synchronizing { done: 0, total: 0 });
     loop {
-        match here.sync(name, say) {
+        match here.sync(name, freed, say) {
             Ok(synced) => return Ok(synced),
             // The session helper is doing it.
             Err(code) if code == "project_syncing" && here.now() - start < SYNCING => {
@@ -353,6 +464,7 @@ fn look(here: &mut impl Station, agreed: bool, started: bool) -> Result<Option<S
             })));
         }
         Err(BridgeError::Refused(_)) => return Ok(Some(blocked("resolve_busy"))),
+        Err(BridgeError::DialogOpen) => return Ok(Some(blocked("resolve_dialog"))),
         Err(BridgeError::TimedOut(_)) if started => return Ok(Some(blocked("resolve_busy"))),
         Err(error) => failed(&error),
     })
@@ -363,6 +475,8 @@ fn failed(error: &BridgeError) -> State {
         BridgeError::ResolveClosed => "resolve_closed",
         BridgeError::ScriptingDisabled => "scripting_disabled",
         BridgeError::PythonMissing(_) => "python_missing",
+        BridgeError::Rendering => "resolve_rendering",
+        BridgeError::DialogOpen => "resolve_dialog",
         BridgeError::Refused(_) | BridgeError::TimedOut(_) => "resolve_busy",
         BridgeError::Failed(_) => "bridge_failed",
     })
@@ -394,11 +508,13 @@ impl Record {
     }
 }
 
-/// Opens the project of Resolve that the team uses, or creates it.
+/// Opens the project of Resolve that the team uses, or creates it: from
+/// `adopted` if there is one, the copy of a project begun without Banc.
 fn enter(
     here: &mut impl Station,
     project: &Project,
     folder: &Path,
+    mut adopted: Option<&mut existing::Adopted>,
     agreed: bool,
     say: &mut dyn FnMut(State),
 ) -> Result<State, State> {
@@ -406,14 +522,33 @@ fn enter(
     let provisional = provisional_name(&project.name, &project.uid);
     let mut leave = if agreed { Leave::Agreed } else { Leave::Never };
     let mut duplicate = None;
+    let mut restored = None;
     // Once more after a project deleted in Resolve, and after one that
     // someone else recorded first.
     for _ in 0..3 {
         let (link, template) = turn(here, project.id, say)?;
+        if let (ResolveLink::Linked { project }, Some(_)) = (&link, &adopted) {
+            // Someone else gave this one to the team first.
+            if Record::load(&file).is_none_or(|record| record.project.id != project.id) {
+                return Err(blocked_by("existing_taken", &project.name));
+            }
+        }
         let (target, linked) = match link {
             ResolveLink::Linked { project } => (Some(project), true),
-            _ => {
+            link => {
                 let pending = Record::load(&file).filter(|record| !record.shared);
+                match (&pending, link, &mut adopted) {
+                    (None, ResolveLink::Restore { version }, _) => {
+                        say(State::Opening);
+                        bring_back(here, folder, &provisional, &version)?;
+                        restored = Some(version.number);
+                    }
+                    (None, ResolveLink::Create, Some(adopted)) => {
+                        say(State::Opening);
+                        adopted.import(here, &provisional)?;
+                    }
+                    _ => {}
+                }
                 (pending.map(|record| record.project), false)
             }
         };
@@ -428,17 +563,22 @@ fn enter(
             leave: leave.clone(),
         };
         say(State::Opening);
-        let opening = here.bridge().open(&order).map_err(|error| failed(&error))?;
+        let opening = here.bridge().open(&order).map_err(|error| match error {
+            // What Resolve does with a project open elsewhere, when the
+            // collaboration is off: a dialog, and no answer.
+            BridgeError::TimedOut(_) | BridgeError::DialogOpen => {
+                in_use(here, project.id).unwrap_or_else(|| failed(&error))
+            }
+            _ => failed(&error),
+        })?;
         let (opened, created) = match opening {
             Opening::Opened { project, created } => (project, created),
             Opening::OtherLibrary => return Err(blocked("library_not_selected")),
             Opening::ProjectOpen => return Err(blocked("project_open")),
             Opening::ProjectNotSaved => return Err(blocked("project_not_saved")),
             Opening::NotLoaded => {
-                let people = others(here, project.id, project::Request::Presence);
-                if let Some(detail) = people.filter(|people| !people.is_empty()) {
-                    let reason = "in_use";
-                    return Err(State::Blocked { reason, detail });
+                if let Some(who) = in_use(here, project.id) {
+                    return Err(who);
                 }
                 let name = target.map_or(provisional, |project| project.name);
                 return Err(blocked_by("not_loaded", name));
@@ -476,9 +616,23 @@ fn enter(
         // time, one at least sees the other.
         let request = project::Request::Present {
             resolve: Some(resolve.id.clone()),
+            library: None,
         };
         let alone = others(here, project.id, request).is_some_and(|people| people.is_empty());
-        let ready = set_up(here, project, folder, &resolve, template.as_ref(), alone);
+        let setup = Setup {
+            imported: restored.is_some() || adopted.is_some(),
+            first: template
+                .as_ref()
+                .map(settings::of_template)
+                .unwrap_or_default(),
+            keep: kept_folders(alone),
+            library: library::wanted(),
+            project: resolve.id.clone(),
+            provisional: provisional.clone(),
+            name: project.name.clone(),
+            always: Vec::new(),
+        };
+        let ready = set_up(here, project, folder, setup);
         let unchecked = ready.is_none();
         let Ready {
             name,
@@ -498,7 +652,7 @@ fn enter(
             let _ = share(here, project.id, &current);
             remember(&file, &current, true);
         }
-        banc_session::versions::opened(folder, &current.name);
+        versions::opened(folder, &current.name);
         tracing::info!(name: "resolve_project_opened", number = project.id, "project {} opened in Resolve", project.id);
         return Ok(State::Opened {
             name: current.name,
@@ -507,9 +661,56 @@ fn enter(
             refused,
             duplicate,
             kept,
+            restored,
         });
     }
     Err(blocked("resolve_busy"))
+}
+
+/// Who has a project that Resolve did not open. `None` if nobody is known to.
+fn in_use(here: &mut impl Station, project: i64) -> Option<State> {
+    let people = others(here, project, project::Request::Presence);
+    let detail = people.filter(|people| !people.is_empty())?;
+    let reason = "in_use";
+    Some(State::Blocked { reason, detail })
+}
+
+/// Puts an archived project back in the library, from its last version and
+/// under its provisional name. If a project has that name already, an earlier
+/// opening was cut after this: it is the one to open.
+fn bring_back(
+    here: &mut impl Station,
+    folder: &Path,
+    provisional: &str,
+    version: &Version,
+) -> Result<(), State> {
+    let error = |code: String| blocked_by("error", code);
+    let disk = |_: io::Error| error("project_disk".to_owned());
+    let file = folder.join(LOCAL_DIR).join("reopen.drp");
+    match fs::remove_file(&file) {
+        Err(missing) if missing.kind() == io::ErrorKind::NotFound => {}
+        removed => removed.map_err(disk)?,
+    }
+    here.fetch(version.hash, &file)
+        .map_err(|_| blocked("version_not_received"))?;
+    let imported = if Hash::of(&fs::read(&file).map_err(disk)?) == version.hash {
+        here.bridge().import(&Import {
+            library: library::wanted(),
+            file: file.clone(),
+            names: vec![provisional.to_owned()],
+        })
+    } else {
+        let _ = fs::remove_file(&file);
+        return Err(blocked("version_damaged"));
+    };
+    let _ = fs::remove_file(&file);
+    match imported.map_err(|error| failed(&error))? {
+        Imported::Imported { name } if name == provisional => Ok(()),
+        Imported::NoName => Ok(()),
+        Imported::OtherLibrary => Err(blocked("library_not_selected")),
+        // Under a name that Banc did not choose, it could not be found again.
+        Imported::Imported { .. } | Imported::NotImported => Err(blocked("not_imported")),
+    }
 }
 
 /// This machine's turn: what to open, or the right to create it.
@@ -582,7 +783,7 @@ fn forget(file: &Path) {
 /// server is older, or cannot be reached.
 fn others(here: &mut impl Station, project: i64, request: project::Request) -> Option<Vec<String>> {
     let me = here.status()?.enrollment?.machine_id;
-    let Ok(Reply::Presence { present }) = here.server(request) else {
+    let Ok(Reply::Presence { present, .. }) = here.server(request) else {
         return None;
     };
     let mut people: Vec<_> = present
@@ -620,9 +821,7 @@ fn set_up(
     here: &mut impl Station,
     project: &Project,
     folder: &Path,
-    resolve: &ResolveProject,
-    template: Option<&Template>,
-    alone: bool,
+    setup: Setup,
 ) -> Option<Ready> {
     let local = here
         .local_folders()
@@ -631,13 +830,8 @@ fn set_up(
         })
         .ok()?;
     let setup = Setup {
-        library: library::wanted(),
-        project: resolve.id.clone(),
-        provisional: provisional_name(&project.name, &project.uid),
-        name: project.name.clone(),
-        first: template.map(settings::of_template).unwrap_or_default(),
-        always: settings::folders(folder, &local),
-        keep: kept_folders(alone),
+        always: settings::folders(folder, project.layout, &local),
+        ..setup
     };
     let settled = here.bridge().set_up(&setup);
     let Ok(Settled::Done { name, settings }) = settled else {
@@ -667,11 +861,25 @@ fn set_up(
 
 /// This workstation.
 struct Here<'a> {
-    runtime: &'a Runtime,
+    ask: Ask<'a>,
     socket: &'a Path,
     volume: Option<PathBuf>,
     bridge: ScriptBridge,
     started: Instant,
+}
+
+impl<'a> Here<'a> {
+    /// For what synchronizes nothing.
+    fn new(ask: Ask<'a>) -> Result<Self, Blocked> {
+        let bridge = ScriptBridge::new().map_err(|_| why(blocked("bridge_failed")))?;
+        Ok(Self {
+            ask,
+            socket: Path::new(""),
+            volume: None,
+            bridge,
+            started: Instant::now(),
+        })
+    }
 }
 
 /// The lines of `banc-agent project sync`.
@@ -701,6 +909,8 @@ struct Progress {
 struct Report {
     folder: PathBuf,
     issues: Vec<Issue>,
+    #[serde(default)]
+    freed: usize,
 }
 
 #[derive(Deserialize)]
@@ -719,7 +929,7 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
                 say(State::Synchronizing { done, total });
             }
             Ok(Line::Done { report }) => {
-                let folder = report.folder;
+                let (folder, freed) = (report.folder, report.freed);
                 let missing = report
                     .issues
                     .into_iter()
@@ -728,7 +938,11 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
                     .filter(|path| !folder.join(path).exists())
                     .take(MAX_SHOWN)
                     .collect();
-                return Ok(Synced { folder, missing });
+                return Ok(Synced {
+                    folder,
+                    missing,
+                    freed,
+                });
             }
             Ok(Line::Error { code }) => return Err(code),
             Ok(Line::Other) | Err(_) => {}
@@ -737,17 +951,20 @@ fn read_sync(output: impl BufRead, say: &mut dyn FnMut(State)) -> Result<Synced,
     Err("internal".to_owned())
 }
 
-fn refusal(reason: Refusal) -> String {
-    match reason {
-        Refusal::UnknownProject => "project_unknown",
-        _ => "bad_request",
-    }
-    .to_owned()
+/// Reads the choice of [`project::Keep`] made here. The default is not
+/// written, and what cannot be read is no choice.
+fn keeps_nothing(volume: &Path, name: &str) -> bool {
+    let choice = volume.join(name).join(LOCAL_DIR).join(project::KEEP);
+    valid_name(name)
+        && fs::read(choice)
+            .ok()
+            .and_then(|json| serde_json::from_slice::<project::Choice>(&json).ok())
+            .is_some_and(|choice| choice.keep == project::Keep::Nothing)
 }
 
 impl Station for Here<'_> {
     fn status(&mut self) -> Option<AgentStatus> {
-        match self.runtime.block_on(ask(self.socket, &Request::Status)) {
+        match (self.ask)(&Request::Status) {
             Some(Response::Status(status)) => Some(status),
             _ => None,
         }
@@ -756,8 +973,11 @@ impl Station for Here<'_> {
     fn find(&mut self, name: &str) -> Result<Project, String> {
         let mut after = 0;
         loop {
-            let Reply::Projects { projects } = self.server(project::Request::List { after })?
-            else {
+            let request = project::Request::List {
+                after,
+                numbered: true,
+            };
+            let Reply::Projects { projects, .. } = self.server(request)? else {
                 return Err("bad_request".to_owned());
             };
             // Also ends on a server that would repeat itself.
@@ -776,10 +996,10 @@ impl Station for Here<'_> {
 
     fn server(&mut self, request: project::Request) -> Result<Reply, String> {
         let request = Request::Project { request };
-        match self.runtime.block_on(ask(self.socket, &request)) {
+        match (self.ask)(&request) {
             Some(Response::Project {
                 reply: Reply::Refused { reason },
-            }) => Err(refusal(reason)),
+            }) => Err(versions::refused(reason).to_owned()),
             Some(Response::Project { reply }) => Ok(reply),
             Some(Response::Error { code, .. }) => Err(code),
             Some(_) => Err("bad_request".to_owned()),
@@ -787,12 +1007,20 @@ impl Station for Here<'_> {
         }
     }
 
-    fn sync(&mut self, name: &str, say: &mut dyn FnMut(State)) -> Result<Synced, String> {
+    fn sync(
+        &mut self,
+        name: &str,
+        freed: bool,
+        say: &mut dyn FnMut(State),
+    ) -> Result<Synced, String> {
         let mut command = Command::new(agent_program());
         command
             .arg("--socket")
             .arg(self.socket)
             .args(["project", "sync"]);
+        if freed {
+            command.arg("--freed");
+        }
         if let Some(volume) = &self.volume {
             command.arg("--volume").arg(volume);
         }
@@ -809,6 +1037,11 @@ impl Station for Here<'_> {
         };
         let _ = child.wait();
         synced
+    }
+
+    fn is_offloaded(&self, name: &str) -> bool {
+        let volume = self.volume.as_deref();
+        keeps_nothing(volume.unwrap_or(banc_platform::volume::path()), name)
     }
 
     fn resolve_running(&mut self) -> Option<bool> {
@@ -836,6 +1069,10 @@ impl Station for Here<'_> {
 
     fn bridge(&mut self) -> &mut dyn Bridge {
         &mut self.bridge
+    }
+
+    fn fetch(&mut self, hash: Hash, to: &Path) -> Result<(), String> {
+        versions::fetch(&agent_program(), self.socket, hash, to)
     }
 
     fn pause(&mut self, time: Duration) {

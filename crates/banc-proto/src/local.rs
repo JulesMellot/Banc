@@ -8,13 +8,15 @@
 //! enrollment, which only works on a machine without a team, reading the
 //! status, a person saying a manual package is done, and asking the agent to
 //! look for a new version or to install it, which it only does if the
-//! release key signed it.
+//! release key signed it. Resolve's installer is the one of the signed
+//! manifest.
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::keys::Fingerprint;
+use crate::direct::{Outside, Way};
+use crate::keys::{Fingerprint, PublicKey};
 use crate::machine::{Inventory, MachineRole, PersonRole};
 use crate::packages::WorkstationReport;
 
@@ -50,14 +52,27 @@ pub enum Request {
     },
     Fetch {
         hash: crate::hash::Hash,
+        /// A proxy or a media file: it does not wait behind the rushes. An
+        /// older agent does not know.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first: bool,
     },
     /// Passed on to the server, as this machine.
     Project {
         request: crate::project::Request,
     },
-    /// Creates the Banc volume if this machine does not have it yet, and
-    /// answers with its path. The caller does not choose the place.
-    PrepareVolume,
+    /// The Banc volume of this machine, created if it never had one. Answers
+    /// with its path. The caller names a disk at most, never a path. A volume
+    /// that exists stays where it is, and one whose disk is unplugged is an
+    /// error, whatever is asked.
+    PrepareVolume {
+        /// [`Disk::id`], from [`Request::Disks`]. Without it, the preferred
+        /// disk.
+        #[serde(default)]
+        disk: Option<String>,
+        #[serde(default)]
+        create: Creation,
+    },
     /// Holds a file of the volume in place, without a copy, and announces it
     /// to the team. The service opens it itself, only under the volume, and
     /// checks that it has this content. Giving the hash proves that the
@@ -89,6 +104,23 @@ pub enum Request {
         #[serde(default)]
         after: Option<Position>,
     },
+    /// Waits until this machine should offer itself for a render, with
+    /// [`Request::Render`]. Works like [`Request::NextChange`]: the answer
+    /// names no project, and an empty list says that nothing happened.
+    NextRender {
+        #[serde(default)]
+        after: Option<Position>,
+    },
+    /// Waits until this machine may have news. Works like
+    /// [`Request::NextRender`].
+    NextNews {
+        #[serde(default)]
+        after: Option<Position>,
+    },
+    /// The news that the server keeps for this machine, after this one.
+    News {
+        after: i64,
+    },
     /// Whether the depot holds these contents at this very moment. It is
     /// asked for a proof: what the server believes is not enough to format a
     /// card. [`DEPOT_PAGE`] files at most. Answers after `wait_ms`, or
@@ -97,6 +129,165 @@ pub enum Request {
         files: Vec<Content>,
         wait_ms: u64,
     },
+    /// The disks where the Banc volume can be created. None once it exists.
+    Disks,
+    /// Whether this machine could delete these files: a depot is asked for
+    /// a proof that it holds each one. [`RELEASE_PAGE`] files at
+    /// most. Only looks: [`Request::Release`] asks again.
+    CanRelease {
+        files: Vec<ReleaseCheck>,
+        wait_ms: u64,
+    },
+    /// The caller is about to delete this file of the volume. If a depot
+    /// proves at this moment that it holds the same content, the service stops serving it, drops any private copy of this content, and
+    /// has the server withdraw it. It deletes nothing from the volume.
+    /// Answered with one [`Standing`]: anything but [`Standing::Safe`] means
+    /// that the file must stay.
+    Release {
+        file: PlacedFile,
+        size: u64,
+        /// The project's number, and the current revision of the path.
+        project: i64,
+        revision: u32,
+        /// Of the project: whether the file is an original follows from it.
+        #[serde(default)]
+        layout: crate::folders::Layout,
+    },
+    /// Resolve renders: this workstation sends no file to the others for
+    /// this long, [`BUSY_LIMIT`] at most. Said again as long as it lasts, so
+    /// that it ends by itself if the caller does. 0 ends it at once. A depot
+    /// does not listen. Any local user may say it, hence nothing more than
+    /// that.
+    Busy {
+        seconds: u32,
+    },
+    /// The queue of renders, passed on to the server as this machine. The
+    /// service checks the owner's permission on the way: a render for someone
+    /// else never reaches the caller without it.
+    Render {
+        request: crate::render::Request,
+    },
+    /// Whether this machine renders for the others. With `allow`, a person
+    /// at this machine just decided it. Kept here, and nothing the server
+    /// says can change it.
+    RenderConsent {
+        #[serde(default)]
+        allow: Option<bool>,
+    },
+    /// A person wants the version of Resolve that the signed manifest asks
+    /// for, once Resolve is closed. After a failure, tries again. The caller
+    /// says nothing of what is installed.
+    InstallResolve,
+    /// Checks the installer again and answers with its place, for a person
+    /// to open it. Only after the silent installation failed.
+    ResolveInstaller,
+    /// How the sending of proxies and media to the cache of the server goes.
+    /// With `start`, begins it unless it runs: files the depot cannot fetch
+    /// from here directly, or everything if this workstation is about to be
+    /// turned off.
+    FillCache {
+        #[serde(default)]
+        start: Option<CacheFill>,
+    },
+    /// What is left to send before this workstation can be turned off.
+    HandOver,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheFill {
+    /// Only if no depot answers directly.
+    IfNeeded,
+    /// A person is about to turn this workstation off.
+    Everything,
+}
+
+/// Longest time for which one [`Request::Busy`] counts.
+pub const BUSY_LIMIT: Duration = Duration::from_secs(180);
+
+/// Most files in a [`Request::CanRelease`].
+pub const RELEASE_PAGE: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseCheck {
+    pub content: Content,
+    /// Kept for older agents, which wanted another copy besides that of a
+    /// depot. The depot alone is enough now.
+    pub original: bool,
+}
+
+/// What the other copies of a file are worth at this moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Standing {
+    /// A depot proved that it holds it.
+    Safe {
+        /// No other machine proved that it has it, or none was asked: once
+        /// this copy is gone, that of the depot may be the only one.
+        #[serde(default)]
+        alone: bool,
+    },
+    /// No depot has it.
+    NoDepot,
+    /// This depot should have it, and does not answer.
+    DepotSilent { machine: String },
+    /// The proofs were good, but the server refused: another machine gave up
+    /// its copy, or the file changed for the team.
+    Contested,
+    /// Nobody could tell: no connection, not enough time, or an older
+    /// server. Never a reason to delete.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// When a [`Request::PrepareVolume`] without a disk may create the volume.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Creation {
+    /// On the preferred disk. What an older caller asks.
+    #[default]
+    Preferred,
+    /// Only if there is a single disk, so nothing for a person to choose.
+    OnlyDisk,
+    /// Nobody is there to choose.
+    Never,
+}
+
+/// A disk that can hold the Banc volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    /// The same after a restart or on another port. Means nothing outside
+    /// the agent.
+    pub id: String,
+    /// As a person knows it.
+    pub name: String,
+    pub free: u64,
+    pub total: u64,
+    pub internal: bool,
+}
+
+/// Where the Banc volume of this machine stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeState {
+    /// Never created.
+    Absent,
+    Ready,
+    /// Its disk is not connected.
+    Missing,
+    /// From an older or a newer agent.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeStatus {
+    pub state: VolumeState,
+    /// The name of its disk, when Banc knows it.
+    #[serde(default)]
+    pub disk: Option<String>,
 }
 
 /// Most files in a [`Request::AtDepot`]. They fit in one frame.
@@ -203,6 +394,36 @@ pub enum Response {
     AtDepot {
         held: Vec<Option<bool>>,
     },
+    Disks {
+        volume: VolumeState,
+        disks: Vec<Disk>,
+        /// [`Disk::id`] of the one Banc would take.
+        preferred: Option<String>,
+    },
+    /// In the order of the request.
+    Standings {
+        standings: Vec<Standing>,
+    },
+    BusyNoted,
+    Render {
+        reply: crate::render::Reply,
+    },
+    RenderConsent {
+        allowed: bool,
+    },
+    ResolveInstaller {
+        path: std::path::PathBuf,
+    },
+    FillCache {
+        fill: crate::cache::Fill,
+    },
+    HandOver {
+        standing: crate::cache::HandOver,
+    },
+    News {
+        latest: i64,
+        news: Vec<crate::news::News>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +446,53 @@ pub struct AgentStatus {
     /// measures it. `None`: not connected, or an older agent.
     #[serde(default)]
     pub latency_ms: Option<u32>,
+    /// How the open links travel now. `None`: an older agent.
+    #[serde(default)]
+    pub ways: Option<Box<Ways>>,
+    #[serde(default)]
+    pub volume: VolumeStatus,
+}
+
+/// The open links of a machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ways {
+    /// `None`: not connected.
+    pub server: Option<Way>,
+    pub peers: Vec<PeerWay>,
+    /// The tries for a direct path, while a link is relayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tries: Option<Tries>,
+    /// What the server knows of its own way out.
+    #[serde(default)]
+    pub server_outside: Outside,
+}
+
+/// The tries for a direct path since the last thing that gave hope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tries {
+    pub made: usize,
+    pub next_secs: u64,
+}
+
+/// An open link to another machine of the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerWay {
+    pub key: PublicKey,
+    /// Its name in the team. `None`: this machine was not told.
+    pub name: Option<String>,
+    pub purpose: Purpose,
+    #[serde(flatten)]
+    pub way: Way,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Between the Resolves of two workstations.
+    Collaboration,
+    Files,
+    #[serde(other)]
+    Unknown,
 }
 
 /// The tunnel to the team's PostgreSQL.
@@ -246,6 +514,9 @@ pub enum TunnelState {
     ServerUnreachable,
     /// The port is open, but the server cannot reach its database.
     DatabaseUnreachable,
+    /// The library is kept closed while the team changes its version of
+    /// Resolve, or this one is not the version of the library.
+    Held,
     /// From a newer agent.
     #[serde(other)]
     Unknown,
@@ -364,6 +635,22 @@ mod tests {
         };
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["type"], "error");
+    }
+
+    #[test]
+    fn an_older_window_asks_for_the_volume_without_a_disk() {
+        let old = serde_json::json!({ "type": "prepare_volume" });
+        assert_eq!(
+            serde_json::from_value::<Request>(old).unwrap(),
+            Request::PrepareVolume {
+                disk: None,
+                create: Creation::Preferred,
+            }
+        );
+        assert_eq!(
+            serde_json::from_value::<VolumeState>("invented_later".into()).unwrap(),
+            VolumeState::Unknown
+        );
     }
 
     #[test]

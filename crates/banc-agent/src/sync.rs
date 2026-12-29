@@ -19,11 +19,12 @@ use banc_proto::manifest::{
     Manifest, Package, PackageBuild, PackageFile, PackageKind, SignedManifest,
 };
 use banc_proto::packages::{short_error, Answer, Request, WorkstationReport, ALPN, MAX_MANIFEST};
+use banc_proto::switchover::{self, Notice, Standing, Step};
 use iroh::endpoint::{Connection, Endpoint, RecvStream};
 use serde::{Deserialize, Serialize};
 
 use crate::install::{self, InstallError};
-use crate::packages::{self, Action, LocalPackage, LocalState, Machine};
+use crate::packages::{self, Action, Detections, LocalPackage, LocalState, Machine};
 use crate::state::Enrolled;
 use crate::{control as server, lock, Shared};
 
@@ -33,6 +34,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A package that failed is tried again after this time, or with a new
 /// manifest.
 const FAILURE_PAUSE: Duration = Duration::from_secs(3600);
+/// Between two looks at a clock that is late.
+const LONGEST_WAIT: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
@@ -42,6 +45,8 @@ pub enum SyncError {
     FileMissing,
     #[error("the file received does not match the signed manifest")]
     HashMismatch,
+    #[error("not enough free space")]
+    NoSpace,
     #[error("{0}")]
     Install(#[from] InstallError),
     #[error("{0}")]
@@ -51,11 +56,12 @@ pub enum SyncError {
 }
 
 impl SyncError {
-    fn fault(&self) -> &'static str {
+    pub(crate) fn fault(&self) -> &'static str {
         match self {
             Self::Network(_) => "network",
             Self::FileMissing => "missing",
             Self::HashMismatch => "hash_mismatch",
+            Self::NoSpace => "space",
             Self::State(_) => "state",
             Self::Io(_) | Self::Install(InstallError::Io(_)) => "io",
             Self::Install(InstallError::Conflict(_)) => "conflict",
@@ -68,7 +74,7 @@ impl SyncError {
         }
     }
 
-    fn number(&self) -> Option<i32> {
+    pub(crate) fn number(&self) -> Option<i32> {
         match self {
             Self::Io(e) | Self::Install(InstallError::Io(e)) => e.raw_os_error(),
             Self::Install(InstallError::Installer(code)) => Some(*code),
@@ -77,7 +83,7 @@ impl SyncError {
     }
 }
 
-fn network(error: impl std::fmt::Display) -> SyncError {
+pub(crate) fn network(error: impl std::fmt::Display) -> SyncError {
     SyncError::Network(error.to_string())
 }
 
@@ -90,6 +96,9 @@ pub struct Stored {
     pub manifest: Option<SignedManifest>,
     /// What Banc installed here.
     pub local: LocalState,
+    /// The last word of the server on the dated change of the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
 }
 
 impl Stored {
@@ -98,6 +107,7 @@ impl Stored {
             admin_key,
             manifest: None,
             local: LocalState::new(),
+            notice: None,
         }
     }
 
@@ -107,6 +117,7 @@ impl Stored {
         if self.admin_key != admin_key {
             self.admin_key = admin_key;
             self.manifest = None;
+            self.notice = None;
         }
         self
     }
@@ -164,6 +175,10 @@ pub fn accept(stored: &mut Stored, signed: SignedManifest) -> Result<bool, Strin
 #[derive(Default)]
 struct Attempts {
     failures: HashMap<String, (String, Instant)>,
+    /// What the detection rules found last time.
+    found: Detections,
+    /// The date of a change that only this clock holds back.
+    date_in: Option<Duration>,
 }
 
 impl Attempts {
@@ -171,6 +186,14 @@ impl Attempts {
         self.failures
             .get(id)
             .is_some_and(|(_, at)| at.elapsed() < FAILURE_PAUSE)
+    }
+
+    /// Forgets the failure of a package whose place changed since: a person
+    /// may just have removed what was in the way.
+    fn after_look(&mut self, found: &Detections) {
+        let before = std::mem::replace(&mut self.found, found.clone());
+        self.failures
+            .retain(|id, _| found.get(id) == before.get(id));
     }
 
     fn errors(&self) -> HashMap<String, String> {
@@ -184,6 +207,7 @@ impl Attempts {
 /// Runs for as long as the machine is enrolled.
 pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>) {
     let mut attempts = Attempts::default();
+    shared.resolve.reset();
     loop {
         let unfinished = match pass(endpoint, enrolled, shared, &mut attempts).await {
             Ok(unfinished) => unfinished,
@@ -192,23 +216,37 @@ pub async fn run(endpoint: &Endpoint, enrolled: &Enrolled, shared: &Arc<Shared>)
                 true
             }
         };
-        if unfinished {
-            tokio::select! {
+        let retry = unfinished.then_some(shared.package_retry);
+        // The clock may be put right meanwhile.
+        let date = attempts.date_in.map(|date| date.min(LONGEST_WAIT));
+        match retry.into_iter().chain(date).min() {
+            Some(pause) => tokio::select! {
                 () = shared.package_wake.notified() => {}
-                () = tokio::time::sleep(shared.package_retry) => {}
-            }
-        } else {
-            shared.package_wake.notified().await;
+                () = tokio::time::sleep(pause) => {}
+            },
+            None => shared.package_wake.notified().await,
         }
     }
 }
 
-fn this_machine(resolve: Option<&str>) -> Option<Machine<'_>> {
-    Some(Machine {
-        os: Os::from_str(banc_platform::machine::OS).ok()?,
-        arch: banc_platform::machine::ARCH,
-        resolve,
-    })
+/// Looks for the packages that someone else installed. Without a manifest,
+/// nothing is looked for any more.
+async fn detect(
+    manifest: Option<&Manifest>,
+    os: Os,
+    local: &LocalState,
+    shared: &Arc<Shared>,
+) -> Result<Detections, SyncError> {
+    let wanted = manifest
+        .map(|manifest| packages::to_detect(manifest, os, banc_platform::machine::ARCH, local))
+        .unwrap_or_default();
+    if wanted.is_empty() {
+        return Ok(shared.detect.look(wanted));
+    }
+    let shared = shared.clone();
+    tokio::task::spawn_blocking(move || shared.detect.look(wanted))
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()).into())
 }
 
 /// One look at the manifest. Returns whether work remains.
@@ -218,6 +256,8 @@ async fn pass(
     shared: &Arc<Shared>,
     attempts: &mut Attempts,
 ) -> Result<bool, SyncError> {
+    // The installer of Resolve waits for the packages, and they for it.
+    let _turn = shared.resolve.work.lock().await;
     let dir = &shared.state_dir;
     let mut stored = load(dir, enrolled.admin_key)?;
     apply_confirmations(&mut stored, shared);
@@ -248,9 +288,43 @@ async fn pass(
             }
         }
     }
+    let mut manifest = stored.applied();
+    if manifest.as_ref().is_some_and(|m| m.resolve_next.is_some()) {
+        // On a connection of its own: an older server cuts it.
+        match fetch_notice(endpoint, enrolled).await {
+            Ok(notice) => stored.notice = notice,
+            Err(error) => {
+                tracing::info!(name: "manifest_fetch_failed", fault = error.fault(), number = error.number(), "asking about the change of version: {error}");
+            }
+        }
+    } else {
+        stored.notice = None;
+    }
     save(dir, &stored)?;
 
-    let Some(manifest) = stored.applied() else {
+    let installed = shared.inventory().resolve.map(|install| install.version);
+    attempts.date_in = None;
+    let mut standing = None;
+    let mut next = None;
+    if let Some(manifest) = &mut manifest {
+        let found = switchover::in_force(manifest, stored.notice.as_ref(), now());
+        attempts.date_in = found.again_in.map(Duration::from_secs);
+        standing = found.standing;
+        next = found.next;
+        // From here on, the manifest says what counts at this moment.
+        manifest.resolve = found.now;
+    }
+
+    let Ok(os) = Os::from_str(banc_platform::machine::OS) else {
+        return Ok(false);
+    };
+    let found = detect(manifest.as_ref(), os, &stored.local, shared).await?;
+    attempts.after_look(&found);
+    if reachable || manifest.is_some() {
+        let resolve = manifest.as_ref().and_then(|found| found.resolve.clone());
+        shared.resolve.want(resolve, next);
+    }
+    let Some(manifest) = manifest else {
         publish(
             shared,
             WorkstationReport {
@@ -261,13 +335,16 @@ async fn pass(
         return Ok(!reachable);
     };
 
-    let resolve = shared.inventory().resolve.map(|install| install.version);
-    let Some(machine) = this_machine(resolve.as_deref()) else {
-        return Ok(false);
+    let machine = Machine {
+        os,
+        arch: banc_platform::machine::ARCH,
+        resolve: installed.as_deref(),
+        found: &found,
     };
     let report = |stored: &Stored, attempts: &Attempts| {
         let mut report = packages::report(&manifest, machine, &stored.local, &attempts.errors());
         report.refused.clone_from(&refused);
+        report.switchover = standing_of(standing.as_ref(), report.resolve_mismatch, &stored.notice);
         report
     };
     publish(shared, report(&stored, attempts));
@@ -318,7 +395,34 @@ async fn pass(
         .any(|action| !matches!(action, Action::Manual { .. })))
 }
 
-fn publish(shared: &Shared, report: WorkstationReport) {
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+        .unwrap_or_default()
+}
+
+/// What to say of the change. Nothing once it is over for this workstation.
+fn standing_of(
+    standing: Option<&Standing>,
+    mismatch: bool,
+    notice: &Option<Notice>,
+) -> Option<Standing> {
+    let mut standing = standing
+        .filter(|standing| mismatch || standing.step != Step::Done)?
+        .clone();
+    standing.clock_off |= notice
+        .as_ref()
+        .is_some_and(|notice| notice.now.abs_diff(now()) > switchover::CLOCK_SKEW.unsigned_abs());
+    Some(standing)
+}
+
+fn publish(shared: &Shared, mut report: WorkstationReport) {
+    report.resolve_installer = shared.resolve.state();
+    if let Some(standing) = &mut report.switchover {
+        standing.ready = shared.resolve.is_ready();
+    }
     shared.report.send_if_modified(|current| {
         let changed = current.as_ref() != Some(&report);
         *current = Some(report);
@@ -440,7 +544,10 @@ async fn remove(id: &str, stored: &mut Stored, shared: &Arc<Shared>) -> Result<(
     Ok(())
 }
 
-async fn connect(endpoint: &Endpoint, enrolled: &Enrolled) -> Result<Connection, SyncError> {
+pub(crate) async fn connect(
+    endpoint: &Endpoint,
+    enrolled: &Enrolled,
+) -> Result<Connection, SyncError> {
     let addr = server::server_addr(enrolled);
     tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(addr, ALPN))
         .await
@@ -449,7 +556,7 @@ async fn connect(endpoint: &Endpoint, enrolled: &Enrolled) -> Result<Connection,
 }
 
 /// Sends a request. `None` when the server does not have what was asked.
-async fn ask(
+pub(crate) async fn ask(
     connection: &Connection,
     request: &Request,
 ) -> Result<Option<(u64, RecvStream)>, SyncError> {
@@ -480,6 +587,26 @@ async fn fetch_manifest(connection: &Connection) -> Result<Option<SignedManifest
     Ok(Some(serde_json::from_slice(&body)?))
 }
 
+/// The largest word of the server on a change of version.
+const MAX_NOTICE: u64 = 16 * 1024;
+
+async fn fetch_notice(
+    endpoint: &Endpoint,
+    enrolled: &Enrolled,
+) -> Result<Option<Notice>, SyncError> {
+    let connection = connect(endpoint, enrolled).await?;
+    let Some((size, mut recv)) = ask(&connection, &Request::Switchover).await? else {
+        return Ok(None);
+    };
+    if size > MAX_NOTICE {
+        return Err(network("answer too large"));
+    }
+    let mut body = vec![0; usize::try_from(size).map_err(network)?];
+    recv.read_exact(&mut body).await.map_err(network)?;
+    connection.close(0u32.into(), b"done");
+    Ok(Some(serde_json::from_slice(&body)?))
+}
+
 /// Downloads a file. It only gets its real name, which installers rely on,
 /// once its hash matches the signed manifest; anything else is deleted.
 async fn download(
@@ -489,6 +616,7 @@ async fn download(
 ) -> Result<PathBuf, SyncError> {
     let request = Request::File {
         blake3: file.blake3.clone(),
+        from: 0,
     };
     let Some((size, mut recv)) = ask(connection, &request).await? else {
         return Err(SyncError::FileMissing);
@@ -540,6 +668,7 @@ async fn receive(
 #[cfg(test)]
 mod tests {
     use banc_proto::keys::SecretKey;
+    use banc_proto::packages::Found;
 
     use super::*;
 
@@ -551,7 +680,9 @@ mod tests {
         let manifest = Manifest {
             version,
             resolve: None,
+            resolve_next: None,
             packages: Vec::new(),
+            limits: banc_proto::manifest::Limits::default(),
         };
         SignedManifest::sign(&key(seed), &manifest).unwrap()
     }
@@ -626,5 +757,13 @@ mod tests {
             .insert("font".to_owned(), ("broken".to_owned(), Instant::now()));
         assert!(attempts.paused("font"));
         assert_eq!(attempts.errors()["font"], "broken");
+
+        // Until something moves where it goes.
+        let found = |found| Detections::from([("font".to_owned(), found)]);
+        attempts.found = found(Found::OtherVersion);
+        attempts.after_look(&found(Found::OtherVersion));
+        assert!(attempts.paused("font"));
+        attempts.after_look(&found(Found::Missing));
+        assert!(!attempts.paused("font"));
     }
 }

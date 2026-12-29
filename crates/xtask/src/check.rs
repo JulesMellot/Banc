@@ -23,7 +23,7 @@ pub enum Step {
     Tests,
     /// Migrations applied to an empty database, schema compared with schema.sql
     Migrations,
-    /// Frontend: lint, svelte-check, vitest, build
+    /// Frontend: lint, svelte-check, vitest, build, page of the invitations
     Frontend,
     /// The Tauri window (ui/src-tauri): fmt, clippy, tests, cargo deny
     App,
@@ -81,7 +81,15 @@ fn run_step(root: &Path, step: Step, base: &str) -> anyhow::Result<()> {
         }
         Step::CrossClippy => cross_clippy(root),
         Step::Tests => {
-            run(cargo(&["nextest", "run", "--workspace", "--locked"]).current_dir(root))?;
+            // Every failure at once: a run on macOS or Windows is long.
+            run(cargo(&[
+                "nextest",
+                "run",
+                "--workspace",
+                "--locked",
+                "--no-fail-fast",
+            ])
+            .current_dir(root))?;
             run(cargo(&["test", "--workspace", "--doc", "--locked"]).current_dir(root))
         }
         Step::Migrations => {
@@ -103,6 +111,7 @@ fn run_step(root: &Path, step: Step, base: &str) -> anyhow::Result<()> {
                 &["check"],
                 &["test"],
                 &["build"],
+                &["build:invite"],
             ] {
                 run(tool("pnpm").args(args).current_dir(&ui))?;
             }
@@ -148,6 +157,8 @@ fn cross_clippy(root: &Path) -> anyhow::Result<()> {
         .current_dir(root))?;
     let stub = root.join("crates/xtask/stub-cc.sh");
     let mut command = cargo(&["clippy", "--workspace", "--all-targets", "--locked"]);
+    // Only the window uses it, and its workspace is not linted here.
+    command.args(["--features", "banc-platform/clipboard"]);
     // Both reports at once, even if the first target fails.
     command.arg("--keep-going");
     // Set, so that the `cc` crate does not look for Xcode.
@@ -167,7 +178,7 @@ fn cross_clippy(root: &Path) -> anyhow::Result<()> {
 /// build embeds `ui/dist`, so the frontend is built first.
 fn app(root: &Path) -> anyhow::Result<()> {
     let ui = root.join("ui");
-    for args in [&["install", "--frozen-lockfile"][..], &["build"]] {
+    for args in [&["install", "--frozen-lockfile"][..], &["build:window"]] {
         run(tool("pnpm").args(args).current_dir(&ui))?;
     }
     let app = ui.join("src-tauri");

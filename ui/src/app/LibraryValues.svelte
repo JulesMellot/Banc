@@ -1,3 +1,4 @@
+<!-- How to add the shared library in Resolve, by hand. -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
@@ -39,43 +40,44 @@
 {#if error}
   <p role="alert">
     {error}
-    <button onclick={load}>{t('common.retry')}</button>
+    <button class="link" onclick={load}>{t('common.retry')}</button>
   </p>
 {:else if values}
-  <dl>
-    {#each fields as field (field)}
-      <dt>{t(`library.value.${field}`)}</dt>
-      <dd>
-        <code translate="no">{values[field]}</code>
-        <button
-          class="small"
-          aria-label="{t('common.copy')} : {t(`library.value.${field}`)}"
-          onclick={() => copy(field, values![field])}
-        >
-          {copied === field ? t('common.copied') : t('common.copy')}
-        </button>
-      </dd>
-    {/each}
-  </dl>
+  <table>
+    <tbody>
+      {#each fields as field (field)}
+        <tr>
+          <th scope="row">{t(`library.value.${field}`)}</th>
+          <td><code translate="no">{values[field]}</code></td>
+          <td class="n">
+            <button
+              class="link"
+              aria-label="{t('common.copy')} : {t(`library.value.${field}`)}"
+              onclick={() => copy(field, values![field])}
+            >
+              {copied === field ? t('common.copied') : t('common.copy')}
+            </button>
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
 {:else}
-  <p>{t('common.loading')}</p>
+  <p class="muted">{t('common.loading')}</p>
 {/if}
 
 <style>
-  dl {
+  ol {
     display: grid;
-    grid-template-columns: max-content 1fr;
-    align-items: center;
-    gap: 0.5rem 1rem;
+    gap: 4px;
+    margin: 0 0 10px;
+    padding-left: 20px;
   }
-  dd {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin: 0;
-    min-width: 0;
+  table {
+    max-width: 480px;
+    margin-bottom: 8px;
   }
-  code {
-    overflow-wrap: anywhere;
+  th {
+    padding-block: 9px;
   }
 </style>

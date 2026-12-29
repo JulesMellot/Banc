@@ -43,24 +43,10 @@ pub async fn agent_status() -> CommandResult<AgentStatus> {
     status_of(ask(&Request::Status).await?)
 }
 
-/// Joins a team. `link` or `server` and `key`.
+/// Joins a team.
 #[tauri::command]
-pub async fn enroll(
-    link: Option<String>,
-    server: Option<String>,
-    key: Option<String>,
-    name: Option<String>,
-) -> CommandResult<AgentStatus> {
-    let invite = match (link, server, key) {
-        (Some(link), _, _) => InviteInput::Link { link },
-        (None, Some(server), Some(key)) => InviteInput::Key { server, key },
-        _ => {
-            return Err(CommandError::new(
-                "invalid_invite",
-                "a link or a server and a key",
-            ))
-        }
-    };
+pub async fn enroll(link: String, name: Option<String>) -> CommandResult<AgentStatus> {
+    let invite = InviteInput::Link { link };
     let name = name.filter(|name| !name.trim().is_empty());
     status_of(ask(&Request::Enroll { invite, name }).await?)
 }
@@ -81,6 +67,26 @@ pub async fn check_update() -> CommandResult<AgentStatus> {
 #[tauri::command]
 pub async fn install_update() -> CommandResult<AgentStatus> {
     status_of(ask(&Request::InstallUpdate).await?)
+}
+
+/// Installs the version of Resolve that the team requires: a person clicked.
+#[tauri::command]
+pub async fn install_resolve() -> CommandResult<AgentStatus> {
+    status_of(ask(&Request::InstallResolve).await?)
+}
+
+/// Opens the installer of Resolve, which the service has just checked again.
+#[tauri::command]
+pub async fn open_resolve_installer() -> CommandResult<()> {
+    let path = match ask(&Request::ResolveInstaller).await? {
+        Response::ResolveInstaller { path } => path,
+        Response::Error { code, message } => return Err(CommandError { code, message }),
+        _ => return Err(CommandError::new("internal", "unexpected answer")),
+    };
+    tokio::task::spawn_blocking(move || banc_platform::machine::open_installer(&path))
+        .await
+        .map_err(|e| CommandError::new("internal", e))?
+        .map_err(|e| CommandError::new("installer_not_opened", e))
 }
 
 /// Whether the service is registered on this machine, even if it does not
@@ -131,7 +137,7 @@ pub fn agent_binary() -> CommandResult<PathBuf> {
     if let Some(path) = std::env::var_os("BANC_AGENT_BIN") {
         return Ok(PathBuf::from(path));
     }
-    let exe = std::env::current_exe().map_err(|e| CommandError::new("internal", e))?;
+    let exe = banc_platform::process::program().map_err(|e| CommandError::new("internal", e))?;
     let name = format!("banc-agent{}", std::env::consts::EXE_SUFFIX);
     let path = exe
         .parent()
@@ -149,7 +155,7 @@ pub fn session_binary() -> CommandResult<PathBuf> {
     if let Some(path) = std::env::var_os("BANC_SESSION_BIN") {
         return Ok(PathBuf::from(path));
     }
-    let exe = std::env::current_exe().map_err(|e| CommandError::new("internal", e))?;
+    let exe = banc_platform::process::program().map_err(|e| CommandError::new("internal", e))?;
     Ok(exe.with_file_name(format!("banc-session{}", std::env::consts::EXE_SUFFIX)))
 }
 

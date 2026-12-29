@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use rustix::buffer::spare_capacity;
 use rustix::event::kqueue::{kevent, kqueue, Event, EventFilter, EventFlags, ProcessEvents};
@@ -67,9 +68,40 @@ pub(super) fn start_resolve() -> std::io::Result<()> {
         .iter()
         .find(|bundle| std::path::Path::new(bundle).is_dir())
         .ok_or(std::io::ErrorKind::NotFound)?;
-    let status = Command::new("/usr/bin/open")
-        .args(["-a", bundle])
-        .status()?;
+    open(Command::new("/usr/bin/open").args(["-a", bundle]))
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+}
+
+/// `kCGEventSourceStateHIDSystemState`: the keyboard and the mouse
+/// themselves, not the events that programs make.
+const HARDWARE: i32 = 1;
+/// `kCGAnyInputEventType`.
+const ANY_INPUT: u32 = !0;
+
+/// The last input counts for the whole machine: the session on the screen
+/// must be this one, since macOS lets several people stay logged in.
+pub(super) fn unused_for() -> Option<Duration> {
+    use std::os::unix::fs::MetadataExt;
+    let screen = std::fs::metadata("/dev/console").ok()?.uid();
+    if screen != rustix::process::getuid().as_raw() {
+        return None;
+    }
+    // SAFETY: takes two numbers and gives one back. Needs no permission.
+    let seconds = unsafe { CGEventSourceSecondsSinceLastEventType(HARDWARE, ANY_INPUT) };
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
+/// A `.pkg` opens in the system's installer, a disk image in the Finder.
+pub(super) fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
+    open(Command::new("/usr/bin/open").arg(path))
+}
+
+fn open(command: &mut Command) -> std::io::Result<()> {
+    let status = command.status()?;
     if status.success() {
         Ok(())
     } else {

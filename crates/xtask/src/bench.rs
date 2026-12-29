@@ -4,9 +4,10 @@
 //! Two measurements: the agent alone, not enrolled, then the same agent
 //! enrolled and connected to a server with its relay (the `bench_server`
 //! example of `banc-agent`), which is the normal state of a workstation.
-//! Then the session helper (target: 10 MB), connected to that agent. On
-//! Linux it has no tray icon yet, so this is its floor; macOS and Windows
-//! are measured by hand (docs/measurements.md).
+//! Then the session helper (target: 10 MB), connected to that agent, with its
+//! icon on a private D-Bus and a desktop that shows it (the `tray_desktop`
+//! example of `banc-platform`). macOS and Windows are measured by hand
+//! (docs/measurements.md).
 //! The measurement reads `/proc`, so it only runs on Linux for now.
 
 use std::io::{BufRead, BufReader};
@@ -56,7 +57,25 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
     if !Path::new("/proc/self/stat").exists() {
         bail!("idle-bench reads /proc: the measurement only runs on Linux for now");
     }
-    let build = [
+    // Apart, and the programs last: an example turns on what the tests need,
+    // such as the videos of a depot, and a workstation has none of it.
+    let examples = [
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "banc-agent",
+        "--example",
+        "bench_server",
+        "-p",
+        "banc-platform",
+        "--features",
+        "banc-platform/tray",
+        "--example",
+        "tray_desktop",
+    ];
+    run(cargo(&examples).current_dir(root))?;
+    let programs = [
         "build",
         "--release",
         "--locked",
@@ -64,14 +83,12 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
         "banc-agent",
         "--bin",
         "banc-agent",
-        "--example",
-        "bench_server",
         "-p",
         "banc-session",
         "--bin",
         "banc-session",
     ];
-    run(cargo(&build).current_dir(root))?;
+    run(cargo(&programs).current_dir(root))?;
     let ticks_per_second: u64 = output(tool("getconf").arg("CLK_TCK"))?
         .trim()
         .parse()
@@ -137,7 +154,31 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
     let project = work.join("volume/Film/.banc");
     std::fs::create_dir_all(&project)?;
     std::fs::write(project.join("index.json"), "{}")?;
+    let bus = work.join("bus");
+    let address = format!("unix:path={}", bus.display());
+    let daemon = tool("dbus-daemon")
+        .args(["--session", "--nofork", "--nopidfile"])
+        .arg(format!("--address={address}"))
+        .stdin(Stdio::null())
+        .spawn()
+        .context("starting dbus-daemon")?;
+    let daemon = KillOnDrop(daemon);
+    let start = Instant::now();
+    while !bus.exists() {
+        if start.elapsed() > CONNECT_LIMIT {
+            bail!("dbus-daemon does not start");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut desktop = Command::new(root.join("target/release/examples/tray_desktop"))
+        .arg(&bus)
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("starting tray_desktop")?;
+    let shown = desktop.stdout.take().context("tray_desktop output")?;
+    let desktop = KillOnDrop(desktop);
     let session = Command::new(root.join("target/release/banc-session"))
+        .env("DBUS_SESSION_BUS_ADDRESS", &address)
         .arg("--log-dir")
         .arg(work.join("logs"))
         .arg("--socket")
@@ -148,14 +189,21 @@ pub fn idle_bench(root: &Path, seconds: u64) -> anyhow::Result<()> {
         .spawn()
         .context("starting banc-session")?;
     let session = KillOnDrop(session);
-    let measured = measure_period(session.0.id(), "banc-session", seconds, "next to the agent")?;
+    let mut line = String::new();
+    BufReader::new(shown)
+        .read_line(&mut line)
+        .context("waiting for the icon")?;
+    if line.trim() != "shown" {
+        bail!("the session helper showed no icon");
+    }
+    let measured = measure_period(session.0.id(), "banc-session", seconds, "with its icon")?;
     failures.extend(check(
         &measured,
         MAX_SESSION_RSS_KB,
         seconds,
         ticks_per_second,
     ));
-    drop(session);
+    drop((session, desktop, daemon));
     drop(agent);
     drop(server);
 

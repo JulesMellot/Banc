@@ -5,7 +5,7 @@ name: banc-depot
 services:
   depot:
     image: ghcr.io/julesmellot/banc-server:latest-depot
-    # Creating the container again is what updates the depot.
+    # Recreate to refresh the base image. The admin can update the agent in place.
     pull_policy: always
     restart: unless-stopped
     hostname: banc-depot

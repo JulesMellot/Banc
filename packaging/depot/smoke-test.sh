@@ -26,6 +26,7 @@ cleanup() {
   fi
   $compose down -v --timeout 5 >/dev/null 2>&1 || true
   docker rm -f -v "$server" "$caddy" "$source" "$other" >/dev/null 2>&1 || true
+  docker volume rm "$source" "$other" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -54,7 +55,7 @@ docker network create "$net" >/dev/null
 # Its own address, for the direct iroh connections.
 docker run -d --name "$server" --network "$net" -p 127.0.0.1::8080 -e BANC_DOMAIN=banc.test \
   --entrypoint sh "$server_image" \
-  -c 'BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
+  -c 'BANC_ADDRESS_DISCOVERY=off BANC_PUBLIC_IP=$(hostname -i) exec banc-entrypoint' >/dev/null
 docker run -d --name "$caddy" --network "$net" --network-alias banc.test caddy:2-alpine \
   caddy reverse-proxy --from https://banc.test --to "$server:8080" --internal-certs >/dev/null
 api="http://$(docker port "$server" 8080/tcp | head -n 1)/api/v1"
@@ -119,14 +120,38 @@ $compose up -d
 wait_for 60 "the depot does not join" connected depot
 depot banc-agent status | grep -q '"machine_role": "depot"' || fail "joined with another role"
 
+managed() {
+  curl -fsS -H "Cookie: $cookie" "$api/admin/depot-updates" | grep -q '"managed":true'
+}
+wait_for 30 "the supervisor does not report to the admin" managed
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "$json" -d '{"machines":[1],"target":"1.0.0"}' "$api/admin/depot-updates")" = 401 ] ||
+  fail "a visitor could request an update"
+
 # A workstation is the same agent with another invitation.
-station() {
-  docker run -d --name "$1" --network "$net" -v "$work/root.crt:/root.crt:ro" \
-    -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$1" -e BANC_INVITE="$(invite workstation)" \
+# start <name> <invitation> [option of docker run...]
+start() {
+  name=$1
+  link_of=$2
+  shift 2
+  docker run -d --name "$name" --network "$net" -v "$work/root.crt:/root.crt:ro" \
+    -e SSL_CERT_FILE=/root.crt -e BANC_NAME="$name" -e BANC_INVITE="$link_of" "$@" \
     "$depot_image" >/dev/null
+}
+station() {
+  start "$1" "${2:-$(invite workstation)}" -v "$1:/var/lib/banc"
   wait_for 60 "$1 does not join" connected docker exec "$1"
 }
-station "$source"
+# Without a storage, an update would lose the depot: it does not join, and the
+# invitation still works afterwards.
+unused=$(invite workstation)
+start "$source" "$unused"
+refused() {
+  docker logs "$source" 2>&1 | grep -q 'NOT joining'
+}
+wait_for 30 "a volume without a name is accepted" refused
+docker exec "$source" test ! -e /var/lib/banc/agent.json || fail "joined without a storage"
+docker rm -f -v "$source" >/dev/null
+station "$source" "$unused"
 docker logs "$source" 2>&1 | grep -q 'NOT as a depot' || fail "no warning about the wrong role"
 
 # -------------------------------------------------------- a normal, closed box
@@ -141,7 +166,7 @@ depot cat /proc/1/environ | tr '\0' '\n' | grep -q '^BANC_' &&
 secret=$(echo "$link" | sed 's/.*[?&]k=\([^&]*\).*/\1/')
 $compose logs --no-color 2>&1 | grep -Fq "$secret" && fail "the invitation is in the logs"
 depot grep -rFq "$secret" /var/lib/banc/logs && fail "the invitation is in the log files"
-# It does not replace its own program, even when asked.
+# The local workstation command cannot bypass the admin queue.
 update=$(depot banc-agent update || true)
 echo "$update" | grep -q updates_unavailable || fail "the depot can update itself: $update"
 

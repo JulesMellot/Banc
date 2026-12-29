@@ -12,6 +12,7 @@ use std::time::Duration;
 use anyhow::{ensure, Context};
 use banc_blobs::{Hash, Holding, StoreError};
 use banc_proto::diagnostics::item_tag;
+use banc_proto::folders::PROXY;
 use banc_proto::local::{self, PlacedFile, Registration, Request, Response, HELD_PAGE};
 use banc_proto::machine::MachineRole;
 use banc_proto::services::{Reply, Request as Service, MAX_SIZE};
@@ -38,6 +39,22 @@ impl Files {
                 .at_depot(&files, Duration::from_millis(wait_ms))
                 .await
                 .map(|held| Response::AtDepot { held }),
+            Request::CanRelease { files, wait_ms } => self
+                .can_release(&files, Duration::from_millis(wait_ms))
+                .await
+                .map(|standings| Response::Standings { standings }),
+            Request::Release {
+                file,
+                size,
+                project,
+                revision,
+                layout,
+            } => self
+                .release(&file, size, project, (revision, layout))
+                .await
+                .map(|standing| Response::Standings {
+                    standings: vec![standing],
+                }),
             _ => Err(anyhow::anyhow!("unexpected request")),
         };
         answer.unwrap_or_else(|error| {
@@ -68,7 +85,13 @@ impl Files {
         ensure!(self.link.server.borrow().is_some(), "team services offline");
         let hash = file.hash;
         let place = format!("{}/{}", file.project, file.path);
-        let _slot = self.hashing.acquire().await?;
+        // Whatever the layout: a clip in such a folder of a person is small
+        // enough too.
+        let is_proxy = file
+            .path
+            .split('/')
+            .any(|folder| folder.eq_ignore_ascii_case(PROXY));
+        let _slot = self.hashing.of(is_proxy).acquire().await?;
         let checked = match self.store.check_in_place(&place, hash, size).await {
             Ok(Some(checked)) => checked,
             Ok(None) | Err(StoreError::Changed) => return Ok(Registration::Different),

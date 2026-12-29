@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use super::super::Stamp;
 
 const EXTENSION: &str = "jsonl";
+/// See `error.<code>` in the interface.
+const FOLDER_TAKEN: &str = "ingest_folder_taken";
 
 /// What an ingest was asked, and what it is about to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,12 +27,39 @@ pub struct Started {
     pub source: PathBuf,
     pub day: u16,
     pub camera: String,
-    /// In the project: `Rushes/D03/CamA`.
+    /// In the project: `01_RUSHES/D03/CAM_A/CARD_01`.
     pub folder: String,
     pub files: usize,
     pub bytes: u64,
     /// On the card, but not copied: hidden files, links.
     pub left_out: Vec<String>,
+    /// [`Card::mark`](super::plan::Card::mark). Older reports have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Hash>,
+    /// Rushes that are no whole card: nobody is told to format anything.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loose: bool,
+    /// Of a project that was begun without Banc: neither in the list of the
+    /// cards, nor imported into Resolve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
+    /// Among the files, those that the camera made as proxies. Older reports
+    /// do not say it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub proxies: usize,
+    /// The person sends the rushes later, see [`super::later`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rushes_later: bool,
+    /// See [`cameras::Places::unsure`](super::super::cameras::Places::unsure).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlinked: Vec<String>,
+    /// [`Camera::id`](super::super::cameras::Camera::id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+}
+
+fn is_zero(number: &usize) -> bool {
+    *number == 0
 }
 
 /// A file of the card, present and verified in the project.
@@ -42,6 +71,10 @@ pub struct Copied {
     pub hash: Hash,
     /// Of the file in the project, once verified.
     pub stamp: Stamp,
+    /// Its path on the card, when it is not the one it has in the folder: a
+    /// proxy that Banc put beside its original.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// Why an ingest stopped before its end.
@@ -68,13 +101,35 @@ pub enum Line {
         hash: Hash,
         at: i64,
     },
+    /// The person knows that this card is safe, or does not need to.
+    Told {
+        at: i64,
+    },
+    /// The team has this file of the project, before the synchronization
+    /// that follows the copy.
+    Published {
+        path: String,
+        at: i64,
+    },
+    /// A person put the card elsewhere before anyone had it: every path above
+    /// this line changes with it.
+    Moved {
+        folder: String,
+        day: u16,
+        camera: String,
+        at: i64,
+    },
+    /// The rushes held back may leave.
+    Released {
+        at: i64,
+    },
 }
 
 /// A report being written.
 pub struct Journal(File);
 
 impl Journal {
-    pub fn create(folder: &Path, started: &Started) -> io::Result<Self> {
+    pub fn create(folder: &Path, started: &Started) -> io::Result<(Self, PathBuf)> {
         let (day, name) = (started.day, &started.camera);
         for number in 0.. {
             // In order of time once sorted by name.
@@ -85,7 +140,7 @@ impl Journal {
                 file => {
                     let mut journal = Self(file?);
                     journal.add(&Line::Started(started.clone()))?;
-                    return Ok(journal);
+                    return Ok((journal, path));
                 }
             }
         }
@@ -118,9 +173,18 @@ pub struct Ingest {
     pub at_depot: BTreeSet<Hash>,
     /// When the depot last confirmed a file.
     pub confirmed: Option<i64>,
+    pub told: bool,
+    /// The files that left during the copy.
+    pub published: BTreeSet<String>,
+    pub released: bool,
 }
 
 impl Ingest {
+    /// Whether its rushes wait for a person to send them.
+    pub fn is_held(&self) -> bool {
+        self.started.rushes_later && !self.released
+    }
+
     fn read(file: &Path) -> Option<Self> {
         let text = fs::read(file).ok()?;
         let mut lines = text
@@ -137,6 +201,9 @@ impl Ingest {
             stopped: None,
             at_depot: BTreeSet::new(),
             confirmed: None,
+            told: false,
+            published: BTreeSet::new(),
+            released: false,
         };
         for line in lines {
             match line {
@@ -148,6 +215,17 @@ impl Ingest {
                     ingest.at_depot.insert(hash);
                     ingest.confirmed = ingest.confirmed.max(Some(at));
                 }
+                Line::Told { .. } => ingest.told = true,
+                Line::Published { path, .. } => {
+                    ingest.published.insert(path);
+                }
+                Line::Moved {
+                    folder,
+                    day,
+                    camera,
+                    ..
+                } => ingest.move_to(folder, day, camera),
+                Line::Released { .. } => ingest.released = true,
             }
         }
         // A damaged line in the middle must not make a card look complete.
@@ -157,22 +235,64 @@ impl Ingest {
         Some(ingest)
     }
 
+    fn move_to(&mut self, folder: String, day: u16, camera: String) {
+        let before = std::mem::replace(&mut self.started.folder, folder);
+        for file in &mut self.files {
+            if let Some(rest) = file.path.strip_prefix(&before) {
+                file.path = format!("{}{rest}", self.started.folder);
+            }
+        }
+        (self.started.day, self.started.camera) = (day, camera);
+    }
+
+    /// Stops a copy whose folder another workstation filled with another card
+    /// at the same time: the team has another content at one of its places.
+    pub fn find_dispute(&mut self, team: impl Fn(&str) -> Option<Hash>) {
+        let lost = |file: &&Copied| team(&file.path).is_some_and(|hash| hash != file.hash);
+        if let Some(file) = self.files.iter().find(lost) {
+            self.stopped = Some(Stopped {
+                code: FOLDER_TAKEN.to_owned(),
+                path: file.path.clone(),
+                message: "another workstation gave this folder to another card".to_owned(),
+            });
+        }
+    }
+
+    pub fn is_disputed(&self) -> bool {
+        let stopped = self.stopped.as_ref();
+        stopped.is_some_and(|stopped| stopped.code == FOLDER_TAKEN)
+    }
+
     /// Whether `later` is the same card, copied whole. Cards are often
     /// plugged in at the same place and have small files in common: one that
-    /// was not copied whole must stay in sight.
+    /// was not copied whole must stay in sight. After a dispute, the card
+    /// goes to another folder.
     pub fn is_covered_by(&self, later: &Self) -> bool {
         let (this, then) = (&self.started, &later.started);
         if later.complete.is_none()
-            || (&this.source, &this.folder) != (&then.source, &then.folder)
+            // What is said of loose files is not said of a card.
+            || (then.loose && !this.loose)
+            || this.source != then.source
+            || (this.folder != then.folder && !self.is_disputed())
             || this.files > then.files
             || this.bytes > then.bytes
         {
             return false;
         }
-        let there: BTreeSet<_> = later.files.iter().map(|f| (&f.path, f.hash)).collect();
-        self.files
-            .iter()
-            .all(|file| there.contains(&(&file.path, file.hash)))
+        let there: BTreeSet<_> = later.on_card().collect();
+        self.on_card().all(|file| there.contains(&file))
+    }
+}
+
+impl Ingest {
+    /// The files copied, by their path on the card.
+    pub fn on_card(&self) -> impl Iterator<Item = (&str, Hash)> {
+        let start = self.started.folder.len() + 1;
+        let files = self.files.iter();
+        files.filter_map(move |file| {
+            let path = file.source.as_deref().or(file.path.get(start..))?;
+            Some((path, file.hash))
+        })
     }
 }
 

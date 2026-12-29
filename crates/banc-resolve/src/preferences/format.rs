@@ -2,7 +2,9 @@
 //! are not what Banc expects. Nothing here touches the disk.
 //!
 //! The format is the one of `docs/prototypes/p1/preferences.md`. Resolve
-//! does not document it, so any surprise is a refusal. Lines are bytes: a
+//! does not document it, so any surprise in what Banc reads or changes is a
+//! refusal. A line that is something else stays as it is, where it is: Resolve
+//! writes some that are not settings, such as a path alone. Lines are bytes: a
 //! path in them may not be UTF-8.
 
 use std::collections::BTreeMap;
@@ -118,7 +120,7 @@ pub fn config(system: System, content: &[u8]) -> Result<Vec<u8>, FormatError> {
             }
             set_scripting(&mut lines, scripting)?;
             let key = format!("{FS}{number}.MappedRoot");
-            lines.set_paths(fields["Root"], root, fields.get("MappedRoot"), &key, mapped);
+            lines.set_paths(fields["Root"], root, fields.get("MappedRoot"), &key, mapped)?;
         }
         None => {
             // The new entry looks like the first real folder of the list.
@@ -169,7 +171,7 @@ pub fn config(system: System, content: &[u8]) -> Result<Vec<u8>, FormatError> {
             if let Some(line) = count_line {
                 lines.set(line, number.to_string().as_bytes());
             }
-            lines.insert_after(last, block);
+            lines.insert_after(last, block)?;
         }
     }
     if scripting.is_none() {
@@ -178,7 +180,7 @@ pub fn config(system: System, content: &[u8]) -> Result<Vec<u8>, FormatError> {
             .filter(|(_, key)| key.starts_with("System."))
             .map(|(index, _)| index)
             .last();
-        lines.insert_after(last, vec![setting(SCRIPTING, b"1")]);
+        lines.insert_after(last, vec![setting(SCRIPTING, b"1")])?;
     }
     Ok(lines.into_bytes())
 }
@@ -244,7 +246,7 @@ pub fn volumes(system: System, content: &[u8]) -> Result<Vec<u8>, FormatError> {
                 entries.get(&("MappedMount", number)),
                 &key,
                 mapped,
-            );
+            )?;
         }
         None => {
             let number = count + 1;
@@ -260,7 +262,7 @@ pub fn volumes(system: System, content: &[u8]) -> Result<Vec<u8>, FormatError> {
             if let Some(line) = count_line {
                 lines.set(line, number.to_string().as_bytes());
             }
-            lines.insert_after(last, block);
+            lines.insert_after(last, block)?;
         }
     }
     Ok(lines.into_bytes())
@@ -328,18 +330,35 @@ fn setting(key: &str, value: &[u8]) -> Vec<u8> {
     [key.as_bytes(), b" = ", value].concat()
 }
 
-/// Lines of `key = value`, cut at each line feed. Joined again, they give
-/// the same bytes.
+/// Lines cut at each line feed: settings, and others that Resolve writes too,
+/// such as a path alone. Joined again, they give the same bytes.
 struct Lines(Vec<Vec<u8>>);
+
+/// Whether a line that is not a setting looks like one that Banc writes or
+/// reads, in a form that it does not know. Such a line is not left aside:
+/// Resolve could read it as the setting.
+fn is_suspect(line: &[u8]) -> bool {
+    let line = line.trim_ascii_start().to_ascii_lowercase();
+    // The end of `System.Scripting.Mode`, `Site.1.FS.` and `IoFsNum`.
+    let ours: [&[u8]; 3] = [b"scripting.mode", b".fs.", b"iofs"];
+    let equal = line.iter().position(|&b| b == b'=' || b == b':');
+    let key = &line[..equal.unwrap_or(line.len())];
+    let is_path = matches!(line.first(), Some(b'/' | b'\\')) || line.get(1..2) == Some(b":");
+    !is_path
+        && ours
+            .iter()
+            .any(|name| key.windows(name.len()).any(|part| part == *name))
+}
 
 impl Lines {
     fn parse(content: &[u8]) -> Result<Self, FormatError> {
-        if content.contains(&b'\r') || content.contains(&0) {
+        let marked = content.starts_with(b"\xef\xbb\xbf");
+        if marked || content.contains(&b'\r') || content.contains(&0) {
             return unknown("not a text file with simple line feeds");
         }
         let lines: Vec<Vec<u8>> = content.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
         for (index, line) in lines.iter().enumerate() {
-            if !line.is_empty() && split(line).is_none() {
+            if split(line).is_none() && is_suspect(line) {
                 return unknown(format!("line {}", index + 1));
             }
         }
@@ -393,10 +412,13 @@ impl Lines {
         mapped_line: Option<&usize>,
         mapped_key: &str,
         mapped: &str,
-    ) {
+    ) -> Result<(), FormatError> {
         self.set(root_line, root.as_bytes());
         match mapped_line {
-            Some(&line) => self.set(line, mapped.as_bytes()),
+            Some(&line) => {
+                self.set(line, mapped.as_bytes());
+                Ok(())
+            }
             None => self.insert_after(
                 Some(root_line),
                 vec![setting(mapped_key, mapped.as_bytes())],
@@ -404,15 +426,20 @@ impl Lines {
         }
     }
 
-    /// Adds lines after `line`, or at the end of the file.
-    fn insert_after(&mut self, line: Option<usize>, new: Vec<Vec<u8>>) {
-        let at = match line {
-            Some(line) => line + 1,
-            // What follows the last line feed is an empty line.
-            None if self.0.last().is_some_and(Vec::is_empty) => self.0.len() - 1,
-            None => self.0.len(),
-        };
+    /// Adds settings after `line`, or after the last setting: what follows
+    /// that one, up to the end of the file, may be a list of its own. A line
+    /// that is not a setting may belong to the one just before it: nothing
+    /// goes in between.
+    fn insert_after(&mut self, line: Option<usize>, new: Vec<Vec<u8>>) -> Result<(), FormatError> {
+        let last = self.keys().map(|(index, _)| index).last();
+        let at = line.or(last).map_or(0, |line| line + 1);
+        if let Some(next) = self.0.get(at) {
+            if !next.is_empty() && split(next).is_none() {
+                return unknown(format!("line {} follows a setting", at + 1));
+            }
+        }
         self.0.splice(at..at, new);
+        Ok(())
     }
 
     fn into_bytes(self) -> Vec<u8> {
@@ -535,9 +562,108 @@ Site.1.FS.3.BrightClip = 0
         }
         refused_config(&MAC_CONFIG.replace('\n', "\r\n"));
         refused_volumes(&MAC_VOLUMES.replace('\n', "\r\n"));
-        // A line that is not a setting, far from what Banc reads.
-        refused_config(&format!("{MAC_CONFIG}free text\n"));
-        refused_volumes(&format!("{MAC_VOLUMES}free text\n"));
+        let mut marked = b"\xef\xbb\xbf".to_vec();
+        marked.extend(MAC_CONFIG.as_bytes());
+        assert!(config(System::MacOs, &marked).is_err());
+        // Settings of Banc in a form that is not known.
+        for line in [
+            "Site.1.FS.3.Root=/x",
+            "Site.1.FS.3.Root: /x",
+            " Site.1.FS.3.Root = /x",
+            "site.1.fs.count =3",
+            "System.Scripting.Mode=1",
+            "System.Scripting.Mode",
+            "[Site.1.FS.3]",
+        ] {
+            refused_config(&format!("{MAC_CONFIG}{line}\n"));
+        }
+        refused_volumes(&format!("{MAC_VOLUMES}IoFsMount_2=/x\n"));
+    }
+
+    /// The shape of the file of a PC with Resolve 21.1: 174 lines with the
+    /// empty one that ends it, 40 empty ones, and a path alone near the end.
+    fn pc_file() -> String {
+        let mut lines: Vec<String> = PC_CONFIG.lines().map(str::to_owned).collect();
+        lines.retain(|line| !line.contains("Scripting"));
+        lines.push("System.Scripting.Mode = 0".to_owned());
+        let numbers = 90 - lines.iter().filter(|line| ends_with_number(line)).count();
+        lines.extend((0..numbers).map(|n| format!("Site.1.Number.{n} = {n}")));
+        lines.extend((0..4).map(|n| format!("UI.Empty.{n} = ")));
+        lines.extend((0..4).map(|n| format!("UI.Folder.{n} = C:\\Users\\someone\\Vidéos {n}")));
+        let texts = 133 - lines.len() - 1;
+        lines.extend((0..texts).map(|n| format!("UI.Text.{n} = some text, {n}")));
+        // Empty lines between the groups.
+        for n in 0..38 {
+            lines.insert(12 + n * 4, String::new());
+        }
+        lines.push("CrashReport.AutoSend = 1".to_owned());
+        lines.extend(["", "//server/share", "", ""].map(str::to_owned));
+        lines.join("\n")
+    }
+
+    fn ends_with_number(line: &str) -> bool {
+        line.rsplit_once(" = ")
+            .is_some_and(|(_, value)| value.parse::<u32>().is_ok())
+    }
+
+    #[test]
+    fn the_file_of_a_real_pc() {
+        let text = pc_file();
+        let lines: Vec<&str> = text.split('\n').collect();
+        // As counted there, the end of the last line apart.
+        assert_eq!(lines.len() - 1, 174);
+        assert_eq!(lines[172], "//server/share");
+        assert_eq!(lines[..174].iter().filter(|l| l.is_empty()).count(), 40);
+        assert_eq!(lines.iter().filter(|l| ends_with_number(l)).count(), 91);
+        assert_eq!(lines.iter().filter(|l| l.ends_with(" = ")).count(), 5);
+
+        let edited = edit_config(System::Windows, &text);
+        let expected = text
+            .replace("Count = 2", "Count = 3")
+            .replace("Mode = 0", "Mode = 1")
+            .replace(
+                "Site.1.FS.2.Root = ResolveVirtual\n",
+                &format!("Site.1.FS.2.Root = ResolveVirtual\n{PC_BLOCK}"),
+            );
+        assert_eq!(edited, expected);
+        assert_eq!(edit_config(System::Windows, &edited), edited);
+    }
+
+    #[test]
+    fn lines_that_are_not_settings_stay_where_they_are() {
+        for others in [
+            "",
+            "//server/share\n",
+            "//server/share\n//server/my share = 2\n",
+            "\\\\server\\share\nD:\\Rushes\n/Volumes/Other.fs.1\n",
+            "\n\n/Volumes/A\n\nfree text\n",
+            "/Volumes/no line feed",
+        ] {
+            let end = format!("\n{others}");
+            let edited = edit_config(System::MacOs, &format!("{MAC_CONFIG}{end}"));
+            assert_eq!(edited, edit_config(System::MacOs, MAC_CONFIG) + &end);
+            let edited = edit_volumes(System::MacOs, &format!("{MAC_VOLUMES}{end}"));
+            assert_eq!(edited, edit_volumes(System::MacOs, MAC_VOLUMES) + &end);
+        }
+        // Nothing to put the scripting next to: before the list, not in it.
+        let bare = MAC_CONFIG
+            .replace("System.Scripting.Mode = 0\n", "")
+            .replace("System.Memory", "Memory");
+        let edited = edit_config(System::MacOs, &format!("{bare}\n//server/share\n"));
+        assert!(
+            edited.ends_with("UI.Language = fr\nSystem.Scripting.Mode = 1\n\n//server/share\n"),
+            "{edited}"
+        );
+    }
+
+    #[test]
+    fn nothing_goes_between_a_setting_and_a_line_that_may_be_its_own() {
+        refused_config(&MAC_CONFIG.replace("System.Memory", "//server/share\nSystem.Memory"));
+        refused_volumes(&MAC_VOLUMES.replace("Other = 3", "//server/share"));
+        // Already right: nothing to add there, so nothing to doubt.
+        let right = edit_config(System::MacOs, MAC_CONFIG);
+        let right = right.replace("System.Memory", "//server/share\nSystem.Memory");
+        assert_eq!(edit_config(System::MacOs, &right), right);
     }
 
     #[test]
