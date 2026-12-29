@@ -32,6 +32,7 @@
     onChanged,
     onFree,
     onGo,
+    onReplay,
   }: {
     banc: Commands;
     setup: Setup;
@@ -46,6 +47,7 @@
     onChanged: (next: AgentStatus) => void;
     onFree: (project: Project) => void;
     onGo: (screen: Screen) => void;
+    onReplay: () => void;
   } = $props();
 
   const status = $derived(setup.status);
@@ -157,6 +159,14 @@
       <button class="link" onclick={() => onGo({ name: 'key' })}>{t('adminkey.title')}</button>
     </div>
   </Row>
+  {#if status.enrollment?.person_role === 'admin'}
+    <Row title={t('replay.title')}>
+      <p>{t('replay.text')}</p>
+      {#snippet action()}
+        <button class="link" onclick={onReplay}>{t('replay.action')}</button>
+      {/snippet}
+    </Row>
+  {/if}
   <Row title={t('workstation.about')}>
     <p>{status.enrollment?.name}</p>
     {#snippet action()}

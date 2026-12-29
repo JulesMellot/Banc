@@ -26,6 +26,8 @@ Dans cet ordre. Il vous faut un serveur, un nom de domaine et un NAS qui fait to
 
 Dans **Équipe**, cliquez sur **Inviter quelqu'un**. Donnez le nom, le rôle et la machine, puis cliquez sur **Créer l'invitation**. Copiez le lien tout de suite : il ne s'affiche qu'une fois. Il sert à une seule machine, pendant 7 jours. Il ouvre une page qui aide la personne à installer Banc puis à rejoindre l'équipe. Il doit commencer par `https://julesmellot.github.io/Banc/`. S'il commence par `banc://`, la page ne répondait pas : la personne doit installer Banc avant de cliquer.
 
+Pour voir ce que cette personne verra, ouvrez **Ce poste** dans Banc : sur la ligne **Premier lancement**, cliquez sur **Revoir**. C'est une démonstration, rien ne change sur votre poste. **Passer** la quitte à tout moment.
+
 - **Monteur** et **Étalonneur** ont presque les mêmes droits. L'étalonneur ne peut pas retirer un fichier d'un projet.
 - **Administrateur** permet en plus d'annuler les rendus des autres. Ce rôle ne donne ni accès à l'administration web, ni la clé.
 - Une **Machine de rendu** passe avant les autres postes pour les rendus. Il faut aussi y cocher **Faire aussi les rendus des autres quand personne n'utilise ce poste**, dans **Rendus**, fermer Resolve et laisser une session ouverte.

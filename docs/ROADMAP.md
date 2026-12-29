@@ -627,7 +627,8 @@ The invitation and export pages ship only their own texts. The guides stay in Fr
 ### 8.30 See the first launch again
 
 - **Asked by the user** (2026-12-29): the admin can play the opening again in the window.
-- **To build**: a line in **Ce poste** for the role of admin. It plays the whole first launch with invented answers, says that it is a demonstration, and can be left at any moment. It changes nothing on the workstation and asks nothing to the server.
+- **Built**: [a line in **Ce poste**](workstation.md#joining-a-team) for the role of admin. It plays the whole first launch with invented answers, says that it is a demonstration, and can be left at any moment. It changes nothing on the workstation and asks nothing to the server.
+- **Seen**: Chromium, with a simulated agent.
 
 ## 6. Progress
 
@@ -696,7 +697,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.27 Several languages
 - [ ] 8.28 What the camera wrote in its clips
 - [ ] 8.29 A window for the camera assistant
-- [ ] 8.30 See the first launch again
+- [x] 8.30 See the first launch again
 
 ## 7. What only a person can do
 
