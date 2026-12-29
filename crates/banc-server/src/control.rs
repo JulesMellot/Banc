@@ -240,12 +240,11 @@ async fn serve(state: &AppState, connection: Connection) {
     };
 
     // Before the welcome: what changes from now on is announced.
-    let manifests = state.manifest_version.subscribe();
     let projects = state.connections.projects.subscribe();
     let seen = projects.borrow().latest();
     let news = state.connections.news.subscribe();
     let called = news.borrow().count();
-    let library = state.library.as_ref().map(Library::subscribe);
+    let notices = Notices::subscribe(state);
     match handshake(state, &connection, &machine).await {
         Ok((send, mut recv)) => {
             {
@@ -260,7 +259,7 @@ async fn serve(state: &AppState, connection: Connection) {
             tracing::info!(name: "connected", machine = machine.id, name = %machine.name, "machine connected");
             let end = tokio::select! {
                 end = follow(state, &mut recv, machine.id) => end,
-                () = announce(send, manifests, library, state, &machine, (projects, seen), (news, called)) => End::Closed,
+                () = announce(send, notices, state, &machine, (projects, seen), (news, called)) => End::Closed,
                 () = crate::catalog::serve(state, &connection) => End::Closed,
             };
             state.connections.unregister(&key, connection.stable_id());
@@ -330,11 +329,46 @@ async fn handshake(
     Ok((send, recv))
 }
 
+/// What a machine is told of. A subscription only tells what comes after it, so
+/// all of them start before the welcome: a machine that was welcomed misses
+/// nothing.
+struct Notices {
+    manifests: watch::Receiver<u64>,
+    library: Option<watch::Receiver<bool>>,
+    catalog: watch::Receiver<()>,
+    permissions: watch::Receiver<()>,
+    renders: watch::Receiver<()>,
+    backups: watch::Receiver<()>,
+    erasures: watch::Receiver<()>,
+    switchover: watch::Receiver<()>,
+    collaborators: watch::Receiver<()>,
+    outside: watch::Receiver<Outside>,
+    gathering: watch::Receiver<u64>,
+}
+
+impl Notices {
+    fn subscribe(state: &AppState) -> Self {
+        let registry = &state.connections;
+        Self {
+            manifests: state.manifest_version.subscribe(),
+            library: state.library.as_ref().map(Library::subscribe),
+            catalog: registry.catalog.subscribe(),
+            permissions: registry.permissions.subscribe(),
+            renders: registry.renders.subscribe(),
+            backups: registry.backups.subscribe(),
+            erasures: registry.erasures.subscribe(),
+            switchover: registry.switchover.subscribe(),
+            collaborators: state.collaborators.subscribe(),
+            outside: registry.discovery.subscribe(),
+            gathering: registry.discovery.gathering(),
+        }
+    }
+}
+
 /// Only notices. Each independent request travels on its own stream.
 async fn announce(
     mut send: SendStream,
-    mut manifests: watch::Receiver<u64>,
-    mut library: Option<watch::Receiver<bool>>,
+    notices: Notices,
     state: &AppState,
     machine: &store::MachineRow,
     (mut projects, mut seen): (watch::Receiver<ProjectChanges>, u64),
@@ -347,16 +381,20 @@ async fn announce(
     let mut persons = registry.persons.subscribe();
     persons.mark_changed();
     let mut quiet_until = Instant::now();
-    let mut catalog = registry.catalog.subscribe();
-    let mut permissions = registry.permissions.subscribe();
-    let mut renders = registry.renders.subscribe();
-    let mut backups = registry.backups.subscribe();
-    let mut erasures = registry.erasures.subscribe();
-    let mut switchover = registry.switchover.subscribe();
-    let mut collaborators = state.collaborators.subscribe();
-    let mut outside = registry.discovery.subscribe();
+    let Notices {
+        mut manifests,
+        mut library,
+        mut catalog,
+        mut permissions,
+        mut renders,
+        mut backups,
+        mut erasures,
+        mut switchover,
+        mut collaborators,
+        mut outside,
+        mut gathering,
+    } = notices;
     outside.mark_changed();
-    let mut gathering = registry.discovery.gathering();
     loop {
         let notice = tokio::select! {
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
