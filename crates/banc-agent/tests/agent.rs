@@ -490,6 +490,13 @@ async fn the_role_of_a_person_changes_without_a_new_connection() {
     };
     // The same connection: a new one would start from zero.
     assert!(since(after) >= since(before));
+    // The status says it before the file is written.
+    for _ in 0..200 {
+        if file()["person_role"] == "colorist" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(file()["person_role"], "colorist");
     assert_eq!(file().get("person_role_exact"), None);
 
