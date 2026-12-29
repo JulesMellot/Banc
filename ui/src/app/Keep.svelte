@@ -55,7 +55,12 @@
 
 {#if media !== null && (archived ? here > 0 || working : true)}
   <section aria-labelledby={id}>
-    {#if archived}
+    {#if !archived && media.arrives === false}
+      <div class="line">
+        <h2 {id}>{t('keep.title')}</h2>
+        <span class="muted">{t('keep.camera')}</span>
+      </div>
+    {:else if archived}
       <div class="line">
         <h2 {id}>{t('keep.title')}</h2>
         <span class="muted">{t('keep.archived', { size: fileSize(here) })}</span>

@@ -6,6 +6,7 @@
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
   import { todo, type Setup } from '../lib/todo';
+  import { ring, rings, setRings } from './bell';
   import DiskChoice from './DiskChoice.svelte';
   import type { Screen } from './Nav.svelte';
   import type { Projects } from './projects.svelte';
@@ -28,9 +29,11 @@
     settings,
     library,
     works,
+    camera,
     signs,
     onChanged,
     onFree,
+    onFreeCards,
     onGo,
     onReplay,
   }: {
@@ -43,9 +46,13 @@
     settings: Settings;
     library: Library;
     works: boolean;
+    /** A camera assistant: nothing of Resolve is asked for. */
+    camera: boolean;
     signs: boolean;
     onChanged: (next: AgentStatus) => void;
     onFree: (project: Project) => void;
+    /** The cards of the shoot, all in one place. */
+    onFreeCards: () => void;
     onGo: (screen: Screen) => void;
     onReplay: () => void;
   } = $props();
@@ -58,7 +65,16 @@
   const here = $derived(
     (projects.list ?? []).filter((project) => !project.erased && projects.isHere(project)),
   );
+  const edits = $derived(works && !camera);
+  let sounds = $state(rings());
   const volume = $derived(status.volume?.state ?? 'unknown');
+
+  function toggleSound() {
+    sounds = !sounds;
+    setRings(sounds);
+    // Heard at once: how loud it is depends on the computer.
+    ring();
+  }
 </script>
 
 <h1>{t('window.station')}</h1>
@@ -97,7 +113,7 @@
   </p>
 {/if}
 <div class="rows">
-  {#if works && !left.includes('resolve')}{@render resolveRow()}{/if}
+  {#if edits && !left.includes('resolve')}{@render resolveRow()}{/if}
   {#if !left.includes('packages')}{@render packagesRow()}{/if}
   {#if works && !left.includes('disk')}
     <Row title={t('workstation.disk')}>
@@ -114,7 +130,9 @@
         <p class="muted">{t('workstation.disk_none')}</p>
       {/if}
       {#snippet action()}
-        {#if here.length > 0 && volume === 'ready'}
+        {#if camera && volume === 'ready'}
+          <button class="link" onclick={onFreeCards}>{t('workstation.free')}</button>
+        {:else if here.length > 0 && volume === 'ready'}
           <button class="link" onclick={() => (choosing = !choosing)} aria-expanded={choosing}>
             {t('workstation.free')}
           </button>
@@ -139,10 +157,20 @@
       {/snippet}
     </Row>
   {/if}
+  {#if camera}
+    <Row title={t('today.bell')}>
+      <p>{t(sounds ? 'today.bell.on' : 'today.bell.off')}</p>
+      {#snippet action()}
+        <button class="link" onclick={toggleSound}>
+          {t(sounds ? 'today.bell.mute' : 'today.bell.unmute')}
+        </button>
+      {/snippet}
+    </Row>
+  {/if}
   <StationBanc {banc} {status} {appVersion} {onChanged} />
   {#if works}
-    {#if !left.includes('settings')}{@render settingsRow()}{/if}
-    {#if !left.includes('library')}{@render libraryRow()}{/if}
+    {#if edits && !left.includes('settings')}{@render settingsRow()}{/if}
+    {#if edits && !left.includes('library')}{@render libraryRow()}{/if}
     {#if (projects.list ?? []).length > 0}<StationLeave {banc} {projects} />{/if}
   {/if}
   <Row title={t('language.label')}><Language /></Row>

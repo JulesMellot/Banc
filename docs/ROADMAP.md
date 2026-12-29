@@ -23,7 +23,7 @@ What was built and what is left, cut into lots that can each be given to one AI 
 | Terminal | The command `banc` on every machine, brought by the installation and by the update: status, doctor, projects, cards, logs, and a report to send for help (8.5) | Tried for real on Linux only; the update to it on macOS and Windows runs in the full CI |
 | Window | Redesigned, like the web admin (8.4): one project at a time, its media as the tracks of a timeline, one plain answer per camera card, and everything about the computer in one place ([its design](../ui/DESIGN.md)) | Never used by a real editor |
 | Diagnostics | Team journal and JSON export | |
-| Guides | One page for [editors](guides/monteur.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
+| Guides | One page for [editors](guides/monteur.md), one for [camera assistants](guides/assistant-camera.md) and one for the [admin](guides/administrateur.md), in French, with their button names checked against the interface (8.3) | Never followed by a real editor |
 | Resolve bridge | Reads the library, project, clips and timeline of the shared database, self-test (#44); creates, opens and sets up projects from the window (#58); exports and imports versions (4.5); lists the files of the current timeline (4.7); replaces the file of a clip, compares every timeline and goes back on a difference (4.6); imports rushes, renders and links proxies without touching the person's queue and settings (4.8) | Only the self-test has run on a real Resolve (8.10, 8.11). A save of Resolve that fails on a Mac far from its library is not explained |
 | Resolve's preferences | Banc volume with its Mapped Mount, and local scripting, set with Resolve closed (#51) | Read on a real Mac and PC (8.12), not written there yet; guided by hand on Linux |
 | Collaboration | PostgreSQL with hourly backups, off by default (#46); tunnel from the workstation (#48); joining the library from the window (#56); who has a project open, slow or cut link, folders of a Mac and a PC (5.4); change of the version of Resolve at a signed date, after a backup confirmed by the depot (5.5); the Resolves of a project connected to each other (8.13) | Never run on a real Resolve, nor a real upgrade of the library; collaboration mode is turned on by hand |
@@ -621,6 +621,7 @@ The invitation and export pages ship only their own texts. The guides stay in Fr
   - Find a clip and look at it (8.28), mark it as good and write a note that the editor gets with the clip in Resolve.
   - The report of the day: cards, clips, lengths, sizes, copies, notes. To print or to send as a file.
   - Free the space of a card once the NAS has proved it, with the rule of [freeing space](projects.md#freeing-space).
+- **Built so far**: [the role](server.md#the-role-of-a-person), and [the page of the day](ingest.md#on-the-workstation-of-a-camera-assistant), with the button that finds the cards by itself, the speed and the time left, the room counted in cards, the sound and the theme for full sun. The notes, the report and the clips come next.
 - **Rules**: "Vous pouvez la formater" keeps its rule. The role limits what is shown and what the server accepts from this person: it archives, erases, retires and signs nothing.
 - **By hand**: session 9, by someone who has never seen Banc.
 
@@ -831,6 +832,9 @@ Edit for one day on a copy of a real project, with Banc and without thinking abo
 | 4 | The same through the hotspot of a phone, with **N'envoyer que les proxys pour l'instant**. Restart the laptop, then press **Envoyer les rushes**. | The rushes are counted as not sent, also after the restart. The card says **Ne formatez pas** until the NAS has everything. |
 | 5 | Choose the home folder, then a card of a camera that Banc does not know. | The first is not copied. The second is asked about, then copied whole. |
 | 6 | Without a connection, copy a card and change its camera. | The folder follows, and the card leaves from its new place. |
+| 7 | On the laptop of a camera assistant, plug in two cards, press **Copier une carte** once, and leave the window open. Do it on a Mac, a PC and a Linux workstation. | Banc finds both and copies them one after the other. macOS may ask once whether Banc can read removable volumes. A USB key and an external disk are left alone. |
+| 8 | Wait for a card to become safe with the window behind another program, then with the window closed. | A notification each time. The sound only with the window open. |
+| 9 | Fill the disk until the page offers **Libérer de la place**, format the cards, then press it. | Only the safe cards are named. Their files are on the NAS, and the others have not moved. |
 
 ### Decisions
 

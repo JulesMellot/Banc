@@ -94,8 +94,9 @@ compared: codes, paths, hashes.
 Every control shows hover, focus, disabled and busy. While something goes on,
 its button says what ("Ouverture…") and cannot be clicked again. Targets are at
 least 24 px high. Everything works with the keyboard, tabs with the arrows.
-Motion is limited to short color changes, and off with reduced motion. The one
-exception is the first launch.
+Motion is limited to short color changes, and off with reduced motion. Two
+exceptions: the first launch, and the card that becomes safe on the page of a
+camera assistant.
 
 Not here: decorative gradients, glows, shadows, colored side borders, a card in
 a card, icons in tiles, pills. The one gradient of the window says that the
@@ -103,6 +104,24 @@ page goes on below.
 
 The window opens at 1000 × 680 and goes down to 640 × 460. Check both, a very
 long project name and twenty projects.
+
+## The page of a camera assistant
+
+`app/Today.svelte`, first in the side bar for this role only. It is read standing, from
+afar, sometimes in the sun: titles and answers are larger than anywhere else, and one
+button does everything.
+
+- `app/CardRow.svelte`: a card in hand. Its drawing carries the camera and the number,
+  its answer is in 25 px, and two lines of blocks say how far each copy is. The last
+  block is only filled when nothing is missing.
+- `app/DayTracks.svelte`: the day as tracks. Filled is on the NAS, outlined is not yet,
+  and a legend says it: color alone never does.
+- A card never moves in the list while someone looks at it: the newest is on top.
+- When a card becomes safe, its drawing is let go once, and a short sound plays.
+  `src/app/ready.wav` is a real recording, its source is in `public/licenses`.
+- "Plein soleil" is the light theme of the web admin, chosen at the bottom of the bar.
+- What needs no one is not shown: no button to free space while there is room, no word
+  about Resolve.
 
 ## The first launch
 

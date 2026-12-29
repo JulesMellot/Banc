@@ -111,6 +111,13 @@ pub async fn ingest_check(project: String, seen: bool) -> CommandResult<Value> {
     run("ingest", args, "ingests", |_| {}).await
 }
 
+/// The camera cards that are plugged in. Only looks.
+#[tauri::command]
+pub async fn ingest_cards(project: String) -> CommandResult<Value> {
+    let args = ["--cards", "--", &project].map(str::to_owned);
+    run("ingest", args.to_vec(), "cards", |_| {}).await
+}
+
 /// Sends the rushes that were held back.
 #[tauri::command]
 pub async fn ingest_send(project: String) -> CommandResult<Value> {

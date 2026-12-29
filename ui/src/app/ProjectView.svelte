@@ -33,6 +33,7 @@
     resolveHere,
     shown,
     asked,
+    given,
     seen,
     onSeen,
     onRenders,
@@ -49,6 +50,8 @@
     shown: boolean;
     /** The tab another screen asked for. */
     asked: Tab | null;
+    /** Files to sort, that another screen was given. */
+    given: { paths: string[] } | null;
     /** The date of the last conflict the person has seen. */
     seen: number;
     onSeen: () => void;
@@ -119,6 +122,12 @@
   const id = $props.id();
 
   $effect(() => {
+    if (given !== null) {
+      chosen = 'media';
+      dropped = given;
+    }
+  });
+  $effect(() => {
     if (asked !== null) {
       chosen = asked;
     }
@@ -184,10 +193,15 @@
   {#if late}<p class="warn">{t(late.key, late.values)}</p>{/if}
   <ProjectNews {projects} {project} {media} {resolveOpen} {seen} {onSeen} />
   {#key project.id}<Keep {projects} {project} {media} />{/key}
-  {#if here && !archived}
+  {#if here && !archived && resolveHere}
     <ExistingNote {banc} {project} {shown} disabled={projects.busy} onSee={onExisting} />
   {/if}
-  {#if here && !archived}<Imports {banc} {projects} {project} part="questions" />{/if}
+  {#if here && !archived && resolveHere}<Imports
+      {banc}
+      {projects}
+      {project}
+      part="questions"
+    />{/if}
 
   <div class="tabs" role="tablist" aria-label={t('projects.tabs')}>
     {#each tabs as one (one)}

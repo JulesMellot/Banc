@@ -94,6 +94,25 @@ describe('what is left to do', () => {
     expect(todo(library('volume_needed'))).toEqual([]);
   });
 
+  it('asks a camera assistant for nothing of Resolve', () => {
+    const enrollment = {
+      machine_role: 'workstation',
+      person_role: 'editor',
+      person_role_exact: 'camera',
+      connection: 'connected',
+    } as AgentStatus['enrollment'];
+    const without = {
+      enrollment,
+      inventory: { hostname: 'x', os_version: 'x', resolve: null },
+      tunnel: 'waiting_for_resolve' as const,
+    };
+    const now = { settings: { state: 'never_started' as const }, library: null };
+    expect(todo(setup(now, without))).toEqual([]);
+    expect(isSettled(setup(now, without))).toBe(true);
+    const absent = { ...without, volume: { state: 'absent' as const } };
+    expect(todo(setup({ ...now, disks: disks('absent', 'a', 'b') }, absent))).toEqual(['disk']);
+  });
+
   it('leaves the depot alone', () => {
     const enrollment = { machine_role: 'depot', connection: 'connected' };
     const depot = { enrollment, volume: undefined, packages: null } as unknown as AgentStatus;

@@ -2,7 +2,7 @@
 <script lang="ts" module>
   export type Screen =
     | { name: 'project'; id: number }
-    | { name: 'new' | 'archives' | 'renders' | 'station' | 'sign' | 'key' }
+    | { name: 'today' | 'new' | 'archives' | 'renders' | 'station' | 'sign' | 'key' }
     /** `project`: one that was begun already, to go on with. */
     | { name: 'existing'; project: string | null }
     | { name: 'erase'; wake: number };
@@ -21,16 +21,24 @@
     toSee,
     me,
     works,
+    camera,
+    sun,
     shown,
     onGo,
+    onSun,
   }: {
     projects: Projects;
     renders: Renders;
     toSee: number;
     me: number;
     works: boolean;
+    /** A camera assistant: the shoot first, then the projects. */
+    camera: boolean;
+    /** The light theme, to read outdoors. */
+    sun: boolean;
     shown: Screen;
     onGo: (screen: Screen) => void;
+    onSun: () => void;
   } = $props();
 
   const isShown = (name: Screen['name'], id?: number) =>
@@ -59,6 +67,11 @@
 
 <nav aria-label={t('window.navigation')}>
   <div class="brand">{t('app.name')}</div>
+  {#if camera}
+    <div class="shoot">
+      {@render item(t('today.title'), { name: 'today' }, isShown('today'))}
+    </div>
+  {/if}
   <div class="projects">
     {#if works}
       <small id="nav-projects">{t('window.projects')}</small>
@@ -75,14 +88,22 @@
         {/each}
       </ul>
       {@render item(t('window.new'), { name: 'new' }, isShown('new'))}
-      {@render item(t('window.existing'), { name: 'existing', project: null }, isShown('existing'))}
+      {#if !camera}
+        {@render item(
+          t('window.existing'),
+          { name: 'existing', project: null },
+          isShown('existing'),
+        )}
+      {/if}
       {#if projects.archived.length > 0}
         {@render item(t('window.archives'), { name: 'archives' }, inArchives)}
       {/if}
     {/if}
   </div>
   <div class="mine">
-    {#if works}
+    {#if camera}
+      <button onclick={onSun}>{t(sun ? 'window.dark' : 'window.sun')}</button>
+    {:else if works}
       {@render item(
         t('window.renders'),
         { name: 'renders' },
@@ -128,6 +149,15 @@
     gap: 1px;
     padding-top: 10px;
     border-top: 1px solid var(--line);
+  }
+  .shoot {
+    display: grid;
+    gap: 1px;
+    padding-bottom: 12px;
+  }
+  .shoot button {
+    font-size: 15px;
+    color: var(--fg);
   }
   .projects > small {
     display: block;

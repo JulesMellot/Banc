@@ -35,6 +35,11 @@ function local(seconds: number, timeZone?: string): Local {
   };
 }
 
+/** Whether both are on the same date here. */
+export function isSameDay(a: number, b: number, timeZone?: string): boolean {
+  return local(a, timeZone).day === local(b, timeZone).day;
+}
+
 /** "aujourd'hui", "hier", "lundi", "le 12 mars", "le 12 mars 2025". `null`: never. */
 export function dayText(at: number | null, now: number, timeZone?: string): string {
   if (at === null) {
@@ -59,6 +64,12 @@ export function dayText(at: number | null, now: number, timeZone?: string): stri
   }
   const year = then.year === today.year ? undefined : 'numeric';
   return t('time.on', { date: say({ day: 'numeric', month: 'long', year }) });
+}
+
+/** "mardi 29 décembre". */
+export function dateText(at: number, timeZone?: string): string {
+  const options = { timeZone, weekday: 'long', day: 'numeric', month: 'long' } as const;
+  return unbroken(new Intl.DateTimeFormat(locale(), options).format(new Date(at * 1000)));
 }
 
 /** "il y a 5 min", "hier à 18 h 40", "ce soir à 21 h". `null`: never. */

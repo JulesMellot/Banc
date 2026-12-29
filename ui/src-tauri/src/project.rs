@@ -198,6 +198,30 @@ pub async fn project_keep(app: tauri::AppHandle, name: String, keep: Keep) -> Co
     .await
 }
 
+/// The files that could be deleted here, each with a proof of a depot. Only
+/// looks.
+#[tauri::command]
+pub async fn project_free_look(name: String) -> CommandResult<Value> {
+    let args = ["free", "--look", "--", &name].map(str::to_owned);
+    run("project", args.to_vec(), "plan", |_| {}).await
+}
+
+/// Deletes here the files of `files`, as [`project_free_look`] gave them. The
+/// agent has each of them proven again before it goes.
+#[tauri::command]
+pub async fn project_free(
+    app: tauri::AppHandle,
+    name: String,
+    files: Vec<Value>,
+) -> CommandResult<Value> {
+    let input = serde_json::to_string(&files).map_err(|e| CommandError::new("internal", e))?;
+    let args = ["free", "--", &name].map(str::to_owned);
+    let progress = move |mut line: Value| {
+        let _ = app.emit(PROGRESS, line["progress"].take());
+    };
+    run_with("project", args.to_vec(), Some(input), "freed", progress).await
+}
+
 /// The disk of the Banc volume, and when each project was last open here, in
 /// Unix seconds. `None` without a volume.
 #[derive(Debug, Serialize)]

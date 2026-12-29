@@ -19,6 +19,8 @@ A person is told once, by a notification of their system, when a render ended, w
 
 Someone who synchronizes from the window (`project sync --by-hand`) sees the conflict there, so only the other person is told. A person who has the state of a card in front of them (`ingest --check --seen`, window visible and in focus) gets no notification for it. Restoring a file gives none.
 
+On the workstation of a camera assistant, the open window also plays a short sound when a card becomes safe. It can be turned off in **Ce poste**. With the window closed, there is only the notification.
+
 ## From the event to the person
 
 The server writes the event in the table `news`, for a machine, in the same transaction as the change itself. It then sends the notice `NewsWaiting`, without content. The service repeats it to whoever waits with `NextNews`, and the session helper asks for what came after the last number it saw (`banc_session::notify`). Nothing polls. A connection counts as a notice, so an absence loses nothing: the server keeps the last 50 events of each machine. If long names make them larger than one message, the oldest give way.

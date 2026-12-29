@@ -41,7 +41,7 @@
   const here = $derived(projects.isHere(project));
   /** The originals of the timeline are offered beside the ones not here. */
   const offered = $derived(
-    here && all.some((track) => track.name === 'original' && track.away.files > 0)
+    here && resolveHere && all.some((track) => track.name === 'original' && track.away.files > 0)
       ? 'original'
       : null,
   );

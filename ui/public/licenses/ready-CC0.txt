@@ -1,0 +1,6 @@
+The sound of a card that may be formatted (`src/app/ready.wav`) is a recording
+of a real bell, cut and made quieter.
+
+"Bell" by SamsterBirdies, 24 September 2019
+https://freesound.org/people/SamsterBirdies/sounds/486088/
+Creative Commons Zero 1.0: https://creativecommons.org/publicdomain/zero/1.0/

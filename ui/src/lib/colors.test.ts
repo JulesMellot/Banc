@@ -49,6 +49,9 @@ describe.each([
     for (const accent of ['accent', 'accent-over']) {
       expect(contrast('on-accent', accent), accent).toBeGreaterThanOrEqual(4.5);
     }
+    expect(contrast('on-clip', 'clip-a')).toBeGreaterThanOrEqual(4.5);
+    // The number on the drawing of a card that may be formatted.
+    expect(contrast('bg', 'ok')).toBeGreaterThanOrEqual(4.5);
   });
 
   it('shows its fields, its blocks and its focus', () => {
