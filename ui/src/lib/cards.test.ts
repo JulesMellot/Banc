@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Ingest } from './agent';
-import { cardAnswer, cardDays, cardDetail, cardName } from './cards';
+import {
+  cardAnswer,
+  cardDays,
+  cardDetail,
+  cardName,
+  cardSteps,
+  heldBack,
+  mayMove,
+  questionText,
+} from './cards';
 import { t } from './i18n';
 
 const card = (more: Partial<Ingest> = {}): Ingest => ({
@@ -120,5 +129,64 @@ describe('the cards', () => {
       [2, [9, 5]],
       [3, [7]],
     ]);
+  });
+});
+
+describe('a card on a shoot', () => {
+  const steps = (more: Partial<Ingest>) =>
+    cardSteps(card(more)).map((step) => t(step.key, step.values).replace(/\s/g, ' '));
+
+  it('tells the proxies apart from the rushes', () => {
+    const proxies = { files: 4, published: 4, at_depot: 4 };
+    expect(steps({ at_depot: 6, proxies })).toEqual([
+      'Proxys au NAS',
+      'Rushes : 2 fichiers sur 6 au NAS',
+    ]);
+    expect(steps({ at_depot: 1, proxies: { ...proxies, at_depot: 1 } })[0]).toBe(
+      'Proxys : 1 sur 4 au NAS',
+    );
+    expect(steps({ state: 'safe', proxies })).toEqual([]);
+    expect(steps({})).toEqual([]);
+    expect(steps({ files: 4, proxies })).toEqual(['Proxys au NAS']);
+  });
+
+  it('counts the rushes held back over all the cards, and never allows to format', () => {
+    const waits = card({ held: 3, held_bytes: 2_000_000_000 });
+    const text = heldBack([waits, card(), card({ held: 1, held_bytes: 0 })])!;
+    expect(t(text.key, text.values)).toMatch(
+      /^Pas\senvoyés\s:\s4\sfichiers\sde\srushes\sattendent/,
+    );
+    expect(heldBack([card()])).toBeNull();
+    const answer = cardAnswer(waits, null);
+    expect(t(answer.text.key)).toMatch(/^Ne formatez pas/);
+    expect(answer.level).toBe('warn');
+    const loose = cardAnswer({ ...waits, loose: true }, null);
+    expect(t(loose.text.key)).not.toMatch(/format/);
+  });
+
+  it('changes place only while the team has nothing', () => {
+    expect(mayMove(card({ published: 0 }))).toBe(true);
+    expect(mayMove(card({ published: 1 }))).toBe(false);
+    expect(mayMove(card({ published: 0, state: 'copying' }))).toBe(false);
+    expect(mayMove(card({ published: 0, state: 'freed' }))).toBe(false);
+  });
+
+  it('asks only what is not known', () => {
+    const asked = {
+      source: '/card',
+      files: 2,
+      bytes: 5,
+      is_card: true,
+      day: 1,
+      day_known: true,
+      camera: 'A',
+      camera_known: false,
+    };
+    expect(questionText(asked).key).toBe('ingest.ask.camera');
+    expect(questionText({ ...asked, day_known: false }).key).toBe('ingest.ask.both');
+    expect(questionText({ ...asked, camera_known: true, day_known: false }).key).toBe(
+      'ingest.ask.day',
+    );
+    expect(questionText({ ...asked, is_card: false }).key).toBe('ingest.ask.whole');
   });
 });

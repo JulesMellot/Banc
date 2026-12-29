@@ -595,7 +595,7 @@ fn shoot(options: &Options, name: &str, card: &Card) -> anyhow::Result<Exit> {
 fn question_text(question: &Question, name: &str) -> String {
     let mut unknown = Vec::new();
     if !question.is_card {
-        unknown.push("what camera made this, nor whether all of it is a card");
+        unknown.push("whether all of it is a card");
     }
     if !question.camera_known {
         unknown.push("which camera of the shoot it is");

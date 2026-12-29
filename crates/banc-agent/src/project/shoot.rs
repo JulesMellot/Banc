@@ -78,12 +78,15 @@ pub fn decide(dropped: &[Dropped], groups: &[Group], cameras: &Cameras) -> Decis
             return ask(&group.root, question);
         }
     }
-    // A camera that Banc does not know: videos on a disk of their own, and
-    // nothing that a person would put with them.
+    // Clips in a folder that nothing tells to be whole, or a camera that Banc
+    // does not know: videos on a disk of their own, and nothing that a person
+    // would put with them. Only the person knows.
     let is_video = |group: &&Group| matches!(group.kind, Kind::Rushes | Kind::Video);
     let plain = |group: &Group| is_video(&group) || group.kind == Kind::Other;
     let videos = groups.iter().find(is_video);
-    match videos.filter(|_| drop.is_disk && groups.iter().all(plain)) {
+    let only_rushes = groups.iter().all(|group| group.kind == Kind::Rushes);
+    let maybe = only_rushes || (drop.is_disk && groups.iter().all(plain));
+    match videos.filter(|_| maybe) {
         Some(videos) => {
             let (camera, camera_known) = camera_of(videos, cameras);
             let question = Question {

@@ -692,9 +692,12 @@ export interface IngestAnswer {
 export type IngestProgress = { project: string } & (
   | { step: 'copy'; progress: SyncProgress & { percent: number } }
   | { step: 'publish'; progress: SyncProgress }
-  /** Where the card goes, before the first file. */
-  | { step: 'destination'; progress: { folder: string; again: boolean } }
 );
+
+/** What the copy says as it goes: first where the card goes. */
+export type IngestEvent =
+  | IngestProgress
+  | { project: string; step: 'destination'; progress: { folder: string; again: boolean } };
 
 /** An exported project, numbered by the server. */
 export interface Version {

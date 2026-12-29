@@ -100,6 +100,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.21 | Offload a project, files that come by themselves | 3.2, 3.6, 8.2 | L | agent, session, `banc-proto`, `ui` |
 | 8.22 | Numbered folders | 8.7, 8.18 | M | proto, server, agent, session, scripts, `ui` |
 | 8.23 | Rushes left to the NAS on purpose | 8.1, 8.15, 8.21 | S | server, `ui` |
+| 8.24 | Cards copied on a shoot | 8.7, 8.18, 8.21 | L | agent, `banc-blobs`, `banc-proto`, `ui`, docs |
 | 8.25 | Edit on camera proxies | 8.7, 8.18, 8.21 | L | proto, server, agent, session, `banc-resolve`, scripts, `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
@@ -564,6 +565,14 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Built**: the server [remembers the release](server.md#can-something-be-lost-today) that left a content to the depots alone, and forgets it when a workstation has the content again. The first page, the list of files, the projects and the pages of the NAS say the same thing. A silent or damaged depot brings the alert back.
 - **Watch**: rushes freed before this version stay an alert, since nobody wrote down why. Fetching them on a workstation and freeing them again settles it.
 
+### 8.24 Cards copied on a shoot
+
+- **Asked by the user** (2026-12-29): the camera assistant plugs a card in, clicks once and chooses it, and the editor receives everything live. The naming of the cameras is something that can be added to. The NAS matters most, since the rushes can go to the other computers from there.
+- **Built**: [one click](ingest.md#one-click), with a question only for what cannot be known; [the cameras as data](cameras.md), with a command that prints the list of a card; the proxies of a camera put where Resolve looks for them; each clip sent once verified, [proxies first and the depot first](peer-files.md#who-goes-first); [the rushes later](ingest.md#the-rushes-later) on a poor connection. No Resolve needed.
+- **Decided**: "Vous pouvez la formater" still needs the live proof of the depot, and this is no setting.
+- **Left out**: a second disk written during the copy; noticing by itself that a card is plugged in; linking the proxies and the clips of two cards of one camera; making a proxy from an `.LRV` or an `.LRF`.
+- **By hand**: session 9.
+
 ### 8.25 Edit on camera proxies
 
 - **Asked by the user** (2026-12-29): on a shoot, the proxies made by the camera reach the editor long before the originals. Edit on them at once, then get the originals under the same clips.
@@ -633,6 +642,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.21 Offload a project, files that come by themselves
 - [x] 8.22 Numbered folders
 - [x] 8.23 Rushes left to the NAS on purpose
+- [x] 8.24 Cards copied on a shoot
 - [x] 8.25 Edit on camera proxies
 
 ## 7. What only a person can do
@@ -752,6 +762,17 @@ On a copy of a real project, with its files on an external disk or a network sha
 | 7 | The same on a real iPhone, on Wi-Fi then on the phone network: play, jump, step to a frame and comment on it, full screen, with H.264, HEVC and a `mov` from Resolve. | The same as on a computer. Note the version of iOS, which way was used, and the time before the first picture. |
 | 8 | On the iPhone, lock the screen for a minute during the video, then come back. Another time, go from Wi-Fi to the phone network. | The video goes on, without the page being loaded again. |
 | 9 | While a video plays, publish a large rush. Cut the link, then turn **Envoyer les vidéos directement depuis le NAS** off with another link open. | The rush arrives at its usual speed. The cut video stops once it has played what it had received. The other one goes on, through the server. |
+
+#### Session 9: a shoot (half a day, with a camera that makes proxies)
+
+| | Do | Expected |
+|---|---|---|
+| 1 | On a laptop without Resolve, join the team, press **Copier une carte** and choose the card of the camera. | No question. The window says where the card went: right day, right camera. |
+| 2 | Keep `banc list-card` of each camera that you have. | The proxies are in a place that [the table](cameras.md) knows. If not, the list is what is needed to add it. |
+| 3 | Look at another workstation during the copy. | The first proxies arrive while the rushes are still being copied, and make clips in the open project. |
+| 4 | The same through the hotspot of a phone, with **N'envoyer que les proxys pour l'instant**. Restart the laptop, then press **Envoyer les rushes**. | The rushes are counted as not sent, also after the restart. The card says **Ne formatez pas** until the NAS has everything. |
+| 5 | Choose the home folder, then a card of a camera that Banc does not know. | The first is not copied. The second is asked about, then copied whole. |
+| 6 | Without a connection, copy a card and change its camera. | The folder follows, and the card leaves from its new place. |
 
 #### Session 8: one real day
 

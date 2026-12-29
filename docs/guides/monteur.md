@@ -96,9 +96,9 @@ Banc les crée tous, et Resolve a les mêmes chutiers. Un son va dans `MUSIC`, `
 
 ## Ajouter les rushes d'une carte
 
-Déposez la carte comme les autres fichiers, ou passez par ce chemin, plus court pour une seule carte.
+Ce poste n'a pas besoin de Resolve : l'ordinateur de l'assistant caméra suffit.
 
-1. Dans le projet, sous **Médias**, cliquez sur **Copier une carte**. Choisissez la carte, le jour et la caméra, puis **Copier et vérifier**.
+1. Dans le projet, sous **Médias**, cliquez sur **Copier une carte** et choisissez la carte. Banc trouve le jour et la caméra, et vous dit où il l'a rangée. S'il ne peut pas savoir, il vous le demande.
 2. Laissez la carte branchée. Vous pouvez fermer la fenêtre.
 3. Attendez la réponse de Banc, en face de la carte.
 
@@ -109,7 +109,15 @@ Déposez la carte comme les autres fichiers, ou passez par ce chemin, plus court
 
 Il faut pour cela que le NAS de l'équipe soit allumé. Tant qu'il n'a pas tout reçu, Banc écrit **Ne formatez pas, le NAS n'a pas encore tout**. Regardez toujours la fenêtre avant de formater, même après une notification, et lisez la liste des fichiers cachés que Banc n'a pas copiés. Cliquez sur le nom d'une carte pour voir où elle est rangée.
 
-Chaque carte a son dossier : `CARD_01`, puis `CARD_02` pour la suivante de la même caméra. Banc choisit le numéro et vous le montre avant la copie. Il ne remplace jamais un fichier. Si vous remettez une carte déjà copiée, il la reconnaît et ne copie que ce qui manque.
+Chaque carte a son dossier : `CARD_01`, puis `CARD_02` pour la suivante de la même caméra. Banc choisit le numéro. Il ne remplace jamais un fichier. Si vous remettez une carte déjà copiée, il la reconnaît et ne copie que ce qui manque.
+
+### Sur un tournage
+
+Chaque plan part dès qu'il est copié et vérifié. Si la caméra fait ses propres proxys, ils partent avant les rushes : le monteur peut commencer tout de suite.
+
+- _La connexion est mauvaise ?_ Avant de copier, cochez **N'envoyer que les proxys pour l'instant**. Banc compte les rushes qui ne sont pas partis. Une fois sur une bonne connexion, cliquez sur **Envoyer les rushes**. D'ici là, ne formatez pas la carte.
+- _Banc s'est trompé de jour ou de caméra ?_ Cliquez sur le nom de la carte, puis sur **Changer le jour ou la caméra**. C'est possible tant que l'équipe n'a rien reçu de cette carte, donc surtout sans connexion.
+- _Votre caméra n'est pas reconnue ?_ La carte est copiée en entier et vérifiée. Seuls ses proxys ne sont pas reliés aux rushes.
 
 ## Retrouver les fichiers dans Resolve
 

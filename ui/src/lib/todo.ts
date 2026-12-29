@@ -41,12 +41,11 @@ export function todo(now: Setup): Todo[] {
     if (now.disks !== null && status.volume?.state !== 'ready' && asksForDisk(now.disks)) {
       found.push('disk');
     }
-    // An assistant copies cards without Resolve: nobody asked for it here.
-    const wanted = !absent || status.packages?.resolve_mismatch === true;
-    if (resolve && wanted && !BY_ITSELF.includes(phase)) found.push('resolve');
+    if (resolve && !BY_ITSELF.includes(phase)) found.push('resolve');
   }
   if (packages.some((item) => item.state === 'manual')) found.push('packages');
   if (works) {
+    // Nothing to set without Resolve, as on the laptop of a shoot.
     const waits = !absent && needsPerson(settings);
     if (waits) found.push('settings');
     // Opening Resolve is what links it, the first time. Not before the rest:

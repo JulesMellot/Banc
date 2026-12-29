@@ -11,6 +11,7 @@
     Commands,
     Ingest,
     IngestAnswer,
+    IngestEvent,
     IngestProgress,
   } from '../lib/agent';
   import {
@@ -23,7 +24,6 @@
     mayMove,
     questionText,
   } from '../lib/cards';
-  import { cameraName } from '../lib/folders';
   import { errorMessage, reasonText } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
@@ -89,6 +89,10 @@
   const busy = $derived(copying || cards.some((card) => card.state === 'copying'));
   const days = $derived(cardDays(cards));
   const held = $derived(heldBack(cards));
+  /** The card that was just copied. */
+  const placed = $derived(
+    answer?.stopped ? undefined : cards.find((card) => card.folder === answer?.folder),
+  );
 
   async function look() {
     if (looking) {
@@ -191,7 +195,7 @@
 
   onMount(() => {
     let stop: (() => void) | undefined;
-    void listen<IngestProgress>('banc-ingest', (event) => {
+    void listen<IngestEvent>('banc-ingest', (event) => {
       if (event.payload.project === project && event.payload.step !== 'destination') {
         progress = event.payload;
       }
@@ -215,7 +219,7 @@
 {/snippet}
 
 {#snippet laterChoice()}
-  <label class="check" title={t('ingest.later.hint')}>
+  <label class="check">
     <input
       type="checkbox"
       bind:checked={later}
@@ -330,9 +334,9 @@
 <div class="stack messages" aria-live="polite">
   {#if error}<p role="alert">{error}</p>{/if}
   {#if notCard}<p class="warn">{t('ingest.not_a_card')}</p>{/if}
-  {#if answer?.folder && !answer.stopped}
-    {@const name = cardName({ camera: cameraName(answer.folder), folder: answer.folder })}
-    <p class="ok">{t('ingest.placed', { card: t(name.key, name.values) })}</p>
+  {#if placed}
+    {@const name = cardName(placed)}
+    <p class="ok">{t('ingest.placed', { card: t(name.key, name.values), day: placed.day })}</p>
   {/if}
   {#if answer?.refused && answer.refused.length > 0}
     <p role="alert">{t('ingest.refused', { n: answer.refused.length })}</p>

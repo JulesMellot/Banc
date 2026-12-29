@@ -113,6 +113,17 @@ fn a_camera_that_banc_does_not_know_is_one_question() {
     };
     let decision = decided(folder, &Days::default(), &cameras(&[]));
     assert_eq!(decision, Decision::Choose);
+    // Clips of a camera in a folder: only the person knows if it is whole.
+    let folder = Dropped {
+        is_disk: false,
+        ..dropped(&["A001_08151512_C001.braw", "A001_08151530_C002.braw"])
+    };
+    let question = asks(decided(folder, &Days::default(), &cameras(&[])));
+    assert!(!question.is_card);
+    assert_eq!(
+        (question.camera.as_str(), question.camera_known),
+        ("A", true)
+    );
 }
 
 #[test]
