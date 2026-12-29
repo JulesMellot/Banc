@@ -41,7 +41,7 @@
   {:else if error}
     <p role="alert">{t('leave.failed', { reason: error })}</p>
   {:else if report}
-    {@const [first, ...others] = handOverNotes(report)}
+    {const [first, ...others] = $derived(handOverNotes(report))}
     {#if first}
       <p class={report.state === 'ready' ? 'ok' : 'bad'}>
         <strong>{t(first.key, first.values)}</strong>

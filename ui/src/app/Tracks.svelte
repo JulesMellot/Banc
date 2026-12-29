@@ -28,7 +28,7 @@
       <strong>{t(`media.track.${track.name}`)}</strong>
       <div class="bar" aria-hidden="true">
         {#each track.blocks as block, index (index)}
-          <i class:away={!block.here} style:flex-grow={block.bytes} title={name(block)}></i>
+          <i class={{ away: !block.here }} style:flex-grow={block.bytes} title={name(block)}></i>
         {/each}
       </div>
       <div class="text">

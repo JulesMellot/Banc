@@ -66,7 +66,7 @@
     <p class="muted">{t(rules.length === 0 ? 'detect.none' : 'detect.hint')}</p>
 
     {#each rules as rule, index (index)}
-      {@const problem = ruleProblem(os, rule)}
+      {const problem = $derived(ruleProblem(os, rule))}
       <fieldset>
         <legend>{t(`detect.type.${rule.type}`)}</legend>
         <div class="fields">

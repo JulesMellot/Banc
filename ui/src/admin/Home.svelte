@@ -46,7 +46,7 @@
     <h2 class="part">{t('home.to_do')}</h2>
     <ul class="plain lines">
       {#each todo as item, index (index)}
-        {@const { text, route, why } = toDo(item, team.machines)}
+        {const { text, route, why } = $derived(toDo(item, team.machines))}
         <li>
           <span>
             {say(text)}

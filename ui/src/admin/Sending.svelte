@@ -6,7 +6,7 @@
 </script>
 
 {#if uploads.sending}
-  {@const { name, percent } = uploads.sending}
+  {const { name, percent } = $derived(uploads.sending)}
   <div class="sending">
     <p>{t('packages.uploading', { name, percent })}</p>
     <progress max="100" value={percent} aria-label={name}></progress>

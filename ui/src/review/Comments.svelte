@@ -73,7 +73,7 @@
 
 {#snippet said(one: Comment)}
   <p class="who">
-    <strong class:team={one.team}>{one.name || t('review.team')}</strong>
+    <strong class={{ team: one.team }}>{one.name || t('review.team')}</strong>
     <span class="muted">{whenText(one.at, now)}</span>
   </p>
   {#if one.text}<p class="text">{one.text}</p>{/if}
@@ -82,8 +82,7 @@
 {#snippet away(one: Comment)}
   {#if one.removable}
     <button
-      class="link"
-      class:danger={removing === one.id}
+      class={['link', { danger: removing === one.id }]}
       disabled={busy}
       onclick={() => remove(one)}
     >
@@ -97,7 +96,7 @@
 {:else}
   <ol bind:this={list}>
     {#each threads as thread (thread.id)}
-      <li class:open={open === thread.id} class:done={thread.done} data-id={thread.id}>
+      <li class={{ open: open === thread.id, done: thread.done }} data-id={thread.id}>
         <p class="place">
           <button class="link" onclick={() => onopen(thread)}>
             {timeCode(thread.frame, version)}
@@ -125,7 +124,7 @@
               aria-label={t('review.answer_text')}
               placeholder={t('review.answer_text')}
               required
-              use:ready></textarea>
+              {@attach ready}></textarea>
             <div class="acts">
               <button disabled={busy || answer.trim() === ''}>{t('review.send')}</button>
               <button type="button" class="link" onclick={() => (answering = null)}>

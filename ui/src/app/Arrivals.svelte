@@ -217,7 +217,7 @@
 </script>
 
 {#snippet place(group: DropGroup, choice: DropChoice)}
-  {@const name = groupName(group)}
+  {const name = $derived(groupName(group))}
   <div class="fields">
     <select bind:value={choice.goes} onchange={changed} aria-label={t('drop.goes', { name })}>
       {#each group.may_go as goes (goes)}
@@ -267,7 +267,7 @@
 
 <div class="stack" aria-live="polite">
   {#if copying}
-    {@const percent = progress?.step === 'copy' ? progress.progress.percent : undefined}
+    {const percent = $derived(progress?.step === 'copy' ? progress.progress.percent : undefined)}
     <p>
       {progress
         ? t(`drop.step.${progress.step}`, { ...progress.progress })
@@ -349,7 +349,7 @@
         </thead>
         <tbody>
           {#each plan.groups as group, index (index)}
-            {@const choice = choices[index]}
+            {const choice = $derived(choices[index])}
             <tr>
               <td>
                 <strong title={group.source}>{groupName(group)}</strong>

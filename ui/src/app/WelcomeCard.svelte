@@ -37,9 +37,7 @@
 
 <h1
   tabindex="-1"
-  class="answer"
-  class:ok={now?.state === 'safe'}
-  class:bad={now !== null && now.state !== 'safe'}
+  class={['answer', { ok: now?.state === 'safe', bad: now !== null && now.state !== 'safe' }]}
 >
   {#if now === null}
     {t('welcome.card')}

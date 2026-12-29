@@ -219,7 +219,7 @@
 </script>
 
 {#snippet button()}
-  <button class:primary={main} onclick={choose} disabled={busy || sending} aria-busy={copying}>
+  <button class={{ primary: main }} onclick={choose} disabled={busy || sending} aria-busy={copying}>
     {t('ingest.open')}
   </button>
 {/snippet}
@@ -271,7 +271,7 @@
 {/snippet}
 
 {#snippet story(card: Ingest)}
-  {@const detail = cardDetail(card)}
+  {const detail = $derived(cardDetail(card))}
   <div class="stack">
     {#if detail}<p>{t(detail.key, detail.values)}</p>{/if}
     {#if card.stopped?.path}<p><code>{card.stopped.path}</code></p>{/if}
@@ -341,7 +341,7 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if notCard}<p class="warn">{t('ingest.not_a_card')}</p>{/if}
   {#if placed}
-    {@const name = cardName(placed)}
+    {const name = $derived(cardName(placed))}
     <p class="ok">{t('ingest.placed', { card: t(name.key, name.values), day: placed.day })}</p>
   {/if}
   {#if answer?.refused && answer.refused.length > 0}
@@ -364,11 +364,11 @@
 </div>
 
 {#if question && !busy}
-  {@const asked = question}
-  {@const text = questionText(asked)}
+  {const asked = $derived(question)}
+  {const text = $derived(questionText(asked))}
   <form
     class="note apart"
-    use:inSight
+    {@attach inSight}
     onsubmit={(event) => {
       event.preventDefault();
       copyAs({ source: asked.source, day, camera: camera.trim() }, later);
@@ -430,11 +430,11 @@
   <table>
     <tbody>
       {#each group.cards as card (id(card))}
-        {@const name = cardName(card)}
-        {@const said = cardAnswer(card, copying ? progress : null)}
-        {@const told = open.includes(id(card)) || said.level === 'bad'}
-        {@const warned = card.left_out_total > 0}
-        <tr class:told={told || warned || card.state === 'copying'}>
+        {const name = $derived(cardName(card))}
+        {const said = $derived(cardAnswer(card, copying ? progress : null))}
+        {const told = $derived(open.includes(id(card)) || said.level === 'bad')}
+        {const warned = $derived(card.left_out_total > 0)}
+        <tr class={{ told: told || warned || card.state === 'copying' }}>
           <td>
             <button class="link name" onclick={() => toggle(card)} aria-expanded={told}>
               {t(name.key, name.values)}

@@ -37,7 +37,7 @@
           </thead>
           <tbody>
             {#each months.slice(0, SHOWN) as month (month.month)}
-              {@const total = month.direct + month.relayed + month.cached}
+              {const total = $derived(month.direct + month.relayed + month.cached)}
               <tr>
                 <td>{name(month.month)}</td>
                 <td class="n">{fileSize(total)}</td>

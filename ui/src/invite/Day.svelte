@@ -156,17 +156,15 @@
           <i class="mark" style:left={share(startOf(one))}></i>
         {/each}
         {#each TRAVELS as travel, index (index)}
-          {@const done = travelled(position, travel)}
+          {const done = $derived(travelled(position, travel))}
           <div
-            class="travel"
-            class:gone={done > 0}
-            class:up={row(travel.to) < row(travel.from)}
+            class={['travel', { gone: done > 0, up: row(travel.to) < row(travel.from) }]}
             style:left={share(travel.at)}
             style:--from={Math.min(row(travel.from), row(travel.to))}
             style:--rows={Math.abs(row(travel.to) - row(travel.from))}
             style:--done={done}
           >
-            <i class:moving={done > 0 && done < 1}></i>
+            <i class={{ moving: done > 0 && done < 1 }}></i>
           </div>
         {/each}
         {#each CLIPS as clip, index (index)}
@@ -177,7 +175,7 @@
             style:--row={row(clip.lane)}
           >
             <div><i style:--here={progress(position, clip.from, clip.to)}></i></div>
-            <span class:here={position >= clip.from}>{t(`site.clip.${clip.name}`)}</span>
+            <span class={{ here: position >= clip.from }}>{t(`site.clip.${clip.name}`)}</span>
           </div>
         {/each}
         <i class="playhead"></i>
@@ -191,7 +189,7 @@
 
   <ol>
     {#each MOMENTS as one, index (one)}
-      <li class:now={moment === one}>
+      <li class={{ now: moment === one }}>
         <small bind:this={texts[index]}>{t('site.clock', clockAt(startOf(one)))}</small>
         <button
           class="link"

@@ -491,7 +491,7 @@
           {/if}
           {#if works}
             {#each visited as id (id)}
-              {@const project = projects.list?.find((one) => one.id === id)}
+              {const project = $derived(projects.list?.find((one) => one.id === id))}
               {#if project}
                 <div hidden={now.name !== 'project' || now.id !== id}>
                   <ProjectView

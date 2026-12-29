@@ -207,7 +207,7 @@
 <svelte:window {onkeydown} />
 <svelte:document onfullscreenchange={() => (full = document.fullscreenElement !== null)} />
 
-<section class="player" class:full bind:this={stage} aria-label={t('review.player')}>
+<section class={['player', { full }]} bind:this={stage} aria-label={t('review.player')}>
   <div class="picture">
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
@@ -240,7 +240,7 @@
     <div class="marks" aria-hidden="true">
       {#each threads as thread (thread.id)}
         <button
-          class:done={thread.done}
+          class={{ done: thread.done }}
           style:left="{last > 0 ? (thread.frame / last) * 100 : 0}%"
           tabindex="-1"
           title={t('review.comment_mark', { code: timeCode(thread.frame, version) })}
@@ -300,7 +300,7 @@
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 4h2v12h-2zM4 4l8 6-8 6z" /></svg>
         </button>
       </div>
-      <p class="time" class:waiting={waiting && !paused}>
+      <p class={['time', { waiting: waiting && !paused }]}>
         <strong>{timeCode(frame, version)}</strong>
         <span class="muted">{timeCode(last, version)}</span>
       </p>

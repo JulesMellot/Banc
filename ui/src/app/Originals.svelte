@@ -65,7 +65,7 @@
   {#if block}<p role="alert">{t(block.key, block.values)}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if found}
-    {@const { files, bytes, here, available, fits } = found.plan}
+    {const { files, bytes, here, available, fits } = $derived(found.plan)}
     <p><strong>{t('originals.title', { timeline: found.timeline })}</strong></p>
     {#if missing?.length === 0}
       <p class="ok">{t('originals.done')}</p>

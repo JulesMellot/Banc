@@ -7,7 +7,7 @@
   let { editing, disabled = false }: { editing: Editing<unknown>; disabled?: boolean } = $props();
 </script>
 
-<div class="actions bar" class:held={editing.touched}>
+<div class={['actions bar', { held: editing.touched }]}>
   <button
     type="submit"
     class="primary"

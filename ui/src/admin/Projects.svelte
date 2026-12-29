@@ -28,7 +28,9 @@
     </thead>
     <tbody>
       {#each current as project (project.id)}
-        {@const copies = copiesOf(team.safety?.projects.find((one) => one.id === project.id))}
+        {const copies = $derived(
+          copiesOf(team.safety?.projects.find((one) => one.id === project.id)),
+        )}
         <tr>
           <td>
             <a href={hrefOf({ page: 'project', id: project.id })}>

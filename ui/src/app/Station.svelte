@@ -89,7 +89,7 @@
     </div>
   </section>
 {:else if setup.fresh}
-  <p class="fresh" class:ok={settled} role="status">
+  <p class={['fresh', { ok: settled }]} role="status">
     {t(settled ? 'todo.ready' : 'todo.wait')}
   </p>
 {/if}
@@ -101,7 +101,7 @@
       {#if volume === 'missing'}
         <p class="bad">{t('workstation.disk_missing')}</p>
       {:else if space}
-        <p class:warn={isLow(space)}>
+        <p class={{ warn: isLow(space) }}>
           {t('workstation.disk_free', {
             free: fileSize(space.available),
             total: fileSize(space.total),

@@ -76,7 +76,7 @@
 </script>
 
 <svg
-  class:pad
+  class={{ pad }}
   viewBox="0 0 {width} {height}"
   aria-hidden="true"
   bind:this={paper}
@@ -87,7 +87,7 @@
 >
   {#if pad}<rect class="sheet" {width} {height} />{/if}
   {#each all as stroke, index (index)}
-    {@const path = pathOf(stroke, width, height)}
+    {const path = $derived(pathOf(stroke, width, height))}
     <path class="edge" d={path} stroke-width={thick * 1.9} />
     <path class={stroke.color} d={path} stroke-width={thick} />
   {/each}

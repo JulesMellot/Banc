@@ -113,7 +113,7 @@
     </p>
   {/if}
   {#if misplaced.length > 0}
-    {@const values = { n: misplaced.length, folder: FOLDERS[layout].exports }}
+    {const values = $derived({ n: misplaced.length, folder: FOLDERS[layout].exports })}
     <div class="misplaced">
       <p class="warn">{t('exports.misplaced', values)}</p>
       <ul>
@@ -143,7 +143,7 @@
       </thead>
       <tbody>
         {#each exports as file (file.path)}
-          {@const when = whenText(file.published_at, now)}
+          {const when = $derived(whenText(file.published_at, now))}
           <tr>
             <td>
               <strong>{exportName(file.path)}</strong>

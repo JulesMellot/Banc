@@ -167,7 +167,7 @@
     ></progress>
     <p class="muted">{t('rushes.importing.background')}</p>
   {:else if linking && known?.import?.links}
-    {@const { tried, total } = known.import.links}
+    {const { tried, total } = $derived(known.import.links)}
     <p>{t('rushes.linking', { tried, total })}</p>
     <progress max={total} value={tried} aria-label={t('rushes.title')}></progress>
     <p class="muted">{t('rushes.importing.background')}</p>

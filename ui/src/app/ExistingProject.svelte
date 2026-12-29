@@ -60,7 +60,7 @@
 
 {#snippet trouble()}
   {#if existing.blocked}
-    {@const why = openBlock(existing.blocked)}
+    {const why = $derived(openBlock(existing.blocked))}
     <div class="note" role="alert">
       <p>{t(why.key, why.values)}</p>
       <div class="actions">

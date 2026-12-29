@@ -106,8 +106,7 @@
   <div class="installer">
     <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
     <a
-      class="button"
-      class:primary={main && started === null}
+      class={['button', { primary: main && started === null }]}
       href={__DOWNLOADS__[one]}
       rel="noreferrer"
       onclick={() => download(invitation)}
@@ -130,7 +129,7 @@
       {t(copied === 'link' ? 'common.copied' : 'page.copy_link')}
     </button>
   {:else}
-    {@const { invitation } = shown}
+    {const { invitation } = $derived(shown)}
     <h1>{t('page.title')}</h1>
     <p>{t('page.intro', { server: nameOf(invitation) })}</p>
     <div class="already">
@@ -142,7 +141,7 @@
     {#if system === null}
       {@render systems(t('page.which_system'), SYSTEMS)}
     {:else}
-      {@const [first, ...others] = installersFor(system, browser)}
+      {const [first, ...others] = $derived(installersFor(system, browser))}
       <ol class="steps">
         <li>
           <h2>{t('page.step_download')}</h2>
@@ -165,7 +164,7 @@
         <li>
           <h2>{t('page.step_join')}</h2>
           <p>{t(started?.copied ? 'page.join_copied' : 'page.join')}</p>
-          <button class:primary={started !== null} onclick={() => open(invitation)}>
+          <button class={{ primary: started !== null }} onclick={() => open(invitation)}>
             {t('page.installed')}
           </button>
         </li>

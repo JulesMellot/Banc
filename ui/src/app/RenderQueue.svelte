@@ -108,7 +108,7 @@
     <table>
       <tbody>
         {#each renders.jobs as job (job.id)}
-          {@const state = jobState(job, renders.now)}
+          {const state = $derived(jobState(job, renders.now))}
           <tr>
             <td>
               <strong>
@@ -148,7 +148,7 @@
                 {#if asked.found === null}
                   <p class="muted">{t('queue.asking')}</p>
                 {:else}
-                  {@const found = asked.found}
+                  {const found = $derived(asked.found)}
                   {#if found.chosen === null}<p>{t('queue.nobody')}</p>{/if}
                   <ul class="plain">
                     {#each found.machines as machine (machine.id)}
