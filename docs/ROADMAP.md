@@ -104,8 +104,11 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.25 | Edit on camera proxies | 8.7, 8.18, 8.21 | L | proto, server, agent, session, `banc-resolve`, scripts, `ui` |
 | 8.26 | A staged first launch | - | M | `ui` |
 | 8.27 | Several languages | - | L | `ui`, session helper, server |
+| 8.28 | What the camera wrote in its clips | 8.24 | L | proto, agent, server, session, scripts, `ui` |
+| 8.29 | A window for the camera assistant | 8.24, 8.28 for its last part | L | proto, server, agent, `ui`, docs |
+| 8.30 | See the first launch again | 8.26 | S | `ui` |
 
-Every lot is merged except 7.2, which waits for the certificates.
+Every lot is merged except 7.2, which waits for the certificates, and 8.28 to 8.30.
 
 ## 3. Rules for parallel work
 
@@ -597,6 +600,35 @@ Banc follows the system or browser in French and English. The [workstation](work
 
 The invitation and export pages ship only their own texts. The guides stay in French. Check the tray and notifications on each system with a real user session.
 
+### 8.28 What the camera wrote in its clips
+
+- **Asked by the user** (2026-12-29): take as much information from the camera as possible, and find a rush quickly to look at it.
+- **To build**
+  - Read from each clip, at the copy, what the camera wrote: model, reel, clip, start timecode, length, frame rate and sensor rate, size, codec, ISO, white balance and tint, shutter, iris, focal length, lens, ND, LUT or gamma, scene, take and the "good take" mark. In pure Rust, bounded, from the headers and the files beside the clips (`.XML`), never by reading a whole rush again.
+  - A reader is added like [a camera](cameras.md): what each family gives is written down with its source, and what nobody has seen is said.
+  - The same facts for the whole team, by the content of the clip: a workstation that does not have the rush knows them too. Rushes copied before get theirs without a second copy.
+  - A picture and a quick look for each clip, played from its proxy or from the clip when the web view can read it.
+  - A search in the project: name, day, camera, card, timecode, and these facts.
+- **Rules**: a missing value is not shown, never guessed. The position of the shoot (GPS) and the serial numbers are not kept. A file made to break the reader costs its facts, and never the copy: "Vous pouvez la formater" depends on none of this.
+- **By hand**: session 9, with a real card of each camera at hand.
+
+### 8.29 A window for the camera assistant
+
+- **Asked by the user** (2026-12-29): a role of its own for the camera assistants who bring the rushes, and a window really made to help them.
+- **To build**
+  - A role of a person, chosen in the invitation and changed later by the admin. A server or an agent of an earlier version must not break on it.
+  - With this role the window opens on the shoot of the day: the cards, which ones may be formatted, what is still leaving and at what speed, and one main action, **Copier une carte**. Nothing about Resolve is asked, installed or reported as missing.
+  - Find a clip and look at it (8.28), mark it as good and write a note that the editor gets with the clip in Resolve.
+  - The report of the day: cards, clips, lengths, sizes, copies, notes. To print or to send as a file.
+  - Free the space of a card once the NAS has proved it, with the rule of [freeing space](projects.md#freeing-space).
+- **Rules**: "Vous pouvez la formater" keeps its rule. The role limits what is shown and what the server accepts from this person: it archives, erases, retires and signs nothing.
+- **By hand**: session 9, by someone who has never seen Banc.
+
+### 8.30 See the first launch again
+
+- **Asked by the user** (2026-12-29): the admin can play the opening again in the window.
+- **To build**: a line in **Ce poste** for the role of admin. It plays the whole first launch with invented answers, says that it is a demonstration, and can be left at any moment. It changes nothing on the workstation and asks nothing to the server.
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -662,6 +694,9 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.25 Edit on camera proxies
 - [x] 8.26 A staged first launch
 - [x] 8.27 Several languages
+- [ ] 8.28 What the camera wrote in its clips
+- [ ] 8.29 A window for the camera assistant
+- [ ] 8.30 See the first launch again
 
 ## 7. What only a person can do
 
