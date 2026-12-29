@@ -1,5 +1,6 @@
 <!-- All that concerns this workstation, one line each. -->
 <script lang="ts">
+  import Language from '../lib/Language.svelte';
   import { isLow, isOld, type AgentStatus, type Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
   import { t } from '../lib/i18n';
@@ -142,6 +143,7 @@
     {#if !left.includes('library')}{@render libraryRow()}{/if}
     {#if (projects.list ?? []).length > 0}<StationLeave {banc} {projects} />{/if}
   {/if}
+  <Row title={t('language.label')}><Language /></Row>
   <Row title={t('workstation.admin')}>
     <div class="actions">
       {#if signs}

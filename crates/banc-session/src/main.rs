@@ -29,7 +29,7 @@ use banc_platform::tray::{self, Tray, TrayError};
 use banc_proto::control;
 use banc_proto::diagnostics::Component;
 use banc_proto::local::{AgentStatus, Request, Response};
-use banc_proto::news::{self, Notice};
+use banc_proto::news::{self, Event};
 
 use banc_resolve::script::ScriptBridge;
 use banc_session::ask;
@@ -278,7 +278,7 @@ fn run() -> anyhow::Result<ExitCode> {
         ready: Arc::new(open::ready),
         start: Arc::new(open::start),
     };
-    let kept: Arc<Mutex<Option<Notice>>> = Arc::default();
+    let kept: Arc<Mutex<Vec<Event>>> = Arc::default();
     let (teller, told) = notify::channel();
     let notifications = notify::Settings {
         socket: socket.clone(),
@@ -300,6 +300,7 @@ fn run() -> anyhow::Result<ExitCode> {
                 runtime.block_on(async {
                     tokio::join!(
                         capture::forward(rx, target),
+                        banc_platform::language::listen(),
                         sync::run(synchronization),
                         presence::run(agent, volume, agent_program(), settings, open, teller),
                         notify::run(notifications, told),
@@ -327,7 +328,10 @@ fn run() -> anyhow::Result<ExitCode> {
         let text = Text::load();
         let checks = Arc::clone(&preference_checks);
         let conflict = text.conflict(&conflicts.waiting());
-        let told = kept.lock().ok().and_then(|kept| kept.clone());
+        let told = kept
+            .lock()
+            .ok()
+            .and_then(|events| news::sum_up(&events, text.0));
         async move {
             // Asked in any case: the agent counts on it to notice that its
             // program was replaced.
@@ -350,7 +354,7 @@ fn run() -> anyhow::Result<ExitCode> {
         // The window shows them.
         seen.clear();
         if let Ok(mut kept) = read.lock() {
-            *kept = None;
+            kept.clear();
         }
         open_window();
     };
@@ -374,10 +378,10 @@ fn run() -> anyhow::Result<ExitCode> {
 
 /// Shows events as one notification of the system. What the system may have
 /// dropped stays on the tray icon until someone opens the window.
-fn say(kept: Arc<Mutex<Option<Notice>>>) -> notify::Say {
+fn say(kept: Arc<Mutex<Vec<Event>>>) -> notify::Say {
     Arc::new(move |events| {
         let text = Text::load();
-        let Some(notice) = news::sum_up(events, &|key| text.get(key)) else {
+        let Some(notice) = news::sum_up(events, text.0) else {
             return;
         };
         match banc_platform::notify::show(&notice.title, &notice.text) {
@@ -388,7 +392,7 @@ fn say(kept: Arc<Mutex<Option<Notice>>>) -> notify::Say {
             }
         }
         if let Ok(mut kept) = kept.lock() {
-            *kept = Some(notice);
+            *kept = events.to_vec();
         }
     })
 }

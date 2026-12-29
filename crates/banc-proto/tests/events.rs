@@ -1,6 +1,6 @@
 #![cfg(test)]
 //! Every event that a program names has to be in `diagnostics::Code`, and
-//! needs a French label. Otherwise the journal of the web admin only says
+//! needs a label in each language. Otherwise the journal of the web admin only says
 //! that it does not know it.
 
 use std::collections::BTreeMap;
@@ -67,16 +67,23 @@ fn every_event_is_known_and_has_a_label() {
     ] {
         assert!(events.contains_key(name), "{name} was not found");
     }
-    let labels: BTreeMap<String, String> =
-        serde_json::from_str(include_str!("../../../ui/src/lib/i18n/fr.json")).unwrap();
     let unknown: Vec<_> = events
         .iter()
         .filter(|(name, _)| matches!(classify::<Code>(name), None | Some(Code::Other)))
         .collect();
     assert!(unknown.is_empty(), "add to `Code`: {unknown:?}");
-    let unlabelled: Vec<_> = events
-        .iter()
-        .filter(|(name, _)| !labels.contains_key(&format!("diagnostics.code.{name}")))
-        .collect();
-    assert!(unlabelled.is_empty(), "add to fr.json: {unlabelled:?}");
+    for language in banc_proto::language::LANGUAGES {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/src/lib/i18n")
+            .join(format!("{}.json", language.code));
+        let labels: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for name in events.keys() {
+            assert!(
+                labels.contains_key(&format!("diagnostics.code.{name}")),
+                "add {name} to {}.json",
+                language.code
+            );
+        }
+    }
 }

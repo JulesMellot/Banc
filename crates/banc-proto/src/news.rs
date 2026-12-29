@@ -3,7 +3,7 @@
 //!
 //! The server keeps the news of each workstation, which asks for them after
 //! the last one it saw. The same events go to the webhook of the team, if it
-//! has one. The words come from `fr.json`, through a function of the caller:
+//! has one. The words come from the caller’s local catalogue:
 //! the names inside the events come from people, and are only ever text.
 
 use serde::{Deserialize, Serialize};
@@ -104,7 +104,7 @@ pub fn fitting(mut news: Vec<News>) -> Vec<News> {
 }
 
 /// A text of the interface, by its key. The key itself if there is none.
-pub type Words<'a> = &'a dyn Fn(&str) -> String;
+pub type Words = crate::language::Language;
 
 /// What is shown for some events.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,33 +131,8 @@ pub fn clean(name: &str) -> String {
     clean
 }
 
-/// Replaces `{name}` by its value. A value is never read again: a file may
-/// be called `{project}`.
-fn fill(text: &str, values: &[(&str, &str)]) -> String {
-    let mut filled = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once('{') {
-        filled.push_str(before);
-        let value = after
-            .split_once('}')
-            .and_then(|(name, then)| Some((values.iter().find(|(key, _)| *key == name)?.1, then)));
-        match value {
-            Some((value, then)) => {
-                filled.push_str(value);
-                rest = then;
-            }
-            None => {
-                filled.push('{');
-                rest = after;
-            }
-        }
-    }
-    filled.push_str(rest);
-    filled
-}
-
 /// Why a render failed, with the words of the page of the renders.
-fn failure(reason: Failure, missing: &[String], words: Words<'_>) -> String {
+fn failure(reason: Failure, missing: &[String], words: Words) -> String {
     let wanted = format!("queue.failed.{}", reason.as_str());
     let names: Vec<_> = missing.iter().take(MAX_NAMES).map(|n| clean(n)).collect();
     let names = names.join(", ");
@@ -165,10 +140,10 @@ fn failure(reason: Failure, missing: &[String], words: Words<'_>) -> String {
     let first = if names.is_empty() { &unnamed } else { &wanted };
     let text = [first.as_str(), &wanted]
         .into_iter()
-        .map(|key| (key, words(key)))
+        .map(|key| (key, words.get(key)))
         .find(|(key, text)| key != text)
-        .map_or_else(|| words("queue.failed"), |(_, text)| text);
-    fill(&text, &[("names", &names)])
+        .map_or_else(|| words.get("queue.failed"), |(_, text)| text);
+    words.fill(&text, &[("names", &names)])
 }
 
 impl Event {
@@ -188,12 +163,12 @@ impl Event {
     }
 
     /// The event in words, `None` for one that this version does not know.
-    pub fn describe(&self, words: Words<'_>) -> Option<Notice> {
+    pub fn describe(&self, words: Words) -> Option<Notice> {
         let key = self.key()?;
-        let pattern = words(&format!("{key}.text"));
+        let pattern = words.get(&format!("{key}.text"));
         let text = match self {
             Self::RenderDone { project, timeline } | Self::ReviewShown { project, timeline } => {
-                fill(
+                words.fill(
                     &pattern,
                     &[("project", &clean(project)), ("timeline", &clean(timeline))],
                 )
@@ -203,7 +178,7 @@ impl Event {
                 timeline,
                 reason,
                 missing,
-            } => fill(
+            } => words.fill(
                 &pattern,
                 &[
                     ("project", &clean(project)),
@@ -218,7 +193,7 @@ impl Event {
                 other,
             } => {
                 let file = path.rsplit('/').next().unwrap_or(path);
-                fill(
+                words.fill(
                     &pattern,
                     &[
                         ("project", &clean(project)),
@@ -234,7 +209,7 @@ impl Event {
                 camera,
                 source,
                 files,
-            } => fill(
+            } => words.fill(
                 &pattern,
                 &[
                     ("project", &clean(project)),
@@ -249,7 +224,7 @@ impl Event {
                 link,
                 count,
                 ..
-            } => fill(
+            } => words.fill(
                 &pattern,
                 &[
                     ("project", &clean(project)),
@@ -261,7 +236,7 @@ impl Event {
                 project,
                 timeline,
                 count,
-            } => fill(
+            } => words.fill(
                 &pattern,
                 &[
                     ("project", &clean(project)),
@@ -269,11 +244,13 @@ impl Event {
                     ("count", &count.to_string()),
                 ],
             ),
-            Self::OriginalsStopped { project } => fill(&pattern, &[("project", &clean(project))]),
+            Self::OriginalsStopped { project } => {
+                words.fill(&pattern, &[("project", &clean(project))])
+            }
             Self::Unknown => return None,
         };
         Some(Notice {
-            title: words(key),
+            title: words.get(key),
             text,
         })
     }
@@ -281,7 +258,7 @@ impl Event {
 
 /// How many of each, without a name: "3 rendus terminés, 1 conflit". Empty
 /// without an event that this version knows.
-pub fn count(events: &[Event], words: Words<'_>) -> String {
+pub fn count(events: &[Event], words: Words) -> String {
     let mut kinds: Vec<(&str, usize)> = Vec::new();
     for key in events.iter().filter_map(Event::key) {
         match kinds.iter_mut().find(|(known, _)| *known == key) {
@@ -291,8 +268,8 @@ pub fn count(events: &[Event], words: Words<'_>) -> String {
     }
     let counted = kinds.into_iter().map(|(key, count)| {
         let form = if count == 1 { "one" } else { "many" };
-        fill(
-            &words(&format!("{key}.{form}")),
+        words.fill(
+            &words.get(&format!("{key}.{form}")),
             &[("count", &count.to_string())],
         )
     });
@@ -301,14 +278,14 @@ pub fn count(events: &[Event], words: Words<'_>) -> String {
 
 /// One notice for all these events: in full for a single one, counted
 /// otherwise.
-pub fn sum_up(events: &[Event], words: Words<'_>) -> Option<Notice> {
+pub fn sum_up(events: &[Event], words: Words) -> Option<Notice> {
     let mut known = events.iter().filter(|event| event.key().is_some());
     let first = known.next()?;
     if known.next().is_none() {
         return first.describe(words);
     }
     Some(Notice {
-        title: words("notice.several"),
+        title: words.get("notice.several"),
         text: count(events, words),
     })
 }
@@ -355,27 +332,32 @@ pub const KEYS: &[&str] = &[
 mod tests {
     use super::*;
 
-    fn words(key: &str) -> String {
-        match key {
-            "notice.several" => "Several",
-            "notice.render_done" => "Done",
-            "notice.render_done.text" => "{timeline} of {project}",
-            "notice.render_done.one" => "1 render",
-            "notice.render_done.many" => "{count} renders",
-            "notice.render_failed" => "Failed",
-            "notice.render_failed.text" => "{timeline}: {reason}",
-            "notice.render_failed.one" => "1 failure",
-            "notice.comments.text" => "{link} of {project}: {count}",
-            "notice.conflict" => "Conflict",
-            "notice.conflict.text" => "{file} of {project}: {user}, {other}",
-            "queue.failed" => "It failed.",
-            "queue.failed.originals_missing" => "Missing: {names}.",
-            "queue.failed.originals_missing.unnamed" => "Something is missing.",
-            key => key,
-        }
-        .to_owned()
-    }
-
+    const WORDS: Words = Words {
+        code: "en",
+        singular_zero: false,
+        texts: &[
+            ("notice.several", "Several"),
+            ("notice.render_done", "Done"),
+            ("notice.render_done.text", "{timeline} of {project}"),
+            ("notice.render_done.one", "1 render"),
+            ("notice.render_done.many", "{count} renders"),
+            ("notice.render_failed", "Failed"),
+            ("notice.render_failed.text", "{timeline}: {reason}"),
+            ("notice.render_failed.one", "1 failure"),
+            ("notice.comments.text", "{link} of {project}: {count}"),
+            ("notice.conflict", "Conflict"),
+            (
+                "notice.conflict.text",
+                "{file} of {project}: {user}, {other}",
+            ),
+            ("queue.failed", "It failed."),
+            ("queue.failed.originals_missing", "Missing: {names}."),
+            (
+                "queue.failed.originals_missing.unnamed",
+                "Something is missing.",
+            ),
+        ],
+    };
     #[tokio::test]
     async fn the_longest_news_fit_in_both_frames() {
         use crate::control::write_frame;
@@ -444,7 +426,7 @@ mod tests {
     }
 
     fn text(event: &Event) -> String {
-        event.describe(&words).unwrap().text
+        event.describe(WORDS).unwrap().text
     }
 
     #[test]
@@ -482,12 +464,12 @@ mod tests {
 
     #[test]
     fn several_events_are_one_notice_that_counts_them() {
-        assert_eq!(sum_up(&[], &words), None);
-        assert_eq!(sum_up(&[Event::Unknown], &words), None);
-        let one = sum_up(&[Event::Unknown, done("Cut")], &words).unwrap();
+        assert_eq!(sum_up(&[], WORDS), None);
+        assert_eq!(sum_up(&[Event::Unknown], WORDS), None);
+        let one = sum_up(&[Event::Unknown, done("Cut")], WORDS).unwrap();
         assert_eq!((&*one.title, &*one.text), ("Done", "Cut of Film"));
         let events = [done("a"), failed(Failure::DiskFull, &[]), done("b")];
-        let several = sum_up(&events, &words).unwrap();
+        let several = sum_up(&events, WORDS).unwrap();
         assert_eq!(several.title, "Several");
         assert_eq!(several.text, "2 renders, 1 failure");
     }

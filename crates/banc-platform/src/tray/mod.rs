@@ -23,8 +23,23 @@ mod none;
 #[cfg(not(feature = "tray"))]
 use none as os;
 
-/// What the icon shows. The texts come from the caller (French interface
-/// text lives in `fr.json`).
+#[cfg(feature = "tray")]
+static REFRESH: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(feature = "tray")]
+pub(crate) fn refresh() {
+    REFRESH.notify_one();
+}
+
+#[cfg(feature = "tray")]
+async fn tick(ticker: &mut tokio::time::Interval) {
+    tokio::select! {
+       _ = ticker.tick() => {},
+       _ = REFRESH.notified() => {},
+    }
+}
+
+/// What the icon shows at startup.
 pub struct Tray {
     /// 32×32 pixels, RGBA.
     pub icon_rgba: Vec<u8>,
@@ -41,6 +56,7 @@ pub struct Tray {
 pub struct TrayStatus {
     /// First line of the menu, and the tooltip.
     pub line: String,
+    pub labels: Option<(String, String)>,
     /// Something waits for the user: the line can be clicked, and opens the
     /// window. macOS also writes this short text next to the icon.
     pub notice: Option<String>,

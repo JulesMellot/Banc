@@ -1,3 +1,5 @@
+import { languageOf, readLanguage } from './lib/language';
+import { useLanguage } from './lib/i18n/current.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { mount } from 'svelte';
 
@@ -33,4 +35,11 @@ if (!target) {
   throw new Error('#app element missing from index.html');
 }
 
-export default mount(App, { target });
+async function start(target: HTMLElement) {
+  if (inWindow()) {
+    const saved = await invoke<string>('language').catch(() => null);
+    useLanguage(languageOf(saved, navigator.languages));
+  } else useLanguage(readLanguage());
+  mount(App, { target });
+}
+void start(target);

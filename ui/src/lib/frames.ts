@@ -1,3 +1,4 @@
+import { decimal } from './i18n/current.svelte';
 // Frames of a video, and their names. A place in a video is always a number of
 // frames: a time in seconds falls between two of them.
 
@@ -60,5 +61,5 @@ export function lengthText({ rate, frames }: Clock): string {
 
 /** "23,976", "25". */
 export function rateText(rate: Rate): string {
-  return String(Math.round(perSecond(rate) * 1000) / 1000).replace('.', ',');
+  return decimal(String(Math.round(perSecond(rate) * 1000) / 1000));
 }

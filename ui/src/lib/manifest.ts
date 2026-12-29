@@ -1,3 +1,5 @@
+import { t } from './i18n';
+import { decimal } from './i18n/current.svelte';
 // Editing the team's manifest. The rules mirror crates/banc-proto/src/manifest.rs:
 // the server and the signing application check them again.
 import type {
@@ -138,7 +140,7 @@ export function parseArgs(text: string): string[] {
 
 /** A file size, in the units people use. */
 export function fileSize(bytes: number): string {
-  const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
+  const units = t('size.units').split(' ');
   let value = bytes;
   let unit = 0;
   // "1 To" rather than "1 015 Go".
@@ -148,7 +150,7 @@ export function fileSize(bytes: number): string {
   }
   // Three figures are enough: "4,2 Go", "38 Go", "212 Go".
   const rounded = value.toFixed(unit === 0 || value >= 100 ? 0 : 1).replace(/\.0$/, '');
-  return `${rounded.replace('.', ',')} ${units[unit]}`;
+  return `${decimal(rounded)} ${units[unit]}`;
 }
 
 /** The text of a package's state. A package that someone else installed as asked says so. */

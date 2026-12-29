@@ -2,6 +2,12 @@
 
 This guide covers setup and enrollment. See [team diagnostics](diagnostics.md) for the VPS journal and export, and [peer files](peer-files.md) for the file catalog.
 
+## Language
+
+The web admin, invitation and export pages follow the browser, and use English for a language that Banc does not have. Choose a language on the sign-in page or at the top of the admin. The choice stays in this browser on this origin. Banc never sends it to the server.
+
+In **Settings** → **Notifications**, choose **Team message language** for the webhook. The server stores it with the address. Existing teams keep French until an admin changes it.
+
 ## Parts
 
 One process, three listeners:
@@ -87,7 +93,7 @@ admin's Banc app        web admin              server                      agent
 The same address without anything after `#` shows the home page: what Banc is, one day of an invented team as a timeline, and what it changes for a team. It has no field for an invitation and no installer: the link received does that. `pageState` in `ui/src/lib/invite.ts` decides: a damaged link always gets its error, never the home page.
 
 - It is the same page that reads invitations, so the same rules hold: no request, no script or picture from elsewhere, the same policy.
-- The only thing kept in the browser is the language, once chosen (`banc-language`). Without a choice it follows the browser. The page of an invitation stays in French, like the application whose buttons it quotes.
+- The only thing kept in the browser is the language, once chosen (`banc-language`). Without a choice it follows the browser.
 - It is a file apart, which an invited person does not load.
 - The preview of a link (`og:` tags, `ui/src/invite/preview.png`) is the same with and without an invitation: whoever fetches it never sees the fragment. `preview.html` beside it is its drawing.
 
@@ -412,7 +418,7 @@ What strangers send is text, shown as text: 2,000 characters, a name of 60, no c
 
 The depot learns nothing new. It gives the server a content as it gives one to a workstation, and `catalog::server_may_ask` only allows it while the server has a cache or a link. Depots of earlier versions work. A depot that is off gives `depot_offline`: the page says so and tries again by itself.
 
-**The page** has its own strict policy: no script, picture or request from elsewhere, no referrer, no frame, `noindex`. It is in French only.
+**The page** has its own strict policy: no script, picture or request from elsewhere, no referrer, no frame, `noindex`. It bundles only the texts needed to watch and comment.
 
 **With the rest.** The links and their comments are in the [backup](#backups-on-the-depot). Those of a project go when [it is erased](#archived-and-erased-projects), and an archived project takes no new one. A retired export stays visible through its link until the link is cut.
 
@@ -479,7 +485,7 @@ If the video fails to start through the service worker, the page puts it aside a
 
 ## HTTP API
 
-Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web admin maps codes to French text (`error.<code>` in `ui/src/lib/i18n/fr.json`).
+Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web admin maps codes to localized text (`error.<code>` in each catalogue).
 
 | Method and path | Session | Purpose |
 |---|---|---|

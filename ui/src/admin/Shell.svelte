@@ -1,5 +1,6 @@
 <!-- The menu, and the page of the address. -->
 <script lang="ts">
+  import Language from '../lib/Language.svelte';
   import { onMount, untrack } from 'svelte';
 
   import type { Admin } from '../lib/api';
@@ -145,6 +146,7 @@
         {/each}
       </ul>
       <div class="account">
+        <Language />
         <span class="who" title={admin.name}>{admin.name}</span>
         <button class="link" onclick={onLogout}>{t('admin.logout')}</button>
         {#if team.about}

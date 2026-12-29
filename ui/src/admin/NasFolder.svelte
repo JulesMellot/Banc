@@ -96,7 +96,7 @@
         at: entry.changed_at,
         isFolder: true,
         line: lack(entry, depot) ?? {
-          text: t('nas.count', { n: entry.files }),
+          text: t('nas.file_count', { n: entry.files }),
           tone: 'muted',
         },
       };

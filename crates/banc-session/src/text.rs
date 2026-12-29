@@ -1,70 +1,20 @@
-//! Interface text of the tray icon, read from the same `fr.json` as the
-//! window: one place for all French text.
-
-use std::borrow::Cow;
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::LazyLock;
-
+//! Tray and notification text. The catalogue is a static slice of native strings.
 use banc_platform::tray::TrayStatus;
+use banc_proto::language::Language;
 use banc_proto::local::{AgentStatus, Connection, TunnelState, UpdatePhase};
 use banc_proto::news::Notice;
 use banc_proto::switchover::Step;
-use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 
-static FR: &str = include_str!("../../../ui/src/lib/i18n/fr.json");
-
-/// The keys that this program reads, by their beginning. The file holds more
-/// than two thousand texts for the window: none of them is kept here, where
-/// they would stay in memory for the whole session.
-const KEPT: [&str; 5] = [
-    "tray.",
-    "notice.",
-    "queue.failed",
-    "connection.",
-    "error.agent_unreachable",
-];
-
-#[derive(Default)]
-pub struct Text(HashMap<String, String>);
-
-impl<'de> Deserialize<'de> for Text {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Kept;
-        impl<'de> Visitor<'de> for Kept {
-            type Value = Text;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("the interface text")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Text, A::Error> {
-                let mut kept = HashMap::new();
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    if KEPT.iter().any(|start| key.starts_with(start)) {
-                        kept.insert(key.into_owned(), map.next_value()?);
-                    } else {
-                        map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(Text(kept))
-            }
-        }
-        deserializer.deserialize_map(Kept)
-    }
-}
+#[derive(Clone, Copy)]
+pub struct Text(pub Language);
 
 impl Text {
-    /// Read once: the icon asks for it every minute.
-    pub fn load() -> &'static Self {
-        static TEXT: LazyLock<Text> =
-            LazyLock::new(|| serde_json::from_str(FR).unwrap_or_default());
-        &TEXT
+    pub fn load() -> Self {
+        Self(banc_platform::language::current())
     }
 
-    /// The text of `key`, or the key itself if missing (tests catch that).
     pub fn get(&self, key: &str) -> String {
-        self.0.get(key).cloned().unwrap_or_else(|| key.to_owned())
+        self.0.get(key)
     }
 
     /// What the icon says: a library that Resolve lost, then a new version, the agent's state otherwise.
@@ -83,22 +33,26 @@ impl Text {
         if lost {
             return TrayStatus {
                 line: self.get("tray.library_lost"),
+                labels: Some((self.get("tray.open"), self.get("tray.quit"))),
                 notice: Some(self.get("tray.library_badge")),
             };
         }
         if let Some(key) = status.and_then(change_of_version) {
             return TrayStatus {
                 line: self.get(key),
+                labels: Some((self.get("tray.open"), self.get("tray.quit"))),
                 notice: Some(self.get("tray.switchover_badge")),
             };
         }
         match available {
             Some(version) => TrayStatus {
                 line: self.get("tray.update").replace("{version}", version),
+                labels: Some((self.get("tray.open"), self.get("tray.quit"))),
                 notice: Some(self.get("tray.update_badge")),
             },
             None => TrayStatus {
                 line: self.status_line(status),
+                labels: Some((self.get("tray.open"), self.get("tray.quit"))),
                 notice: None,
             },
         }
@@ -118,15 +72,20 @@ impl Text {
         };
         Some(TrayStatus {
             line,
+            labels: Some((self.get("tray.open"), self.get("tray.quit"))),
             notice: Some(self.get("tray.conflict_badge")),
         })
     }
 
     /// What a notification said, for a system that may not have shown it.
     pub fn told(&self, notice: &Notice) -> TrayStatus {
-        let line = self.get("tray.told").replace("{title}", &notice.title);
+        let line = self.0.fill(
+            &self.get("tray.told"),
+            &[("title", &notice.title), ("text", &notice.text)],
+        );
         TrayStatus {
-            line: line.replace("{text}", &notice.text),
+            line,
+            labels: Some((self.get("tray.open"), self.get("tray.quit"))),
             notice: Some(self.get("tray.told_badge")),
         }
     }
@@ -188,44 +147,48 @@ mod tests {
 
     #[test]
     fn every_key_exists() {
-        let text = Text::load();
-        for key in [
-            "tray.open",
-            "tray.quit",
-            "tray.not_enrolled",
-            "tray.update",
-            "tray.update_badge",
-            "tray.conflict",
-            "tray.conflicts",
-            "tray.conflict_badge",
-            "tray.library_lost",
-            "tray.library_badge",
-            "tray.told",
-            "tray.told_badge",
-            "tray.switchover_badge",
-            "tray.switchover_close",
-            "tray.switchover_install",
-            "error.agent_unreachable",
-            "connection.connecting",
-            "connection.connected",
-            "connection.revoked",
-        ] {
-            assert_ne!(text.get(key), key, "{key} missing from fr.json");
+        for language in banc_proto::language::LANGUAGES {
+            let text = Text(*language);
+            for key in [
+                "tray.open",
+                "tray.quit",
+                "tray.not_enrolled",
+                "tray.update",
+                "tray.update_badge",
+                "tray.conflict",
+                "tray.conflicts",
+                "tray.conflict_badge",
+                "tray.library_lost",
+                "tray.library_badge",
+                "tray.told",
+                "tray.told_badge",
+                "tray.switchover_badge",
+                "tray.switchover_close",
+                "tray.switchover_install",
+                "error.agent_unreachable",
+                "connection.connecting",
+                "connection.connected",
+                "connection.revoked",
+            ] {
+                assert_ne!(text.get(key), key, "{key} missing from {}", text.0.code);
+            }
         }
     }
 
     #[test]
     fn only_the_texts_of_this_program_are_kept() {
-        let text = Text::load();
-        for key in banc_proto::news::KEYS {
-            assert_ne!(text.get(key), *key, "{key}");
+        for language in banc_proto::language::LANGUAGES {
+            let text = Text(*language);
+            for key in banc_proto::news::KEYS {
+                assert_ne!(text.get(key), *key, "{key}");
+            }
+            assert!(text.0.texts.len() < 100, "{} texts", text.0.texts.len());
         }
-        assert!(text.0.len() < 100, "{} texts", text.0.len());
     }
 
     #[test]
     fn a_notification_that_nobody_may_have_seen_stays_on_the_icon() {
-        let shown = Text::load().told(&Notice {
+        let shown = Text(Language::default()).told(&Notice {
             title: "Rendu terminé".to_owned(),
             text: "Film {title}".to_owned(),
         });

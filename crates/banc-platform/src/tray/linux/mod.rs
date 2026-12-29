@@ -75,7 +75,7 @@ where
         let mut done = Ok(());
         tokio::select! {
             result = &mut shutdown => return result,
-            _ = ticker.tick() => {
+            _ = super::tick(&mut ticker) => {
                 if asked.is_none() {
                     asked = Some(Box::pin(status()));
                 }

@@ -109,18 +109,32 @@ impl Webhook {
 pub(crate) struct Settings {
     pub address: Address,
     pub names: bool,
+    pub language: banc_proto::language::Language,
 }
 
 pub(crate) fn settings(db: &Connection) -> Result<Option<Settings>> {
     let row = db
-        .query_row("SELECT service, url, names FROM webhook", [], |row| {
-            Ok((parse(row, 0)?, row.get::<_, String>(1)?, row.get(2)?))
-        })
+        .query_row(
+            "SELECT service, url, names, language FROM webhook",
+            [],
+            |row| {
+                Ok((
+                    parse(row, 0)?,
+                    row.get::<_, String>(1)?,
+                    row.get(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
         .optional()?;
     // An address that a newer check refuses counts for none.
-    Ok(row.and_then(|(service, url, names)| {
+    Ok(row.and_then(|(service, url, names, language)| {
         let address = Address::new(service, &url).ok()?;
-        Some(Settings { address, names })
+        Some(Settings {
+            address,
+            names,
+            language: banc_proto::language::Language::known(&language).unwrap_or_default(),
+        })
     }))
 }
 
@@ -131,11 +145,12 @@ pub(crate) fn set(db: &Connection, settings: Option<&Settings>) -> Result<()> {
     db.execute("DELETE FROM webhook", [])?;
     if let Some(settings) = settings {
         db.execute(
-            "INSERT INTO webhook (id, service, url, names) VALUES (1, ?1, ?2, ?3)",
+            "INSERT INTO webhook (id, service, url, names, language) VALUES (1, ?1, ?2, ?3, ?4)",
             params![
                 settings.address.service.as_str(),
                 settings.address.secret(),
-                settings.names
+                settings.names,
+                settings.language.code
             ],
         )?;
     }
@@ -249,7 +264,12 @@ pub(crate) async fn run(state: Arc<AppState>) {
                 continue;
             }
         };
-        let text = message::text(settings.address.service, &events, settings.names);
+        let text = message::text(
+            settings.address.service,
+            &events,
+            settings.names,
+            settings.language,
+        );
         let sent = match text {
             Some(text) => state.webhook.outside.send(&settings.address, &text).await,
             // Only events that this version does not know.

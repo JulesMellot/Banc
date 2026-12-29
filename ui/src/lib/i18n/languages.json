@@ -1,0 +1,4 @@
+{
+  "fr": { "name": "Français", "singularZero": true },
+  "en": { "name": "English", "singularZero": false }
+}

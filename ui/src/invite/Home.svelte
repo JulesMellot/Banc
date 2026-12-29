@@ -1,18 +1,17 @@
 <!-- The home page: what Banc is, one day of a team, and what it changes. -->
 <script lang="ts">
   import { homeText } from '../lib/i18n/home';
-  import { keepLanguage, LANGUAGES, readLanguage, type Language } from '../lib/language';
+  import {
+    keepLanguage,
+    languageName,
+    LANGUAGES,
+    readLanguage,
+    type Language,
+  } from '../lib/language';
   import Day from './Day.svelte';
   import Parts from './Parts.svelte';
 
-  const NAMES: Record<Language, string> = { fr: 'Français', en: 'English' };
   const REPOSITORY = 'https://github.com/JulesMellot/Banc';
-  /** The guide that each language has. */
-  const GUIDES: Record<Language, string> = {
-    fr: 'docs/guides/administrateur.md',
-    en: 'packaging/server/README.md',
-  };
-
   let language = $state(readLanguage());
   const t = $derived(homeText(language));
 
@@ -33,7 +32,7 @@
     <div class="languages" role="group" aria-label={t('site.language')}>
       {#each LANGUAGES as one (one)}
         <button lang={one} aria-pressed={language === one} onclick={() => choose(one)}>
-          {NAMES[one]}
+          {languageName(one)}
         </button>
       {/each}
     </div>
@@ -44,7 +43,13 @@
       <h1><span>{t('site.heading.1')}</span> <span>{t('site.heading.2')}</span></h1>
       <p class="lead">{t('site.lead')}</p>
       <div class="ways">
-        <a class="primary" href="{REPOSITORY}/blob/main/{GUIDES[language]}" rel="noreferrer">
+        <a
+          class="primary"
+          href="{REPOSITORY}/blob/main/{language === 'fr'
+            ? 'docs/guides/administrateur.md'
+            : 'packaging/server/README.md'}"
+          rel="noreferrer"
+        >
           {t('site.team')}
         </a>
         <a href={REPOSITORY} rel="noreferrer">{t('site.source')}</a>

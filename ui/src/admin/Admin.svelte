@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Language from '../lib/Language.svelte';
   import { onMount } from 'svelte';
 
   import './admin.css';
@@ -60,7 +61,7 @@
   <Shell {admin} onLogout={logout} onSessionExpired={lost} />
 {:else}
   <main>
-    <div class="brand">{t('app.name')}</div>
+    <div class="brand"><Language />{t('app.name')}</div>
     {#if loading && !error}
       <p class="muted" aria-live="polite">{t('common.loading')}</p>
     {:else if error}
@@ -85,6 +86,10 @@
     padding: clamp(24px, 14vh, 140px) 20px 32px;
   }
   .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row-reverse;
     margin-bottom: 30px;
     font-size: 16px;
     font-weight: 700;

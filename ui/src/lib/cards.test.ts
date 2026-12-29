@@ -11,7 +11,8 @@ import {
   mayMove,
   questionText,
 } from './cards';
-import { t } from './i18n';
+import { useLanguage } from './i18n/current.svelte';
+import { messages, t } from './i18n';
 
 const card = (more: Partial<Ingest> = {}): Ingest => ({
   state: 'waiting',
@@ -39,6 +40,28 @@ const said = (state: Ingest['state'] | 'new_state') => {
 };
 
 describe('may the card be formatted', () => {
+  it('only gives permission in English for a safe card', () => {
+    useLanguage('en');
+    try {
+      expect(said('safe')).toEqual({ text: 'You can format it', level: 'ok' });
+      for (const [key, value] of Object.entries(messages('en'))) {
+        if (key.startsWith('ingest.answer.') && key !== 'ingest.answer.safe')
+          expect(value, key).toMatch(/^Do not format it/);
+      }
+      for (const state of [
+        'copying',
+        'interrupted',
+        'stopped',
+        'changed',
+        'waiting',
+        'freed',
+        'new_state',
+      ] as const)
+        expect(said(state).text).toMatch(/^Do not format it/);
+    } finally {
+      useLanguage('fr');
+    }
+  });
   it('only once the agent has proven two copies', () => {
     expect(said('safe')).toEqual({ text: 'Vous pouvez la formater', level: 'ok' });
     const others = [

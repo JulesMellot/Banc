@@ -1,5 +1,7 @@
 <!-- The settings that new projects start with. -->
 <script lang="ts">
+  import { decimal } from '../lib/i18n/current.svelte';
+
   import {
     acesOutputs,
     api,
@@ -94,7 +96,7 @@
               {t('templates.summary', {
                 width: template.width,
                 height: template.height,
-                rate: template.frame_rate.replace('.', ','),
+                rate: decimal(template.frame_rate),
                 color: t(`templates.color.${template.color}`),
                 proxy: t(`templates.proxy.${template.proxy}`),
               })}
@@ -146,7 +148,7 @@
       {t('templates.frame_rate')}
       <select bind:value={draft.frame_rate}>
         {#each frameRates as rate (rate)}
-          <option value={rate}>{rate.replace('.', ',')}</option>
+          <option value={rate}>{decimal(rate)}</option>
         {/each}
       </select>
     </label>

@@ -2,6 +2,8 @@
 
 Pour la personne qui installe Banc et s'occupe de l'équipe. Un texte en gras est un bouton ou un message de l'écran. Donnez aux autres le [guide du monteur](monteur.md).
 
+Pour changer de langue, utilisez le menu en haut de la page, dès la connexion.
+
 Banc n'a pas encore servi avec DaVinci Resolve en conditions réelles. Commencez par des projets sans importance, et gardez vos sauvegardes habituelles.
 
 [Mettre en place](#mettre-en-place) · [Inviter](#inviter-quelquun) · [Logiciels](#installer-des-plugins-et-des-polices) · [Version de Resolve](#changer-la-version-de-resolve) · [Ne rien perdre](#savoir-si-on-peut-perdre-quelque-chose) · [Sauvegardes](#les-sauvegardes-du-serveur) · [Archiver, supprimer](#archiver-ou-supprimer-un-projet) · [Départs et pertes](#une-machine-est-perdue-ou-quelquun-part) · [Mises à jour](#mettre-à-jour) · [Problèmes](#en-cas-de-problème)

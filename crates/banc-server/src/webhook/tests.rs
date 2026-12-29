@@ -257,6 +257,26 @@ async fn nothing_leaves_nor_waits_before_an_admin_turns_it_on() {
 }
 
 #[tokio::test]
+async fn team_language_is_independent_and_defaults_to_french() {
+    let receiver = Receiver::start().await;
+    let bench = Bench::new(&receiver, QUICK);
+    bench.turn_on("ntfy", NTFY, true).await;
+    assert_eq!(bench.status().await["language"], "fr");
+    let (status, body) = bench
+        .ask(
+            Method::PUT,
+            PATH,
+            json!({"service":"ntfy","language":"en","names":false}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(bench.status().await["language"], "en");
+    bench.happen("Cut");
+    receiver.wait_for(1).await;
+    assert_eq!(receiver.last().1, "Banc: 1 render complete");
+}
+
+#[tokio::test]
 async fn a_batch_is_one_message_in_the_form_of_each_service() {
     let receiver = Receiver::start().await;
     let bench = Bench::new(&receiver, QUICK);
@@ -424,6 +444,7 @@ async fn a_restart_forgets_what_was_on_its_way_and_sends_the_rest() {
     let team = Team::new();
     let address = Address::new(Service::Ntfy, NTFY).ok().unwrap();
     let settings = Settings {
+        language: Default::default(),
         address,
         names: true,
     };

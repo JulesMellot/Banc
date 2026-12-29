@@ -2,6 +2,8 @@
 
 Pour les monteurs et les étalonneurs. Un texte en gras est un bouton ou un message de l'écran.
 
+Dans **Ce poste**, choisissez votre langue sous **Langue**.
+
 Banc garde les projets de l'équipe au même endroit sur chaque poste, et envoie aux autres ce que vous y ajoutez. Il n'a pas encore servi avec DaVinci Resolve en conditions réelles : gardez vos habitudes de sauvegarde, et signalez ce qui vous étonne.
 
 [Installer et rejoindre](#installer-et-rejoindre-léquipe) · [Bibliothèque](#relier-resolve-à-la-bibliothèque) · [Ouvrir un projet](#ouvrir-un-projet) · [Fichiers](#ajouter-des-fichiers) · [Rushes](#ajouter-les-rushes-dune-carte) · [Dans Resolve](#retrouver-les-fichiers-dans-resolve) · [Ce qui part](#ce-qui-est-envoyé-à-léquipe-et-quand) · [Originaux](#récupérer-les-originaux) · [Faire de la place](#faire-de-la-place) · [Deux versions](#un-fichier-en-deux-versions) · [Revenir en arrière](#revenir-en-arrière) · [Rendus](#demander-un-rendu) · [Commentaires](#voir-les-commentaires-dun-export-dans-la-timeline) · [Avant de partir](#avant-de-partir) · [Mises à jour](#mettre-banc-à-jour) · [Messages](#ce-que-disent-les-messages)

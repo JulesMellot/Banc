@@ -1,3 +1,4 @@
+import { locale } from './i18n/current.svelte';
 // What a project shows at first sight: decisions only, no component.
 import type { Apart, FileClass, Message, Presence, SyncReport, SyncState } from './agent';
 import type { Project } from './api';
@@ -171,7 +172,7 @@ export function others(present: Presence[], project: number, me: number): Presen
   });
 }
 
-const LIST = new Intl.ListFormat('fr-FR', { style: 'long', type: 'conjunction' });
+const LIST = () => new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' });
 
 /** Why the project cannot be open here and there at once: Resolve would close
  * it. A person can settle each of these. */
@@ -197,7 +198,7 @@ export function whoIsIn(present: Presence[], project: number, me: number): Messa
   const people = others(present, project, me);
   const messages: Message[] = [];
   if (people.length > 0) {
-    const names = LIST.format(people.map((one) => one.user));
+    const names = LIST().format(people.map((one) => one.user));
     const apart = keptApart(present, project, me);
     messages.push({
       key: apart === null ? 'team.present' : 'team.present_apart',

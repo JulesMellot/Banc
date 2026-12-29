@@ -2,6 +2,10 @@
 
 The agent, window and session helper work together on the workstation. See [the server](server.md), [peer file commands](peer-files.md) and [team diagnostics](diagnostics.md).
 
+## Language
+
+Banc follows the system language, and uses English for one that it does not have. Choose **Language** in **This workstation** to change the window, tray menu and future notifications immediately. The window saves the choice in the owner-only file `language` in the user's state directory and wakes the session helper. The catalogues ship with Banc. No download or server setting is needed.
+
 ## Three programs
 
 | Program | Runs as | Lifetime | Role in phase 1 |

@@ -1,3 +1,4 @@
+import { locale } from './i18n/current.svelte';
 // The team as its admin sees it: people and their workstations, the invitations
 // on their way, then the machines that everybody shares.
 import type { InviteRow, Machine, MachineRole } from './api';
@@ -11,8 +12,6 @@ export interface Team {
   people: Row[];
   shared: Row[];
 }
-
-const byName = new Intl.Collator('fr-FR', { sensitivity: 'base', numeric: true });
 
 export function teamOf(machines: Machine[], invites: InviteRow[]): Team {
   const rows: (Row & { role: MachineRole })[] = [
@@ -36,6 +35,7 @@ export function teamOf(machines: Machine[], invites: InviteRow[]): Team {
       })),
   ];
   // The sort is stable: the machines of a person come before their invitations.
+  const byName = new Intl.Collator(locale(), { sensitivity: 'base', numeric: true });
   rows.sort((a, b) => byName.compare(a.name, b.name));
   const people = rows.filter((row) => row.role === 'workstation');
   people.forEach((row, index) => {

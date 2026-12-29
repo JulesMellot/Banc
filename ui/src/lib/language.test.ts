@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import source from './language.ts?raw';
-import en from './i18n/en.json';
+import { LANGUAGES, languageOf } from './language';
 import fr from './i18n/fr.json';
 import { homeText } from './i18n/home';
-import { PLACEHOLDER } from './i18n/index';
-import { languageOf } from './language';
+import { PLACEHOLDER, messages, format, unbroken } from './i18n/index';
 
-describe('the language of the home page', () => {
+describe('language selection', () => {
   it.each([
     [null, ['fr-FR', 'en'], 'fr'],
     [null, ['en-GB', 'fr'], 'en'],
@@ -15,6 +14,8 @@ describe('the language of the home page', () => {
     [null, ['de-DE', 'fr-CH', 'en'], 'fr'],
     [null, ['de'], 'en'],
     [null, [], 'en'],
+    [null, ['fr-CA'], 'fr'],
+    ['en-GB', ['fr'], 'en'],
     // The choice wins, unless it is not one.
     ['en', ['fr'], 'en'],
     ['fr', ['en'], 'fr'],
@@ -28,19 +29,28 @@ describe('the language of the home page', () => {
   });
 });
 
-describe('the texts of the home page', () => {
-  const french: Record<string, string> = Object.fromEntries(
-    Object.entries(fr).filter(([key]) => key.startsWith('site.')),
-  );
-  const english: Record<string, string> = en;
-
-  it('are the same in both languages', () => {
-    expect(Object.keys(english)).toEqual(Object.keys(french));
-    const values = (text: string) => [...text.matchAll(PLACEHOLDER)].map((found) => found[1]);
-    for (const [key, text] of Object.entries(french)) {
-      expect(english[key]!.trim(), key).not.toBe('');
-      expect(values(english[key]!), key).toEqual(values(text));
+describe('all catalogues', () => {
+  it.each(LANGUAGES)('checks every key and placeholder in %s', (language) => {
+    const texts: Record<string, string> = messages(language);
+    expect(Object.keys(texts).sort()).toEqual(Object.keys(fr).sort());
+    const values = (text: string) =>
+      [...text.matchAll(PLACEHOLDER)]
+        .map(([, name, one]) => name + (one === undefined ? '' : '|'))
+        .sort();
+    for (const [key, text] of Object.entries(fr)) {
+      const translated = texts[key]!;
+      expect(translated.trim(), key).not.toBe('');
+      expect(values(translated), key).toEqual(values(text));
+      expect(translated.replace(PLACEHOLDER, ''), key).not.toMatch(/[{}]/);
     }
+  });
+  it('counts zero and spaces punctuation by language', () => {
+    expect([0, 1, 2].map((n) => format('{n|file|files}', { n }, 'en'))).toEqual([
+      'files',
+      'file',
+      'files',
+    ]);
+    expect(unbroken('a : b', 'en')).toBe('a : b');
   });
 
   it('are written as each language does', () => {
@@ -50,7 +60,8 @@ describe('the texts of the home page', () => {
   });
 
   // The drawing of the window says what the window says.
-  it('are those of the window', () => {
+  it.each(LANGUAGES)('match the window in %s', (language) => {
+    const fr = messages(language);
     expect([
       fr['site.window.open'],
       fr['site.window.track.proxy'],

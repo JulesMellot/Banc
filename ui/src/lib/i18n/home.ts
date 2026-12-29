@@ -1,10 +1,12 @@
-// The texts of the home page: the only ones that exist in two languages.
+// The texts of the home page.
 import type { Language } from '../language';
-import en from './en.json';
-// The page of an invitation is built without these texts: see
-// `vite.invite.config.js`.
-import fr from './fr.json';
 import { format, unbroken, type MessageKey } from './index';
+
+// A separate chunk from the invitation, even though both read the same files.
+const home = import.meta.glob<Record<HomeKey, string>>(['./*.json', '!./languages.json'], {
+  eager: true,
+  import: 'default',
+});
 
 export type HomeKey = Extract<MessageKey, `site.${string}`>;
 
@@ -12,5 +14,5 @@ export type HomeText = (key: HomeKey, values?: Record<string, string | number>) 
 
 export function homeText(language: Language): HomeText {
   return (key, values) =>
-    format(language === 'fr' ? unbroken(fr[key]) : (en as Record<HomeKey, string>)[key], values);
+    format(unbroken(home[`./${language}.json`]![key], language), values, language);
 }

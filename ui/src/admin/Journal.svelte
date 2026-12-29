@@ -1,5 +1,7 @@
 <!-- What the server and the workstations wrote down, to look for a failure. -->
 <script lang="ts">
+  import { locale } from '../lib/i18n/current.svelte';
+
   import {
     api,
     ApiError,
@@ -24,13 +26,15 @@
   let live = $state(true);
   const filtered = $derived(Boolean(filter.machine_id || filter.component || filter.level));
   const names = $derived(new Map(team.machines.map((m) => [m.id, m.name])));
-  const clock = new Intl.DateTimeFormat('fr-FR', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const clock = $derived(
+    new Intl.DateTimeFormat(locale(), {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }),
+  );
   const label = (code: string) => {
     const key = `diagnostics.code.${code}`;
     return hasMessage(key) ? t(key) : code;

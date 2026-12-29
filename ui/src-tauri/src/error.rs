@@ -1,5 +1,5 @@
 //! Errors sent to the window: a stable code, which the interface turns into
-//! French text (`error.<code>`), and an English message for the logs.
+//! localized text (`error.<code>`), and an English message for the logs.
 
 use serde::Serialize;
 

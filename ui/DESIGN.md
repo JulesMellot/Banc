@@ -215,8 +215,21 @@ has never heard of Banc. Nothing on it presents Banc.
 
 ## Words
 
-In French, in `src/lib/i18n/fr.json`, with these rules (the home page is also in
-English, in `en.json`):
+Write each text in every catalogue under `src/lib/i18n/` in the same PR.
+Keep keys and placeholders identical. Add a language with one catalogue and
+one entry in `languages.json`. Let the system or browser choose on first use.
+
+| French        | English        |
+| ------------- | -------------- |
+| rushes        | footage        |
+| carte         | card           |
+| poste         | workstation    |
+| étalonnage    | grade          |
+| proxy, proxys | proxy, proxies |
+| timeline      | timeline       |
+| chutier       | bin            |
+
+Use the exact menu names of Resolve when known. Otherwise describe the action.
 
 - Short, direct, "vous". One idea per sentence. Say what happened, then what to
   do.
@@ -226,13 +239,14 @@ English, in `en.json`):
 - Dates as people say them, through `lib/when.ts`: "il y a 5 min", "hier à
   18 h 40", "ce soir à 21 h".
 - A word agrees with its number: `{n} {n|fichier|fichiers}`, never
-  "fichier(s)". Not in the texts that Rust reads (`notice.*`, `tray.*`,
-  `queue.failed*`), which only replace `{name}`.
-- No em dash. No non-breaking space to type: `t()` puts them.
+  "fichier(s)". Rust and TypeScript count zero as singular in French
+  and plural in English. Both count one as singular.
+- No em dash. No non-breaking space to type: `t()` adds them in French.
 - A help text over two lines goes behind its question (`Help`).
 - A warning that protects files is never softened, shortened out of its meaning
   or folded away. "Vous pouvez la formater" is only for a card in the state
-  `safe`. Everything else, even unknown, says "Ne formatez pas".
+  `safe`. Everything else, even unknown, says "Ne formatez pas". In English, only
+  `safe` says "You can format it". All other states say "Do not format it".
 
 A change of a text quoted in `docs/guides/` changes the guide in the same PR:
 `lib/i18n/guides.test.ts` compares them.

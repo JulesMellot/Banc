@@ -164,7 +164,7 @@
               <br /><small>{usesText(project)}</small>
             </td>
             <td class="state {line ? line.tone : 'muted'}">
-              {line ? line.text : t('nas.count', { n: project.files })}
+              {line ? line.text : t('nas.file_count', { n: project.files })}
             </td>
             <td class="n muted">{fileSize(projectBytes(project))}</td>
           </tr>

@@ -3,6 +3,8 @@
   screen, the time code and what one goes to always agree.
 -->
 <script lang="ts">
+  import { decimal } from '../lib/i18n/current.svelte';
+
   import type { Thread } from '../lib/comments';
   import type { Ink, Stroke, Tool } from '../lib/drawing';
   import { frameAt, timeCode, timeOf } from '../lib/frames';
@@ -307,7 +309,7 @@
       <div class="group end">
         <select bind:value={speed} aria-label={t('review.speed')} title={t('review.speed')}>
           {#each SPEEDS as one (one)}
-            <option value={one}>{String(one).replace('.', ',')}×</option>
+            <option value={one}>{decimal(String(one))}×</option>
           {/each}
         </select>
         <button

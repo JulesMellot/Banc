@@ -1,0 +1,1 @@
+ALTER TABLE webhook ADD COLUMN language TEXT NOT NULL DEFAULT 'fr';

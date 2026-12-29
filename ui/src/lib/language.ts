@@ -1,18 +1,22 @@
-// The language of the home page. The choice is the only thing that the page of
+// The language of the browser. The choice is the only thing that the page of
 // the invitations ever keeps in the browser.
 
-export const LANGUAGES = ['fr', 'en'] as const;
-export type Language = (typeof LANGUAGES)[number];
+import languages from './i18n/languages.json';
+export type Language = keyof typeof languages;
+export const LANGUAGES = Object.keys(languages) as Language[];
+export const languageName = (code: Language) => languages[code].name;
 
 const KEY = 'banc-language';
 
 const known = (text: string | null | undefined): Language | undefined =>
   LANGUAGES.find((one) => one === text);
 
-/** The choice, or the first language of the browser that the page has, or English. */
+/** The choice, or the first language of the browser that Banc has, or English. */
 export function languageOf(kept: string | null, preferred: readonly string[]): Language {
   const spoken = preferred.map((tag) => known(tag.toLowerCase().split('-')[0]));
-  return known(kept) ?? spoken.find((one) => one !== undefined) ?? 'en';
+  return (
+    known(kept?.toLowerCase().split('-')[0]) ?? spoken.find((one) => one !== undefined) ?? 'en'
+  );
 }
 
 export function readLanguage(): Language {
