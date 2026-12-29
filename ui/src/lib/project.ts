@@ -26,6 +26,9 @@ export interface Media {
   to_send: Amount;
   /** What the next one brings without anyone asking. */
   to_receive: Amount;
+  /** `false`: nothing comes here unasked, on the workstation of a camera
+   * assistant. Absent from an older agent. */
+  arrives?: boolean;
 }
 
 // ------------------------------------------------------------------ tracks

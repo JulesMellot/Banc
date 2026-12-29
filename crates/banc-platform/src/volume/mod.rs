@@ -103,6 +103,39 @@ pub fn disks() -> std::io::Result<Vec<Disk>> {
     Ok(disks::usable(found).into_iter().map(|c| c.disk).collect())
 }
 
+/// The tops of the disks and cards that are plugged in, as a person sees
+/// them: neither the disk of the system nor the Banc volume. Only looks at
+/// names, and asks no driver.
+pub fn plugged() -> Vec<PathBuf> {
+    let mut found = os::plugged();
+    found.retain(|top| top != path());
+    found.sort();
+    found
+}
+
+/// The tops of disks right in one of these folders, or one folder below: a
+/// system that keeps one for each user. Links are not followed.
+#[cfg(unix)]
+fn mounted_in(folders: &[&Path]) -> Vec<PathBuf> {
+    let inside = |folder: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    let is_top = |path: &PathBuf| crate::fs::is_mount_root(path);
+    let mut found = Vec::new();
+    for one in folders.iter().flat_map(|folder| inside(folder)) {
+        if is_top(&one) {
+            found.push(one);
+        } else {
+            found.extend(inside(&one).into_iter().filter(is_top));
+        }
+    }
+    found
+}
+
 /// Creates the volume on the disk with this identifier, if the place is
 /// free. Formats, resizes and erases nothing.
 pub fn create(disk: &str) -> Result<Disk, VolumeError> {

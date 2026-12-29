@@ -391,6 +391,11 @@ impl Files {
         self.uplink.set_busy(time);
     }
 
+    /// See [`banc_proto::local::AgentStatus::to_depot`].
+    pub fn to_depot(&self) -> u64 {
+        self.uplink.to_depot()
+    }
+
     /// See [`crate::control::Link::ways`].
     pub fn ways(&self) -> Ways {
         self.link.ways()

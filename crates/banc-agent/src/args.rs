@@ -96,6 +96,9 @@ Usage:
                                            send the rushes that were held back
   banc-agent ingest --plan --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            show the folder it would go to
+  banc-agent ingest --cards [--volume <dir>] <project>
+                                           list the camera cards that are plugged
+                                           in, and those already copied
   banc-agent ingest --check [--seen | --news] [--volume <dir>] <project>
                                            show which cards can be formatted;
                                            --seen: a person reads it, --news:
@@ -258,6 +261,8 @@ pub enum IngestAction {
     Check {
         telling: Telling,
     },
+    /// The cards that are plugged in.
+    Cards,
 }
 
 /// What people drop on a project.
@@ -353,6 +358,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut day: Option<u16> = None;
     let mut camera = None;
     let mut check = false;
+    let mut cards = false;
     let mut plan = false;
     let mut rushes_later = false;
     let mut send_rushes = false;
@@ -384,6 +390,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("day") => day = Some(parser.value()?.parse()?),
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
+            Long("cards") => cards = true,
             Long("plan") => plan = true,
             Long("rushes-later") => rushes_later = true,
             Long("send-rushes") => send_rushes = true,
@@ -445,7 +452,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     if (day.is_some() || camera.is_some() || check || plan) && !ingests {
         return Err("--day, --camera, --check and --plan go with `ingest`".into());
     }
-    let copies = ingests && !check && !send_rushes && !moves;
+    let alone = !check && !plan && !send_rushes && !moves && !rushes_later;
+    if cards && !(ingests && alone && day.is_none() && camera.is_none()) {
+        return Err("--cards goes with `ingest`, alone".into());
+    }
+    let copies = ingests && !check && !send_rushes && !moves && !cards;
     if rushes_later && !copies {
         return Err("--rushes-later goes with the copy of `ingest`".into());
     }
@@ -636,6 +647,12 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 socket,
             })
         }
+        (Some("ingest"), [project]) if cards => Ok(Command::Ingest {
+            project: project.clone(),
+            volume,
+            action: IngestAction::Cards,
+            socket,
+        }),
         (Some("ingest"), [project]) if send_rushes => Ok(Command::Ingest {
             project: project.clone(),
             volume,
@@ -677,7 +694,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 },
                 socket,
             }),
-            _ => Err("--check and --send-rushes take a project only".into()),
+            _ => Err("--check, --cards and --send-rushes take a project only".into()),
         },
         (Some("list-card"), [folder]) => Ok(Command::ListCard {
             folder: folder.into(),
@@ -1201,6 +1218,15 @@ mod tests {
                 ..
             }
         ));
+        assert_eq!(
+            parse_args(&["ingest", "--cards", "Film"]).unwrap(),
+            Command::Ingest {
+                project: "Film".to_owned(),
+                volume: None,
+                action: IngestAction::Cards,
+                socket: None,
+            }
+        );
         assert!(matches!(
             parse_args(&["ingest", "--send-rushes", "Film"]).unwrap(),
             Command::Ingest {
@@ -1247,6 +1273,10 @@ mod tests {
             &["ingest", "--check", "--plan", "Film"],
             &["ingest", "--plan", "Film", "/card"],
             &["project", "list", "--plan"],
+            &["ingest", "--cards"],
+            &["ingest", "--cards", "Film", "/card"],
+            &["ingest", "--cards", "--check", "Film"],
+            &["ingest", "--cards", "--rushes-later", "Film"],
             &["ingest", "--check", "--seen", "--news", "Film"],
             &[
                 "ingest", "--day", "3", "--camera", "A", "--seen", "Film", "/card",

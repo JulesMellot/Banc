@@ -49,6 +49,11 @@ export interface Enrollment {
 export const personOf = (enrollment: Enrollment): PersonRole =>
   enrollment.person_role_exact === 'camera' ? 'camera' : enrollment.person_role;
 
+/** Whether this workstation is that of a camera assistant: cards to copy, and
+ * no Resolve. */
+export const isCamera = (enrollment: Enrollment | null): boolean =>
+  enrollment !== null && enrollment.machine_role !== 'depot' && personOf(enrollment) === 'camera';
+
 /** Whoever decides what the team no longer needs. The server checks it too. */
 export const mayRetire = (role: PersonRole): boolean => role === 'admin' || role === 'editor';
 
@@ -94,6 +99,8 @@ export interface AgentStatus {
   ways?: { server: Way | null; peers: PeerWay[] } | null;
   /** Absent from an older agent. */
   volume?: VolumeStatus;
+  /** Bytes a second that the NAS takes now. Absent from an older agent. */
+  to_depot?: number | null;
 }
 
 /** Where the Banc volume stands (`banc_proto::local::VolumeState`). */
@@ -558,9 +565,13 @@ export interface Ingest {
   folder: string;
   files: number;
   bytes: number;
+  /** Not counting their proxies. The bytes too are absent from an older agent. */
+  clips?: number;
   copied: number;
+  copied_bytes?: number;
   published: number;
   at_depot: number;
+  at_depot_bytes?: number;
   confirmed_at: number | null;
   stopped: { code: string; path: string; message: string } | null;
   changed: string[];
@@ -585,6 +596,32 @@ export interface Card {
   source: string;
   day: number;
   camera: string;
+}
+
+/** A card that is plugged in (`banc_agent::project::plugged`). */
+export interface Plugged {
+  source: string;
+  name: string;
+  /** This very card was copied here to its end. */
+  copied: boolean;
+}
+
+/** A file that may be deleted here. It goes back to the agent as it came. */
+export interface FreeFile {
+  path: string;
+  size: number;
+}
+
+/** What `project free --look` answers. */
+export interface FreePlan {
+  files: FreeFile[];
+  kept: KeptFile[];
+}
+
+export interface Freed {
+  files: number;
+  bytes: number;
+  kept: KeptFile[];
 }
 
 /** What Banc cannot know of a card, with what it would say. */
@@ -1382,6 +1419,11 @@ export function commands(call: Invoke = invoke) {
     /** `seen`: someone is looking, and needs no notification. */
     checkCards: (project: string, seen: boolean) =>
       run<Ingest[]>('ingest_check', { project, seen }),
+    /** The camera cards that are plugged in. */
+    pluggedCards: (project: string) => run<Plugged[]>('ingest_cards', { project }),
+    /** What could be deleted here. Only looks. */
+    lookAtFree: (name: string) => run<FreePlan>('project_free_look', { name }),
+    freeFiles: (name: string, files: FreeFile[]) => run<Freed>('project_free', { name, files }),
     resolveSettings: () => run<ResolveSettings>('resolve_settings'),
     confirmResolveSettings: () => run<ResolveSettings>('resolve_settings_confirm'),
     projectStates: (names: string[]) => run<Record<string, SyncState>>('project_states', { names }),

@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use banc_agent::project::free::Reason;
 use banc_agent::project::keep::{self, Offload};
+use banc_agent::project::media;
 use banc_agent::project::Progress;
 use banc_proto::project::Keep;
 
@@ -506,5 +507,58 @@ async fn the_command_waits_for_the_one_that_runs() {
     assert_eq!(last["type"], "done", "{last}");
     assert_eq!(last["report"]["keep"], "everything");
     assert_eq!(keep::of(&studio.volume(1), "Film"), Keep::Everything);
+    studio.close().await;
+}
+
+/// The workstation of a camera assistant sends its cards, and brings nothing
+/// of the others by itself. Its role never makes a file go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_camera_assistant_receives_nothing_unasked() {
+    let studio = Studio::open().await;
+    for (path, content) in ALL {
+        studio.write(0, path, content);
+    }
+    studio.sync(0, false).await;
+    let own = "Rushes/D01/CamB/B001.mov";
+    studio.write(1, own, b"own");
+    let state = studio.server.running.state.clone();
+    let lea = studio.server.machines()[1].id;
+    let change = |role| {
+        assert!(store::change_person_role(&mut state.db(), lea, 1, role, NOW).unwrap());
+        state.connections.tell_persons();
+    };
+    change(PersonRole::Camera);
+    studio.agents[1].wait_person(PersonRole::Camera).await;
+
+    let report = studio.sync(1, false).await;
+    assert_eq!((report.published, report.received), (1, 0), "{report:?}");
+    assert_eq!(studio.here(1), Vec::<&str>::new());
+    assert!(studio.file(1, own).exists());
+    let socket = &studio.agents[1].socket;
+    let volume = studio.volume(1);
+    let media = media::look(socket, &volume, &studio.project);
+    let media = media.await.unwrap();
+    assert!(!media.arrives);
+    assert_eq!(media.to_receive.files, 0);
+
+    // What someone asks for comes, and so does everything for who wants it.
+    let listed = Options {
+        listed: [RUSH.to_owned()].into(),
+        ..options()
+    };
+    studio.follow_with(1, &listed, |_| {}).await;
+    assert_eq!(studio.here(1), [RUSH]);
+    studio.keep(1, Keep::Everything).await;
+    assert_eq!(studio.here(1).len(), ALL.len());
+
+    // An editor again: as before.
+    std::fs::remove_file(studio.file(1, ".banc/keep.json")).unwrap();
+    std::fs::remove_file(studio.file(1, PROXY)).unwrap();
+    studio.sync(1, false).await;
+    assert!(!studio.file(1, PROXY).exists());
+    change(PersonRole::Editor);
+    studio.agents[1].wait_person(PersonRole::Editor).await;
+    studio.sync(1, false).await;
+    assert!(studio.file(1, PROXY).exists());
     studio.close().await;
 }

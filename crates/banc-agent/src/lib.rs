@@ -345,10 +345,8 @@ impl Shared {
     /// Without the state of the volume, which means reading its disk.
     pub fn status(&self) -> AgentStatus {
         let connection = *lock(&self.connection);
-        let ways = lock(&self.files)
-            .as_ref()
-            .map(|files| files.ways())
-            .unwrap_or_default();
+        let files = lock(&self.files).clone();
+        let ways = files.as_ref().map(|files| files.ways()).unwrap_or_default();
         AgentStatus {
             version: banc_proto::VERSION.to_owned(),
             enrollment: self.enrolled().map(|enrolled| Enrollment {
@@ -369,6 +367,7 @@ impl Shared {
             tunnel: *lock(&self.tunnel),
             latency_ms: ways.server.and_then(|way| way.latency_ms),
             ways: Some(Box::new(ways)),
+            to_depot: files.map(|files| files.to_depot()),
             volume: banc_proto::local::VolumeStatus::default(),
         }
     }

@@ -67,6 +67,8 @@ const TRICKLE: usize = 16 * 1024;
 const TRICKLE_EVERY: Duration = Duration::from_secs(1);
 /// Over which the speed of a place is known.
 const WINDOW: Duration = Duration::from_secs(1);
+/// The same, for the speed that a person reads.
+const SHOWN: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 enum Phase {
@@ -96,28 +98,33 @@ struct Used {
 }
 
 impl Used {
-    fn turn(&mut self, now: Instant) {
+    fn turn(&mut self, now: Instant, window: Duration) {
         let from = *self.from.get_or_insert(now);
         let elapsed = now.saturating_duration_since(from);
-        if elapsed >= 2 * WINDOW {
+        if elapsed >= 2 * window {
             *self = Self {
                 from: Some(now),
                 ..Self::default()
             };
-        } else if elapsed >= WINDOW {
+        } else if elapsed >= window {
             self.before = std::mem::take(&mut self.bytes);
-            self.from = Some(from + WINDOW);
+            self.from = Some(from + window);
         }
     }
 
+    fn add(&mut self, now: Instant, window: Duration, bytes: usize) {
+        self.turn(now, window);
+        self.bytes += bytes as u64;
+    }
+
     /// In bytes per second, over the last window.
-    fn rate(&mut self, now: Instant) -> f64 {
-        self.turn(now);
+    fn rate(&mut self, now: Instant, window: Duration) -> f64 {
+        self.turn(now, window);
         let elapsed = self
             .from
-            .map_or(WINDOW, |from| now.saturating_duration_since(from));
-        let past = elapsed.div_duration_f64(WINDOW).min(1.0);
-        (self.before as f64 * (1.0 - past) + self.bytes as f64) / WINDOW.as_secs_f64()
+            .map_or(window, |from| now.saturating_duration_since(from));
+        let past = elapsed.div_duration_f64(window).min(1.0);
+        (self.before as f64 * (1.0 - past) + self.bytes as f64) / window.as_secs_f64()
     }
 }
 
@@ -163,8 +170,7 @@ impl Pace {
     /// `asked` bytes were given to a connection, and `left` really went out
     /// since the last look, for a file at this place in the line.
     fn charge(&mut self, now: Instant, place: usize, asked: usize, left: u64) -> Next {
-        self.used[place].turn(now);
-        self.used[place].bytes += asked as u64;
+        self.used[place].add(now, WINDOW, asked);
         if matches!(self.phase, Phase::Capped { until, .. } if now >= until) {
             self.phase = UNKNOWN;
         }
@@ -196,7 +202,7 @@ impl Pace {
             }
             Phase::Capped { rate, .. } => {
                 let ahead = self.used[..place].iter_mut();
-                let ahead: f64 = ahead.map(|used| used.rate(now)).sum();
+                let ahead: f64 = ahead.map(|used| used.rate(now, WINDOW)).sum();
                 let waits = ahead > 0.0;
                 let rate = (*rate - ahead).max(TRICKLE as f64 / TRICKLE_EVERY.as_secs_f64());
                 let from = self.slots[place].map_or(now, |slot| slot.max(now - SLACK));
@@ -222,12 +228,19 @@ fn place(turn: Turn) -> usize {
     usize::from(!turn.first) * 2 + usize::from(!turn.depot)
 }
 
+/// The even places are those of a link to a depot.
+fn is_depot(place: usize) -> bool {
+    place.is_multiple_of(2)
+}
+
 /// The pace of the whole machine.
 pub(super) struct Uplink {
     /// Not on a depot: nobody works on it, and it serves the whole team.
     limited: bool,
     pace: Mutex<Pace>,
     busy: Mutex<Option<Instant>>,
+    /// What the depots take, by any way.
+    to_depot: Mutex<Used>,
 }
 
 impl Uplink {
@@ -242,7 +255,14 @@ impl Uplink {
                 idle: None,
             }),
             busy: Mutex::new(None),
+            to_depot: Mutex::default(),
         }
+    }
+
+    /// What the depots take from this machine at this moment, in bytes per
+    /// second.
+    pub fn to_depot(&self) -> u64 {
+        lock(&self.to_depot).rate(Instant::now(), SHOWN) as u64
     }
 
     /// Sends nothing for this long.
@@ -341,6 +361,9 @@ impl Paced<'_> {
             self.set_far(reach(self.connection) != Some(Reach::Near), now);
         }
         let asked = std::mem::take(&mut self.pending);
+        if is_depot(self.place) && !self.light {
+            lock(&self.uplink.to_depot).add(now, SHOWN, asked);
+        }
         let next = if self.far {
             let left = || self.counter.advance(self.connection);
             self.uplink.charge(now, self.place, asked, left)
@@ -430,6 +453,19 @@ mod tests {
             turn(false, false),
         ];
         assert_eq!(line, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_speed_shown_is_the_one_of_now() {
+        let (mut used, start) = (Used::default(), Instant::now());
+        let at = |second: u64| start + Duration::from_secs(second);
+        for second in 0..20 {
+            used.add(at(second), SHOWN, MB as usize);
+        }
+        assert!(close(used.rate(at(20), SHOWN), MB));
+        assert_eq!(used.rate(at(40), SHOWN), 0.0, "nothing leaves any more");
+        let to = |depot| is_depot(place(Turn { first: true, depot }));
+        assert!(to(true) && !to(false));
     }
 
     const PACE: u64 = 5 * MB;

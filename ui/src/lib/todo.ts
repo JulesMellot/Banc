@@ -2,6 +2,7 @@
 // is doing by itself is not in it, and a line leaves once it is done.
 import {
   asksForDisk,
+  isCamera,
   libraryOffered,
   needsPerson,
   resolveNotice,
@@ -33,8 +34,10 @@ export function todo(now: Setup): Todo[] {
   const { status, settings, library } = now;
   const found: Todo[] = [];
   const works = status.enrollment !== null && status.enrollment.machine_role !== 'depot';
+  // Nobody edits there: neither Resolve nor its library are asked for.
+  const edits = works && !isCamera(status.enrollment);
   const packages = status.packages?.packages ?? [];
-  const resolve = resolveNotice(status) !== null;
+  const resolve = edits && resolveNotice(status) !== null;
   const absent = (status.inventory.resolve ?? null) === null;
   const phase = status.packages?.resolve_installer?.phase ?? '';
   if (works) {
@@ -44,7 +47,7 @@ export function todo(now: Setup): Todo[] {
     if (resolve && !BY_ITSELF.includes(phase)) found.push('resolve');
   }
   if (packages.some((item) => item.state === 'manual')) found.push('packages');
-  if (works) {
+  if (edits) {
     // Nothing to set without Resolve, as on the laptop of a shoot.
     const waits = !absent && needsPerson(settings);
     if (waits) found.push('settings');
@@ -69,6 +72,9 @@ export function isSettled(now: Setup): boolean {
   const { status, settings, library } = now;
   if (status.enrollment?.connection !== 'connected') return false;
   if (status.enrollment.machine_role === 'depot') return true;
+  if (isCamera(status.enrollment)) {
+    return status.volume?.state === 'ready' && todo(now).length === 0;
+  }
   const linked = !libraryOffered(status.tunnel ?? 'off') || library?.state === 'joined';
   return (
     status.volume?.state === 'ready' &&

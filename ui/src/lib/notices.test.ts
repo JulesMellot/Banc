@@ -103,6 +103,23 @@ describe('notices', () => {
     expect(ids({ library: { state: 'not_declared', prepared: false } })).toEqual(['library']);
   });
 
+  it('say nothing of Resolve to a camera assistant', () => {
+    const camera = {
+      machine_role: 'workstation',
+      person_role: 'editor',
+      person_role_exact: 'camera',
+      connection: 'connected',
+    } as AgentStatus['enrollment'];
+    const now = {
+      inventory: { hostname: '', os_version: '', resolve: null },
+      packages: packages({ resolve_required: '21.1', resolve_mismatch: true }),
+    };
+    const settings = { state: 'never_started' as const };
+    const space = { available: 1, total: 100, opened: {} };
+    expect(ids({ status: status(now), settings, space })).not.toEqual([]);
+    expect(ids({ status: status({ ...now, enrollment: camera }), settings, space })).toEqual([]);
+  });
+
   it('leave a depot alone with Resolve', () => {
     const depot = status(
       { inventory: { hostname: '', os_version: '', resolve: null }, volume: { state: 'missing' } },

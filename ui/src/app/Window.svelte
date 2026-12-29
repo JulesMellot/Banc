@@ -8,6 +8,7 @@
   import {
     commands,
     CommandError,
+    isCamera,
     silence,
     type AgentStatus,
     type OpenProgress,
@@ -40,11 +41,13 @@
   import RenderQueue from './RenderQueue.svelte';
   import Replay from './Replay.svelte';
   import { Renders } from './renders.svelte';
+  import { Shoot } from './shoot.svelte';
   import Sign from './Sign.svelte';
   import { Signing } from './signing.svelte';
   import Silent from './Silent.svelte';
   import Station from './Station.svelte';
   import { Library, Settings } from './setup.svelte';
+  import Today from './Today.svelte';
   import Welcome from './Welcome.svelte';
 
   const STATUS_EVERY_MS = 5000;
@@ -93,10 +96,14 @@
   /** The projects already shown keep what the person was doing in them. */
   let visited = $state<number[]>([]);
   let tab = $state<{ project: number; tab: Tab } | null>(null);
+  /** What was chosen as a card and is more than that, for its project. */
+  let given = $state.raw<{ project: number; paths: string[] } | null>(null);
   let seen = $state(recall<Record<number, number>>('conflicts', {}));
 
   const enrollment = $derived(status?.enrollment ?? null);
   const works = $derived(enrollment !== null && enrollment.machine_role !== 'depot');
+  const camera = $derived(isCamera(enrollment));
+  const edits = $derived(works && !camera);
   const member = $derived(isMember(status));
   const joins = $derived(showsJoin({ busy: joining, status, silent }));
   const welcomes = $derived(
@@ -113,7 +120,11 @@
   const server = $derived(enrollment?.server ?? '');
 
   const first = $derived<Screen>(
-    works && !fresh ? firstProject(projects.active) : { name: 'station' },
+    camera
+      ? { name: 'today' }
+      : works && !fresh
+        ? firstProject(projects.active)
+        : { name: 'station' },
   );
   const now = $derived<Screen>(screen ?? first);
   const place = $derived<Place | null>(
@@ -147,6 +158,14 @@
   const toSee = $derived(
     all.filter((notice) => notice.place === 'station' && notice.level !== 'info').length,
   );
+
+  const shoot = new Shoot(banc, projects, {
+    shown: () => now.name === 'today' && !replaying,
+    onSort: sortElsewhere,
+  });
+  const online = $derived(connected && silent === null);
+  let freeing = $state(false);
+  let sun = $state(recall('sun', false));
 
   const setup = $derived<Setup | null>(
     status && {
@@ -183,6 +202,17 @@
     }
     // The key may have just been created or restored.
     void lookForAdminKey();
+  }
+
+  /** The page of its project shows where each file would go. */
+  function sortElsewhere(project: Pick<Project, 'id'>, source: string) {
+    given = { project: project.id, paths: [source] };
+    go({ name: 'project', id: project.id });
+  }
+
+  function turnSun() {
+    sun = !sun;
+    remember('sun', sun);
   }
 
   /** The files of a project, where its space is freed. */
@@ -349,9 +379,10 @@
     if (!connected || !works) {
       return;
     }
+    const renderToo = edits;
     untrack(() => {
       void projects.load();
-      void renders.start();
+      if (renderToo) void renders.start();
     });
     const timer = setInterval(projects.look, STATUS_EVERY_MS);
     // While Resolve is closed, only when the person comes back to the window.
@@ -361,7 +392,7 @@
     );
     const back = () => {
       void projects.lookForPeople();
-      void renders.look();
+      if (renderToo) void renders.look();
     };
     window.addEventListener('focus', back);
     return () => {
@@ -382,14 +413,37 @@
   // Resolve's settings, once its volume may have been created.
   $effect(() => {
     void projects.synced;
-    if (member && works) {
+    if (member && edits) {
       untrack(() => void settings.check());
     }
   });
-  const tunnel = $derived(member && works ? (status?.tunnel ?? 'off') : 'off');
+  const tunnel = $derived(member && edits ? (status?.tunnel ?? 'off') : 'off');
   $effect(() => {
     void tunnel;
     untrack(() => library.follow(tunnel));
+  });
+
+  // The cards of the shoot are followed whatever screen is shown: what waits
+  // for its turn goes on, and the sound is for someone who looks elsewhere.
+  const day = $derived(camera ? shoot.project : null);
+  const dayId = $derived(day?.id ?? null);
+  const desk = $derived(day && shoot.deskOf(day));
+  $effect(() => {
+    void dayId;
+    const one = untrack(() => desk);
+    if (one) {
+      untrack(() => void one.look());
+      return one.follow(true);
+    }
+  });
+  // Something may have been copied on the page of the project.
+  $effect(() => {
+    if (now.name === 'today') {
+      untrack(() => desk?.looked && void desk.look());
+    }
+  });
+  $effect(() => {
+    document.documentElement.dataset.theme = camera && sun ? 'light' : 'dark';
   });
 
   $effect(() => {
@@ -484,7 +538,18 @@
   </main>
 {:else if enrollment}
   <div class="window" inert={welcomes}>
-    <Nav {projects} {renders} {toSee} me={enrollment.machine_id} {works} shown={now} onGo={go} />
+    <Nav
+      {projects}
+      {renders}
+      {toSee}
+      me={enrollment.machine_id}
+      {works}
+      {camera}
+      {sun}
+      shown={now}
+      onGo={go}
+      onSun={turnSun}
+    />
     <div class="side">
       <Notices notices={elsewhere} busy={busyDeed} onAct={act} />
       <main>
@@ -509,9 +574,10 @@
                     me={enrollment.machine_id}
                     mayRetire={mayRetire(personOf(enrollment))}
                     {resolveOpen}
-                    resolveHere={(status?.inventory.resolve ?? null) !== null}
+                    resolveHere={edits && (status?.inventory.resolve ?? null) !== null}
                     shown={now.name === 'project' && now.id === id && !replaying}
                     asked={tab?.project === id ? tab.tab : null}
+                    given={given?.project === id ? given : null}
                     seen={seen[id] ?? 0}
                     onSeen={() => seeConflicts(project)}
                     onRenders={() => go({ name: 'renders' })}
@@ -521,12 +587,41 @@
               {/if}
             {/each}
           {/if}
-          {#if now.name === 'new'}
+          {#if now.name === 'today' && camera}
+            {#if day && desk}
+              {#key day.id}
+                <Today
+                  {banc}
+                  {projects}
+                  project={day}
+                  {desk}
+                  {online}
+                  rate={status?.to_depot ?? null}
+                  fresh={shoot.fresh}
+                  bind:freeing
+                  onChoose={shoot.choose}
+                  onSort={(source) => sortElsewhere(day, source)}
+                />
+              {/key}
+            {:else if projects.list !== null}
+              <h1>{t('today.title')}</h1>
+              <p class="none">{t('today.no_project')}</p>
+              <button class="primary" onclick={() => go({ name: 'new' })}>
+                {t('window.new')}
+              </button>
+            {:else}
+              <p class="muted">{t('common.loading')}</p>
+            {/if}
+          {:else if now.name === 'new'}
             <NewProject
               {banc}
               {projects}
               {connected}
-              onCreated={(id) => go({ name: 'project', id })}
+              onCreated={(id) => {
+                // The one of the shoot, for who has cards to copy.
+                if (camera) shoot.choose(id);
+                go(camera ? { name: 'today' } : { name: 'project', id });
+              }}
             />
           {:else if now.name === 'existing'}
             <ExistingProject
@@ -575,9 +670,14 @@
               {settings}
               {library}
               {works}
+              {camera}
               {signs}
               onChanged={(next) => (status = next)}
               onFree={goToFiles}
+              onFreeCards={() => {
+                go({ name: 'today' });
+                freeing = true;
+              }}
               onGo={go}
               onReplay={() => (replaying = true)}
             />
@@ -611,6 +711,11 @@
 {#if replaying}<Replay onLeave={() => (replaying = false)} />{/if}
 
 <style>
+  .none {
+    max-width: 46ch;
+    margin: 14px 0 20px;
+    color: var(--muted);
+  }
   .window {
     display: grid;
     grid-template-columns: minmax(150px, 186px) minmax(0, 1fr);

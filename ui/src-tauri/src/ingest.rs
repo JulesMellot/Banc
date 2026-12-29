@@ -28,6 +28,12 @@ pub async fn ingest_choose(app: tauri::AppHandle) -> CommandResult<Option<String
     let path = folder
         .into_path()
         .map_err(|error| CommandError::new("ingest_source", error))?;
+    // As the agent writes the cards that are plugged in, and those that were
+    // copied: one card has one name in the window. A folder that is gone is
+    // for the agent to tell.
+    let path = path
+        .canonicalize()
+        .map_or(path, banc_platform::fs::plain_path);
     // The rest of the way is text.
     match path.into_os_string().into_string() {
         Ok(path) => Ok(Some(path)),
@@ -109,6 +115,13 @@ pub async fn ingest_check(project: String, seen: bool) -> CommandResult<Value> {
     }
     args.extend(["--".to_owned(), project]);
     run("ingest", args, "ingests", |_| {}).await
+}
+
+/// The camera cards that are plugged in. Only looks.
+#[tauri::command]
+pub async fn ingest_cards(project: String) -> CommandResult<Value> {
+    let args = ["--cards", "--", &project].map(str::to_owned);
+    run("ingest", args.to_vec(), "cards", |_| {}).await
 }
 
 /// Sends the rushes that were held back.

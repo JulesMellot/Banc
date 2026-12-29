@@ -3,6 +3,7 @@
 //! not come.
 
 use banc_agent::project::ingest::{self, Order, Outcome, State, Summary, Team, Telling};
+use banc_agent::project::plugged;
 
 use super::*;
 
@@ -592,11 +593,38 @@ async fn a_card_copied_in_one_go_without_resolve() {
     assert_eq!((safe.proxies.files, safe.proxies.at_depot), (2, 2));
     assert_eq!(safe.unlinked_total, 0);
 
+    assert_eq!(safe.clips, 2, "without the proxies");
+    assert_eq!(
+        (safe.copied_bytes, safe.at_depot_bytes),
+        (safe.bytes, safe.bytes)
+    );
+
+    // Among what is plugged in, the card and nothing else, and it says that it
+    // was copied. A disk of someone, with a card somewhere in it, is not one.
+    let disk = studio.dir.path().join("disk");
+    std::fs::create_dir_all(disk.join("Films/PRIVATE/M4ROOT/CLIP")).unwrap();
+    std::fs::write(disk.join("Films/PRIVATE/M4ROOT/CLIP/C0001.MP4"), b"x").unwrap();
+    std::fs::write(disk.join("letter.txt"), b"x").unwrap();
+    let tops = [disk, studio.card(), studio.dir.path().join("gone")];
+    let volume = studio.volume(0);
+    let team = Team::fetch(&studio.agents[0].socket, &volume, &studio.project);
+    let team = team.await.unwrap();
+    let plugged = || plugged::cards(&volume, &studio.project, &team, &tops).unwrap();
+    let [found] = &plugged()[..] else {
+        panic!("one card expected");
+    };
+    // In the only spelling that the reports of the copies have: the folder of
+    // a test is behind a link on macOS, and has a short name on Windows.
+    let card = banc_platform::fs::plain_path(studio.card().canonicalize().unwrap());
+    assert_eq!((&found.source, found.copied), (&card, true));
+    assert_eq!(safe.source, card);
+
     // The same card goes on in its folder. Another one with the same names may
     // be of a second camera: one question, with the first one filled in.
     let answer = run(again.clone()).await;
     assert_eq!(answer["ingest"]["folder"], folder, "{answer}");
     std::fs::write(studio.card().join(files[0].0), b"of the other camera").unwrap();
+    assert!(!plugged()[0].copied);
     let answer = run(again).await;
     let question = &answer["ingest"]["question"];
     assert_eq!(

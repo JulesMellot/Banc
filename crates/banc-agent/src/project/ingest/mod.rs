@@ -33,6 +33,7 @@ use banc_blobs::Hash;
 use banc_proto::folders::{Folder, Layout};
 use banc_proto::local::{Content, Request, Response};
 use banc_proto::project::{Project, INGESTS, LOCAL_DIR};
+use banc_proto::proxies::is_movie;
 use serde::{Deserialize, Serialize};
 
 use super::importable::Report;
@@ -571,16 +572,25 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
 /// The day and the camera of this very card, the same list of files, when it
 /// was already copied here.
 pub(super) fn before(root: &Path, source: &Path) -> Result<Option<(u16, String)>> {
+    let last = last_copy(root, source)?.map(|report| report.started);
+    Ok(last.map(|started| (started.day, started.camera)))
+}
+
+/// Whether this very card was already copied here to its end.
+pub(super) fn is_copied(root: &Path, source: &Path) -> Result<bool> {
+    let last = last_copy(root, source)?;
+    Ok(last.is_some_and(|report| report.complete.is_some() && report.stopped.is_none()))
+}
+
+fn last_copy(root: &Path, source: &Path) -> Result<Option<Ingest>> {
     // Any folder does: only the list of the files counts here.
     let card = Card::read(source, "card").context("reading the card")?;
     let Some(mark) = card.mark() else {
         return Ok(None);
     };
-    let reports = journal::read_all(&folder_of_reports(root)).into_iter();
-    let mut started = reports.map(|report| report.started);
     let ours = |one: &Started| one.card == Some(mark) && !one.loose && !one.existing;
-    let last = started.rfind(ours);
-    Ok(last.map(|started| (started.day, started.camera)))
+    let mut reports = journal::read_all(&folder_of_reports(root)).into_iter();
+    Ok(reports.rfind(|report| ours(&report.started)))
 }
 
 /// What a copy for an existing project left of this very list of files: its
@@ -1055,10 +1065,17 @@ pub struct Summary {
     pub folder: String,
     pub files: usize,
     pub bytes: u64,
+    /// The clips among the files copied so far, without their proxies.
+    #[serde(default)]
+    pub clips: usize,
     pub copied: usize,
+    #[serde(default)]
+    pub copied_bytes: u64,
     /// Known to the team at their place.
     pub published: usize,
     pub at_depot: usize,
+    #[serde(default)]
+    pub at_depot_bytes: u64,
     /// When the depot last confirmed a file.
     pub confirmed_at: Option<i64>,
     pub stopped: Option<Stopped>,
@@ -1104,6 +1121,16 @@ fn may_format(files: usize, changed: usize, at_depot: usize) -> bool {
     files > 0 && changed == 0 && at_depot == files
 }
 
+/// A clip of RED is a folder of several files.
+fn count_clips<'a>(files: impl Iterator<Item = &'a Copied>) -> usize {
+    let movies = files.map(|file| &*file.path).filter(|path| is_movie(path));
+    let clips = movies.map(|path| match path.rsplit_once('/') {
+        Some((folder, name)) if name.to_lowercase().ends_with(".r3d") => folder,
+        _ => path,
+    });
+    clips.collect::<BTreeSet<_>>().len()
+}
+
 /// What can be told of a copy. `unchanged`: the file here is still what was
 /// verified. `published`: the team has this content at this place.
 fn judge(
@@ -1116,6 +1143,7 @@ fn judge(
     let changed: Vec<&Copied> = ingest.files.iter().filter(|f| !unchanged(f)).collect();
     let confirmed = |file: &&Copied| ingest.at_depot.contains(&file.hash) && published(file);
     let at_depot = ingest.files.iter().filter(confirmed).count();
+    let weigh = |files: &mut dyn Iterator<Item = &Copied>| files.map(|file| file.stamp.size).sum();
     // Not from the memory of a publication: the server may have lost the path
     // since, or have another content there.
     let certain = |file: &&Copied| confirmed(file) && known(file);
@@ -1156,9 +1184,12 @@ fn judge(
         folder: started.folder.clone(),
         files: started.files,
         bytes: started.bytes,
+        clips: count_clips(ingest.files.iter().filter(|file| !is_proxy(file))),
         copied: ingest.files.len(),
+        copied_bytes: weigh(&mut ingest.files.iter()),
         published: ingest.files.iter().filter(|file| published(file)).count(),
         at_depot,
+        at_depot_bytes: weigh(&mut ingest.files.iter().filter(confirmed)),
         confirmed_at: ingest.confirmed,
         stopped: ingest.stopped.clone(),
         changed: named(&mut changed.iter().map(|file| &file.path)),

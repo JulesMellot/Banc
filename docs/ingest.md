@@ -32,6 +32,19 @@ The camera is 1 to 8 letters or digits, written in capitals.
 
 **Changing the place** (`ingest::move_to`): another day or camera, as long as the team has nothing of the card. Files leave [as soon as they are verified](#each-clip-leaves-at-once), so on a good connection this lasts a few seconds. It is for a computer with no connection, or that cannot reach the server. Once a file is published, its path is in the team's projects and Banc does not change it.
 
+### On the workstation of a camera assistant
+
+With [this role](server.md#the-role-of-a-person), the window opens on the shoot of the day (`ui/src/app/Today.svelte`). What it says is decided in `ui/src/lib/shoot.ts`, except the one answer about formatting, which stays in `ui/src/lib/cards.ts` for every screen.
+
+- **The cards that are plugged in.** The button asks `banc-agent ingest --cards`, which looks at the removable disks (`banc_platform::volume::plugged`) and names those that are only a card. It reads the first two levels of a disk before anything else, so the disk of someone is left alone. Nothing looks at the disks before the click. One card never copied starts at once. Several are copied one after the other, by the window: what waits says so, and that the window must stay open. A card copied before is not copied again. Without a known card, the system asks for a folder, as everywhere else. macOS may ask once whether Banc can read removable volumes.
+- **A question or a failure** holds the cards that wait: a person looks first.
+- **The cards in hand** are the last one of each camera today, and any card of any day that nobody may format yet. The others are in the tracks of the day.
+- **The day** is that of the last cards copied. It goes on until 6 hours after the last one, for a night shoot. After that, the page shows the next day, empty.
+- **The project of the day** is the last one that got a card here, unless a newer one was created since. Its name is always on the page.
+- **How long.** The agent says how fast the depots take the files, over the last 5 seconds (`AgentStatus::to_depot`). Without a speed, no time is shown.
+- **Room** is counted in cards like those of the day. **Libérer de la place** shows there below two cards, and always in **Ce poste**. It only offers the files of cards in the state `safe`, among those that `project free --look` has proven, and says to format these cards first.
+- **A card that becomes safe** gives the usual [notification](notifications.md), and a short sound while the window is open. The sound follows the same answer as the words, so never before the proof of the depot.
+
 ## Dropping anything
 
 Drop files and folders on a project in the window, or press **Choisir des dossiers** or **Choisir des fichiers** under **Ajouter des fichiers**. Banc sorts them, shows where each group goes, and copies nothing before **Copier ces fichiers**.

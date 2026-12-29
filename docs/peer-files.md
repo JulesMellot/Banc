@@ -97,6 +97,8 @@ All of them write to the same partial file, so the memory does not depend on the
 
 What a workstation sends outside its local network is held to half of what its line can send, for the whole machine and not for each receiver, relayed or not. There is no limit on the local network. A depot has none: nobody works on it, and it serves the team.
 
+The agent also tells the window how fast the depots alone take files, over the last 5 seconds (`AgentStatus::to_depot`).
+
 There is no speed test. The files being sent are the measure (`banc_agent::files::uplink`):
 
 - An upload starts without a limit. After one second, the agent counts for 3 seconds what really leaves on its connections. Half of it becomes the limit.

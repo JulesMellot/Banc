@@ -759,6 +759,8 @@ Going down [frees](#freeing-space) what the new choice does not want. Going up f
 - **A choice during a run.** The choice is written without waiting for the lock of the project. The run in progress sees it within a second, stops, and starts again with the last one. The command that wrote it waits for the lock, so there is always a run after the last choice.
 - **The disk is never filled.** A rush or an export starts only if a tenth of the disk, 50 GB at most, stays free after it. For proxies and media, 2% and 2 GB at most: without them nobody can edit. The files that find no room are counted in the report (`left_out`), and the next synchronization tries again. Proxies and media go first.
 
+**A camera assistant** receives nothing unasked: the disk is for the cards. Unless someone chose **Tout** there, a synchronization sends what was copied here and brings nothing (`keep::brings`). The role comes unsigned, so it frees nothing either: what is here stays until a person [frees it](#freeing-space).
+
 ### Freeing space
 
 Only a choice made by a person frees files, by the setting above or by `banc free`, which shows a list and deletes that list. A file goes only if all of this is true. In doubt, it stays, and is named with the reason.

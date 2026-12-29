@@ -9,6 +9,7 @@
 <a href="https://github.com/JulesMellot/Banc/releases/latest">Download</a> ·
 <a href="https://github.com/JulesMellot/Banc/wiki">Wiki</a> ·
 <a href="docs/guides/monteur.md">Guide du monteur (FR)</a> ·
+<a href="docs/guides/assistant-camera.md">Guide de l'assistant caméra (FR)</a> ·
 <a href="docs/guides/administrateur.md">Guide de l'administrateur (FR)</a>
 </p>
 

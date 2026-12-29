@@ -449,6 +449,10 @@ pub struct AgentStatus {
     /// How the open links travel now. `None`: an older agent.
     #[serde(default)]
     pub ways: Option<Box<Ways>>,
+    /// What the depots take from this machine now, in bytes per second.
+    /// `None`: not in a team, or an older agent.
+    #[serde(default)]
+    pub to_depot: Option<u64>,
     #[serde(default)]
     pub volume: VolumeStatus,
 }

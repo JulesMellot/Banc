@@ -52,6 +52,7 @@ pub mod ingest;
 pub mod keep;
 pub mod media;
 pub mod originals;
+pub mod plugged;
 pub mod refile;
 mod renders;
 pub mod shoot;
@@ -848,6 +849,7 @@ pub async fn sync(
     let _lock = lock(&private)?;
     keep::put_away(socket, volume, project, &root).await?;
     let choice = keep::load(&root);
+    let for_camera = keep::is_for_camera(socket).await;
     let index = Index::of(project, &root)?;
     // Nobody knows when it was last opened: it counts from now.
     let opened = private.join(OPENED);
@@ -874,6 +876,7 @@ pub async fn sync(
         project,
         options,
         choice,
+        for_camera,
         index,
         in_resolve: consolidate::from_resolve(&root)
             .chain(ingest::from_resolve(&root))
@@ -989,6 +992,8 @@ struct Run<'a> {
     project: &'a Project,
     options: &'a Options,
     choice: Option<Choice>,
+    /// See [`keep::brings`].
+    for_camera: bool,
     root: PathBuf,
     /// On the same disk as the project, so that a rename is enough.
     work: PathBuf,
@@ -1256,6 +1261,7 @@ impl Run<'_> {
         let files = self.read(&store).await?;
         self.index.follow(self.choice, files.keys());
         self.ask_for(keep);
+        let brings = keep::brings(keep, self.for_camera);
 
         let paths: BTreeSet<String> = files
             .keys()
@@ -1293,7 +1299,7 @@ impl Run<'_> {
                 || self.options.listed.contains(&path)
                 || (self.options.freed && class.is_automatic());
             let freed = self.index.freed.contains_key(&path);
-            let wanted_here = keep::fetches(keep, class, asked, freed);
+            let wanted_here = (asked || brings) && keep::fetches(keep, class, asked, freed);
             let decision = match team {
                 Some(remote) if remote.retired => {
                     decide_retired(content, known, remote.version, class)
@@ -1768,6 +1774,9 @@ impl Run<'_> {
         index.refresh(self.socket, self.project.id).await?;
         let (keep, layout) = (self.keep(), self.index.layout);
         let mut new = Vec::new();
+        if !self.options.freed && !keep::brings(keep, self.for_camera) {
+            return Ok(new);
+        }
         // Another history: the next pass reads all of it.
         if index.restored != self.index.restored {
             return Ok(new);

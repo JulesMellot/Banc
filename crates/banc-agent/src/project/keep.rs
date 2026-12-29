@@ -14,6 +14,7 @@ use anyhow::Context;
 use banc_platform::fs::Space;
 use banc_proto::folders::Layout;
 use banc_proto::local::{Request, Response};
+use banc_proto::machine::{MachineRole, PersonRole};
 use banc_proto::project::{valid_name, Choice, Class, Keep, Project, KEEP, LOCAL_DIR};
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +117,24 @@ pub(super) fn offloaded() -> ProjectError {
 /// wants this one. `freed`: it was deleted here to free some space.
 pub(super) fn fetches(keep: Keep, class: Class, asked: bool, freed: bool) -> bool {
     asked || (!freed && keep.wants(class))
+}
+
+/// Whether files come here without anyone asking for them. Not where a
+/// camera assistant works, unless someone chose to keep everything: this
+/// workstation brings cards, and has no use for the rushes of the others.
+/// The role comes from the server, unsigned: it never makes a file go.
+pub(super) fn brings(keep: Keep, for_camera: bool) -> bool {
+    !for_camera || keep == Keep::Everything
+}
+
+/// Whether a camera assistant works on this workstation. In doubt, no.
+pub(super) async fn is_for_camera(socket: &Path) -> bool {
+    let Ok(Response::Status(status)) = ask(socket, &Request::Status).await else {
+        return false;
+    };
+    status.enrollment.is_some_and(|team| {
+        team.machine_role == MachineRole::Workstation && team.person_role == PersonRole::Camera
+    })
 }
 
 impl Index {

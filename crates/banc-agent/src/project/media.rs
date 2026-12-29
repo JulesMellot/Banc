@@ -8,7 +8,7 @@ use banc_platform::volume::is_present;
 use banc_proto::project::{Class, Keep, Project};
 use serde::{Deserialize, Serialize};
 
-use super::keep::{fetches, load};
+use super::keep::{brings, fetches, is_for_camera, load};
 use super::{scan, Index, Result, Scan};
 
 /// Folders below the project that make a group: a card of a camera, at most.
@@ -49,6 +49,13 @@ pub struct Media {
     /// What the next synchronization brings without anyone asking. A file
     /// freed here is not awaited.
     pub to_receive: Amount,
+    /// Whether files come here without anyone asking.
+    #[serde(default = "always")]
+    pub arrives: bool,
+}
+
+fn always() -> bool {
+    true
 }
 
 pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Media> {
@@ -63,12 +70,19 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Med
     // As the next synchronization will.
     let choice = load(&root);
     index.follow(choice, here.files.keys());
-    Ok(count(&here, &index, choice.unwrap_or_default().keep))
+    let keep = choice.unwrap_or_default().keep;
+    let mut media = count(&here, &index, keep);
+    media.arrives = brings(keep, is_for_camera(socket).await);
+    if !media.arrives {
+        media.to_receive = Amount::default();
+    }
+    Ok(media)
 }
 
 fn count(here: &Scan, index: &Index, keep: Keep) -> Media {
     let mut media = Media {
         keep,
+        arrives: true,
         ..Media::default()
     };
     let mut groups: BTreeMap<(String, &str), Group> = BTreeMap::new();

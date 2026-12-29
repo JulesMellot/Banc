@@ -1,6 +1,6 @@
 # Banc au montage
 
-Pour les monteurs et les étalonneurs. Un texte en gras est un bouton ou un message de l'écran.
+Pour les monteurs et les étalonneurs. Sur un tournage, voyez [le guide de l'assistant caméra](assistant-camera.md). Un texte en gras est un bouton ou un message de l'écran.
 
 Dans **Ce poste**, choisissez votre langue sous **Langue**.
 

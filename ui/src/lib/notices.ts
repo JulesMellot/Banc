@@ -1,6 +1,7 @@
 // What needs a person, seen from every screen of the window: one short line
 // each, the most serious first.
 import {
+  isCamera,
   isLow,
   isOlder,
   linkWarnings,
@@ -107,7 +108,8 @@ export function notices(now: Situation): Notice[] {
     say('offline', 'warn', { key: 'window.offline' }, null);
   }
 
-  if (works) {
+  // A camera assistant has no use of Resolve: nothing is said of it.
+  if (works && !isCamera(status.enrollment)) {
     // Planned for later: told with Resolve, on the page of the workstation.
     const change = status.packages?.switchover;
     const [first] = change && change.step !== 'planned' ? stationNotice(status) : [];
@@ -185,7 +187,8 @@ export function notices(now: Situation): Notice[] {
       say(`ask ${project.id}`, 'warn', { key: 'window.imports_ask', values }, there);
     }
   }
-  if (now.space && isLow(now.space)) {
+  // It is counted in cards there, on the page of the shoot.
+  if (now.space && isLow(now.space) && !isCamera(status.enrollment)) {
     const values = { free: fileSize(now.space.available) };
     say('space', 'warn', { key: 'window.low_space', values });
   }
