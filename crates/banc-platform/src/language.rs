@@ -102,5 +102,6 @@ fn system() -> Language {
     if length <= 1 {
         return Language::default();
     }
-    Language::known(&String::from_utf16_lossy(&name[..length as usize - 1])).unwrap_or_default()
+    let tag = String::from_utf16_lossy(&name[..length as usize - 1]);
+    Language::choose(None, &[&tag])
 }

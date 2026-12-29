@@ -12,8 +12,8 @@ describe('language selection', () => {
     [null, ['en-GB', 'fr'], 'en'],
     // The first one that the page has.
     [null, ['de-DE', 'fr-CH', 'en'], 'fr'],
-    [null, ['de'], 'fr'],
-    [null, [], 'fr'],
+    [null, ['de'], 'en'],
+    [null, [], 'en'],
     [null, ['fr-CA'], 'fr'],
     ['en-GB', ['fr'], 'en'],
     // The choice wins, unless it is not one.

@@ -2792,7 +2792,7 @@
   "site.own.files": "Fichiers",
   "site.own.orders": "Coordination",
   "site.foot.invited": "Vous avez reçu une invitation ? Ouvrez son lien sur l'ordinateur où vous travaillez.",
-  "site.foot.state": "Banc est encore en essai, et gratuit pour un usage non commercial. L'application est en français.",
+  "site.foot.state": "Banc est encore en essai, et gratuit pour un usage non commercial. L'application est en français et en anglais.",
   "language.label": "Langue",
   "language.failed": "Impossible d’enregistrer la langue sur ce poste.",
   "webhook.language": "Langue des messages de l’équipe",

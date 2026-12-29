@@ -11,11 +11,11 @@ const KEY = 'banc-language';
 const known = (text: string | null | undefined): Language | undefined =>
   LANGUAGES.find((one) => one === text);
 
-/** The choice, or the first language of the browser that the page has, or French. */
+/** The choice, or the first language of the browser that Banc has, or English. */
 export function languageOf(kept: string | null, preferred: readonly string[]): Language {
   const spoken = preferred.map((tag) => known(tag.toLowerCase().split('-')[0]));
   return (
-    known(kept?.toLowerCase().split('-')[0]) ?? spoken.find((one) => one !== undefined) ?? 'fr'
+    known(kept?.toLowerCase().split('-')[0]) ?? spoken.find((one) => one !== undefined) ?? 'en'
   );
 }
 

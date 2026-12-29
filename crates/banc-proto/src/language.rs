@@ -18,10 +18,16 @@ impl Language {
             .find(|lang| lang.code.eq_ignore_ascii_case(code))
     }
 
+    /// The choice, or the first language of the system that Banc has, or English
+    /// as in a browser. Without any known preference, French.
     pub fn choose(saved: Option<&str>, preferred: &[&str]) -> Self {
         saved
             .and_then(Self::known)
             .or_else(|| preferred.iter().find_map(|tag| Self::known(tag)))
+            .or_else(|| {
+                let any = preferred.iter().any(|tag| !tag.is_empty());
+                any.then(|| Self::known("en")).flatten()
+            })
             .unwrap_or_default()
     }
 
@@ -80,6 +86,8 @@ mod tests {
         let en = Language::choose(Some("en-GB"), &["fr-CA"]);
         let fr = Language::choose(None, &["xx", "fr_CA.UTF-8", "en"]);
         assert_eq!(Language::choose(Some("xx"), &[]).code, "fr");
+        assert_eq!(Language::choose(None, &[""]).code, "fr");
+        assert_eq!(Language::choose(None, &["de_DE.UTF-8"]).code, "en");
         for (lang, expected) in [(en, ["many", "one", "many"]), (fr, ["one", "one", "many"])] {
             assert_eq!(
                 ["0", "1", "2"].map(|n| lang.fill("{n|one|many}", &[("n", n)])),

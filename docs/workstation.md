@@ -4,7 +4,7 @@ The agent, window and session helper work together on the workstation. See [the 
 
 ## Language
 
-Banc follows the system language and falls back to French. Choose **Language** in **This workstation** to change the window, tray menu and future notifications immediately. The window saves the choice in the owner-only file `language` in the user's state directory and wakes the session helper. The catalogues ship with Banc. No download or server setting is needed.
+Banc follows the system language, and uses English for one that it does not have. Choose **Language** in **This workstation** to change the window, tray menu and future notifications immediately. The window saves the choice in the owner-only file `language` in the user's state directory and wakes the session helper. The catalogues ship with Banc. No download or server setting is needed.
 
 ## Three programs
 

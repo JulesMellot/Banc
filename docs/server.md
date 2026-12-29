@@ -4,7 +4,7 @@ This guide covers setup and enrollment. See [team diagnostics](diagnostics.md) f
 
 ## Language
 
-The web admin, invitation and export pages follow the browser, falling back to French. Choose a language on the sign-in page or at the top of the admin. The choice stays in this browser on this origin. Banc never sends it to the server.
+The web admin, invitation and export pages follow the browser, and use English for a language that Banc does not have. Choose a language on the sign-in page or at the top of the admin. The choice stays in this browser on this origin. Banc never sends it to the server.
 
 In **Settings** → **Notifications**, choose **Team message language** for the webhook. The server stores it with the address. Existing teams keep French until an admin changes it.
 
