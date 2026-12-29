@@ -25,6 +25,7 @@ use super::cameras::is_card_folder;
 use super::clips::Clips;
 use super::consolidate::{AUDIO, CAMERA, GRAPHICS, VIDEO};
 use super::ingest::{self, plan};
+use super::notes::{Notes, ToPlace};
 use super::sort::{has, PRIVATE};
 use super::{ask_server, folder_of, place, scan, Index, ProjectError, Result, Stamp};
 
@@ -71,6 +72,9 @@ pub struct Importable {
     /// The clips on their proxies, for the whole team.
     #[serde(default)]
     pub links: Vec<Link>,
+    /// What the team says of clips, that their clips in Resolve do not have.
+    #[serde(default)]
+    pub notes: Vec<ToPlace>,
 }
 
 /// A clip that was made from a proxy, and that waits for its original.
@@ -164,7 +168,22 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
             }
         }
     }
+    found.notes = notes(socket, project, &root).await;
     Ok(found)
+}
+
+/// Those that are known here, if the server does not say more.
+async fn notes(socket: &Path, project: &Project, root: &Path) -> Vec<ToPlace> {
+    let mut notes = Notes::load(root, project);
+    let known = match notes.refresh(socket, project.id).await {
+        Ok(true) => notes.save(root),
+        Ok(false) => Ok(()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = known {
+        tracing::debug!("the notes of the clips: {error}");
+    }
+    notes.to_place()
 }
 
 /// The proxies that the team has and this workstation has not. Does not ask

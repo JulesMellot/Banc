@@ -51,6 +51,7 @@ pub mod importable;
 pub mod ingest;
 pub mod keep;
 pub mod media;
+pub mod notes;
 pub mod originals;
 pub mod plugged;
 pub mod refile;
@@ -198,6 +199,45 @@ pub async fn find(socket: &Path, name: &str) -> Result<Project> {
         .into_iter()
         .find(|project| project.name.to_lowercase() == name.to_lowercase())
         .ok_or_else(|| ProjectError::refused(Refusal::UnknownProject))
+}
+
+/// Not the number of any project: without the server, nobody knows it.
+const NO_NUMBER: i64 = 0;
+
+/// The same, or what this workstation knows of it while the server does not
+/// answer: enough to look at what is here, and to write what leaves later.
+pub async fn find_or_here(socket: &Path, volume: &Path, name: &str) -> Result<Project> {
+    let error = match find(socket, name).await {
+        Err(error) if error.code != "project_unknown" => error,
+        found => return found,
+    };
+    here(volume, name).ok_or(error)
+}
+
+fn here(volume: &Path, name: &str) -> Option<Project> {
+    if !valid_name(name) {
+        return None;
+    }
+    let private = volume.join(name).join(LOCAL_DIR);
+    let index = Index::load(&private.join(INDEX)).ok()??;
+    let layout = fs::read_to_string(private.join(LAYOUT)).ok();
+    Some(Project {
+        id: NO_NUMBER,
+        uid: index.uid,
+        name: name.to_owned(),
+        title: None,
+        files: 0,
+        bytes: 0,
+        at_depot: 0,
+        created_at: 0,
+        archived_at: None,
+        erased: false,
+        // Without a word, it is a classic one.
+        layout: layout
+            .and_then(|name| name.parse().ok())
+            .unwrap_or_default(),
+        on_proxies: 0,
+    })
 }
 
 /// Refuses early what the server would refuse at the end, once a card is
@@ -1072,6 +1112,9 @@ impl Run<'_> {
             {
                 // Also a server that does not know them yet.
                 tracing::debug!("the facts of the clips wait: {error}");
+            }
+            if let Err(error) = notes::share(self.socket, self.project, &self.root).await {
+                tracing::debug!("the notes of the clips wait: {error}");
             }
             // The files of a list are for someone who waits for them.
             if self.options.listed.is_empty() {

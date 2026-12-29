@@ -14,12 +14,13 @@ use banc_platform::volume::is_present;
 use banc_proto::clip::ClipFacts;
 use banc_proto::folders::Layout;
 use banc_proto::project::{Class, Project};
-use banc_proto::proxies::{is_movie, key_of_original, key_of_proxy};
+use banc_proto::proxies::{is_movie, key_of_clip, key_of_original, key_of_proxy};
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
 use super::clips::Clips;
-use super::{scan, Index, Result, Scan};
+use super::notes::Notes;
+use super::{scan, Index, Result, Scan, NO_NUMBER};
 
 const DAY: u32 = 24 * 3600;
 
@@ -35,6 +36,12 @@ pub struct Clip {
     pub proxy: Option<String>,
     pub proxy_here: bool,
     pub facts: ClipFacts,
+    /// A good take: a person said so, or else the camera did.
+    #[serde(default)]
+    pub good: bool,
+    /// What a person wrote of it, on one line.
+    #[serde(default)]
+    pub note: String,
     /// What it is found by, as [`folded`] writes it.
     pub text: String,
     /// The seconds of the day that its time code covers. The end may be in
@@ -225,18 +232,25 @@ pub async fn look(
 ) -> Result<Vec<Clip>> {
     let root = volume.join(&project.name);
     let mut index = Index::of(project, &root)?;
-    index.refresh(socket, project.id).await?;
+    // While the server does not answer, what is known here.
+    if project.id != NO_NUMBER {
+        index.refresh(socket, project.id).await?;
+    }
     let mut known = Clips::load(&root, project);
     if let Err(error) = known.refresh(socket, project.id).await {
         // An older server does not know them.
         tracing::debug!("only the facts already here: {error}");
+    }
+    let mut notes = Notes::load(&root, project);
+    if let Err(error) = notes.refresh(socket, project.id).await {
+        tracing::debug!("only the notes already here: {error}");
     }
     let here = if is_present(volume) && root.is_dir() {
         scan(&root)?
     } else {
         Scan::default()
     };
-    let mut clips = all(&index, &here, &known);
+    let mut clips = all(&index, &here, &known, &notes);
     let query = Query::new(typed);
     clips.retain(|clip| query.finds(&clip.text, clip.time));
     Ok(clips)
@@ -248,7 +262,7 @@ struct File<'a> {
     here: bool,
 }
 
-fn all(index: &Index, here: &Scan, known: &Clips) -> Vec<Clip> {
+fn all(index: &Index, here: &Scan, known: &Clips, notes: &Notes) -> Vec<Clip> {
     let layout: Layout = index.layout;
     let paths: BTreeSet<&String> = index.team.keys().chain(here.files.keys()).collect();
     let files = paths.into_iter().filter_map(|path| {
@@ -284,14 +298,18 @@ fn all(index: &Index, here: &Scan, known: &Clips) -> Vec<Clip> {
             .and_then(|hash| known.known.get(&hash))
             .map(|known| known.facts.clone())
             .unwrap_or_default();
+        let said = key_of_clip(layout, file.path).and_then(|key| notes.of(&key));
+        let note = said.map(|one| one.text.clone()).unwrap_or_default();
         Clip {
             path: file.path.to_owned(),
             size: file.size,
             here: file.here,
             proxy: proxy.map(|proxy| proxy.path.to_owned()),
             proxy_here: proxy.is_some_and(|proxy| proxy.here),
-            text: text(file.path, &facts),
+            text: format!("{} {}", text(file.path, &facts), folded(&note)),
             time: covered(&facts),
+            good: said.map_or(facts.good_take == Some(true), |one| one.good),
+            note,
             facts,
         }
     };
@@ -417,7 +435,7 @@ mod tests {
             .known
             .insert(Hash::of(b"A001.braw"), Known { reader: 1, facts });
 
-        let clips = all(&index, &here, &known);
+        let clips = all(&index, &here, &known, &Notes::default());
         let seen: Vec<_> = clips
             .iter()
             .map(|clip| {

@@ -44,6 +44,10 @@ Usage:
   banc-agent project clips [--volume <dir>] <name> [<word>...]
                                            what the project holds and what is
                                            here, by folder; changes nothing
+  banc-agent project note [--volume <dir>] <name>
+                                           say that a clip is a good take, with
+                                           a few words: path, good and text, in JSON
+                                           on standard input
   banc-agent project originals [--volume <dir>] <name>
                                            show what fetching the files of a
                                            timeline takes, from a JSON list of
@@ -192,6 +196,11 @@ pub enum ProjectAction {
         name: String,
         /// All of them, without any.
         words: String,
+        volume: Option<PathBuf>,
+    },
+    /// What a person says of a clip, from standard input.
+    Note {
+        name: String,
         volume: Option<PathBuf>,
     },
     Originals {
@@ -434,6 +443,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         "originals",
         "media",
         "clips",
+        "note",
         "free",
         "keep",
         "consolidate",
@@ -569,6 +579,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 socket,
             })
         }
+        (Some("project"), [action, name]) if action == "note" => Ok(Command::Project {
+            action: ProjectAction::Note {
+                name: name.clone(),
+                volume,
+            },
+            socket,
+        }),
         (Some("project"), [action, name]) if action == "originals" => Ok(Command::Project {
             action: ProjectAction::Originals {
                 name: name.clone(),
@@ -817,6 +834,15 @@ mod tests {
         };
         assert_eq!(parse_args(&args).unwrap(), expected);
         assert!(parse_args(&["project", "media"]).is_err());
+        let expected = Command::Project {
+            action: ProjectAction::Note {
+                name: "Film".to_owned(),
+                volume: Some("/v".into()),
+            },
+            socket: None,
+        };
+        let args = ["project", "note", "--volume", "/v", "--", "Film"];
+        assert_eq!(parse_args(&args).unwrap(), expected);
     }
 
     #[test]
