@@ -87,6 +87,14 @@ CREATE TABLE cache_files (
     requests INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE clip_facts (
+    change INTEGER PRIMARY KEY AUTOINCREMENT,
+    blob_id INTEGER UNIQUE NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
+    -- `banc_proto::clip::READER` of what read it.
+    reader INTEGER NOT NULL,
+    facts TEXT NOT NULL
+);
+
 CREATE TABLE damaged_copies (
     blob_id INTEGER NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
     machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,

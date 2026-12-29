@@ -60,9 +60,23 @@ The report of the card says where each file came from, so the card is still chec
 | Phones | the keys of the movie | maker, model, lens, date | |
 | DJI, Insta360, AVCHD | the tables of the movie, for the MP4 | what any MP4 gives | An `.MTS` gives nothing. |
 
+### For the whole team
+
+A fact belongs to a content (BLAKE3), whatever the projects and the names it has. The end of a synchronization does it (`banc_agent::project::clips`), once the files went and before a rush leaves the workstation:
+
+1. it asks the server what the team learned since the last time, and keeps it in `.banc/clips.json`: a workstation without the rush, or without network, knows the clip too;
+2. it reads the clips that are here with the content of the team and that nobody read, for 10 seconds at most. The next synchronization goes on: the rushes copied before this version get their facts that way, with no work of its own at rest;
+3. it sends them, by pages. The server (`banc_server::clip_facts`) only takes those of a content that the machine holds and that the project has, and drops what makes no sense.
+
+- A clip that says nothing is noted too: nobody reads it again.
+- A clip waits while the document that the camera wrote beside it is on its way.
+- `clip::READER` is the version of the readers. A clip read by an older one is read again, by a workstation that has it. A server never notes a better version than its own, since it loses the facts it does not know: they are read again once it is updated.
+- An older server does not know these requests: nothing is read, and the synchronization goes on.
+- The facts are in the database of the server, so in its backup, and go away with an erased content.
+
 ### Adding a reader
 
-One file per form of clip in `crates/banc-agent/src/project/facts/`, read through `Source`, which bounds what it costs. Give it a sample made in the test, not a real clip, and add it to `samples` in `tests.rs`: that one is cut at each byte, then damaged thousands of times. Say above where it comes from.
+One file per form of clip in `crates/banc-agent/src/project/facts/`, read through `Source`, which bounds what it costs. Give it a sample made in the test, not a real clip, and add it to `samples` in `tests.rs`: that one is cut at each byte, then damaged thousands of times. Say above where it comes from. A reader that learns something adds one to `READER` in `banc_proto::clip`.
 
 ## Adding a camera
 

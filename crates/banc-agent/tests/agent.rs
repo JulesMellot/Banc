@@ -1361,6 +1361,8 @@ async fn an_unplugged_disk_is_not_an_empty_volume() {
 
 #[path = "agent/backups.rs"]
 mod backups;
+#[path = "agent/clips.rs"]
+mod clips;
 #[path = "agent/command.rs"]
 mod command;
 #[path = "agent/consolidate.rs"]

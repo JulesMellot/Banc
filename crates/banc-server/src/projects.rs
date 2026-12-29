@@ -16,7 +16,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use crate::presence::Present;
 use crate::review::shared;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{archive, history, in_resolve, news, resolve_link, templates, versions};
+use crate::{archive, clip_facts, history, in_resolve, news, resolve_link, templates, versions};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
@@ -161,6 +161,8 @@ pub fn answer(
             review,
             after,
         } => shared::comments(db, project, review, after),
+        Request::ClipFacts { project, after } => clip_facts::list(db, project, after),
+        Request::ReadClips { project, clips } => clip_facts::note(db, machine, project, clips),
         Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
         Request::LinkResolve { project, resolve } => {
             resolve_link::record(db, machine, project, resolve, now)
@@ -528,6 +530,7 @@ pub(crate) fn commit(
     if in_resolve {
         in_resolve::mark(&tx, file, now)?;
     }
+    clip_facts::renew(&tx, blob)?;
     let log = |kind: &str, detail: serde_json::Value| {
         let actor = Actor::Machine(machine.id);
         log_event(&tx, now, actor, kind, Some(machine.id), &detail)

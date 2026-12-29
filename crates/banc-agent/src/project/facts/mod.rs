@@ -56,7 +56,7 @@ fn of(file: impl Read + Seek) -> ClipFacts {
 
 /// The documents that a camera may have written for this clip: `C0001M01.XML`
 /// beside it (Sony), or `CLIP/0001AB.XML` for `VIDEO/0001AB00.MXF` (P2).
-fn beside(clip: &Path) -> Vec<PathBuf> {
+pub(super) fn documents(clip: &Path) -> Vec<PathBuf> {
     let (Some(folder), Some(name)) = (clip.parent(), clip.file_stem().and_then(|n| n.to_str()))
     else {
         return Vec::new();
@@ -67,9 +67,13 @@ fn beside(clip: &Path) -> Vec<PathBuf> {
         found.push(above.join("CLIP").join(format!("{name}.XML")));
     }
     found
+}
+
+/// Those that are there.
+fn beside(clip: &Path) -> impl Iterator<Item = PathBuf> {
+    documents(clip)
         .into_iter()
         .filter(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
-        .collect()
 }
 
 #[cfg(test)]

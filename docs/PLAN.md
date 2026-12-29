@@ -435,6 +435,7 @@ A render machine is a bonus. Everything works without one.
 | Transfer in progress | The transfer, then back to rest. |
 | On a depot | Once a night, the backup of the server. Once a month per file, a slow check between the transfers. |
 | End of a synchronization, and the server has a cache | If no depot answers directly, the proxies and media it lacks go to the cache, then back to rest. |
+| End of a synchronization, and a clip here that nobody in the team read | What the camera wrote in it, read for 10 seconds at most, then back to rest. The next synchronization goes on. |
 | Resolve open on a Banc project | PostgreSQL tunnel, consolidation, detection of modified media, render queue tracking, automatic reception of new files. The projects of the workstation are synchronized when Resolve opens, when another workstation changes one, and every 5 minutes. |
 | Resolve open, and the tunnel too | The session helper asks Resolve once a minute which project is open, and tells the team. While Resolve renders, it only follows the render. |
 | The same, with a shared library | One idle connection to each workstation that has the library open too. It carries what the Resolves send each other. On macOS, one local address per workstation of the team. All of it goes when Resolve closes. |
