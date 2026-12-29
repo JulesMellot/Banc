@@ -44,6 +44,20 @@ pub struct Request {
     /// Boundaries of the wanted ranges, in chunks of 1 KiB. An odd count
     /// leaves the last range open to the end.
     pub ranges: Vec<u64>,
+    #[serde(flatten)]
+    pub turn: Turn,
+}
+
+/// What a sender whose line is shared lets go first. Only a wish: older
+/// machines neither say it nor read it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    /// Someone waits for this file and it is small, a proxy for instance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first: bool,
+    /// The receiver is a depot: the others take the file from there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub depot: bool,
 }
 
 impl Request {
@@ -237,6 +251,7 @@ async fn download_inner<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             hash,
             size,
             ranges: request_ranges(&missing),
+            turn: Turn::default(),
         };
         write_frame(send, &request).await?;
         if finish_request {
@@ -267,6 +282,7 @@ async fn download_inner<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 pub struct Download {
     hash: Hash,
     size: u64,
+    turn: Turn,
     partial: AsyncMutex<Partial>,
     shares: Mutex<Shares>,
 }
@@ -286,9 +302,14 @@ impl Download {
         Ok(Self {
             hash,
             size,
+            turn: Turn::default(),
             shares: Mutex::new(Shares::new(partial.missing())),
             partial: AsyncMutex::new(partial),
         })
+    }
+
+    pub fn with_turn(self, turn: Turn) -> Self {
+        Self { turn, ..self }
     }
 
     pub fn shares(&self) -> MutexGuard<'_, Shares> {
@@ -335,6 +356,7 @@ impl Download {
             hash: self.hash,
             size: self.size,
             ranges: boundaries(ranges),
+            turn: self.turn,
         };
         write_frame(send, &request).await?;
         send.shutdown().await?;
@@ -409,6 +431,7 @@ impl<R: AsyncRead + Unpin> Reading<R> {
             hash,
             size,
             ranges: vec![first, last.min(size.div_ceil(1024))],
+            turn: Turn::default(),
         };
         write_frame(send, &request).await?;
         send.shutdown().await?;
@@ -591,6 +614,7 @@ mod tests {
             hash: entry.hash,
             size: entry.size,
             ranges: vec![0],
+            turn: Turn::default(),
         }
     }
 
@@ -784,6 +808,7 @@ mod tests {
                 hash: download.hash,
                 size: download.size,
                 ranges: boundaries(&ranges),
+                turn: Turn::default(),
             };
             let mut bytes = answer(sender, &request).await;
             if let Peer::Lies { at } = peer {
@@ -968,6 +993,7 @@ mod tests {
                 hash: entry.hash,
                 size: entry.size,
                 ranges,
+                turn: Turn::default(),
             };
             let mut out = Vec::new();
             let result = serve_request(&f.sender, request, &mut out).await;
@@ -983,6 +1009,7 @@ mod tests {
             hash: entry.hash,
             size: 1,
             ranges: (0..=MAX_BOUNDARIES as u64).collect(),
+            turn: Turn::default(),
         };
         let mut framed = Vec::new();
         write_frame(&mut framed, &request).await.unwrap();

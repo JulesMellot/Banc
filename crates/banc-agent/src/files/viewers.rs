@@ -73,6 +73,7 @@ impl Content for Film {
             hash: self.entry.hash,
             size: self.entry.size,
             ranges: chunks.to_vec(),
+            turn: transfer::Turn::default(),
         };
         Box::pin(async move {
             // The page sees that something is missing, and asks the server.

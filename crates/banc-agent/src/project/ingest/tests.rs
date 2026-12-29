@@ -507,7 +507,7 @@ fn a_place_that_the_team_gives_meanwhile_stops_the_copy() {
         root: &asked.root,
         folder: survey.next,
         work: &work,
-        team: &team.0,
+        team: &team.files,
         seen: BTreeMap::new(),
         meter: Meter::new(&asked.card, |_| {}),
         buffer: vec![0; PIECE],
@@ -564,7 +564,10 @@ fn what_cannot_be_copied_is_said_first() {
     let empty = bench.dir.path().join("empty");
     fs::create_dir(&empty).unwrap();
     assert_eq!(from(empty), "ingest_empty");
-    let team = Team(BTreeMap::new());
+    let team = Team {
+        files: BTreeMap::new(),
+        socket: None,
+    };
     let order = bench.order();
     let unplugged = copy(&empty_path(), &bench.project, &order, &team, |_| {});
     assert_eq!(code(unplugged), "volume_missing");
@@ -784,4 +787,92 @@ fn the_rushes_of_an_existing_project_are_no_card() {
     assert_eq!(bench.reported()[1].1, Report::Whole);
     assert_eq!(from_resolve(&root).count(), 3);
     assert!(!known(&bench).is_empty());
+}
+
+// ------------------------------------------------- on a shoot
+
+impl Bench {
+    /// A camera that made a proxy beside each clip.
+    fn with_proxies(&self) {
+        self.on_card("CLIP/Proxy/A001.mp4", b"light one");
+        self.on_card("CLIP/Proxy/A002.mp4", b"light two");
+    }
+}
+
+#[test]
+fn the_proxies_of_the_camera_are_copied_first() {
+    let bench = Bench::new();
+    bench.with_proxies();
+    // Before every folder by its name.
+    bench.on_card("A000.mov", b"first by name");
+    let mut order = Vec::new();
+    let team = Team::known(&bench.volume(), &bench.project).unwrap();
+    let copied = copy_with(
+        (&bench.volume(), &bench.project),
+        &bench.order(),
+        &team,
+        |_| {},
+        |report, file| {
+            // Already there, whole, and in the report.
+            let place = bench.volume().join("Film").join(&file.path);
+            assert_eq!(Hash::of(&fs::read(place).unwrap()), file.hash);
+            assert!(fs::read_to_string(report).unwrap().contains(&file.path));
+            order.push(file.path.rsplit_once("Carte01/").unwrap().1.to_owned());
+        },
+    );
+    assert_eq!(copied.unwrap(), Outcome::Copied);
+    let expected = [
+        "CLIP/Proxy/A001.mp4",
+        "CLIP/Proxy/A002.mp4",
+        "A000.mov",
+        "CLIP/A001.mov",
+        "CLIP/A002.mov",
+        "INDEX.XML",
+    ];
+    assert_eq!(order, expected);
+    assert_eq!(bench.reports()[0].started.proxies, 2);
+}
+
+#[test]
+fn a_card_is_formatted_on_the_word_of_the_depot_only() {
+    assert!(may_format(3, 0, 3));
+    for (files, changed, at_depot) in [(3, 0, 2), (3, 1, 3), (3, 0, 0), (0, 0, 0)] {
+        assert!(!may_format(files, changed, at_depot));
+    }
+}
+
+#[test]
+fn rushes_held_back_wait_for_a_person() {
+    let bench = Bench::new();
+    bench.with_proxies();
+    let order = Order {
+        rushes_later: true,
+        ..bench.order()
+    };
+    bench.copy_as(&order, |_| {}).unwrap();
+    let root = bench.volume().join("Film");
+    let rush = "Rushes/D03/CamA/Carte01/CLIP/A001.mov";
+    let held = HeldBack::read(&root);
+    assert!(held.has(rush) && held.has("Rushes/D03/CamA/Carte01/CLIP/new.mov"));
+    assert!(!held.has("Rushes/D03/CamA/Carte02/CLIP/A001.mov"));
+    assert!(!held.has("Audio/a.wav"));
+
+    let summary = judge(&bench.reports()[0], false, |_| true, |_| false);
+    assert_eq!((summary.held, summary.proxies.files), (3, 2));
+    assert_eq!(summary.held_bytes, (3 * PIECE + 11 + 6) as u64);
+    // One that the team has anyway is not waiting.
+    let summary = judge(&bench.reports()[0], false, |_| true, |f| f.path == rush);
+    assert_eq!(summary.held, 2);
+
+    assert_eq!(send_rushes(&bench.volume(), "Film").unwrap(), 1);
+    assert_eq!(send_rushes(&bench.volume(), "Film").unwrap(), 0);
+    assert!(!HeldBack::read(&root).has(rush));
+    let summary = judge(&bench.reports()[0], false, |_| true, |_| false);
+    assert!(!summary.rushes_later && summary.held == 0);
+
+    // The last word on a card is the one that counts.
+    bench.copy_as(&order, |_| {}).unwrap();
+    assert!(HeldBack::read(&root).has(rush));
+    bench.copy().unwrap();
+    assert!(!HeldBack::read(&root).has(rush));
 }

@@ -11,6 +11,13 @@
 //! than the line gives too low a figure, hence [`FLOOR`]. Nothing runs when
 //! nothing is sent.
 //!
+//! Who goes first on that line, see [`place`]: the proxies before the rushes,
+//! and for each the depot before the other workstations, which then take the
+//! file from the depot. While one leaves for another network, those after it
+//! slow down to a trickle. They do not stop: a receiver gives up on a machine
+//! that sends nothing. Nobody waits for a file that nobody asks for: a line
+//! that is free serves whoever comes.
+//!
 //! While Resolve renders, nothing leaves a workstation at all, its local
 //! network included: the disk and the processor are for the render. The
 //! requests are refused rather than held, and the uploads under way are cut:
@@ -21,12 +28,13 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
 use banc_blobs::shares::Reach;
+use banc_blobs::transfer::Turn;
 use banc_proto::local::BUSY_LIMIT;
 use iroh::endpoint::{Connection, SendStream};
 use tokio::io::AsyncWrite;
@@ -47,6 +55,10 @@ const FLOOR: f64 = 256.0 * 1024.0;
 const STEP: usize = 64 * 1024;
 /// How much a late write may catch up.
 const SLACK: Duration = Duration::from_millis(50);
+/// What a stream still sends while others go first, each [`TRICKLE_EVERY`].
+/// A receiver takes the range of a machine that is silent for 2 seconds.
+const TRICKLE: usize = 16 * 1024;
+const TRICKLE_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 enum Phase {
@@ -134,12 +146,21 @@ impl Pace {
     }
 }
 
+const PLACES: usize = 4;
+
+/// In the line: 0 goes first.
+fn place(turn: Turn) -> usize {
+    usize::from(!turn.first) * 2 + usize::from(!turn.depot)
+}
+
 /// The pace of the whole machine.
 pub(super) struct Uplink {
     /// Not on a depot: nobody works on it, and it serves the whole team.
     limited: bool,
     pace: Mutex<Pace>,
     busy: Mutex<Option<Instant>>,
+    /// Files leaving the local network, by their place in the line.
+    leaving: [AtomicUsize; PLACES],
 }
 
 impl Uplink {
@@ -153,6 +174,7 @@ impl Uplink {
                 idle: None,
             }),
             busy: Mutex::new(None),
+            leaving: Default::default(),
         }
     }
 
@@ -179,16 +201,25 @@ impl Uplink {
         lock(&self.busy).is_some_and(|until| Instant::now() < until)
     }
 
+    /// Whether another file goes before one at this place.
+    fn is_after(&self, place: usize) -> bool {
+        let before = self.leaving[..place].iter();
+        before
+            .map(|files| files.load(Ordering::Relaxed))
+            .any(|files| files > 0)
+    }
+
     pub fn paced<'a>(
         &'a self,
         connection: &'a Connection,
         counter: Arc<Counter>,
-        light: bool,
+        (light, turn): (bool, Turn),
         send: &'a mut SendStream,
     ) -> Paced<'a> {
         Paced {
             uplink: self,
             light,
+            place: place(turn),
             connection,
             counter,
             send,
@@ -217,6 +248,8 @@ pub(super) struct Paced<'a> {
     uplink: &'a Uplink,
     /// Goes on during a render.
     light: bool,
+    /// See [`place`].
+    place: usize,
     connection: &'a Connection,
     counter: Arc<Counter>,
     send: &'a mut SendStream,
@@ -235,25 +268,60 @@ impl Paced<'_> {
             .is_none_or(|looked| now - looked >= Duration::from_secs(1))
         {
             self.looked = Some(now);
-            let far = self.uplink.limited && reach(self.connection) != Some(Reach::Near);
-            if far != self.far {
-                self.far = far;
-                let mut pace = lock(&self.uplink.pace);
-                if far {
-                    pace.start(now);
-                    // What went to the local network does not count.
-                    self.counter.advance(self.connection);
-                } else {
-                    pace.stop(now);
-                }
-            }
+            self.set_far(reach(self.connection) != Some(Reach::Near), now);
         }
         let asked = std::mem::take(&mut self.pending);
         if !self.far {
             return None;
         }
-        let left = self.counter.advance(self.connection);
-        lock(&self.uplink.pace).charge(now, asked, left)
+        let slot = if self.uplink.limited {
+            let left = self.counter.advance(self.connection);
+            lock(&self.uplink.pace).charge(now, asked, left)
+        } else {
+            None
+        };
+        if self.yields() {
+            return slot.max(Some(now + TRICKLE_EVERY));
+        }
+        slot
+    }
+
+    fn set_far(&mut self, far: bool, now: Instant) {
+        if far == self.far {
+            return;
+        }
+        self.far = far;
+        let files = &self.uplink.leaving[self.place];
+        if far {
+            files.fetch_add(1, Ordering::Relaxed);
+        } else {
+            files.fetch_sub(1, Ordering::Relaxed);
+        }
+        if !self.uplink.limited {
+            return;
+        }
+        let mut pace = lock(&self.uplink.pace);
+        if far {
+            pace.start(now);
+            // What went to the local network does not count.
+            self.counter.advance(self.connection);
+        } else {
+            pace.stop(now);
+        }
+    }
+
+    /// Whether another file goes before this one.
+    fn yields(&self) -> bool {
+        self.far && self.uplink.is_after(self.place)
+    }
+
+    /// How much to send before the next look at the pace.
+    fn step(&self) -> usize {
+        if self.yields() {
+            TRICKLE
+        } else {
+            STEP
+        }
     }
 }
 
@@ -262,9 +330,7 @@ impl Drop for Paced<'_> {
         if self.pending > 0 {
             self.charge();
         }
-        if self.far {
-            lock(&self.uplink.pace).stop(Instant::now());
-        }
+        self.set_far(false, Instant::now());
     }
 }
 
@@ -282,10 +348,11 @@ impl AsyncWrite for Paced<'_> {
             ready!(wait.as_mut().poll(cx));
             this.wait = None;
         }
-        let some = &bytes[..bytes.len().min(STEP)];
+        let step = this.step();
+        let some = &bytes[..bytes.len().min(step)];
         let written = ready!(AsyncWrite::poll_write(Pin::new(&mut *this.send), cx, some))?;
         this.pending += written;
-        if this.pending >= STEP {
+        if this.pending >= step {
             this.wait = this
                 .charge()
                 .map(|slot| Box::pin(tokio::time::sleep_until(slot)));
@@ -307,6 +374,29 @@ mod tests {
     use super::*;
 
     const MB: u64 = 1_000_000;
+
+    #[test]
+    fn the_proxies_go_first_and_the_depot_before_the_others() {
+        let turn = |first, depot| place(Turn { first, depot });
+        let line = [
+            turn(true, true),
+            turn(true, false),
+            turn(false, true),
+            turn(false, false),
+        ];
+        assert_eq!(line, [0, 1, 2, 3]);
+        let uplink = Uplink::new(true);
+        // A line that is free waits for nobody.
+        assert!(!line.iter().any(|place| uplink.is_after(*place)));
+        // The depot takes a rush: an editor still gets a proxy at once.
+        uplink.leaving[2].fetch_add(1, Ordering::Relaxed);
+        assert_eq!(
+            line.map(|p| uplink.is_after(p)),
+            [false, false, false, true]
+        );
+        uplink.leaving[1].fetch_add(1, Ordering::Relaxed);
+        assert_eq!(line.map(|p| uplink.is_after(p)), [false, false, true, true]);
+    }
 
     /// A line of a given speed, and what the pace lets through.
     struct Line {

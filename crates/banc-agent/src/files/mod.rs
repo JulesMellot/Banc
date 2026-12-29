@@ -66,10 +66,12 @@ pub(crate) struct Files {
     relay: Option<RelayUrl>,
     link: Arc<Link>,
     depot: bool,
-    transfers: Semaphore,
+    transfers: Lanes,
     volume: Arc<Keeper>,
     /// Hashing a rush reads the whole file: one at a time.
-    hashing: Semaphore,
+    hashing: Lanes,
+    /// What a depot fetches: its two lists may name the same file.
+    fetching: crate::Mutex<HashSet<Hash>>,
     /// Held while the catalog and the store are brought to say the same of a
     /// file: a peer that asks in between must not have it withdrawn, and a
     /// file being deleted must not be announced again.
@@ -92,6 +94,46 @@ pub(crate) struct Files {
     ledger: traffic::Ledger,
     #[cfg(feature = "viewers")]
     viewers: viewers::Viewers,
+}
+
+/// Places for the work on files. Those that someone waits for, the proxies
+/// first, have places of their own: a rush may take hours.
+struct Lanes {
+    first: Semaphore,
+    others: Semaphore,
+}
+
+impl Lanes {
+    fn new(places: usize) -> Self {
+        Self {
+            first: Semaphore::new(places),
+            others: Semaphore::new(places),
+        }
+    }
+
+    fn of(&self, first: bool) -> &Semaphore {
+        if first {
+            &self.first
+        } else {
+            &self.others
+        }
+    }
+
+    /// Whether nobody holds one of these `places`.
+    fn are_free(&self, places: usize) -> bool {
+        [&self.first, &self.others]
+            .iter()
+            .all(|lane| lane.available_permits() == places)
+    }
+}
+
+/// A file that a depot fetches, until it is dropped.
+struct Fetching<'a>(&'a Files, Hash);
+
+impl Drop for Fetching<'_> {
+    fn drop(&mut self) {
+        crate::lock(&self.0.fetching).remove(&self.1);
+    }
 }
 
 /// What a connection is for.
@@ -141,9 +183,10 @@ impl Files {
                 .transpose()?,
             link,
             depot: team.machine_role == MachineRole::Depot,
-            transfers: Semaphore::new(PARALLEL),
+            transfers: Lanes::new(PARALLEL),
             volume,
-            hashing: Semaphore::new(1),
+            hashing: Lanes::new(1),
+            fetching: crate::Mutex::default(),
             catalog: Mutex::new(()),
             renders: crate::renders::Permission::new(root),
             sending: check::Sending::default(),
@@ -163,7 +206,8 @@ impl Files {
     pub async fn run(self: Arc<Self>) {
         tokio::select! {
             () = self.accept() => {}
-            () = self.replicate(), if self.depot => {}
+            () = self.replicate(false), if self.depot => {}
+            () = self.replicate(true), if self.depot => {}
             () = self.keep_backups(), if self.depot => {}
             () = self.check_files(), if self.depot => {}
             () = self.erase(), if self.depot => {}
@@ -279,6 +323,7 @@ impl Files {
             tracing::debug!(name: "upload_started", item, size, "serving a file");
         }
         let light = request.is_light();
+        let turn = request.turn;
         if !light && self.uplink.is_busy() {
             tracing::debug!(item, size, "not while Resolve renders");
             transfer::refuse_for_now(&mut send).await?;
@@ -287,7 +332,9 @@ impl Files {
         }
         let result = {
             let _upload = (!light).then(|| self.sending.start());
-            let mut paced = self.uplink.paced(connection, counter, light, &mut send);
+            let mut paced = self
+                .uplink
+                .paced(connection, counter, (light, turn), &mut send);
             transfer::serve_request(&self.store, request, &mut paced).await
         };
         match &result {
@@ -391,8 +438,10 @@ impl Files {
         Ok(entry)
     }
 
-    async fn obtain(&self, hash: Hash) -> anyhow::Result<Entry> {
-        let _slot = self.transfers.acquire().await?;
+    /// `first`: it goes before the files that nobody waits for, here and at
+    /// the machines that send it.
+    async fn obtain(&self, hash: Hash, first: bool) -> anyhow::Result<Entry> {
+        let _slot = self.transfers.of(first).acquire().await?;
         if let Some(entry) = self.announce_held(hash).await? {
             return Ok(entry);
         }
@@ -408,7 +457,7 @@ impl Files {
         ensure!(size <= MAX_SIZE && peers.len() <= 32, "invalid source list");
         let mut permissions = self.link.permissions.subscribe();
         tokio::select! {
-            entry = self.gather(hash, size, peers, cached) => entry?,
+            entry = self.gather((hash, size), first, peers, cached) => entry?,
             _ = permissions.changed() => anyhow::bail!("access changed"),
         };
         let entry = self
@@ -461,11 +510,20 @@ impl Files {
     }
 
     /// Catch up at connection and on notices. Only unfinished work retries.
-    async fn replicate(&self) {
+    ///
+    /// `light`: only the proxies and the media files, beside the list of
+    /// everything. An editor starts with the proxies of a card while its
+    /// rushes still travel.
+    async fn replicate(&self, light: bool) {
+        let changed = if light {
+            &self.link.catalog_light
+        } else {
+            &self.link.catalog
+        };
         loop {
-            self.link.catalog.notified().await;
+            changed.notified().await;
             loop {
-                match self.catch_up().await {
+                match self.catch_up(light).await {
                     Ok(true) => break,
                     Ok(false) => {}
                     Err(error) => tracing::warn!(name: "depot_failed", "depot sync: {error:#}"),
@@ -474,27 +532,41 @@ impl Files {
                     break;
                 }
                 tokio::select! {
-                    () = self.link.catalog.notified() => {}
+                    () = changed.notified() => {}
                     () = tokio::time::sleep(RETRY) => {}
                 }
             }
         }
     }
 
-    async fn catch_up(&self) -> anyhow::Result<bool> {
+    /// `None` if the other list already does it.
+    fn fetching(&self, hash: Hash) -> Option<Fetching<'_>> {
+        crate::lock(&self.fetching)
+            .insert(hash)
+            .then(|| Fetching(self, hash))
+    }
+
+    async fn catch_up(&self, light: bool) -> anyhow::Result<bool> {
         let mut complete = true;
         let mut after = 0;
         loop {
-            let Reply::Missing { files } = self.link.request(Request::Missing { after }).await?
-            else {
+            let request = Request::Missing { after, light };
+            let Reply::Missing { files, light: only } = self.link.request(request).await? else {
                 anyhow::bail!("catalog unavailable");
             };
+            if light && !only {
+                // An older server: the other list has everything.
+                return Ok(true);
+            }
             let count = files.len();
             ensure!(count <= PAGE, "oversized catalog page");
             for (id, hash) in files {
                 ensure!(id > after, "invalid catalog cursor");
                 after = id;
-                if let Err(error) = self.obtain(hash).await {
+                let Some(_fetching) = self.fetching(hash) else {
+                    continue;
+                };
+                if let Err(error) = self.obtain(hash, light).await {
                     complete = false;
                     tracing::warn!(name: "depot_failed", item = item_tag(hash.as_bytes()), "replication pending: {error:#}");
                 }

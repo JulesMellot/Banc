@@ -201,6 +201,18 @@ impl Card {
         self.problems.extend(twins);
     }
 
+    /// The proxies that the camera made come first: an editor can start with
+    /// them while the rushes are copied. Then by name.
+    pub fn in_order(&self) -> Vec<(&String, Stamp)> {
+        let mut files: Vec<_> = self.files.iter().map(|(path, at)| (path, *at)).collect();
+        files.sort_by_key(|(path, _)| !is_proxy(path));
+        files
+    }
+
+    pub fn proxies(&self) -> usize {
+        self.files.keys().filter(|path| is_proxy(path)).count()
+    }
+
     pub fn bytes(&self) -> u64 {
         self.files.values().map(|stamp| stamp.size).sum()
     }
@@ -291,7 +303,7 @@ impl Held {
         if card.files.keys().all(|path| self.files.contains_key(path)) {
             return true;
         }
-        // The proxies are made by Banc, beside the rushes.
+        // Banc makes proxies too, beside the rushes.
         let foreign = self
             .files
             .keys()
@@ -307,6 +319,11 @@ impl Held {
 fn class_of_rush(path: &str) -> Class {
     let layout = Layout::default();
     layout.class_of(&format!("{}/{path}", layout.folder(Folder::Rushes)))
+}
+
+/// Known by the structure, not by the brand: in a folder `Proxy` of the card.
+pub fn is_proxy(path: &str) -> bool {
+    class_of_rush(path) == Class::Proxy
 }
 
 /// Whether a disk with this much space takes the copy, and what comes with

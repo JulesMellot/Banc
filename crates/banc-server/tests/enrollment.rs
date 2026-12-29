@@ -1020,7 +1020,14 @@ async fn catalog_only_authorizes_active_peers_for_an_announced_hash() {
         hash,
     };
     assert!(matches!(
-        rpc(&connection, &Service::Missing { after: 0 }).await,
+        rpc(
+            &connection,
+            &Service::Missing {
+                after: 0,
+                light: false
+            }
+        )
+        .await,
         Reply::Refused
     ));
     assert!(matches!(

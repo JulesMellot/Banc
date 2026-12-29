@@ -34,8 +34,11 @@ Projects
                                deleted here to free some space
   media <project>              what it holds, and what is on this machine
   ingest <project> <folder> --day <n> --camera <name>
-                               copy a card into its rushes; --plan only shows
-                               where it would go
+                               copy a card into its rushes, and send each clip
+                               once it is verified, the proxies of the camera
+                               first; --plan only shows where it would go
+      --rushes-later           only send the proxies for now
+  send-rushes <project>        send the rushes that --rushes-later held back
   add <project> <path>...      sort files and folders, show where each would
                                go, then copy them: cards and rushes, sounds,
                                images, other videos; --plan only shows it
@@ -116,6 +119,7 @@ pub struct Card {
     pub folder: PathBuf,
     pub day: u16,
     pub camera: String,
+    pub rushes_later: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +189,9 @@ pub enum Command {
     Cards {
         name: String,
     },
+    SendRushes {
+        name: String,
+    },
     RefileExports {
         name: String,
     },
@@ -238,7 +245,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 22] = [
+const COMMANDS: [(&str, &[&str]); 23] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -250,7 +257,11 @@ const COMMANDS: [(&str, &[&str]); 22] = [
     ("new", &[]),
     ("sync", &["originals", "freed", "volume", "yes"]),
     ("media", &["volume"]),
-    ("ingest", &["day", "camera", "plan", "volume", "yes"]),
+    (
+        "ingest",
+        &["day", "camera", "plan", "rushes-later", "volume", "yes"],
+    ),
+    ("send-rushes", &["volume"]),
     (
         "add",
         &[
@@ -335,7 +346,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                     "yes" => options.yes = true,
                     "follow" | "originals" | "freed" | "plan" | "close-project" | "fetch-freed"
                     | "leave-freed" | "publish" | "resolve" | "resume" | "forget" | "done"
-                    | "add" | "remove" => {}
+                    | "add" | "remove" | "rushes-later" => {}
                     "set" => {
                         let text = parser.value()?.string()?;
                         let wrong = || format!("--set {text}: write 2=D03/CamB or 2=audio");
@@ -439,6 +450,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
                 folder: needs("the folder of the card")?.into(),
                 day: day.ok_or("`ingest` needs --day")?,
                 camera: camera.ok_or("`ingest` needs --camera")?,
+                rushes_later: is_given("rushes-later"),
             },
             plan: is_given("plan"),
         },
@@ -472,6 +484,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
             Command::Add { name, what }
         }
         "cards" => Command::Cards {
+            name: needs(project)?,
+        },
+        "send-rushes" => Command::SendRushes {
             name: needs(project)?,
         },
         "refile-exports" => Command::RefileExports {
@@ -584,6 +599,10 @@ mod tests {
             (vec!["media", "Film"], Command::Media { name: film() }),
             (vec!["cards", "Film"], Command::Cards { name: film() }),
             (
+                vec!["send-rushes", "Film"],
+                Command::SendRushes { name: film() },
+            ),
+            (
                 vec!["keep", "Film", "nothing"],
                 Command::Keep {
                     name: film(),
@@ -621,11 +640,23 @@ mod tests {
                 card: Card {
                     folder: "/media/card".into(),
                     day: 3,
-                    camera: "a".to_owned()
+                    camera: "a".to_owned(),
+                    rushes_later: false,
                 },
                 plan: false
             })
         );
+        let words = "ingest Film /card --day 3 --camera a --rushes-later";
+        assert!(matches!(
+            command(&words.split(' ').collect::<Vec<_>>()),
+            Ok(Command::Ingest {
+                card: Card {
+                    rushes_later: true,
+                    ..
+                },
+                ..
+            })
+        ));
         assert_eq!(
             command(&["open", "Film", "--close-project", "--leave-freed"]),
             Ok(Command::Open {

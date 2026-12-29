@@ -10,7 +10,8 @@
 //! the names given here; a file it refuses (a hard link, a folder other than
 //! the Banc volume) is handed over as bytes, and costs a copy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,8 +25,8 @@ use banc_platform::volume::{is_present, remove_empty_folder};
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::folders::{Layout, LAYOUT};
 use banc_proto::local::{
-    CacheFill, Creation, Holding, PlacedFile, Registration, Request, Response, HELD_PAGE,
-    RELEASE_PAGE,
+    CacheFill, Creation, Holding, PlacedFile, Position, Registration, Request, Response, HELD_PAGE,
+    RELEASE_PAGE, WAIT_LIMIT,
 };
 use banc_proto::project::{
     self, valid_name, valid_path, Behind, Choice, Class, Keep, Project, Refusal, Reply, INDEX,
@@ -53,6 +54,11 @@ pub mod sort;
 
 /// Files received at the same time.
 const PARALLEL: usize = 4;
+/// Among those, the ones that nobody waits for: a proxy that arrives while
+/// rushes come always finds a place.
+const PARALLEL_ORIGINALS: usize = PARALLEL - 1;
+/// After the service could not tell what changed.
+const NOTICE_RETRY: Duration = Duration::from_secs(60);
 /// Conflicts call for another look at the list. Someone who publishes faster
 /// than that is caught up at the next synchronization.
 const PASSES: usize = 4;
@@ -280,6 +286,24 @@ pub async fn volume(socket: &Path, create: Creation) -> Result<PathBuf> {
     match ask(socket, &request).await? {
         Response::Volume { path } => Ok(path),
         _ => Err(ProjectError::unexpected()),
+    }
+}
+
+/// What the server says of the projects, once it says something. The numbers
+/// of the projects that changed after `seen`, `None` if that is not known.
+async fn next_notice(
+    socket: PathBuf,
+    seen: Option<Position>,
+) -> (Option<Position>, Option<Vec<i64>>) {
+    let request = Request::NextChange { after: seen };
+    // The service answers first, unless the computer slept.
+    let answer = tokio::time::timeout(WAIT_LIMIT * 2, ask(&socket, &request)).await;
+    match answer {
+        Ok(Ok(Response::Changes { position, projects })) => (Some(position), projects),
+        _ => {
+            tokio::time::sleep(NOTICE_RETRY).await;
+            (seen, Some(Vec::new()))
+        }
     }
 }
 
@@ -739,6 +763,11 @@ pub struct Report {
     pub left_out: usize,
     #[serde(default)]
     pub left_out_bytes: u64,
+    /// Rushes of cards copied here, that the person chose to send later.
+    #[serde(default)]
+    pub held: usize,
+    #[serde(default)]
+    pub held_bytes: u64,
     /// What went from here, and what stays although it is not wanted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offload: Option<keep::Offload>,
@@ -1230,6 +1259,8 @@ impl Run<'_> {
         let mut publish = Vec::new();
         let mut wanted = Wanted::new();
         let mut settled = Vec::new();
+        let held = ingest::HeldBack::read(&self.root);
+        (self.report.held, self.report.held_bytes) = (0, 0);
         (self.report.on_demand, self.report.on_demand_bytes) = (0, 0);
         self.report.freed = 0;
         (self.report.left_out, self.report.left_out_bytes) = (0, 0);
@@ -1276,6 +1307,12 @@ impl Run<'_> {
                         },
                     );
                 }
+                (Decision::Publish { .. }, Some(file), _)
+                    if class == Class::Original && held.has(&path) =>
+                {
+                    self.report.held += 1;
+                    self.report.held_bytes += file.stamp.size;
+                }
                 (Decision::Publish { base }, Some(file), _) => publish.push((path, base, file)),
                 (Decision::Fetch | Decision::Replace, _, Some(team)) => wanted
                     .entry(team.version.hash)
@@ -1311,13 +1348,17 @@ impl Run<'_> {
             }
         }
         let unplaced = self.unplaced(settled).await?;
+        // What editing needs first: a rush may take an hour to leave.
+        let layout = self.index.layout;
+        publish.sort_by_key(|(path, ..)| !layout.class_of(path).is_automatic());
         let total = unplaced.len() + publish.len() + wanted.values().map(Vec::len).sum::<usize>();
+        let total = Cell::new(total);
         let mut done = 0;
         let mut step = |path: &str| {
             done += 1;
             progress(Progress {
                 done,
-                total,
+                total: total.get(),
                 path: path.to_owned(),
                 frees: false,
             });
@@ -1332,7 +1373,7 @@ impl Run<'_> {
             step(&path);
             self.save_sometimes()?;
         }
-        self.receive(wanted, &mut step).await
+        self.receive(wanted, &total, &mut step).await
     }
 
     /// What someone asks for is not freed by a choice they made before.
@@ -1700,7 +1741,45 @@ impl Run<'_> {
         Ok(())
     }
 
-    async fn receive(&mut self, wanted: Wanted, step: &mut impl FnMut(&str)) -> Result<()> {
+    /// The proxies and the media files that the team got since the list was
+    /// read. Only what is new enters the list: a file that changed meanwhile
+    /// is for the next look at the folder.
+    async fn arrived(&mut self) -> Result<Vec<(Hash, String)>> {
+        let mut index = Index {
+            uid: self.index.uid.clone(),
+            change: self.index.change,
+            restored: self.index.restored,
+            ..Index::default()
+        };
+        index.refresh(self.socket, self.project.id).await?;
+        let (keep, layout) = (self.keep(), self.index.layout);
+        let mut new = Vec::new();
+        // Another history: the next pass reads all of it.
+        if index.restored != self.index.restored {
+            return Ok(new);
+        }
+        for (path, remote) in index.team {
+            let class = layout.class_of(&path);
+            if remote.retired
+                || !class.is_automatic()
+                || !keep::fetches(keep, class, self.options.freed, false)
+                || self.index.team.contains_key(&path)
+            {
+                continue;
+            }
+            new.push((remote.version.hash, path.clone()));
+            self.index.team.insert(path, remote);
+        }
+        Ok(new)
+    }
+
+    /// `total`: of the work shown, to which what arrives meanwhile is added.
+    async fn receive(
+        &mut self,
+        wanted: Wanted,
+        total: &Cell<usize>,
+        step: &mut impl FnMut(&str),
+    ) -> Result<()> {
         // What editing needs first, in case the disk cannot take it all.
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         let layout = self.index.layout;
@@ -1713,12 +1792,22 @@ impl Run<'_> {
             let first = paths.first().map(|(path, _)| path.clone());
             (on_demand(paths), first)
         });
-        let mut waiting = wanted.into_iter().enumerate().peekable();
+        let mut waiting: VecDeque<_> = wanted.into();
+        // Rushes take hours: the proxies of the next card do not wait for
+        // the end. Nothing is listened to otherwise.
+        let mut follows =
+            self.options.listed.is_empty() && waiting.iter().any(|(_, paths)| on_demand(paths));
+        let mut notices = JoinSet::new();
+        if follows {
+            notices.spawn(next_notice(self.socket.to_owned(), None));
+        }
+        let mut originals = 0;
+        let mut started = 0usize;
         let mut transfers = JoinSet::new();
         let mut on_the_way: BTreeMap<Hash, u64> = BTreeMap::new();
         loop {
             while transfers.len() < PARALLEL {
-                let Some((_, (hash, paths))) = waiting.peek() else {
+                let Some((hash, paths)) = waiting.front() else {
                     break;
                 };
                 let first = paths
@@ -1730,6 +1819,9 @@ impl Run<'_> {
                 } else {
                     Class::Proxy
                 };
+                if class == Class::Original && originals >= PARALLEL_ORIGINALS {
+                    break;
+                }
                 let busy = on_the_way.values().sum();
                 if !self.has_room(class, size, busy) {
                     // The others may leave more than this counts.
@@ -1741,13 +1833,17 @@ impl Run<'_> {
                         self.report.left_out_bytes += size;
                         step(path);
                     }
-                    waiting.next();
+                    waiting.pop_front();
                     continue;
                 }
                 on_the_way.insert(*hash, size);
-                let Some((number, (hash, paths))) = waiting.next() else {
+                let Some((hash, paths)) = waiting.pop_front() else {
                     break;
                 };
+                let first = class != Class::Original;
+                originals += usize::from(!first);
+                started += 1;
+                let number = started;
                 // One folder per content: it goes away once placed.
                 let folder = self.work.join(format!("in-{number}"));
                 // Left by a pass that a new choice stopped.
@@ -1756,13 +1852,28 @@ impl Run<'_> {
                 transfers.spawn(async move {
                     let received = async {
                         let store = Store::open(&folder)?;
-                        crate::files::receive(&socket, &store, hash).await
+                        crate::files::receive(&socket, &store, hash, first).await
                     };
-                    (received.await, folder, hash, paths)
+                    (received.await, folder, hash, paths, first)
                 });
             }
             let finished = tokio::select! {
                 finished = transfers.join_next() => finished,
+                Some(notice) = notices.join_next(), if follows => {
+                    let Ok((position, concerns)) = notice else {
+                        follows = false;
+                        continue;
+                    };
+                    notices.spawn(next_notice(self.socket.to_owned(), position));
+                    if concerns.is_none_or(|projects| projects.contains(&self.project.id)) {
+                        // The list is read again at the end anyway.
+                        for (hash, path) in self.arrived().await.unwrap_or_default() {
+                            total.set(total.get() + 1);
+                            waiting.push_front((hash, vec![(path, None)]));
+                        }
+                    }
+                    continue;
+                }
                 () = tokio::time::sleep(CHOICE_CHECK) => {
                     if self.chosen_since().is_some() {
                         transfers.shutdown().await;
@@ -1774,7 +1885,8 @@ impl Run<'_> {
             let Some(finished) = finished else {
                 return Ok(());
             };
-            let (received, folder, hash, paths) = finished.map_err(anyhow::Error::from)?;
+            let (received, folder, hash, paths, first) = finished.map_err(anyhow::Error::from)?;
+            originals -= usize::from(!first);
             on_the_way.remove(&hash);
             let last = paths.len();
             let waits = matches!(&received, Err(error) if error.is::<SourceBusy>());

@@ -50,7 +50,7 @@ pub(crate) async fn local_request(
         match request {
             Request::Publish { hash, size } => {
                 ensure!(size <= MAX_SIZE, "file too large");
-                let _slot = files.transfers.try_acquire().context("busy")?;
+                let _slot = files.transfers.of(false).try_acquire().context("busy")?;
                 let (mut recv, mut send) = tokio::io::split(&mut stream);
                 let entry =
                     transfer::receive_upload(&files.store, hash, size, &mut send, &mut recv)
@@ -59,8 +59,8 @@ pub(crate) async fn local_request(
                 drop(_slot);
                 Ok((files, entry, false))
             }
-            Request::Fetch { hash } => {
-                let entry = files.obtain(hash).await?;
+            Request::Fetch { hash, first } => {
+                let entry = files.obtain(hash, first).await?;
                 Ok((files, entry, true))
             }
             _ => anyhow::bail!("invalid file request"),
@@ -153,16 +153,22 @@ pub async fn fetch(socket: &Path, hash: Hash, destination: &Path) -> anyhow::Res
         .unwrap_or(Path::new("."));
     let temp = tempfile::tempdir_in(parent)?;
     let store = Store::open(temp.path())?;
-    let entry = receive(socket, &store, hash).await?;
+    let entry = receive(socket, &store, hash, false).await?;
     std::fs::hard_link(entry.path, destination)
         .context("creating destination without overwriting")?;
     Ok(())
 }
 
 /// Asks the agent for a file, wherever it is, and verifies it into `store`.
-pub(crate) async fn receive(socket: &Path, store: &Store, hash: Hash) -> anyhow::Result<Entry> {
+/// `first`: before the files that nobody waits for.
+pub(crate) async fn receive(
+    socket: &Path,
+    store: &Store,
+    hash: Hash,
+    first: bool,
+) -> anyhow::Result<Entry> {
     let mut stream = local::connect(socket).await?;
-    write_frame(&mut stream, &Request::Fetch { hash }).await?;
+    write_frame(&mut stream, &Request::Fetch { hash, first }).await?;
     let Response::Ready { size } = response(&mut stream).await? else {
         anyhow::bail!("size expected")
     };
@@ -175,7 +181,8 @@ pub(crate) async fn receive(socket: &Path, store: &Store, hash: Hash) -> anyhow:
 /// announce it. Its bytes stay there.
 pub(crate) async fn hold(socket: &Path, hash: Hash) -> anyhow::Result<()> {
     let mut stream = local::connect(socket).await?;
-    write_frame(&mut stream, &Request::Fetch { hash }).await?;
+    let request = Request::Fetch { hash, first: true };
+    write_frame(&mut stream, &request).await?;
     let reply = response(&mut stream).await?;
     ensure!(matches!(reply, Response::Ready { .. }), "size expected");
     Ok(())

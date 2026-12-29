@@ -516,6 +516,7 @@ pub fn ingest(options: &Options, name: &str, card: &Card, plan: bool) -> anyhow:
     let command = |plan: bool| {
         agent(options, &["ingest"])
             .flag(plan, "--plan")
+            .flag(card.rushes_later, "--rushes-later")
             .arg("--day")
             .arg(card.day.to_string())
             .arg("--camera")
@@ -603,6 +604,51 @@ pub fn cards(options: &Options, name: &str) -> anyhow::Result<Exit> {
     Ok(Exit::Good)
 }
 
+pub fn send_rushes(options: &Options, name: &str) -> anyhow::Result<Exit> {
+    let call = agent(options, &["ingest", "--send-rushes"])
+        .volume(options)
+        .args(&["--", name]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    let ingest = &answer["ingest"];
+    let error = ingest["publish_error"].as_str();
+    if !options.json {
+        out::line(&match error {
+            Some(code) => format!(
+                "The rushes are not sent yet: {}. Banc sends them once it can.",
+                text::error(code, "").trim_end_matches('.')
+            ),
+            None if ingest["cards"] == 0 => "No rushes were held back here.".to_owned(),
+            None => format!("The rushes are on their way. `banc cards {name}` says where."),
+        })?;
+    }
+    Ok(if error.is_some() {
+        Exit::Failed
+    } else {
+        Exit::Good
+    })
+}
+
+/// How far the parts of a card are.
+fn details(card: &Summary) -> Vec<String> {
+    let mut lines = Vec::new();
+    if card.proxies.files > 0 {
+        lines.push(format!(
+            "proxies: {} of {} sent, {} on the depot",
+            card.proxies.published, card.proxies.files, card.proxies.at_depot
+        ));
+    }
+    if card.held > 0 {
+        lines.push(format!(
+            "NOT SENT, held back: {} ({}). `banc send-rushes` sends them",
+            count(card.held, "rush file"),
+            size(card.held_bytes)
+        ));
+    }
+    lines
+}
+
 /// Loose rushes: what they were copied from is no card to format.
 fn loose_text(card: &Summary) -> String {
     match card.state {
@@ -664,6 +710,9 @@ fn cards_text(cards: &[Summary]) -> String {
             card.source.display(),
             out::date(card.started_at)
         );
+        for line in details(card) {
+            text.push_str(&format!("\n  {line}"));
+        }
         if card.left_out_total > 0 {
             text.push_str(&format!(
                 "\n  left out, hidden files or links: {}",

@@ -76,7 +76,12 @@ Usage:
                                            this machine off
   banc-agent ingest --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            copy a card into its rushes, in a
-                                           folder of its own
+                                           folder of its own, and send each
+                                           clip once it is verified, the
+                                           proxies of the camera first
+             --rushes-later                only send the proxies for now
+  banc-agent ingest --send-rushes [--volume <dir>] <project>
+                                           send the rushes that were held back
   banc-agent ingest --plan --day <n> --camera <name> [--volume <dir>] <project> <folder>
                                            show the folder it would go to
   banc-agent ingest --check [--seen | --news] [--volume <dir>] <project>
@@ -218,7 +223,10 @@ pub enum IngestAction {
         day: u16,
         camera: String,
         plan: bool,
+        rushes_later: bool,
     },
+    /// The rushes held back until now.
+    SendRushes,
     Check {
         telling: Telling,
     },
@@ -315,6 +323,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     let mut camera = None;
     let mut check = false;
     let mut plan = false;
+    let mut rushes_later = false;
+    let mut send_rushes = false;
     let mut seen = false;
     let mut news = false;
     let mut template: Option<i64> = None;
@@ -343,6 +353,8 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             Long("camera") => camera = Some(text(parser.value()?)?),
             Long("check") => check = true,
             Long("plan") => plan = true,
+            Long("rushes-later") => rushes_later = true,
+            Long("send-rushes") => send_rushes = true,
             Long("template") => template = Some(parser.value()?.parse()?),
             Long("revision") => revision = Some(parser.value()?.parse()?),
             Long("base") => base = Some(parser.value()?.parse()?),
@@ -398,6 +410,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
     }
     if (day.is_some() || camera.is_some() || check || plan) && !ingests {
         return Err("--day, --camera, --check and --plan go with `ingest`".into());
+    }
+    let copies = ingests && !check && !send_rushes;
+    if rushes_later && !copies {
+        return Err("--rushes-later goes with the copy of `ingest`".into());
+    }
+    if send_rushes && (!ingests || check || plan || day.is_some() || camera.is_some()) {
+        return Err("--send-rushes goes with `ingest`, alone".into());
     }
     if template.is_some() && !project("create") {
         return Err("--template goes with `project create`".into());
@@ -570,7 +589,13 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 socket,
             })
         }
-        (Some("ingest"), [project, source]) if !check => match (day, camera) {
+        (Some("ingest"), [project]) if send_rushes => Ok(Command::Ingest {
+            project: project.clone(),
+            volume,
+            action: IngestAction::SendRushes,
+            socket,
+        }),
+        (Some("ingest"), [project, source]) if copies => match (day, camera) {
             (Some(day), Some(camera)) => Ok(Command::Ingest {
                 project: project.clone(),
                 volume,
@@ -579,6 +604,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                     day,
                     camera,
                     plan,
+                    rushes_later,
                 },
                 socket,
             }),
@@ -1054,10 +1080,30 @@ mod tests {
                     day: 3,
                     camera: "A".to_owned(),
                     plan: false,
+                    rushes_later: false,
                 },
                 socket: None
             }
         );
+        let words = "ingest --day 3 --camera A --rushes-later Film /card";
+        let words: Vec<_> = words.split(' ').collect();
+        assert!(matches!(
+            parse_args(&words).unwrap(),
+            Command::Ingest {
+                action: IngestAction::Copy {
+                    rushes_later: true,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_args(&["ingest", "--send-rushes", "Film"]).unwrap(),
+            Command::Ingest {
+                action: IngestAction::SendRushes,
+                ..
+            }
+        ));
         let planned = parse_args(&[
             "ingest", "--plan", "--day", "3", "--camera", "A", "Film", "/card",
         ]);
@@ -1101,6 +1147,10 @@ mod tests {
             &["ingest", "--check", "Film", "/card"],
             &["project", "list", "--check"],
             &["status", "--camera", "A"],
+            &["ingest", "--send-rushes", "Film", "/card"],
+            &["ingest", "--send-rushes", "--check", "Film"],
+            &["ingest", "--check", "--rushes-later", "Film"],
+            &["project", "list", "--send-rushes"],
         ] {
             assert!(parse_args(args).is_err(), "{args:?}");
         }

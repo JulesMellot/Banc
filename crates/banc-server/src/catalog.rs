@@ -7,6 +7,7 @@ use banc_platform::logging::capture::Record;
 use banc_proto::cache::TRAFFIC_BATCH;
 use banc_proto::control::{read_frame, write_frame};
 use banc_proto::diagnostics::{Component, BATCH};
+use banc_proto::folders::Layout;
 use banc_proto::hash::Hash;
 use banc_proto::keys::PublicKey;
 use banc_proto::machine::MachineRole;
@@ -107,6 +108,54 @@ fn server_may_ask(
 ) -> Result<bool> {
     Ok(*peer == state.server_info().endpoint_id
         && (state.cache.is_some() || crate::review::needs(state, db, hash)?))
+}
+
+/// What a depot does not have, after a place in the catalog. `light`: only
+/// what a project holds as a proxy or a media file, for the depot to take it
+/// before the rushes.
+fn missing(
+    db: &rusqlite::Connection,
+    depot: i64,
+    after: i64,
+    light: bool,
+) -> Result<Vec<(i64, Hash)>> {
+    const MISSING: &str = "b.id > ?1 AND NOT EXISTS
+        (SELECT 1 FROM blob_locations l WHERE l.blob_id = b.id AND l.machine_id = ?2)";
+    let mut files: Vec<(i64, Hash)> = Vec::new();
+    let mut add = |id: i64, hash: String| {
+        if let Ok(hash) = hash.parse::<Hash>() {
+            if files.last().is_none_or(|(last, _)| *last != id) {
+                files.push((id, hash));
+            }
+        }
+        files.len()
+    };
+    if light {
+        let mut query = db.prepare_cached(&format!(
+            "SELECT b.id, b.hash, f.path, p.layout FROM blobs b
+             JOIN project_files f ON f.blob_id = b.id AND f.retired_at IS NULL
+             JOIN projects p ON p.id = f.project_id
+             WHERE {MISSING} ORDER BY b.id"
+        ))?;
+        let mut rows = query.query(params![after, depot])?;
+        while let Some(row) = rows.next()? {
+            let layout: Layout = store::parse(row, 3)?;
+            if layout.class_of(&row.get::<_, String>(2)?).is_automatic()
+                && add(row.get(0)?, row.get(1)?) == PAGE
+            {
+                break;
+            }
+        }
+    } else {
+        let mut query = db.prepare_cached(&format!(
+            "SELECT b.id, b.hash FROM blobs b WHERE {MISSING} ORDER BY b.id LIMIT ?3"
+        ))?;
+        let mut rows = query.query(params![after, depot, PAGE as i64])?;
+        while let Some(row) = rows.next()? {
+            add(row.get(0)?, row.get(1)?);
+        }
+    }
+    Ok(files)
 }
 
 fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) -> Result<Reply> {
@@ -264,23 +313,9 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                 cached: crate::cache::has(state, &db, &hash)?,
             });
         }
-        Request::Missing { after } if machine.role == MachineRole::Depot => {
-            let mut query = db.prepare(
-                "SELECT b.id, b.hash FROM blobs b WHERE b.id > ?1 AND NOT EXISTS
-                 (SELECT 1 FROM blob_locations l WHERE l.blob_id = b.id AND l.machine_id = ?2)
-                 ORDER BY b.id LIMIT ?3",
-            )?;
-            let rows = query.query_map(params![after, id, PAGE as i64], |r| {
-                Ok((r.get(0)?, r.get::<_, String>(1)?))
-            })?;
-            let mut files = Vec::new();
-            for row in rows {
-                let (id, hash) = row?;
-                if let Ok(hash) = hash.parse::<Hash>() {
-                    files.push((id, hash));
-                }
-            }
-            return Ok(Reply::Missing { files });
+        Request::Missing { after, light } if machine.role == MachineRole::Depot => {
+            let files = missing(&db, id, after, light)?;
+            return Ok(Reply::Missing { files, light });
         }
         Request::Missing { .. } => return Ok(Reply::Refused),
         Request::Project { request } => {
@@ -304,15 +339,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
             {
                 crate::switchover::seen_open(state, &db, id, version)?;
             }
-            let rush = match &request {
+            let published = match &request {
                 project::Request::Commit {
                     project,
                     path,
                     hash,
                     ..
                 } => crate::projects::layout(&db, *project)?
-                    .filter(|layout| layout.class_of(path) == project::Class::Original)
-                    .map(|_| *hash),
+                    .map(|layout| (layout.class_of(path), *hash)),
                 _ => None,
             };
             let before = position(&db)?;
@@ -332,8 +366,14 @@ fn answer(state: &AppState, key: PublicKey, session: usize, request: Request) ->
                     .projects
                     .send_modify(|changes| changes.record(project, id));
                 // The depot may have copied it before it had a place.
-                if let Some(hash) = rush {
-                    arrived(state, &db, &hash)?;
+                match published {
+                    Some((project::Class::Original, hash)) => arrived(state, &db, &hash)?,
+                    // It only is a proxy once it has a place: the depots now
+                    // take it before the rushes.
+                    Some((class, _)) if class.is_automatic() => {
+                        state.connections.catalog.send_replace(());
+                    }
+                    _ => {}
                 }
                 crate::news::announce(state, &db)?;
             }

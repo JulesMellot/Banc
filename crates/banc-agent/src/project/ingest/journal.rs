@@ -43,6 +43,17 @@ pub struct Started {
     /// cards, nor imported into Resolve.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub existing: bool,
+    /// Among the files, those that the camera made as proxies. Older reports
+    /// do not say it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub proxies: usize,
+    /// The person sends the rushes later, see [`super::later`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rushes_later: bool,
+}
+
+fn is_zero(number: &usize) -> bool {
+    *number == 0
 }
 
 /// A file of the card, present and verified in the project.
@@ -84,13 +95,23 @@ pub enum Line {
     Told {
         at: i64,
     },
+    /// The team has this file of the project, before the synchronization
+    /// that follows the copy.
+    Published {
+        path: String,
+        at: i64,
+    },
+    /// The rushes held back may leave.
+    Released {
+        at: i64,
+    },
 }
 
 /// A report being written.
 pub struct Journal(File);
 
 impl Journal {
-    pub fn create(folder: &Path, started: &Started) -> io::Result<Self> {
+    pub fn create(folder: &Path, started: &Started) -> io::Result<(Self, PathBuf)> {
         let (day, name) = (started.day, &started.camera);
         for number in 0.. {
             // In order of time once sorted by name.
@@ -101,7 +122,7 @@ impl Journal {
                 file => {
                     let mut journal = Self(file?);
                     journal.add(&Line::Started(started.clone()))?;
-                    return Ok(journal);
+                    return Ok((journal, path));
                 }
             }
         }
@@ -135,9 +156,17 @@ pub struct Ingest {
     /// When the depot last confirmed a file.
     pub confirmed: Option<i64>,
     pub told: bool,
+    /// The files that left during the copy.
+    pub published: BTreeSet<String>,
+    pub released: bool,
 }
 
 impl Ingest {
+    /// Whether its rushes wait for a person to send them.
+    pub fn is_held(&self) -> bool {
+        self.started.rushes_later && !self.released
+    }
+
     fn read(file: &Path) -> Option<Self> {
         let text = fs::read(file).ok()?;
         let mut lines = text
@@ -155,6 +184,8 @@ impl Ingest {
             at_depot: BTreeSet::new(),
             confirmed: None,
             told: false,
+            published: BTreeSet::new(),
+            released: false,
         };
         for line in lines {
             match line {
@@ -167,6 +198,10 @@ impl Ingest {
                     ingest.confirmed = ingest.confirmed.max(Some(at));
                 }
                 Line::Told { .. } => ingest.told = true,
+                Line::Published { path, .. } => {
+                    ingest.published.insert(path);
+                }
+                Line::Released { .. } => ingest.released = true,
             }
         }
         // A damaged line in the middle must not make a card look complete.

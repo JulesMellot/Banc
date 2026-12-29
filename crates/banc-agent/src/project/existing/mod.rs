@@ -250,6 +250,7 @@ fn order(source: PathBuf, only: Option<BTreeSet<String>>) -> Order {
         only,
         loose: true,
         existing: true,
+        rushes_later: false,
     }
 }
 
