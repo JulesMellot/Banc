@@ -117,6 +117,8 @@ only place of the window with an animation, because nobody waits behind it to wo
   formater".
 - With reduced motion, no opening, and each scene is there at once.
 - The drawing is not read aloud: the texts say all that it shows.
+- An admin can see it again from "Ce poste". It then says that it is a demonstration, and
+  "Passer" leaves it from any scene.
 - Check it at 1000 × 680 and 640 × 460, with a long name and a refused password.
 
 ## The web admin

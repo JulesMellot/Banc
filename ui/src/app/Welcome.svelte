@@ -34,6 +34,7 @@
     onOpened,
     onAdminKey,
     onEnter,
+    onQuit,
   }: {
     banc: Commands;
     /** The service is not installed. */
@@ -48,10 +49,13 @@
     busy: boolean;
     onLink: (link: string | null) => void;
     onJoined: (end: Joined) => void;
-    onRefresh: () => void;
-    onOpened: () => void;
-    onAdminKey: () => void;
+    onRefresh?: () => void;
+    onOpened?: () => void;
+    /** Absent from a demonstration: the key is a real one. */
+    onAdminKey?: () => void;
     onEnter: () => void;
+    /** Only a demonstration can be left at any moment, and it says what it is. */
+    onQuit?: () => void;
   } = $props();
 
   const joining = new Joining({
@@ -69,7 +73,7 @@
     },
     onLink: (next) => onLink(next),
     onJoined: (end) => onJoined(end),
-    onRefresh: () => onRefresh(),
+    onRefresh: () => onRefresh?.(),
   });
 
   let canvas: HTMLCanvasElement;
@@ -88,7 +92,7 @@
     if (next === scene) return;
     scene = next;
     if (next !== 'opening') {
-      onOpened();
+      onOpened?.();
       painter?.show(next);
     }
     // Whoever does not see the drawing is told where they are.
@@ -218,8 +222,16 @@
     onpointercancel={() => painter?.up()}
   ></canvas>
 
+  {#if onQuit && !leaving}
+    <p class="corner demo">
+      <span>{t('replay.said')}</span>
+      <button onclick={onQuit}>{t('welcome.skip')}</button>
+    </p>
+  {/if}
   {#if scene === 'opening'}
-    <button class="corner skip" onclick={() => go('welcome')}>{t('welcome.skip')}</button>
+    {#if !onQuit}
+      <button class="corner" onclick={() => go('welcome')}>{t('welcome.skip')}</button>
+    {/if}
   {:else if !leaving}
     {#key scene}
       <div class={['scene', { late: scene === 'joined' || scene === 'card' }]}>
@@ -228,7 +240,9 @@
           <p>{t('welcome.text')}</p>
           <div class="actions">
             <button class="primary" onclick={start}>{t('welcome.start')}</button>
-            <button class="link" onclick={onAdminKey}>{t('adminkey.title')}</button>
+            {#if onAdminKey}
+              <button class="link" onclick={onAdminKey}>{t('adminkey.title')}</button>
+            {/if}
           </div>
         {:else if scene === 'invitation'}
           <h1 tabindex="-1">{t('welcome.invitation')}</h1>
@@ -263,8 +277,10 @@
               <div><button type="submit" disabled={busy}>{t('join.continue')}</button></div>
             </form>
           {/if}
-          <button class="link" onclick={onAdminKey}>{t('adminkey.title')}</button>
-          {#if missing && !busy}
+          {#if onAdminKey}
+            <button class="link" onclick={onAdminKey}>{t('adminkey.title')}</button>
+          {/if}
+          {#if missing && !busy && !onQuit}
             <div class="repair">
               <Fold title={t('join.repair')}>
                 <div class="stack">
@@ -365,6 +381,17 @@
     position: absolute;
     top: 18px;
     right: 18px;
+  }
+  /* Readable on the clips of the opening, and on the one that fills the window. */
+  .demo {
+    z-index: 1;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 4px 4px 4px 12px;
+    font-size: 13px;
+    background: var(--side);
+    border-radius: var(--radius);
   }
   .scene {
     position: absolute;
@@ -485,6 +512,15 @@
   }
   /* The smallest window still shows the button. */
   @media (max-height: 560px) {
+    /* Above the card, never on it. */
+    .demo {
+      top: 5px;
+      padding-block: 2px;
+    }
+    .demo button {
+      min-height: 30px;
+      padding-block: 3px;
+    }
     form {
       gap: 10px;
       margin-top: 14px;

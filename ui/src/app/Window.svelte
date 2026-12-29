@@ -36,6 +36,7 @@
   import ProjectView, { type Tab } from './ProjectView.svelte';
   import { Projects } from './projects.svelte';
   import RenderQueue from './RenderQueue.svelte';
+  import Replay from './Replay.svelte';
   import { Renders } from './renders.svelte';
   import Sign from './Sign.svelte';
   import { Signing } from './signing.svelte';
@@ -75,6 +76,8 @@
   let arrived = $state<string | null>(null);
   /** The opening is only played once. */
   let opened = $state(false);
+  /** An admin looks at the first launch again. The window goes on under it. */
+  let replaying = $state(false);
   /** The invitation of the last try. */
   let tried: string | null = null;
   /** An invitation was clicked on a machine that is in a team. */
@@ -241,6 +244,7 @@
   /** The web admin asked for it, maybe before this window was open. */
   async function lookForErase() {
     if (await banc.pendingErase().catch(() => false)) {
+      replaying = false;
       await lookForAdminKey();
       screen = { name: 'erase', wake: Date.now() };
     }
@@ -249,6 +253,7 @@
   /** A click on "Enregistrer et publier" in the web admin. */
   async function lookForPublish() {
     if (await banc.pendingPublish().catch(() => false)) {
+      replaying = false;
       go({ name: 'sign' });
     }
   }
@@ -293,6 +298,7 @@
       await on<string>('banc-link', (url) => {
         link = url;
         screen = null;
+        replaying = false;
       });
       await on('banc-publish', () => void lookForPublish());
       await on('banc-erase', () => void lookForErase());
@@ -502,7 +508,7 @@
                     mayRetire={enrollment.person_role !== 'colorist'}
                     {resolveOpen}
                     resolveHere={(status?.inventory.resolve ?? null) !== null}
-                    shown={now.name === 'project' && now.id === id}
+                    shown={now.name === 'project' && now.id === id && !replaying}
                     asked={tab?.project === id ? tab.tab : null}
                     seen={seen[id] ?? 0}
                     onSeen={() => seeConflicts(project)}
@@ -571,6 +577,7 @@
               onChanged={(next) => (status = next)}
               onFree={goToFiles}
               onGo={go}
+              onReplay={() => (replaying = true)}
             />
           {/if}
         </div>
@@ -598,6 +605,8 @@
     onEnter={() => (arrived = null)}
   />
 {/if}
+
+{#if replaying}<Replay onLeave={() => (replaying = false)} />{/if}
 
 <style>
   .window {
