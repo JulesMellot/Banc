@@ -411,7 +411,6 @@ impl Bin {
     }
 
     /// Every clip of this bin and of those it contains.
-    /// With those of the bins below.
     pub fn all_clips(&self) -> Vec<&PoolClip> {
         let mut clips: Vec<_> = self.clips.iter().collect();
         for bin in &self.bins {
