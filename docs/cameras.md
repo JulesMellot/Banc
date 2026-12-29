@@ -74,6 +74,16 @@ A fact belongs to a content (BLAKE3), whatever the projects and the names it has
 - An older server does not know these requests: nothing is read, and the synchronization goes on.
 - The facts are in the database of the server, so in its backup, and go away with an erased content.
 
+### In Resolve
+
+A clip that the [import](ingest.md#the-import) has just made gets these facts in its metadata: maker, model, scene, take, sensor rate, ISO, white balance and tint, shutter, aperture, focal length, lens, ND, gamma, gamut and LUT (`banc_resolve::metadata`). Only the fields that are empty: what Resolve read by itself stays, and so does what a person typed. It is done once, when the clip is made: a clip that was there before is never touched, and a field that someone empties later stays empty.
+
+- **Left to Resolve**: the reel, the timecode, the length, the rate and the size. A conform relies on them, and a wrong one would move a timeline.
+- **Left out**: the date and the good take. Nobody published the form that Resolve expects.
+- **Not for a clip on its proxy**, nor once it has its original: [everything that the clip holds is compared](resolve-bridge.md#originals-for-clips-on-their-proxies) when its file changes, and a field that Resolve would then read in the original could stop all the links.
+- **It never holds the import back**: `banc-agent project importable` reads the clips that nobody read yet for 5 seconds at most, the script writes for 3 seconds at most after the files of a call, and a failure only leaves the field empty.
+- **Not confirmed**: Resolve documents `SetMetadata`, but not the names of the fields. Those here come from public scripts. The check `clip_metadata` of the [self-test](resolve-bridge.md#the-self-test) tells which ones a real Resolve takes.
+
 ### Adding a reader
 
 One file per form of clip in `crates/banc-agent/src/project/facts/`, read through `Source`, which bounds what it costs. Give it a sample made in the test, not a real clip, and add it to `samples` in `tests.rs`: that one is cut at each byte, then damaged thousands of times. Say above where it comes from. A reader that learns something adds one to `READER` in `banc_proto::clip`.

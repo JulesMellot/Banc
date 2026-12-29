@@ -251,6 +251,7 @@ pub(super) fn unit(folder: &str, bins: &[&str], files: Vec<String>) -> Unit {
         deep: folder.starts_with("Rushes/"),
         fresh: files.clone(),
         files,
+        facts: BTreeMap::new(),
     }
 }
 

@@ -15,6 +15,8 @@ COMPLETE = 100
 # Entries given to Resolve at once: what a cut call may leave half done.
 BATCH = 20
 NAMES_KEPT = 20
+# Longest time to write what the cameras wrote, after the files of a call.
+SECONDS_OF_FACTS = 3
 # After a change of the settings, Resolve gives no job for a moment: up to
 # 1 second on a PC and 2.5 on a Mac, the slowest that were measured.
 JOB_SECONDS = 10
@@ -178,6 +180,7 @@ class Known:
         self.roots = roots
         self.files = set()
         self.sequences = {}
+        self.clips = {}
         self.read(bridge.pool_clips(project))
 
     def read(self, clips):
@@ -190,6 +193,7 @@ class Known:
                 self.sequences.setdefault((before, after), []).append(span)
             elif path is not None:
                 self.files.add(path)
+                self.clips[path] = clip
 
     def has(self, entry):
         """A sequence that grew since is the same one."""
@@ -419,6 +423,34 @@ def import_folder(session, part, wanted, deadline):
     return folder, tried
 
 
+def fill_metadata(session, clip, facts, refused):
+    """Gives a clip what the camera wrote, where the clip has nothing.
+
+    What Resolve read by itself, or a person typed, stays. `refused` gets the
+    names that this version of Resolve does not know.
+    """
+    if not (bridge.has(clip, "GetMetadata") and bridge.has(clip, "SetMetadata")):
+        return
+    there = bridge.call(clip, "GetMetadata") or {}
+    known = {name: value for name, value in facts.items() if name not in refused}
+    missing = {name: value for name, value in known.items() if not there.get(name)}
+    if not missing or session.change(clip, "SetMetadata", missing):
+        return
+    # One name that it does not know may have stopped them all.
+    for name, value in missing.items():
+        if not session.change(clip, "SetMetadata", name, value):
+            refused.add(name)
+
+
+def describe_new(session, part, clips, refused, deadline):
+    """The metadata of the clips that were just made: nobody waits for it."""
+    for path, facts in part.get("metadata", {}).items():
+        if time.monotonic() >= deadline:
+            return
+        if plain(path) in clips:
+            fill_metadata(session, clips[plain(path)], facts, refused)
+
+
 class Glance:
     """The bin and the clip that the person looks at, for an import beside them."""
 
@@ -472,7 +504,7 @@ def import_rushes(resolve, request):
     known = Known(session.project, request["roots"])
     done = {name: [] for name in ("there", "refused", "apart", "unread", "later", "proxied")}
     imported, already, more = 0, 0, False
-    glance, ours = None, None
+    glance, ours, unnamed = None, None, set()
     try:
         for number, part in enumerate(request["folders"]):
             if number and (time.monotonic() >= deadline or (ours and has_moved(session, ours))):
@@ -503,6 +535,9 @@ def import_rushes(resolve, request):
                 is_there = known.has(entry)
                 imported += is_there
                 done["there" if is_there else "refused"] += [paths[one] for one in files_of(entry)]
+            until = max(deadline, time.monotonic()) + SECONDS_OF_FACTS
+            made = {entry: known.clips[entry] for entry, _ in tried if entry in known.clips}
+            attempt(describe_new, session, part, made, unnamed, until)
     finally:
         if ours is not None:
             glance.restore(ours)

@@ -474,6 +474,7 @@ The plan no longer has prototypes (decided 2026-12-22). P1 and P2 were run, and 
 |---|---|---|
 | Python for the bridge | Any Python 3 that loads `fusionscript`; 3.12 and 3.14 did. Scripts keep to 3.7 syntax. | "Python missing" in the window; the admin adds Python to the manifest |
 | Replacing a clip used in a timeline | `ReplaceClip`, comparing the timeline before and after | Point back at the original path, stop replacing on this Resolve version; the file is published anyway |
+| A new clip gets what the camera wrote in it | `SetMetadata`, only on the fields that `GetMetadata` gives empty | The field stays empty. Nothing of Banc relies on it |
 | A clip made from a camera proxy gets its original | `LinkFullResolutionMedia` (Resolve 20), otherwise `ReplaceClip` then `LinkProxyMedia`, comparing length, rate, start, and every timeline before and after | The clip goes back on its proxy, no other one is touched on this Resolve version until a person says so. Editing goes on, and renders from proxies are told |
 | Bin locked by someone else | Try again later | The file is published anyway |
 | Importing the rushes | `GetFileList` and `AddItemListToMediaPool` on the folders of the card, so that spanned clips come as Resolve reads them, and `ImportMedia` with a pattern for image sequences, which it lists one image at a time | What Resolve does not take is listed, the person tries again or imports it |

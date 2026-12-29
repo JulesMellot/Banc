@@ -15,9 +15,11 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use banc_platform::volume::{UNIX_PATH, WINDOWS_PATH};
+use banc_proto::clip::ClipFacts;
 use banc_proto::news::Event;
 use banc_proto::project::INDEX;
 use banc_resolve::bridge::Project;
+use banc_resolve::metadata::metadata_of;
 use banc_resolve::rushes::{Folder, ImportRushes, Importing, RushesImported};
 
 use super::link::{Kept, Links, Order};
@@ -40,7 +42,7 @@ const EXPECTED: [&str; 34] = [
 ];
 
 /// The answer of `banc-agent project importable`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Importable {
     pub units: Vec<Unit>,
     /// Folders whose rushes are on other machines, and not in Resolve yet.
@@ -64,7 +66,7 @@ pub struct Link {
 }
 
 /// A folder of the project that goes into one bin.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Unit {
     pub folder: String,
     pub bins: Vec<String>,
@@ -74,6 +76,9 @@ pub struct Unit {
     pub files: Vec<String>,
     /// Those that no clip ever had.
     pub fresh: Vec<String>,
+    /// What the cameras wrote in some of the fresh ones.
+    #[serde(default)]
+    pub facts: BTreeMap<String, ClipFacts>,
 }
 
 /// The last import that had something to do, and how things are since.
@@ -407,12 +412,15 @@ impl Scene<'_> {
         let local = self.volume.join(self.name);
         let folder = |mut unit: Unit| {
             unit.fresh.retain(|path| !tried.files.contains(path));
+            let facts = unit.facts.into_iter();
+            let facts = facts.map(|(path, facts)| (path, metadata_of(&facts)));
             Folder {
                 folder: at(&local, &unit.folder),
                 deep: unit.deep,
                 bins: unit.bins,
                 files: unit.files,
                 fresh: unit.fresh,
+                metadata: facts.filter(|(_, fields)| !fields.is_empty()).collect(),
             }
         };
         let folders = units.into_iter().map(folder);

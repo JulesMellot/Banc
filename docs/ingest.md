@@ -221,6 +221,8 @@ Nobody has to ask. The session helper looks at the open project after each [obse
 - **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip is one entry, and Banc groups [the images of a sequence](#image-sequences). An entry comes in only if every file of it is here and new to the team.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone, and a bin that exists is used.
 
+- **What the camera wrote**: a new clip gets [what Banc read in it](cameras.md#in-resolve), in the fields that Resolve left empty.
+
 #### Once for the whole team
 
 The server remembers each file that had a clip (`project_files.in_resolve_at`, `banc_server::in_resolve`), and Banc never offers it again. **So a clip that someone deletes, moves or renames stays as they left it**, on every workstation. The server keeps it because it must hold for a machine that joins later, survive the loss of this one, and be in the nightly backup. It is not in Resolve, where a mark on a clip goes away with the clip.

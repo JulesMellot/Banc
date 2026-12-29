@@ -45,6 +45,7 @@ pub enum RenderFault {
 /// What Resolve accepts during an import.
 struct Limits {
     unreadable: Vec<String>,
+    unknown_metadata: Vec<String>,
     locked: bool,
     /// Entries.
     count: usize,
@@ -91,6 +92,9 @@ pub struct Media {
     /// The input color space that Resolve reads in the file.
     #[serde(default)]
     pub color_space: String,
+    /// The metadata that Resolve reads in the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, String>,
 }
 
 impl Default for Media {
@@ -105,6 +109,7 @@ impl Default for Media {
             lut: String::new(),
             sound: 0,
             color_space: String::new(),
+            metadata: BTreeMap::new(),
         }
     }
 }
@@ -317,10 +322,17 @@ impl Bin {
                 done.refused.extend(files);
                 continue;
             }
+            let path = path.to_string_lossy().into_owned();
+            let read = Media::read(&path).unwrap_or_default().metadata;
+            let mut metadata = part.metadata.get(&entry).cloned().unwrap_or_default();
+            metadata.retain(|name, _| {
+                !read.contains_key(name) && !limits.unknown_metadata.contains(name)
+            });
             bin.clips.push(PoolClip {
                 id: entry,
                 name,
-                path: Some(path.to_string_lossy().into_owned()),
+                path: Some(path),
+                metadata,
                 ..PoolClip::default()
             });
             done.imported += 1;
@@ -372,6 +384,7 @@ impl World {
     pub(super) fn import_rushes(&mut self, order: &ImportRushes) -> Result<Importing, BridgeError> {
         let limits = Limits {
             unreadable: self.unreadable.clone(),
+            unknown_metadata: self.unknown_metadata.clone(),
             locked: self.bins_locked,
             count: self.files_per_call.unwrap_or(usize::MAX),
         };

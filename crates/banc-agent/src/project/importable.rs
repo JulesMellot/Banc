@@ -11,8 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use banc_blobs::Hash;
+use banc_proto::clip::ClipFacts;
 use banc_proto::folders::Layout;
 use banc_proto::project::{self, Class, Project, ProxyClip, Reply};
 use banc_proto::proxies::{key_of_original, key_of_proxy};
@@ -20,6 +22,7 @@ use banc_proto::review::is_picture;
 use serde::{Deserialize, Serialize};
 
 use super::cameras::is_card_folder;
+use super::clips::Clips;
 use super::consolidate::{AUDIO, CAMERA, GRAPHICS, VIDEO};
 use super::ingest::{self, plan};
 use super::sort::{has, PRIVATE};
@@ -28,6 +31,9 @@ use super::{ask_server, folder_of, place, scan, Index, ProjectError, Result, Sta
 /// A card or a sequence that someone else publishes may still be on its way
 /// after this long, in seconds. The next images would make another clip.
 const SETTLED: u32 = 5 * 60;
+/// Longest time to read the clips that no synchronization read yet. The others
+/// come into Resolve without what their camera wrote.
+const READING: Duration = Duration::from_secs(5);
 /// Formats that Resolve reads as one clip for many files.
 const FRAMES: &[&str] = &[
     "ari", "arx", "cin", "dng", "dpx", "exr", "png", "tga", "tif", "tiff",
@@ -36,7 +42,7 @@ const FRAMES: &[&str] = &[
 const DIGITS: usize = 4;
 
 /// A folder of the project that goes into one bin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
     /// `01_RUSHES/D03/CAM_A/CARD_01`. Empty for the project itself.
     pub folder: String,
@@ -48,9 +54,14 @@ pub struct Unit {
     pub files: Vec<String>,
     /// Among them, those that no clip ever had.
     pub fresh: Vec<String>,
+    /// What the cameras wrote in the fresh rushes, as far as it is known. Not
+    /// for a proxy: its clip gets an original, and everything that a clip
+    /// holds is compared then.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, ClipFacts>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Importable {
     pub units: Vec<Unit>,
     /// Folders whose rushes are on other machines, and not in Resolve yet.
@@ -143,6 +154,16 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
         unpublished: unpublished.collect(),
     };
     on_proxies.sort(&reports, layout, &mut found);
+    let clips = Clips::load(&root, project);
+    let start = Instant::now();
+    for unit in &mut found.units {
+        for path in &unit.fresh {
+            let budget = READING.saturating_sub(start.elapsed());
+            if let Some(facts) = clips.facts_of(&root, &index, path, !budget.is_zero()) {
+                unit.facts.insert(path.clone(), facts);
+            }
+        }
+    }
     Ok(found)
 }
 
@@ -284,6 +305,7 @@ impl Proxies<'_> {
                 deep: false,
                 files: Vec::new(),
                 fresh: Vec::new(),
+                facts: BTreeMap::new(),
             });
             unit.files.push(proxy.path.clone());
             unit.fresh.push(proxy.path.clone());
@@ -396,6 +418,7 @@ fn sort(
                 deep,
                 files: files.into_keys().map(str::to_owned).collect(),
                 fresh,
+                facts: BTreeMap::new(),
             });
         }
     }
@@ -444,6 +467,7 @@ mod tests {
             deep,
             fresh: files.clone(),
             files,
+            facts: BTreeMap::new(),
         }
     }
 
@@ -641,6 +665,7 @@ mod tests {
             deep: false,
             files: vec![format!("{CARD}/Proxy/a.mp4")],
             fresh: vec![format!("{CARD}/Proxy/a.mp4")],
+            facts: BTreeMap::new(),
         };
         assert_eq!(found.units, [unit]);
         // What is only beside a clip is no original.

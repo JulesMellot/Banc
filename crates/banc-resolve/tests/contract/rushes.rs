@@ -1,5 +1,6 @@
 //! Rushes, their proxies, and the render queue of a person.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -98,6 +99,7 @@ impl Bench {
                     .iter()
                     .map(|name| format!("Rushes/D03/CamA/{name}"))
                     .collect(),
+                metadata: BTreeMap::new(),
             }],
             quiet: true,
             seconds: 60,
@@ -118,6 +120,7 @@ impl Bench {
                 .iter()
                 .map(|name| format!("{folder}/{name}"))
                 .collect(),
+            metadata: BTreeMap::new(),
         };
         ImportRushes {
             folders: folders.iter().map(folder).collect(),
@@ -256,7 +259,56 @@ contract!(
     assets_come_into_the_bins_of_their_folders,
     the_clips_that_use_rushes,
     a_proxy_and_its_original_are_one_clip,
+    what_the_camera_wrote_goes_in_empty_fields,
 );
+
+fn what_the_camera_wrote_goes_in_empty_fields(case: &mut dyn Case) {
+    let given = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        let own = pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+        own.collect()
+    };
+    let facts = given(&[("ISO", "800"), ("Lens Type", "35mm"), ("Strange", "1")]);
+    for unknown in [vec![], vec!["Strange".to_owned()]] {
+        let bench = Bench::new(case);
+        case.change(&|world| world.unknown_metadata.clone_from(&unknown));
+        let told = Media {
+            metadata: given(&[("ISO", "400")]),
+            ..Media::default()
+        };
+        told.write(&bench.at("Rushes/D03/CamA/A001.mov")).unwrap();
+        bench.write("Rushes/D03/CamA/A002.mov");
+        bench.write("Rushes/D03/CamA/A003.mov");
+        // There before, by hand: its empty fields are not ours to fill.
+        let path = bench.rush(case, "c4", "A004.mov");
+        assert!(!path.is_empty());
+        let mut order = bench.import(&["A001.mov", "A002.mov", "A003.mov", "A004.mov"]);
+        for name in ["A001.mov", "A002.mov", "A004.mov"] {
+            let path = format!("Rushes/D03/CamA/{name}");
+            order.folders[0].metadata.insert(path, facts.clone());
+        }
+        let done = imported(case, &order);
+        assert_eq!((done.imported, done.already), (3, 1));
+        let world = case.world();
+        let clips = world.projects.last().unwrap().root.all_clips();
+        let of = |name: &str| {
+            let clip = clips.iter().find(|clip| clip.name == name);
+            clip.unwrap().metadata.clone()
+        };
+        let mut expected = facts.clone();
+        if !unknown.is_empty() {
+            expected.remove("Strange");
+        }
+        assert_eq!(of("A002.mov"), expected);
+        // What Resolve read in the file is not written over.
+        expected.remove("ISO");
+        assert_eq!(of("A001.mov"), expected);
+        assert_eq!(of("A003.mov"), given(&[]));
+        assert_eq!(of("A004.mov"), given(&[]));
+        case.change(&|world| world.projects.clear());
+    }
+}
 
 fn nothing_is_done_in_another_project(case: &mut dyn Case) {
     let bench = Bench::new(case);

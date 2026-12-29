@@ -2021,6 +2021,7 @@ fn the_self_test_leaves_resolve_as_it_was() {
             "media_storage",
             "asset_bins",
             "import_beside",
+            "clip_metadata",
             "proxy_command",
             "render_command",
             "review",
