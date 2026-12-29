@@ -163,6 +163,7 @@ The files of a project [come into Resolve by themselves](#the-import) while it i
 banc-session rushes "Film"            # what became of the last import and proxies
 banc-session rushes --automatic "Film"   # what the session helper runs
 banc-session rushes --import "Film"      # the same for a person, who tries again
+banc-session rushes --link "Film"     # originals too, even with another framing
 banc-session rushes --plan "Film"     # what there is to render
 banc-session rushes --render "Film"
 banc-session rushes --stop "Film"
@@ -176,7 +177,7 @@ Nobody has to ask. The session helper looks at the open project after each [obse
 
 - **Which files**: every file of the project that is on this workstation, the same as the one of the team, whoever added it. `banc_agent::project::importable` decides, and only reads. Exports, `Proxy/`, `.banc/`, versions, [the drawings of a review](projects.md#comments-of-an-export-in-the-timeline) and the side files of cameras stay out.
 - **Held back**, and looked at again later: a card copied right now, not whole, or whose copy has a problem; a card or a sequence of which a media file is missing here, or that changed less than 5 minutes ago. A clip that comes later is better than a wrong one.
-- **An original that is only elsewhere** gives nothing here, even if its proxy is here: Resolve would make a clip of the proxy itself. The window names the folder. A workstation that has the originals adds the clips when it opens the project, and this one then sees them with their proxies.
+- **An original that is not here** comes in [as a clip of its proxy](#clips-on-their-proxies), if that one is here. Without a proxy it gives nothing, and the window names the folder.
 - **Bins**: [the folders of the project](projects.md#the-folders-of-a-project), down to the one of the card. In a classic project, those of a card start at the day, and a card right under `CamA/`, copied by an older version, goes to the bin of the camera.
 - **As Resolve reads them**: Banc gives Resolve the entries that it lists itself in the folders of the card. A spanned clip is one entry, and Banc groups [the images of a sequence](#image-sequences). An entry comes in only if every file of it is here and new to the team.
 - **Never twice**: a clip whose path is already anywhere in the Media Pool, in the form of any system, is left alone, and a bin that exists is used.
@@ -207,6 +208,22 @@ A cut between 2 and 3 adds nothing twice: the next import finds the clips there,
 - **Not now**: while Resolve renders or shows a dialog, during a consolidation, the proxies or another import, and before a person agreed to the plan of a project begun without Banc. A bin held by a colleague is tried again later, with a quiet line in the window.
 - **Tries** are spaced out, from a minute to about an hour, and start again at once when files came.
 - **What Resolve refuses** or does not read is kept in `.banc/proxies/tried.json`, and not given again on this workstation before **Réessayer** or another version of Resolve. It is not marked: another workstation may read it. Refused files are listed. Files that Resolve does not read are listed only if a person would look for them.
+
+#### Clips on their proxies
+
+On a shoot, the proxies of the camera arrive first, and the originals hours or days later. So nobody waits for them: Resolve gets a clip of the proxy, and the clip gets its original later, in the same timelines (`banc_session::rushes::link`).
+
+- **Which proxy goes with which original**: `Proxy/<name of the original>.<extension>`, beside it, whatever the camera calls it on its card (`banc_proto::proxies`). Moving pictures only. Two originals with one name are never guessed.
+- **One clip for both**: the server marks the proxy and its original together, so the original never comes in as a second clip, nor the proxy after its original. `project_files.proxy_clip_at` says that the clip was made from the proxy, `proxy_replaced_at` that it is over. Both are in the nightly backup, like the rest of the database.
+- **The original comes** on a workstation that has the project open, since it keeps **Tout**, or fetched those of the timeline: the next import gives it to the clip, in the turn of this machine. [`link_originals`](resolve-bridge.md#originals-for-clips-on-their-proxies) proves that the length, the frame rate, the start and every timeline are the same, and links the proxy. The clip is then like any other. A workstation with **Proxys seulement** sees it offline with its proxy, which plays.
+- **A doubt waits for a person**: an original of another shape than its proxy (open gate against 16:9, anamorphic), or with other sound tracks, may move the framing or the sound of a timeline that uses it. The window lists them with **Relier quand même**, for all of them at once. A clip that no timeline uses is linked without asking.
+- **One difference stops it**: the clip goes back to its proxy, no other one is touched on this version of Resolve, a notification tells the person, and **Relier quand même** goes on. Another version of Resolve gets its chance.
+- **A grade made on the proxy** may look otherwise on the original, above all from H.264 to raw. Banc cannot judge a color: it links, and lists these clips.
+- **What a person did stays**: a clip that they renamed or moved is followed by its file. One that they linked themselves is taken as done. One that they deleted is given up after a day, or ten minutes when someone asks: before that, this Resolve may only not see it yet.
+- **Nobody edits in the dark**: the project says how many clips are left, in the window and in `banc proxies`. A [render in Resolve](projects.md#renders-made-in-resolve) from proxies is told at once and stays marked in **Exports**, the [queue](render-queue.md#doing-a-job) refuses it, and [archiving](projects.md#archiving-a-project) asks.
+- **No workstation with Resolve has the originals**: the clips stay on their proxies and the count stays. **Récupérer ceux de la timeline** fetches the originals that the clips on proxies stand for, and the rest follows.
+
+An older Banc asks for what it knows: it never sees these proxies, and may bring in nothing for them. It is not offered an original whose proxy has a clip.
 
 #### Image sequences
 
@@ -267,6 +284,11 @@ If the render settings do not come back as they were, Banc says so and renders n
 - Making a proxy has not run on a real Resolve. The checks `media_storage` and `proxy_command` of the [self-test](resolve-bridge.md#the-self-test) try it.
 - The sound channels are not compared. A clip with a pixel aspect ratio other than 1 is not detected.
 - Two workstations that render the same clip at the same time both do the work. The server keeps the first proxy, and the other is reported.
+- A subclip has fewer frames than its file: it is "another take", and stays on its proxy.
+- The clips inside a compound or multicam clip are not counted by the warning of a render.
+- If a draft has to be rendered from proxies, a person does it in Resolve, not in the queue.
+- A clip deleted by a person counts as "on its proxy" until its original comes, or until someone asks.
+- An older Banc in the same project may offer to make a proxy of a clip that is on its proxy.
 - A clip that someone deleted before this version of Banc has no mark, and comes back once.
 - If Resolve closes without saving after an import, the clips are lost and their files stay marked: a person imports them by hand. Resolve's live save, on by default, avoids it.
 - A bin that a colleague made a moment ago may not be seen yet, and be made twice.
