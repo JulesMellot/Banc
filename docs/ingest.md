@@ -278,6 +278,18 @@ Resolve [lists them one image at a time](resolve-behavior.md#image-sequences). B
 - **Images already there one by one**, from an older version of Banc: the others come in the same way.
 - **If Resolve refuses the pattern**, the images come in one by one.
 
+### Good takes and notes
+
+Whoever looks at a clip may mark it as a good take and write a few words, 300 characters at most, on one line. It is saved while they write.
+
+- **By the place of the clip**, not by its content (`key_of_clip`): the proxy has the same note as its rush, and a note can be there before the rush left.
+- **Written on the disk first** (`banc_agent::project::notes`, one file per clip in `.banc/notes/`), then sent. Without a network it leaves with the next synchronization, and the window says so. What the team said is in `.banc/notes.json`.
+- **Nobody's words are lost**: a note is sent with what its author had seen. If someone else wrote meanwhile, the server keeps both, one after the other. The mark is the last one given.
+- **In Resolve**, with the import and in its turn (`banc_session::rushes::note`): a green flag for a good take, and the words in the comments of the clip. The server keeps what Banc put there (`in_resolve`), whichever workstation did it. A flag or words that differ are those of a person, and stay as they are, also when they took away those of Banc.
+- **When**: a note makes no notice. A workstation learns it with its next synchronization, at most 5 minutes later while Resolve is open. A note whose clip is not in the Media Pool yet waits for it.
+
+A project that gets another project of Resolve starts again: the server forgets what Banc had put in the old one.
+
 ### The proxies
 
 **Faire les proxys** lists first what there is to do: the number of clips, their duration, an estimate of the space (never less than DNxHR needs) and the clips left out. Nothing starts before a second click. **Resolve cannot be used while it renders.** Banc renders one clip after the other, so a stop loses one proxy at most. The window can be closed.

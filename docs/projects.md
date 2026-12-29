@@ -174,6 +174,8 @@ Limits: what a cut download already took on the disk is not deducted if the wind
 
 `banc-agent project clips` gives the whole list once, each clip with the text that it is found by (`banc_agent::project::find`). The window compares the words itself (`ui/src/lib/find.ts`), so that the answer comes while one types. The terminal compares them in Rust, and `crates/banc-agent/tests/find.json` holds both to the same answers. The list has every rush of the team, here or not, those that are only here, and the proxies whose rush did not come yet.
 
+The words of [a note](ingest.md#good-takes-and-notes) find their clip too.
+
 **Looking at it.** The clip opens under its line: the first image, then the clip plays. The window tries the proxy, then the rush. It never converts, and ships no decoder: what the web view of the system cannot read is not shown. It then says why, offers **Montrer le fichier**, and to fetch the proxy when the team has one.
 
 **The door of the web view** (`ui/src-tauri/src/clips.rs`): the page asks the address `banc-clip:` for `<project>/<path in the project>`. Only the rushes and the proxies of a project go through, opened with `banc_platform::volume::open_file`, which follows no link. Everything else is "not found", without saying more. The file goes by pieces of 1 MB, so a rush of 200 GB takes no memory. The asset protocol of Tauri stays off: it would take paths of the disk.
