@@ -150,6 +150,7 @@ Cliquez sur un plan pour le voir et le lire, avec ce que la caméra a écrit ded
 
 - _Le plan n'est pas sur votre poste ?_ Cliquez sur **Récupérer le proxy**.
 - _La fenêtre ne sait pas le lire ?_ C'est le cas de beaucoup de rushes sans proxy. **Montrer le fichier** ouvre son dossier.
+- _Et dans Resolve ?_ Quand un plan arrive dans le Media Pool, Banc remplit les métadonnées que Resolve n'a pas lues seul. Il ne touche jamais à ce que vous avez écrit.
 - _Un réglage manque ?_ Toutes les caméras ne l'écrivent pas. Banc ne montre que ce qu'il a lu.
 
 ## Ce qui est envoyé à l'équipe, et quand

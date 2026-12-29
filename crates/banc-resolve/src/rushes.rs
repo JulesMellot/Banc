@@ -6,11 +6,13 @@
 //! adds one job, starts that job only, and deletes both. Everything it makes
 //! has one name, the `tag`. See `docs/resolve-bridge.md`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::Database;
+use crate::metadata::Metadata;
 
 /// How a tag starts. The rest is different each time.
 pub const TAG: &str = "Banc proxy ";
@@ -54,6 +56,11 @@ pub struct Folder {
     /// Among them, those to import. The others are only there for the image
     /// sequences: one of which an image had a clip once does not come back.
     pub fresh: Vec<String>,
+    /// What the cameras wrote, by path among the fresh ones. It only goes in
+    /// the empty fields of the clips that this call makes. A clip that does
+    /// not get it is as good: no answer tells of it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, Metadata>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

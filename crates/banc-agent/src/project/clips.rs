@@ -108,6 +108,24 @@ impl Clips {
         }
     }
 
+    /// What the camera wrote in a rush that is here, for its clip in Resolve.
+    /// Reads the file itself only if the team does not know it and `may_read`.
+    pub fn facts_of(
+        &self,
+        root: &Path,
+        index: &Index,
+        path: &str,
+        may_read: bool,
+    ) -> Option<ClipFacts> {
+        if index.layout.class_of(path) != Class::Original || !is_movie(path) {
+            return None;
+        }
+        let hash = index.here.get(path)?.version.hash;
+        let known = self.known.get(&hash).map(|known| known.facts.clone());
+        let facts = known.or_else(|| may_read.then(|| read(root, index, path)).flatten())?;
+        (facts != ClipFacts::default()).then_some(facts)
+    }
+
     /// The clips that are here with the content of the team, and that nobody
     /// read with a reader this good.
     fn unread<'a>(
@@ -297,5 +315,33 @@ mod tests {
         assert!(waits(&index(&team[..1], team), CLIP));
         assert!(!waits(&index(team, team), CLIP));
         assert!(!waits(&index(&team[..1], &team[..1]), CLIP));
+    }
+
+    #[test]
+    fn a_new_clip_of_resolve_gets_what_is_known_of_a_rush() {
+        let proxy = "01_RUSHES/D01/CAM_A/CARD_01/Proxy/C0001.MP4";
+        let silent = "01_RUSHES/D01/CAM_A/CARD_01/C0002.MP4";
+        let files: &[(&str, &[u8])] = &[(CLIP, b"clip"), (proxy, b"clip"), (silent, b"silent")];
+        let index = index(files, files);
+        let facts = ClipFacts {
+            iso: Some(800),
+            ..ClipFacts::default()
+        };
+        let mut clips = Clips::default();
+        for (content, facts) in [
+            (&b"clip"[..], facts.clone()),
+            (b"silent", ClipFacts::default()),
+        ] {
+            let reader = READER;
+            clips
+                .known
+                .insert(Hash::of(content), Known { reader, facts });
+        }
+        let of = |path| clips.facts_of(Path::new("/nowhere"), &index, path, true);
+        assert_eq!(of(CLIP), Some(facts));
+        assert_eq!(of(silent), None);
+        // Its clip gets an original later, and is compared then.
+        assert_eq!(of(proxy), None);
+        assert_eq!(of("01_RUSHES/D01/CAM_A/CARD_01/C0003.MP4"), None);
     }
 }

@@ -80,6 +80,9 @@ pub struct World {
     pub bins_locked: bool,
     /// Names of the media that Resolve does not read.
     pub unreadable: Vec<String>,
+    /// Names of metadata that this version of Resolve refuses.
+    #[serde(default)]
+    pub unknown_metadata: Vec<String>,
     /// Identifiers of the clips selected in the Media Pool.
     #[serde(default)]
     pub selected: Vec<String>,
@@ -201,6 +204,9 @@ pub struct PoolClip {
     /// fields of [`Media`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remembered: Option<serde_json::Value>,
+    /// Typed by a person, or written by Banc.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +256,7 @@ impl Default for World {
             graded: false,
             bins_locked: false,
             unreadable: Vec::new(),
+            unknown_metadata: Vec::new(),
             selected: Vec::new(),
             files_per_call: None,
             page: "edit".to_owned(),
@@ -404,7 +411,8 @@ impl Bin {
     }
 
     /// Every clip of this bin and of those it contains.
-    fn all_clips(&self) -> Vec<&PoolClip> {
+    /// With those of the bins below.
+    pub fn all_clips(&self) -> Vec<&PoolClip> {
         let mut clips: Vec<_> = self.clips.iter().collect();
         for bin in &self.bins {
             clips.extend(bin.all_clips());

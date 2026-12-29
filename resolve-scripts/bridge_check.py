@@ -49,6 +49,25 @@ FILES_BESIDE = 40
 IMAGES_OF_A_SEQUENCE = 5
 COMPLETE = 100
 RATE = 48000
+# What `banc_resolve::metadata` may write, with values in its form.
+METADATA = {
+    "Camera Manufacturer": "Banc",
+    "Camera Type": "Test",
+    "Scene": "12",
+    "Take": "3",
+    "Camera FPS": "50",
+    "ISO": "800",
+    "White Point (Kelvin)": "5600",
+    "White Balance Tint": "2",
+    "Shutter": "1/50",
+    "Camera Aperture": "f2.8",
+    "Focal Point (mm)": "35",
+    "Lens Type": "Test 35mm",
+    "ND Filter": "2 stops",
+    "Gamma Notes": "Test Log",
+    "Color Space Notes": "Test Gamut",
+    "LUT Used": "Test",
+}
 
 NOT_TRIED_HERE = (
     ("locked_bin", "needs a second workstation in a collaborative project"),
@@ -889,6 +908,35 @@ def check_import_beside(bench):
     return verdict(facts, "all_given", "shown_bin_is_known", "bin_kept", "clip_kept")
 
 
+def check_clip_metadata(bench):
+    """What the camera wrote goes in the empty fields of a clip, and changes nothing else."""
+    path = bench.path("metadata", "image.png")
+    write_image(path, 64, 64)
+    clip = bench.import_file(path)
+    session = BenchSession(bench)
+    before = bridge.given_to(clip)
+    bridge.call(clip, "SetMetadata", "Scene", "typed")
+    wanted = {**METADATA, "Scene": "12"}
+    refused = set()
+    rushes.fill_metadata(session, clip, wanted, refused)
+    now = bridge.call(clip, "GetMetadata") or {}
+    after = bridge.given_to(clip)
+    facts = {
+        "typed_stays": now.get("Scene") == "typed",
+        "nothing_else_changed": all(
+            before[name] == after[name] for name in ("reads", "properties", "name")
+        ),
+        # Recorded: names of Resolve, that Banc has from other programs only.
+        "refused": sorted(refused),
+        "not_read_back": sorted(name for name in METADATA if not now.get(name)),
+        "changed_by_resolve": sorted(
+            name for name, value in METADATA.items() if now.get(name) not in (None, "", value)
+        ),
+    }
+    facts["written"] = len(facts["not_read_back"]) < len(METADATA)
+    return verdict(facts, "typed_stays", "nothing_else_changed", "written")
+
+
 def render_as_banc_does(bench, session, request, facts):
     """Prepares, starts and follows the job of a proxy. False if Resolve does
     not answer again after it: then nothing more is changed."""
@@ -1435,6 +1483,7 @@ CHECKS = (
     ("media_storage", check_media_storage),
     ("asset_bins", check_asset_bins),
     ("import_beside", check_import_beside),
+    ("clip_metadata", check_clip_metadata),
     ("proxy_command", check_proxy_command),
     ("render_command", check_render_command),
     ("review", check_review),

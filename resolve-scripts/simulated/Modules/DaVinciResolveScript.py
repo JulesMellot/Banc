@@ -267,7 +267,17 @@ class Clip(Remote):
         return True
 
     def GetMetadata(self):
-        return {"File Name": self.data["name"], "Scene": "12"}
+        read = media_of(self.data["path"]).get("metadata", {}) if self.data["path"] else {}
+        return {"File Name": self.data["name"], **read, **self.data.get("metadata", {})}
+
+    def SetMetadata(self, names, value=None):
+        """With a dictionary, or a name and a value."""
+        given = names if isinstance(names, dict) else {names: value}
+        if any(name in WORLD.get("unknown_metadata", []) for name in given):
+            return False
+        self.data.setdefault("metadata", {}).update(given)
+        changed("SetMetadata")
+        return True
 
     def give(self, name, path, proxy):
         """Another file, with what goes wrong when it is asked to."""

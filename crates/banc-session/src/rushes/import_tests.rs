@@ -385,3 +385,25 @@ fn a_project_that_is_not_agreed_or_was_stopped_is_left_alone() {
     looks.fake.shelf().save(&state).unwrap();
     assert!(looks.look());
 }
+
+#[test]
+fn a_clip_gets_what_its_camera_wrote() {
+    let mut fake = Fake::new(&["A001.mov", "A002.mov"]);
+    let facts = ClipFacts {
+        iso: Some(800),
+        timecode: Some("10:00:00:00".to_owned()),
+        ..ClipFacts::default()
+    };
+    let unit = &mut fake.found.units[0];
+    unit.facts.insert(unit.fresh[0].clone(), facts);
+    unit.facts
+        .insert(unit.fresh[1].clone(), ClipFacts::default());
+    assert_eq!(fake.import(Step::Automatic).imported, 2);
+    let clips = fake.bridge.world.projects[0].root.all_clips();
+    let of = |name: &str| {
+        let clip = clips.iter().find(|clip| clip.name == name).unwrap();
+        clip.metadata.clone().into_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(of("A001.mov"), [("ISO".to_owned(), "800".to_owned())]);
+    assert!(of("A002.mov").is_empty());
+}
