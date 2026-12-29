@@ -14,12 +14,12 @@ use banc_platform::volume;
 use banc_proto::folders::{Layout, LAYOUT};
 use banc_proto::project::{valid_name, valid_path, Class, LOCAL_DIR};
 use banc_proto::proxies::is_movie;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::error::{CommandError, CommandResult};
-use crate::project::run;
+use crate::project::{run, run_with};
 
 pub const SCHEME: &str = "banc-clip";
 
@@ -31,6 +31,20 @@ const PIECE: u64 = 1 << 20;
 pub async fn project_clips(name: String) -> CommandResult<Value> {
     let args = ["clips", "--", &name].map(str::to_owned);
     run("project", args.to_vec(), "clips", |_| {}).await
+}
+
+/// What a person says of a clip.
+#[tauri::command]
+pub async fn clip_note(
+    name: String,
+    path: String,
+    good: bool,
+    text: String,
+) -> CommandResult<Value> {
+    let said = json!({ "path": path, "good": good, "text": text });
+    let args = ["note", "--", &name].map(str::to_owned);
+    let input = Some(said.to_string());
+    run_with("project", args.to_vec(), input, "noted", |_| {}).await
 }
 
 /// Shows a clip in the file manager.

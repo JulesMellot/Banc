@@ -85,6 +85,9 @@ compared: codes, paths, hashes.
   typed, the clips found take the place of the rest of the tab, one line each. A
   click opens the clip under its line (`app/ClipView.svelte`): its picture, then
   what the camera wrote. A fact that is missing has no line.
+- `app/ClipNote.svelte`: **Bonne prise** and one line of words, under the picture.
+  It is saved while one types, so there is no button to save, and the text only
+  speaks when something waits or fails. A good take has a check in the list.
 - `app/Row.svelte`: a line of "Ce poste": what, how it stands, what can be
   done. `app/Fold.svelte`: folded away, starts its content once opened.
   `app/Help.svelte`: a longer explanation, behind the question it answers.

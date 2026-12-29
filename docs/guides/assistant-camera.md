@@ -4,7 +4,7 @@ Pour l'assistant caméra. Un texte en gras est un bouton ou un message de l'écr
 
 Banc copie vos cartes sur ce poste, vérifie chaque fichier, puis l'envoie au NAS de l'équipe. Pour chaque carte, il répond à une question : peut-on la formater ? Il n'a pas encore servi en conditions réelles : au début, gardez aussi vos habitudes, et signalez ce qui vous étonne.
 
-[Avant le tournage](#avant-le-tournage) · [Copier une carte](#copier-une-carte) · [Formater](#quand-formater) · [Suivre l'envoi](#suivre-lenvoi) · [Faire de la place](#faire-de-la-place) · [En cas de souci](#en-cas-de-souci)
+[Avant le tournage](#avant-le-tournage) · [Copier une carte](#copier-une-carte) · [Formater](#quand-formater) · [Suivre l'envoi](#suivre-lenvoi) · [Faire de la place](#faire-de-la-place) · [Revoir un plan](#revoir-un-plan-et-laisser-une-note) · [En cas de souci](#en-cas-de-souci)
 
 ## Avant le tournage
 
@@ -60,6 +60,12 @@ Banc dit combien de cartes tiennent encore sur ce poste. Quand il n'en reste pre
 2. Cliquez sur **Supprimer de ce poste**.
 
 Avant chaque suppression, le NAS prouve qu'il a le fichier. Banc ne propose jamais une carte qui n'est pas à l'abri. Ne faites pas ce ménage à la main.
+
+## Revoir un plan et laisser une note
+
+Ouvrez le projet, puis **Médias**, et écrivez dans **Retrouver un rush** : une carte, un jour, un nom ou un timecode. Cliquez sur le plan pour le regarder.
+
+Cliquez sur **Bonne prise** si c'est la bonne, et écrivez deux mots dans **Note pour le montage**. Rien à enregistrer : Banc le fait tout seul. Le montage retrouve les deux sur le plan, dans Resolve. Sans connexion, la note part dès que possible.
 
 ## En cas de souci
 
