@@ -36,6 +36,7 @@ fn commit(team: &mut Team, machine: u8, content: &[u8], base: u32, by_hand: bool
             hash,
             base,
             timeline: None,
+            on_proxies: None,
             by_hand,
             in_resolve: false,
         },

@@ -258,7 +258,7 @@ CREATE TABLE project_file_revisions (
     revision INTEGER NOT NULL,
     blob_id INTEGER NOT NULL REFERENCES blobs (id),
     machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
-    published_at INTEGER NOT NULL, restored_from INTEGER, timeline TEXT,
+    published_at INTEGER NOT NULL, restored_from INTEGER, timeline TEXT, on_proxies INTEGER,
     PRIMARY KEY (file_id, revision)
 ) WITHOUT ROWID;
 
@@ -272,7 +272,7 @@ CREATE TABLE project_files (
     path_key TEXT NOT NULL,
     blob_id INTEGER NOT NULL REFERENCES blobs (id),
     revision INTEGER NOT NULL,
-    change INTEGER NOT NULL, retired_at INTEGER, in_resolve_at INTEGER,
+    change INTEGER NOT NULL, retired_at INTEGER, in_resolve_at INTEGER, proxy_clip_at INTEGER, proxy_replaced_at INTEGER,
     UNIQUE (project_id, path_key)
 );
 

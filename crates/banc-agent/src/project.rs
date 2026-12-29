@@ -1649,6 +1649,7 @@ impl Run<'_> {
             hash: file.hash,
             base,
             timeline: consolidate::timeline_of(&self.root, self.index.layout, path, file.hash),
+            on_proxies: None,
             by_hand: self.options.by_hand,
             in_resolve: self.in_resolve.contains(&(path.to_owned(), file.hash)),
         };

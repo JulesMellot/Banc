@@ -95,6 +95,7 @@ fn an_archived_project_can_be_read_and_nothing_else() {
             hash,
             base: 1,
             timeline: None,
+            on_proxies: None,
             by_hand: false,
             in_resolve: false,
         },
@@ -195,6 +196,7 @@ fn a_file_that_nobody_has_must_be_retired_first() {
     let agreed = Agreed {
         lost: 9,
         without_version: true,
+        ..Agreed::default()
     };
     assert_eq!(team.archive_with(agreed), BLOCKED);
 }

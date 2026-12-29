@@ -26,6 +26,7 @@ pub mod manifest;
 pub mod news;
 pub mod packages;
 pub mod project;
+pub mod proxies;
 pub mod render;
 pub mod review;
 pub mod services;

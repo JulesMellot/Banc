@@ -46,6 +46,7 @@ impl Team {
             hash,
             base: 0,
             timeline: None,
+            on_proxies: None,
             by_hand: false,
             in_resolve: false,
         };
@@ -161,6 +162,7 @@ fn an_old_revision_or_a_version_of_another_project_keeps_a_content() {
         hash,
         base: 1,
         timeline: None,
+        on_proxies: None,
         by_hand: false,
         in_resolve: false,
     };
