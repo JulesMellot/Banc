@@ -108,7 +108,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.29 | A window for the camera assistant | 8.24, 8.28 for its last part | L | proto, server, agent, `ui`, docs |
 | 8.30 | See the first launch again | 8.26 | S | `ui` |
 
-Every lot is merged except 7.2, which waits for the certificates, and 8.28 to 8.30.
+Every lot is merged except 7.2, which waits for the certificates, and 8.29.
 
 ## 3. Rules for parallel work
 
@@ -603,14 +603,15 @@ The invitation and export pages ship only their own texts. The guides stay in Fr
 ### 8.28 What the camera wrote in its clips
 
 - **Asked by the user** (2026-12-29): take as much information from the camera as possible, and find a rush quickly to look at it.
-- **To build**
-  - Read from each clip, at the copy, what the camera wrote: model, reel, clip, start timecode, length, frame rate and sensor rate, size, codec, ISO, white balance and tint, shutter, iris, focal length, lens, ND, LUT or gamma, scene, take and the "good take" mark. In pure Rust, bounded, from the headers and the files beside the clips (`.XML`), never by reading a whole rush again.
-  - A reader is added like [a camera](cameras.md): what each family gives is written down with its source, and what nobody has seen is said.
-  - The same facts for the whole team, by the content of the clip: a workstation that does not have the rush knows them too. Rushes copied before get theirs without a second copy.
-  - A picture and a quick look for each clip, played from its proxy or from the clip when the web view can read it.
-  - A search in the project: name, day, camera, card, timecode, and these facts.
+- **Built**
+  - [Readers](cameras.md#what-the-camera-wrote-in-its-clips) in pure Rust for each family of cameras: bounded, tried with damaged files, with what each one gives and what nobody has seen. `banc read-clip` prints what a clip says.
+  - [The same facts for the whole team](cameras.md#for-the-whole-team), by the content of the clip, on the server and in its backup. The rushes copied before get theirs at the end of a synchronization, a few seconds at a time.
+  - [**Retrouver un rush**](projects.md#finding-a-clip) in **Médias**, and `banc find`: the clip plays in the window from its proxy, or from itself when the web view reads it.
+  - [In Resolve](cameras.md#in-resolve): a clip that the import makes gets what Resolve did not read by itself, in its empty fields only.
 - **Rules**: a missing value is not shown, never guessed. The position of the shoot (GPS) and the serial numbers are not kept. A file made to break the reader costs its facts, and never the copy: "Vous pouvez la formater" depends on none of this.
-- **By hand**: session 9, with a real card of each camera at hand.
+- **Left out**: the reel, the timecode, the date and the good take are not written in Resolve, nor anything in a clip made from a proxy.
+- **Watch**: no real clip was read, and the names of the metadata come from public scripts. On Linux, the web view may refuse to play a clip.
+- **By hand**: session 9, steps 7 to 10, and the check `clip_metadata` of the self-test.
 
 ### 8.29 A window for the camera assistant
 
@@ -696,7 +697,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.25 Edit on camera proxies
 - [x] 8.26 A staged first launch
 - [x] 8.27 Several languages
-- [ ] 8.28 What the camera wrote in its clips
+- [x] 8.28 What the camera wrote in its clips
 - [ ] 8.29 A window for the camera assistant
 - [x] 8.30 See the first launch again
 
@@ -835,6 +836,10 @@ Edit for one day on a copy of a real project, with Banc and without thinking abo
 | 7 | On the laptop of a camera assistant, plug in two cards, press **Copier une carte** once, and leave the window open. Do it on a Mac, a PC and a Linux workstation. | Banc finds both and copies them one after the other. macOS may ask once whether Banc can read removable volumes. A USB key and an external disk are left alone. |
 | 8 | Wait for a card to become safe with the window behind another program, then with the window closed. | A notification each time. The sound only with the window open. |
 | 9 | Fill the disk until the page offers **Libérer de la place**, format the cards, then press it. | Only the safe cards are named. Their files are on the NAS, and the others have not moved. |
+| 10 | `banc read-clip <file>` on a clip of each camera that you have, on its card, with the files beside it. | What the camera shows on its own screen: model, lens, ISO, shutter, iris, timecode. No position and no serial number. Note what is missing or wrong: it goes to the next AI session. |
+| 11 | In the project, **Médias**, look for a rush by its name, its day, a lens and a time code. Click it. On a Mac, a PC and a Linux workstation. | The clip plays from its proxy, and one can move in it. A clip that the window cannot read says so. Note which formats play on which system, Linux above all. |
+| 12 | Press **Montrer le fichier**, on each system. | The folder opens with the file selected. |
+| 13 | Let a new card come into Resolve, and open the metadata of a clip. Do it again with a clip whose scene you typed. | The empty fields have what the camera wrote. What you typed stays, and the picture looks the same as before. |
 
 ### Decisions
 
