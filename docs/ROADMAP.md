@@ -563,6 +563,14 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Built**: the server [remembers the release](server.md#can-something-be-lost-today) that left a content to the depots alone, and forgets it when a workstation has the content again. The first page, the list of files, the projects and the pages of the NAS say the same thing. A silent or damaged depot brings the alert back.
 - **Watch**: rushes freed before this version stay an alert, since nobody wrote down why. Fetching them on a workstation and freeing them again settles it.
 
+### 8.24 A staged first launch
+
+- **Asked by the user** (2026-12-29): an onboarding for new people, with a beautiful animation, like Arc or Dia.
+- **Built**: [the first launch](workstation.md#joining-a-team), one drawing that never cuts: clips fill a timeline, fold into the B, become the timeline of the team, a card to try with, then the lines of the real window. Nothing more is needed to join than before.
+- **Left out**: the invented project of the mock-up. The last scene opens on the real "Ce poste", with what is left to do.
+- **Seen**: Chromium and the WebKit of Playwright, with a simulated agent. Never WebView2, nor a real Mac.
+- **By hand**: session 1, on each system: is the opening smooth?
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -624,6 +632,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.21 Offload a project, files that come by themselves
 - [x] 8.22 Numbered folders
 - [x] 8.23 Rushes left to the NAS on purpose
+- [x] 8.24 A staged first launch
 
 ## 7. What only a person can do
 
