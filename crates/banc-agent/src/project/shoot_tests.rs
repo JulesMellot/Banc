@@ -75,14 +75,23 @@ fn the_camera_is_asked_only_when_nothing_tells_it() {
         last: Some(2),
     };
     let decide = |copied: &[(&str, &str)]| decided(dropped(SONY), &days, &cameras(copied));
-    // The first of the project, then the only one of its family.
+    // The first card of the project.
     assert_eq!(copies(&decide(&[])), Some((2, "A")));
-    let one = decide(&[("blackmagic", "A"), ("sony", "B"), ("sony", "B")]);
-    assert_eq!(copies(&one), Some((2, "B")));
-    // Two of them: the last one is only proposed.
+    // A second camera of the same model gives the same names: the last one of
+    // the family is only proposed, even when it is alone.
+    let one = asks(decide(&[("sony", "B"), ("blackmagic", "A")]));
+    assert_eq!((&*one.camera, one.camera_known), ("B", false));
+    assert!(one.day_known && one.is_card);
     let two = asks(decide(&[("sony", "B"), ("sony", "C")]));
     assert_eq!((&*two.camera, two.camera_known), ("C", false));
     assert!(two.day_known && two.is_card);
+    // Used by a colleague only: nothing is known of its family here.
+    let theirs = Cameras {
+        used: ["A".to_owned()].into(),
+        copied: Vec::new(),
+    };
+    let theirs = asks(decided(dropped(SONY), &days, &theirs));
+    assert_eq!((&*theirs.camera, theirs.camera_known), ("B", false));
     // Another family: a letter that nobody has.
     let other = asks(decide(&[("blackmagic", "A")]));
     assert_eq!((&*other.camera, other.camera_known), ("B", false));
@@ -97,7 +106,39 @@ fn the_day_is_asked_when_the_project_has_rushes_and_no_date() {
     };
     let question = asks(decided(dropped(SONY), &days, &cameras(&[("sony", "A")])));
     assert_eq!((question.day, question.day_known), (5, false));
-    assert!(question.camera_known);
+}
+
+#[test]
+fn names_and_folders_that_tell_the_camera_ask_nothing() {
+    let copied = [("sony", "A"), ("arri", "A"), ("gopro", "A")];
+    for (files, camera) in [
+        (&["C001R2AB/C001C003_260815_R2AB.mxf"][..], "C"),
+        (
+            &["B002_C001_0815AB.RDM/B002_C001_0815AB.RDC/B002_C001_0815AB_001.R3D"],
+            "B",
+        ),
+        (&["DCIM/100GOPRO/GX010001.MP4"], "GOPRO"),
+    ] {
+        let decision = decided(dropped(files), &Days::default(), &cameras(&copied));
+        let found = match &decision {
+            Decision::Copy { camera, .. } => camera.as_str(),
+            Decision::Ask { question, .. } if question.camera_known => &question.camera,
+            other => panic!("{files:?}: {other:?}"),
+        };
+        assert_eq!(found, camera, "{files:?}");
+    }
+}
+
+#[test]
+fn a_card_copied_before_keeps_its_place() {
+    let before = Some((3, "C".to_owned()));
+    let copied = cameras(&[("sony", "A"), ("sony", "C")]);
+    let decide = |files: &[&str]| decided(dropped(files), &Days::default(), &copied);
+    let kept = as_before(decide(SONY), before.clone());
+    assert_eq!(copies(&kept), Some((3, "C")));
+    assert_eq!(as_before(decide(SONY), None), decide(SONY));
+    let disk = as_before(decide(&["Documents/a.pdf"]), before);
+    assert_eq!(disk, Decision::Choose);
 }
 
 #[test]

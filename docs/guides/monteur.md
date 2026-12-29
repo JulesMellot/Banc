@@ -100,7 +100,7 @@ Banc les crée tous, et Resolve a les mêmes chutiers. Un son va dans `MUSIC`, `
 
 Ce poste n'a pas besoin de Resolve : l'ordinateur de l'assistant caméra suffit.
 
-1. Dans le projet, sous **Médias**, cliquez sur **Copier une carte** et choisissez la carte. Banc trouve le jour et la caméra, et vous dit où il l'a rangée. S'il ne peut pas savoir, il vous le demande.
+1. Dans le projet, sous **Médias**, cliquez sur **Copier une carte** et choisissez la carte. Banc trouve le jour et la caméra, et vous dit où il l'a rangée. Beaucoup de caméras ne disent pas laquelle elles sont : dès la deuxième carte, Banc vous le demande alors, avec la dernière caméra déjà remplie. Vérifiez-la : deux caméras du même modèle donnent les mêmes noms à leurs plans.
 2. Laissez la carte branchée. Vous pouvez fermer la fenêtre.
 3. Attendez la réponse de Banc, en face de la carte.
 

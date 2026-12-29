@@ -528,8 +528,10 @@ pub fn card(
     let mut decision = shoot::decide(&sorted.drops.dropped, &groups, &cameras);
     let source = match &decision {
         Decision::Copy { root, .. } | Decision::Ask { root, .. } => inside(&drop.root, root),
-        Decision::Choose => drop.root.clone(),
+        Decision::Choose => return Ok((drop.root.clone(), decision)),
     };
+    let before = ingest::before(&folder_of(volume, &project.name)?, &source)?;
+    decision = shoot::as_before(decision, before);
     if let Decision::Ask { question, .. } = &mut decision {
         question.source.clone_from(&source);
     }

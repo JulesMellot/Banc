@@ -105,8 +105,20 @@ pub fn decide(dropped: &[Dropped], groups: &[Group], cameras: &Cameras) -> Decis
     }
 }
 
-/// The camera of a card, and whether that is sure: its names say it, or it is
-/// the only one of its family here, or the first of the project.
+/// A card copied here before keeps the place it has, which a person may have
+/// said: nothing to ask, whatever its names tell.
+pub fn as_before(decision: Decision, before: Option<(u16, String)>) -> Decision {
+    match (decision, before) {
+        (Decision::Copy { root, .. } | Decision::Ask { root, .. }, Some((day, camera))) => {
+            Decision::Copy { root, day, camera }
+        }
+        (decision, _) => decision,
+    }
+}
+
+/// The camera of a card, and whether that is sure: its names say it, or no
+/// camera was used in the project yet. The last one of its family is only
+/// proposed: two cameras of one model give their clips the same names.
 fn camera_of(group: &Group, cameras: &Cameras) -> (String, bool) {
     if group.camera_known {
         return (group.camera.clone(), true);
@@ -116,13 +128,8 @@ fn camera_of(group: &Group, cameras: &Cameras) -> (String, bool) {
         let copied = cameras.copied.iter();
         copied.filter(|(of, _)| of.as_deref() == Some(family.id.as_str()))
     });
-    let mut same: Vec<&String> = same
-        .into_iter()
-        .flatten()
-        .map(|(_, camera)| camera)
-        .collect();
-    if let Some(last) = same.pop() {
-        return (last.clone(), same.iter().all(|camera| *camera == last));
+    if let Some((_, last)) = same.into_iter().flatten().next_back() {
+        return (last.clone(), false);
     }
     let letters = (b'A'..=b'Z').map(|letter| char::from(letter).to_string());
     let free = letters.into_iter().find(|one| !cameras.used.contains(one));

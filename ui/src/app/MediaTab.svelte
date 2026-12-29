@@ -112,7 +112,8 @@
   }}
   onSend={() => void projects.sync(project)}
 />
-{#if here}
+<!-- Nothing to do there without it, as on the laptop of a shoot. -->
+{#if here && resolveHere}
   <Rushes
     {banc}
     project={project.name}

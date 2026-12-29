@@ -26,6 +26,8 @@ The camera is 1 to 8 letters or digits, written in capitals.
 
 - **Copy.** The folder is one card, and its day and its camera are known. A value that is only worth checking is no reason to ask: the window says where the card went.
 - **Ask**, once, and only for what cannot be known: the day, the camera, or whether a folder of an unknown camera is a card at all.
+  - *The camera* is known when a name or a folder tells it (Blackmagic, ARRI, RED, GoPro...), or when no camera was used in the project yet. Otherwise it is asked, even with a single camera of that family so far: two cameras of one model both write `C0001.MP4`, and the first clips leave before anyone could correct a wrong folder. The last camera of the family is filled in, so the same camera again is one click.
+  - *A card already copied from this workstation*, with the same list of files, keeps the day and the camera it has, and nothing is asked.
 - **Choose.** There is more than one card in it, as in a whole disk or a home folder. Nothing is copied, and the folder goes to [the plan](#dropping-anything).
 
 **Changing the place** (`ingest::move_to`): another day or camera, as long as the team has nothing of the card. Files leave [as soon as they are verified](#each-clip-leaves-at-once), so on a good connection this lasts a few seconds. It is for a computer with no connection, or that cannot reach the server. Once a file is published, its path is in the team's projects and Banc does not change it.

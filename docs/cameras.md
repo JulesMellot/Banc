@@ -22,6 +22,8 @@ No card of any of these cameras was seen by us. The rules come from the public m
 
 A camera that is not here is still copied whole and verified. Its files keep their places, and its proxies, if any, count as rushes.
 
+A name with no camera in it (`C0001.MP4`) tells the family, never which camera of the shoot it is. Banc then [asks](ingest.md#one-click), except for the first card of a project.
+
 ## Where a proxy goes
 
 Resolve links a proxy by itself when it is in `Proxy/`, beside the original, with the name of the original. So does [the edit on the proxies](ingest.md#clips-on-their-proxies). The copy therefore puts it there, whatever the camera called it: `SUB/C0001S03.MP4` becomes `CLIP/Proxy/C0001.MP4`. `banc_proto::proxies` has the only rule for "this proxy belongs to that original", and a test holds every entry against it.

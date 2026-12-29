@@ -27,6 +27,7 @@
   import { errorMessage, reasonText } from '../lib/format';
   import { t } from '../lib/i18n';
   import { fileSize } from '../lib/manifest';
+  import { recall, remember } from '../lib/remember';
   import { whenText } from '../lib/when';
   import Listing from './Listing.svelte';
 
@@ -35,7 +36,6 @@
   /** The copy has written its first lines by then. */
   const STARTED_MS = 1500;
   const MAX_PROBLEMS = 20;
-  const LATER = 'banc.rushes-later';
 
   let {
     banc,
@@ -81,7 +81,7 @@
   let moving = $state('');
   let day = $state(1);
   let camera = $state('A');
-  let later = $state(localStorage.getItem(LATER) === 'yes');
+  let later = $state(recall('rushes_later', false));
   /** The cards whose story is unfolded. */
   let open = $state<string[]>([]);
   let looking = false;
@@ -182,6 +182,12 @@
     ({ day, camera } = card);
   }
 
+  /** All of the question, on a small window too. Enter answers it. */
+  function inSight(form: HTMLFormElement) {
+    form.querySelector('input')?.focus({ preventScroll: true });
+    form.scrollIntoView({ block: 'nearest' });
+  }
+
   const id = (card: Ingest) => `${card.started_at} ${card.folder} ${card.source}`;
   const toggle = (card: Ingest) =>
     (open = open.includes(id(card)) ? open.filter((one) => one !== id(card)) : [...open, id(card)]);
@@ -219,11 +225,11 @@
 {/snippet}
 
 {#snippet laterChoice()}
-  <label class="check">
+  <label class="check later">
     <input
       type="checkbox"
       bind:checked={later}
-      onchange={() => localStorage.setItem(LATER, later ? 'yes' : 'no')}
+      onchange={() => remember('rushes_later', later)}
       disabled={busy}
     />
     {t('ingest.later')}
@@ -361,7 +367,8 @@
   {@const asked = question}
   {@const text = questionText(asked)}
   <form
-    class="note"
+    class="note apart"
+    use:inSight
     onsubmit={(event) => {
       event.preventDefault();
       copyAs({ source: asked.source, day, camera: camera.trim() }, later);
@@ -369,7 +376,9 @@
   >
     <p>{t(text.key, text.values)}</p>
     <code>{asked.source}</code>
-    {@render fields(!asked.day_known, !asked.camera_known)}
+    {#if !asked.day_known || !asked.camera_known}
+      {@render fields(!asked.day_known, !asked.camera_known)}
+    {/if}
     <div class="actions">
       <button type="submit">{t('ingest.start')}</button>
       {#if !asked.is_card}
@@ -390,7 +399,7 @@
 {/if}
 
 {#if held}
-  <div class="note">
+  <div class="note apart">
     <p class="warn">{t(held.key, held.values)}</p>
     <div class="actions">
       <button onclick={() => act(() => banc.sendRushes(project))} disabled={busy || sending}>
@@ -470,6 +479,12 @@
   .part h2 {
     font-size: 14px;
     font-stretch: 100%;
+  }
+  .apart {
+    margin-top: 22px;
+  }
+  .later {
+    margin: 8px 0;
   }
   form.note {
     max-width: 560px;

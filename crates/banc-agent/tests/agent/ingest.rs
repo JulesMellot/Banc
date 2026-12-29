@@ -583,13 +583,27 @@ async fn a_card_copied_in_one_go_without_resolve() {
         }
     };
     let card = studio.card().to_str().unwrap().to_owned();
-    let answer = run(vec!["Film".to_owned(), card]).await;
+    let again = vec!["Film".to_owned(), card];
+    let answer = run(again.clone()).await;
     let folder = "Rushes/D01/CamA/Carte01";
     assert_eq!(answer["ingest"]["folder"], folder, "{answer}");
     let safe = studio.wait_state(State::Safe).await;
     assert_eq!((safe.camera.as_str(), safe.day), ("A", 1));
     assert_eq!((safe.proxies.files, safe.proxies.at_depot), (2, 2));
     assert_eq!(safe.unlinked_total, 0);
+
+    // The same card goes on in its folder. Another one with the same names may
+    // be of a second camera: one question, with the first one filled in.
+    let answer = run(again.clone()).await;
+    assert_eq!(answer["ingest"]["folder"], folder, "{answer}");
+    std::fs::write(studio.card().join(files[0].0), b"of the other camera").unwrap();
+    let answer = run(again).await;
+    let question = &answer["ingest"]["question"];
+    assert_eq!(
+        (&question["camera"], &question["camera_known"]),
+        (&"A".into(), &false.into())
+    );
+    assert!(!studio.file(0, "Rushes/D01/CamA/Carte02").exists());
 
     // The editor has each proxy where Resolve looks for it.
     studio.sync(1, false).await;

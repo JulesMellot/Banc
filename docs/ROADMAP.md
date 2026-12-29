@@ -781,7 +781,7 @@ Edit for one day on a copy of a real project, with Banc and without thinking abo
 
 | | Do | Expected |
 |---|---|---|
-| 1 | On a laptop without Resolve, join the team, press **Copier une carte** and choose the card of the camera. | No question. The window says where the card went: right day, right camera. |
+| 1 | On a laptop without Resolve, join the team, press **Copier une carte** and choose the card of the camera. | No question for the first card. The window says where the card went: right day, right camera. With a second camera of the same model, Banc asks which one it is, with the first one filled in. |
 | 2 | Keep `banc list-card` of each camera that you have. | The proxies are in a place that [the table](cameras.md) knows. If not, the list is what is needed to add it. |
 | 3 | Look at another workstation during the copy. | The first proxies arrive while the rushes are still being copied, and make clips in the open project. |
 | 4 | The same through the hotspot of a phone, with **N'envoyer que les proxys pour l'instant**. Restart the laptop, then press **Envoyer les rushes**. | The rushes are counted as not sent, also after the restart. The card says **Ne formatez pas** until the NAS has everything. |

@@ -568,6 +568,21 @@ pub(super) fn days(volume: &Path, project: &Project, team: &Team) -> Result<supe
     Ok(days)
 }
 
+/// The day and the camera of this very card, the same list of files, when it
+/// was already copied here.
+pub(super) fn before(root: &Path, source: &Path) -> Result<Option<(u16, String)>> {
+    // Any folder does: only the list of the files counts here.
+    let card = Card::read(source, "card").context("reading the card")?;
+    let Some(mark) = card.mark() else {
+        return Ok(None);
+    };
+    let reports = journal::read_all(&folder_of_reports(root)).into_iter();
+    let mut started = reports.map(|report| report.started);
+    let ours = |one: &Started| one.card == Some(mark) && !one.loose && !one.existing;
+    let last = started.rfind(ours);
+    Ok(last.map(|started| (started.day, started.camera)))
+}
+
 /// What a copy for an existing project left of this very list of files: its
 /// folder, the bytes that are there, and whether that is all of them.
 pub(super) fn already(root: &Path, card: &Card) -> Option<(String, u64, bool)> {
