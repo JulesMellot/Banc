@@ -101,6 +101,7 @@ A lot can start when everything in its "Needs" column is merged. Lots of the sam
 | 8.22 | Numbered folders | 8.7, 8.18 | M | proto, server, agent, session, scripts, `ui` |
 | 8.23 | Rushes left to the NAS on purpose | 8.1, 8.15, 8.21 | S | server, `ui` |
 | 8.25 | Edit on camera proxies | 8.7, 8.18, 8.21 | L | proto, server, agent, session, `banc-resolve`, scripts, `ui` |
+| 8.26 | A staged first launch | - | M | `ui` |
 
 Every lot is merged except 7.2, which waits for the certificates.
 
@@ -572,6 +573,14 @@ Four faults found with 0.20.1 on a Mac and a PC.
 - **Watch**: the effect of `LinkFullResolutionMedia` is documented nowhere. The check `link_originals` of the self-test tells it, and until then the fallback is what protects.
 - **By hand**: `banc-session bridge-check`, check `link_originals`, on each system, then a card of a camera that films open gate with its own proxies.
 
+### 8.26 A staged first launch
+
+- **Asked by the user** (2026-12-29): an onboarding for new people, with a beautiful animation, like Arc or Dia.
+- **Built**: [the first launch](workstation.md#joining-a-team), one drawing that never cuts: clips fill a timeline, fold into the B, become the timeline of the team, a card to try with, then the lines of the real window. Nothing more is needed to join than before.
+- **Left out**: the invented project of the mock-up. The last scene opens on the real "Ce poste", with what is left to do.
+- **Seen**: Chromium and the WebKit of Playwright, with a simulated agent. Never WebView2, nor a real Mac.
+- **By hand**: session 1, on each system: is the opening smooth?
+
 ## 6. Progress
 
 Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do not conflict.
@@ -634,6 +643,7 @@ Tick a lot in the PR that finishes it. One lot per line, so that parallel PRs do
 - [x] 8.22 Numbered folders
 - [x] 8.23 Rushes left to the NAS on purpose
 - [x] 8.25 Edit on camera proxies
+- [x] 8.26 A staged first launch
 
 ## 7. What only a person can do
 

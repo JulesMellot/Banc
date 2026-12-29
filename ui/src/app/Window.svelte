@@ -22,6 +22,7 @@
   import { isMember, showsJoin, type Joined } from '../lib/join';
   import { chosenProject } from '../lib/project';
   import { recall, remember } from '../lib/remember';
+  import { showsWelcome } from '../lib/stage';
   import { isSettled, todo, type Setup } from '../lib/todo';
   import AdminKey from './AdminKey.svelte';
   import Archives from './Archives.svelte';
@@ -41,6 +42,7 @@
   import Silent from './Silent.svelte';
   import Station from './Station.svelte';
   import { Library, Settings } from './setup.svelte';
+  import Welcome from './Welcome.svelte';
 
   const STATUS_EVERY_MS = 5000;
   /** Workstations say what they have open every minute. */
@@ -66,6 +68,13 @@
   let joining = $state(false);
   /** Just joined: what is left to do comes first, until all is done. */
   let fresh = $state(recall('fresh', false));
+  /** This window has been in a team: its first launch is behind it. */
+  let welcomed = $state(recall('welcomed', recall<number | null>('project', null) !== null));
+  /** The name under which this workstation has just joined, until the person
+      enters the window. */
+  let arrived = $state<string | null>(null);
+  /** The opening is only played once. */
+  let opened = $state(false);
   /** The invitation of the last try. */
   let tried: string | null = null;
   /** An invitation was clicked on a machine that is in a team. */
@@ -84,6 +93,15 @@
   const enrollment = $derived(status?.enrollment ?? null);
   const works = $derived(enrollment !== null && enrollment.machine_role !== 'depot');
   const member = $derived(isMember(status));
+  const joins = $derived(showsJoin({ busy: joining, status, silent }));
+  const welcomes = $derived(
+    showsWelcome({
+      join: joins,
+      revoked: enrollment?.connection === 'revoked',
+      seen: welcomed,
+      arriving: arrived !== null,
+    }),
+  );
   const connected = $derived(enrollment?.connection === 'connected');
   const signs = $derived(member && holdsAdminKey);
   const resolveOpen = $derived((status?.tunnel ?? 'off') === 'open');
@@ -257,6 +275,9 @@
     screen = null;
     unused = !joined;
     if (joined) {
+      if (welcomes) {
+        arrived = next.enrollment?.name ?? '';
+      }
       setFresh(true);
     }
     void banc.forgetInvitation(joined).catch(() => undefined);
@@ -300,6 +321,14 @@
       tried = link;
     } else if (status && member && link !== null) {
       onJoined({ status, joined: tried === link });
+    }
+  });
+
+  $effect(() => {
+    // Not while it joins: the scenes would stop in the middle.
+    if (member && !joining && arrived === null && !welcomed) {
+      welcomed = true;
+      remember('welcomed', true);
     }
   });
 
@@ -420,7 +449,7 @@
     <AdminKey {banc} {server} />
     <footer>{@render alone()}</footer>
   </main>
-{:else if showsJoin({ busy: joining, status, silent })}
+{:else if joins && !welcomes}
   <main class="alone">
     <Join
       {banc}
@@ -436,17 +465,17 @@
     />
     <footer>{@render alone()}</footer>
   </main>
-{:else if silent && silent !== 'missing'}
+{:else if silent && silent !== 'missing' && !welcomes}
   <main class="alone">
     <Silent {banc} state={silent} onRestarted={refresh} />
     <footer>{@render alone()}</footer>
   </main>
-{:else if status === null}
+{:else if status === null && !welcomes}
   <main class="alone">
     {#if error}<p role="alert">{error}</p>{:else}<p class="muted">{t('common.loading')}</p>{/if}
   </main>
 {:else if enrollment}
-  <div class="window">
+  <div class="window" inert={welcomes}>
     <Nav {projects} {renders} {toSee} me={enrollment.machine_id} {works} shown={now} onGo={go} />
     <div class="side">
       <Notices notices={elsewhere} busy={busyDeed} onAct={act} />
@@ -549,6 +578,24 @@
       {#if goesOn}<div class="goes-on"></div>{/if}
     </div>
   </div>
+{/if}
+
+{#if welcomes && screen?.name !== 'key'}
+  <Welcome
+    {banc}
+    missing={silent === 'missing'}
+    {link}
+    {arrived}
+    {opened}
+    trial={works}
+    bind:busy={joining}
+    {onLink}
+    {onJoined}
+    onRefresh={refresh}
+    onOpened={() => (opened = true)}
+    onAdminKey={() => (screen = { name: 'key' })}
+    onEnter={() => (arrived = null)}
+  />
 {/if}
 
 <style>

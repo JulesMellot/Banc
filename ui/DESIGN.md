@@ -90,7 +90,8 @@ compared: codes, paths, hashes.
 Every control shows hover, focus, disabled and busy. While something goes on,
 its button says what ("Ouverture…") and cannot be clicked again. Targets are at
 least 24 px high. Everything works with the keyboard, tabs with the arrows.
-Motion is limited to short color changes, and off with reduced motion.
+Motion is limited to short color changes, and off with reduced motion. The one
+exception is the first launch.
 
 Not here: decorative gradients, glows, shadows, colored side borders, a card in
 a card, icons in tiles, pills. The one gradient of the window says that the
@@ -98,6 +99,25 @@ page goes on below.
 
 The window opens at 1000 × 680 and goes down to 640 × 460. Check both, a very
 long project name and twenty projects.
+
+## The first launch
+
+`app/Welcome.svelte`, seen once, by someone who has just installed Banc. It is the
+only place of the window with an animation, because nobody waits behind it to work.
+
+- One drawing from the opening to the window: 49 clips that move, and are never
+  replaced. `lib/stage.ts` says where they stand in each scene, for any size of
+  window. `app/painter.ts` moves them, and stops as soon as all is still.
+- What moves means something: the clip of this workstation is the button that was
+  clicked, the timeline takes its colors with the true steps of joining, and there is
+  no invented percentage.
+- It asks nothing that joining does not need, and "Passer" skips the opening.
+- The trial card uses the words of a real one, in the same order, and the screen says
+  that nothing is copied. It is the only other place that may say "Vous pouvez la
+  formater".
+- With reduced motion, no opening, and each scene is there at once.
+- The drawing is not read aloud: the texts say all that it shows.
+- Check it at 1000 × 680 and 640 × 460, with a long name and a refused password.
 
 ## The web admin
 

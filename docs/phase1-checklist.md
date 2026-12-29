@@ -22,8 +22,8 @@ For each OS, after installing the bundle (`.app` or `.dmg` on macOS, the NSIS in
 
 1. In the web admin, create an invitation (role of your choice). Copy the link.
 2. On the machine, before installing Banc, click the link (send it to yourself by mail or chat). Expected: a page that recognizes the computer. Download from it: it says that the invitation is copied. Follow its steps, and note where its words differ from what the system shows.
-3. Open Banc (on Windows the installer does it), "Utiliser l'invitation copiée". Expected: the server and the fingerprint of step 2 in section 2. Note whether the system asks to allow the paste.
-4. "Installer et rejoindre l'équipe". Expected: the OS's own administrator prompt, once, then "Ce poste" with "Il reste à faire". On Linux the package has already installed the service: no password. Paste somewhere: the clipboard is empty.
+3. Open Banc (on Windows the installer does it). Expected: the opening, smooth and without a jump, then "Commencer" and "Utiliser l'invitation copiée". Expected: the server and the fingerprint of step 2 in section 2. Note whether the system asks to allow the paste.
+4. "Installer et rejoindre l'équipe". Expected: the OS's own administrator prompt, once, then the name of the workstation on the whole window, the trial card, and "Ce poste" with "Il reste à faire". On Linux the package has already installed the service: no password. Paste somewhere: the clipboard is empty.
 5. In the web admin: the machine is "En ligne", with its OS and Resolve version.
 
 No terminal at any step. Note any step that asks for one.
