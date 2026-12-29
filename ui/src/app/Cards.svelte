@@ -386,8 +386,10 @@
           type="button"
           class="link"
           onclick={() => {
+            // Read first: `asked` goes with the question.
+            const { source } = asked;
             clear();
-            onSort(asked.source);
+            onSort(source);
           }}
         >
           {t('ingest.sort')}
