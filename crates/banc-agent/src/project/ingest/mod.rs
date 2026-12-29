@@ -1013,7 +1013,8 @@ pub struct Part {
 }
 
 /// The rule of the word "you can format it", and the only place that says it:
-/// every file of the card is verified here, and proved by the depot.
+/// every file of the card is verified here, and proved by the depot at the
+/// place where the team has it now.
 fn may_format(files: usize, changed: usize, at_depot: usize) -> bool {
     files > 0 && changed == 0 && at_depot == files
 }
@@ -1030,6 +1031,10 @@ fn judge(
     let changed: Vec<&Copied> = ingest.files.iter().filter(|f| !unchanged(f)).collect();
     let confirmed = |file: &&Copied| ingest.at_depot.contains(&file.hash) && published(file);
     let at_depot = ingest.files.iter().filter(confirmed).count();
+    // Not from the memory of a publication: the server may have lost the path
+    // since, or have another content there.
+    let certain = |file: &&Copied| confirmed(file) && known(file);
+    let certain = ingest.files.iter().filter(certain).count();
     let started = &ingest.started;
     let state = if ingest.stopped.is_some() {
         State::Stopped
@@ -1041,7 +1046,7 @@ fn judge(
         }
     } else if !changed.is_empty() {
         State::Changed
-    } else if may_format(started.files, changed.len(), at_depot) {
+    } else if may_format(started.files, changed.len(), certain) {
         State::Safe
     } else {
         State::Waiting

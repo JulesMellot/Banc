@@ -609,6 +609,12 @@ fn a_card_is_safe_only_when_nothing_is_missing() {
             (unpublished.state, unpublished.at_depot),
             (State::Waiting, 2)
         );
+        // It left during the copy, and the team does not have it any more.
+        let mut sent = ingest.clone();
+        sent.published = ingest.files.iter().map(|file| file.path.clone()).collect();
+        let lost = judge(&sent, false, |_| true, other);
+        assert_eq!((lost.state, lost.at_depot), (State::Waiting, 3));
+        assert_eq!(judge(&sent, false, |_| true, |_| true).state, State::Safe);
     }
     let cut = Ingest {
         complete: None,
