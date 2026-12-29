@@ -204,7 +204,7 @@ Putting back the very same content does not bring the file back: use the button.
 | Retire, bring back | admins and editors, on a workstation | `project_file_retired`, `project_file_returned` |
 | Rename a project | the admin, in the web admin | `project_renamed` |
 
-A colorist can restore, which takes nothing away from anyone, but not retire. The server checks each of them. A file that comes back because someone works on it also gives `project_file_returned`.
+A colorist and a camera assistant can restore, which takes nothing away from anyone, but not retire. The server checks each of them. A file that comes back because someone works on it also gives `project_file_returned`.
 
 ### Renaming a project
 

@@ -86,6 +86,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(diagnostics).post(interface_error),
         )
         .route("/api/v1/admin/machines/{id}/revoke", post(revoke_machine))
+        .route("/api/v1/admin/machines/{id}/person", post(change_person))
         .route("/api/v1/admin/packages/files", get(list_package_files))
         .route(
             "/api/v1/admin/packages/files/{blake3}",
@@ -948,6 +949,29 @@ async fn delete_template(
     } else {
         Err(ApiError::not_found())
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersonRequest {
+    person_role: PersonRole,
+}
+
+/// Another role for the person of a workstation, which hears of it at once or
+/// when it connects again.
+async fn change_person(
+    State(state): State<Arc<AppState>>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<i64>,
+    Body(request): Body<PersonRequest>,
+) -> AppResult<StatusCode> {
+    let role = request.person_role;
+    if !store::change_person_role(&mut state.db(), id, admin.id, role, state.now())? {
+        return Err(ApiError::not_found());
+    }
+    state.connections.tell_persons();
+    tracing::info!(name: "person_role_changed", admin = admin.id, machine = id, "role of a person changed: {role}");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn revoke_machine(

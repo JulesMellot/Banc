@@ -29,8 +29,10 @@ Dans **Équipe**, cliquez sur **Inviter quelqu'un**. Donnez le nom, le rôle et 
 Pour voir ce que cette personne verra, ouvrez **Ce poste** dans Banc : sur la ligne **Premier lancement**, cliquez sur **Revoir**. C'est une démonstration, rien ne change sur votre poste. **Passer** la quitte à tout moment.
 
 - **Monteur** et **Étalonneur** ont presque les mêmes droits. L'étalonneur ne peut pas retirer un fichier d'un projet.
+- **Assistant caméra** est fait pour la personne qui dépose les rushes d'un tournage. Resolve ne lui est pas demandé. Elle ne peut ni retirer un fichier, ni demander un rendu.
 - **Administrateur** permet en plus d'annuler les rendus des autres. Ce rôle ne donne ni accès à l'administration web, ni la clé.
 - Une **Machine de rendu** passe avant les autres postes pour les rendus. Il faut aussi y cocher **Faire aussi les rendus des autres quand personne n'utilise ce poste**, dans **Rendus**, fermer Resolve et laisser une session ouverte.
+- Pour changer le rôle plus tard, ouvrez la machine dans **Équipe** et choisissez-le à côté du nom de la personne. Son poste le sait aussitôt.
 - Toute l'équipe voit tous les projets.
 
 ## Installer des plugins et des polices

@@ -711,6 +711,14 @@ pub struct MachineRow {
     pub numbered_folders: bool,
 }
 
+impl MachineRow {
+    /// The workstation of a camera assistant: it brings rushes, and has no
+    /// part in what happens in Resolve.
+    pub fn is_camera(&self) -> bool {
+        self.role == MachineRole::Workstation && self.person_role == PersonRole::Camera
+    }
+}
+
 const MACHINE_COLUMNS: &str = "id, name, public_key, os, arch, role, user_name, person_role,
     enrolled_at, last_seen_at, agent_version, os_version, hostname, resolve_edition,
     resolve_version, revoked_at, numbered_folders";
@@ -862,6 +870,52 @@ pub fn touch_machine(conn: &Connection, machine_id: i64, now: i64) -> Result<()>
         params![machine_id, now],
     )?;
     Ok(())
+}
+
+pub fn person_role(conn: &Connection, machine_id: i64) -> Result<Option<PersonRole>> {
+    let query = "SELECT person_role FROM machines WHERE id = ?1";
+    Ok(conn
+        .query_row(query, [machine_id], |row| parse(row, 0))
+        .optional()?)
+}
+
+/// Another role for the person of a workstation. `false` when there is no such
+/// workstation in the team.
+pub fn change_person_role(
+    conn: &mut Connection,
+    machine_id: i64,
+    admin_id: i64,
+    role: PersonRole,
+    now: i64,
+) -> Result<bool> {
+    let tx = conn.transaction()?;
+    let before: Option<String> = tx
+        .query_row(
+            "SELECT person_role FROM machines
+             WHERE id = ?1 AND role = 'workstation' AND revoked_at IS NULL",
+            [machine_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(before) = before else {
+        return Ok(false);
+    };
+    if before != role.as_str() {
+        tx.execute(
+            "UPDATE machines SET person_role = ?2 WHERE id = ?1",
+            params![machine_id, role.as_str()],
+        )?;
+        log_event(
+            &tx,
+            now,
+            Actor::Admin(admin_id),
+            "person_role_changed",
+            Some(machine_id),
+            &serde_json::json!({ "from": before, "to": role }),
+        )?;
+    }
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Revokes a machine. Returns its key, to cut its connections, or `None` if

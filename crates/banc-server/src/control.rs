@@ -12,6 +12,7 @@ use banc_link::{Discovery, Links};
 use banc_proto::control::{self, close, AgentMessage, ServerMessage, HEARTBEAT_INTERVAL};
 use banc_proto::direct::{Outside, Way};
 use banc_proto::keys::PublicKey;
+use banc_proto::machine::PersonRole;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use tokio::sync::watch;
@@ -48,6 +49,8 @@ pub struct Registry {
     pub(crate) erasures: watch::Sender<()>,
     /// Told when the change of the version of Resolve went further.
     pub(crate) switchover: watch::Sender<()>,
+    /// Told when an admin changed the role of a person.
+    persons: watch::Sender<()>,
     /// The machines that have news.
     pub(crate) news: watch::Sender<Calls>,
 }
@@ -158,6 +161,11 @@ impl Registry {
             .send_modify(|changes| changes.record(project, 0));
     }
 
+    /// An admin changed the role of a person: each machine looks at its own.
+    pub fn tell_persons(&self) {
+        self.persons.send_replace(());
+    }
+
     /// Told each time the access of a machine may have changed.
     pub(crate) fn permissions(&self) -> watch::Receiver<()> {
         self.permissions.subscribe()
@@ -238,7 +246,7 @@ async fn serve(state: &AppState, connection: Connection) {
     let news = state.connections.news.subscribe();
     let called = news.borrow().count();
     let library = state.library.as_ref().map(Library::subscribe);
-    match handshake(state, &connection, machine.id).await {
+    match handshake(state, &connection, &machine).await {
         Ok((send, mut recv)) => {
             {
                 let db = state.db();
@@ -273,8 +281,9 @@ async fn serve(state: &AppState, connection: Connection) {
 async fn handshake(
     state: &AppState,
     connection: &Connection,
-    machine_id: i64,
+    machine: &store::MachineRow,
 ) -> Result<(SendStream, RecvStream), End> {
+    let machine_id = machine.id;
     let timed_out = End::Refused(close::PROTOCOL, "handshake timed out");
     let (mut send, mut recv) = tokio::time::timeout(HANDSHAKE_TIMEOUT, connection.accept_bi())
         .await
@@ -308,11 +317,12 @@ async fn handshake(
         heartbeat_secs: HEARTBEAT_INTERVAL.as_secs(),
         packages: true,
         services: true,
-        tunnel: state.library.as_ref().is_some_and(Library::is_offered),
+        tunnel: !machine.is_camera() && state.library.as_ref().is_some_and(Library::is_offered),
         backups: true,
         erasures: true,
         collaborators: true,
         discovery: state.discovery_hosts.clone(),
+        person: Some(machine.person_role.to_string()),
     };
     control::write_frame(&mut send, &welcome)
         .await
@@ -332,6 +342,10 @@ async fn announce(
 ) {
     let depot = machine.role == banc_proto::machine::MachineRole::Depot;
     let registry = &state.connections;
+    // What the welcome said, and the role may have changed since.
+    let mut told = machine.clone();
+    let mut persons = registry.persons.subscribe();
+    persons.mark_changed();
     let mut quiet_until = Instant::now();
     let mut catalog = registry.catalog.subscribe();
     let mut permissions = registry.permissions.subscribe();
@@ -348,9 +362,29 @@ async fn announce(
             _ = manifests.changed() => ServerMessage::ManifestPublished { version: *manifests.borrow_and_update() },
             _ = catalog.changed(), if depot => ServerMessage::CatalogChanged,
             _ = permissions.changed() => ServerMessage::PermissionsChanged,
-            _ = renders.changed(), if !depot => ServerMessage::RendersWaiting,
+            _ = renders.changed(), if !depot && !told.is_camera() => ServerMessage::RendersWaiting,
             _ = backups.changed(), if depot => ServerMessage::BackupReady,
             _ = erasures.changed(), if depot => ServerMessage::ErasureReady,
+            _ = persons.changed(), if !depot => {
+                let Some(role) = person_role(state, machine.id) else { continue };
+                if role == told.person_role {
+                    continue;
+                }
+                let was_camera = told.is_camera();
+                told.person_role = role;
+                let notice = ServerMessage::Person { role: role.to_string() };
+                if control::write_frame(&mut send, &notice).await.is_err() {
+                    return;
+                }
+                // The welcome kept the library from this machine. The other
+                // way, a Resolve that is open keeps it until the next
+                // connection: a project must not lose its database.
+                let offered = state.library.as_ref().is_some_and(Library::is_offered);
+                if !was_camera || !offered {
+                    continue;
+                }
+                ServerMessage::LibraryAvailable
+            }
             _ = switchover.changed(), if !depot => ServerMessage::SwitchoverChanged,
             _ = collaborators.changed(), if !depot => ServerMessage::CollaboratorsChanged,
             Some(count) = news::called(&mut calls, machine.id, called), if !depot => {
@@ -377,12 +411,22 @@ async fn announce(
             }
             _ = gathering.changed() => ServerMessage::CallsWanted,
             _ = outside.changed() => ServerMessage::Outside { outside: *outside.borrow_and_update() },
-            () = library::became_available(&mut library) => ServerMessage::LibraryAvailable,
+            () = library::became_available(&mut library), if !told.is_camera() => ServerMessage::LibraryAvailable,
         };
         if control::write_frame(&mut send, &notice).await.is_err() {
             return;
         }
     }
+}
+
+/// The role of a person now. `None` when the database does not say.
+fn person_role(state: &AppState, machine: i64) -> Option<PersonRole> {
+    store::person_role(&state.db(), machine)
+        .inspect_err(
+            |error| tracing::error!(name: "database_failed", "role of a person: {error:#}"),
+        )
+        .ok()
+        .flatten()
 }
 
 /// Heartbeats and reports until the connection ends.

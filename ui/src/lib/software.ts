@@ -122,10 +122,14 @@ export function tally(list: Station[]): Tally {
   return { ready: count('installed'), total: concerned.length, failed: count('failed') };
 }
 
+/** Neither a NAS nor a camera assistant has Resolve, and Banc asks none of them for it. */
+export const usesResolve = (machine: Machine): boolean =>
+  machine.role !== 'depot' && !(machine.role === 'workstation' && machine.person_role === 'camera');
+
 /** Workstations on the version of Resolve that is asked for. One that did not
  * report under this version is not counted as ready. */
 export function resolveTally(version: string, machines: Machine[], grid: MachinePackages[]): Tally {
-  const list = stations(machines);
+  const list = stations(machines).filter(usesResolve);
   const ready = list.filter((machine) => {
     const report = grid.find((line) => line.machine_id === machine.id)?.report;
     return report?.resolve_required === version && !report.resolve_mismatch && machine.resolve;

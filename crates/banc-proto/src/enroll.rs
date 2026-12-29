@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::invite::InviteToken;
 use crate::keys::{self, PublicKey, SecretKey, Sig};
-use crate::machine::{MachineRole, Os, PersonRole};
+use crate::machine::{person, MachineRole, Os, PersonRole};
 
 /// HTTP path of enrollment.
 pub const ENROLL_PATH: &str = "/api/v1/enroll";
@@ -94,6 +94,7 @@ pub fn clean_name(name: &str) -> Option<&str> {
 pub struct EnrollResponse {
     pub machine_id: i64,
     pub machine_role: MachineRole,
+    #[serde(flatten, with = "person")]
     pub person_role: PersonRole,
     /// The team's admin key. The agent checks it against the invitation's
     /// fingerprint and refuses to go on if they differ.

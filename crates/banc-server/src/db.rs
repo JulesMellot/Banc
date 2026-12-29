@@ -92,7 +92,10 @@ pub fn migrations() -> Result<Option<Migrations<'static>>, DbError> {
             .ok_or_else(|| DbError::NotUtf8(name.to_owned()))?;
         files.push((name, sql));
     }
-    let steps: Vec<M<'static>> = ordered(files)?.into_iter().map(M::up).collect();
+    let steps: Vec<M<'static>> = ordered(files)?
+        .into_iter()
+        .map(|sql| M::up(sql).foreign_key_check())
+        .collect();
     Ok((!steps.is_empty()).then(|| Migrations::new(steps)))
 }
 
@@ -115,11 +118,15 @@ pub fn open_in_memory() -> Result<Connection, DbError> {
 fn prepare(mut conn: Connection) -> Result<Connection, DbError> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
-    conn.pragma_update(None, "foreign_keys", true)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    // A migration that writes a table again drops the old one, which would
+    // delete what refers to it. Each one is checked before its commit, and
+    // the setting cannot change inside a transaction.
+    conn.pragma_update(None, "foreign_keys", false)?;
     if let Some(migrations) = migrations()? {
         migrations.to_latest(&mut conn)?;
     }
+    conn.pragma_update(None, "foreign_keys", true)?;
     Ok(conn)
 }
 
@@ -218,6 +225,95 @@ mod tests {
         drop(conn);
 
         open(&path).unwrap();
+    }
+
+    /// Every row of every table, in text.
+    fn content(conn: &Connection) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let rows = |table: &String| {
+            let mut query = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let width = query.column_count();
+            query
+                .query_map([], |row| (0..width).map(|at| row.get(at)).collect())
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        tables
+            .into_iter()
+            .map(|table| (table.clone(), rows(&table)))
+            .collect()
+    }
+
+    /// The parents of a table, by its foreign keys.
+    fn parents(conn: &Connection, table: &str) -> Vec<(String, String)> {
+        conn.prepare("SELECT \"from\", \"table\" FROM pragma_foreign_key_list(?1)")
+            .unwrap()
+            .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    const BEFORE_CAMERA: &str = include_str!("db_filled.sql");
+
+    #[test]
+    fn the_camera_role_loses_no_row_and_no_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("banc.sqlite");
+        let mut conn = Connection::open(&path).unwrap();
+        migrations()
+            .unwrap()
+            .unwrap()
+            .to_version(&mut conn, 29)
+            .unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        conn.execute_batch(BEFORE_CAMERA).unwrap();
+        let before = content(&conn);
+        // A new table that refers to a machine must have rows here too.
+        for (table, rows) in &before {
+            let linked = parents(&conn, table);
+            if linked.iter().any(|(_, parent)| parent == "machines") {
+                assert!(!rows.is_empty(), "{table} is empty");
+            }
+        }
+        let refused = "UPDATE machines SET person_role = 'camera' WHERE id = 1";
+        conn.execute(refused, []).unwrap_err();
+        let links: Vec<_> = before
+            .iter()
+            .map(|(name, _)| parents(&conn, name))
+            .collect();
+        drop(conn);
+
+        let conn = open(&path).unwrap();
+        assert_eq!(content(&conn), before);
+        let after: Vec<_> = before
+            .iter()
+            .map(|(name, _)| parents(&conn, name))
+            .collect();
+        assert_eq!(after, links);
+        assert_eq!(conn.execute(refused, []).unwrap(), 1);
+        conn.execute("UPDATE invites SET person_role = 'camera'", [])
+            .unwrap();
+        conn.execute("UPDATE machines SET person_role = 'pilot'", [])
+            .unwrap_err();
+        // The links still work: a machine that goes takes its lines with it.
+        conn.execute("DELETE FROM machines WHERE id = 1", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM blob_locations WHERE machine_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

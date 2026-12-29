@@ -97,6 +97,8 @@ A missing key next to an `agent.json` makes the agent forget the enrollment: the
 
 The agent dials the server's iroh identifier with the relay and direct addresses it received at enrollment. After the hello it sends a heartbeat at the interval the server asks (5 minutes), or a report when the inventory changed (Resolve installed or updated). A cut connection is retried after 1 s, then 2, 4… up to 5 minutes. The connection starts through the relay and becomes [direct](#direct-or-relayed) when it can. When the server answers that the machine is unknown or revoked, the agent stops trying and its state says `revoked`.
 
+**The role of the person** comes with the welcome and again when an admin changes it. The agent keeps it in `agent.json` for the next start. It comes unsigned, so it only says what is shown and asked: it never deletes a file nor frees one. For a camera assistant, the version of Resolve of the team counts for nothing: no installer, no version to report, and `banc doctor` says nothing of Resolve, of the library or of Python. See [the server](server.md#the-role-of-a-person).
+
 ## Direct or relayed
 
 The relay of the server is only there for when a direct path fails. [How a direct link comes without an open port](server.md#direct-links-with-no-open-port) is the same for the server, the colleagues of a project and the machines that hold a file. The agent keeps the list of its links (`banc_link::Links`) and says for each one, as it is now:

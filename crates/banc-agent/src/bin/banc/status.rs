@@ -6,7 +6,7 @@ use banc_proto::local::{
     AgentStatus, Connection, Enrollment, PeerWay, Purpose, TunnelState, UpdatePhase, UpdateStatus,
     VolumeState,
 };
-use banc_proto::machine::{Inventory, MachineRole};
+use banc_proto::machine::{Inventory, MachineRole, PersonRole};
 use banc_proto::packages::{InstallerPhase, PackageReport, PackageState, WorkstationReport};
 use serde_json::json;
 
@@ -52,8 +52,10 @@ pub fn text(status: &AgentStatus, resolve_open: Option<bool>) -> String {
     rows.extend(peers(status).into_iter().map(|one| ("", one)));
     if enrollment.machine_role != MachineRole::Depot {
         rows.push(("Projects", projects_disk(status)));
-        rows.push(("Resolve", resolve(status, resolve_open)));
-        rows.push(("Library", library(status.tunnel).1.to_owned()));
+        if !is_camera(status) {
+            rows.push(("Resolve", resolve(status, resolve_open)));
+            rows.push(("Library", library(status.tunnel).1.to_owned()));
+        }
         if let Some(report) = &status.packages {
             rows.push(("Packages", packages(report)));
             let unsettled = report.packages.iter().filter(|one| !is_settled(one));
@@ -85,12 +87,24 @@ fn machine_text(inventory: &Inventory) -> String {
     format!("{} on {}", inventory.hostname, inventory.os_version)
 }
 
+/// Whether a camera assistant works here, without Resolve.
+pub fn is_camera(status: &AgentStatus) -> bool {
+    status.enrollment.as_ref().is_some_and(|enrollment| {
+        enrollment.machine_role == MachineRole::Workstation
+            && enrollment.person_role == PersonRole::Camera
+    })
+}
+
 fn role(enrollment: &Enrollment) -> String {
+    let person = match enrollment.person_role {
+        PersonRole::Admin => "an admin",
+        PersonRole::Editor => "an editor",
+        PersonRole::Colorist => "a colorist",
+        PersonRole::Camera => "a camera assistant",
+    };
     match enrollment.machine_role {
         MachineRole::Depot => "depot".to_owned(),
-        role => {
-            format!("{role} of an {}", enrollment.person_role).replace("an colorist", "a colorist")
-        }
+        role => format!("{role} of {person}"),
     }
 }
 

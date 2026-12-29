@@ -74,6 +74,16 @@ admin's Banc app        web admin              server                      agent
 4. **Control channel.** The agent connects to the server's iroh endpoint. The handshake proves the machine key; the server closes any connection from a key that is not enrolled or is revoked. The agent says hello with its version and inventory (hostname, OS version, Resolve), then sends a heartbeat every 5 minutes and a report when the inventory changes. Three missed heartbeats close the connection.
 5. **Revocation.** The admin revokes a machine: its connection is closed at once, the relay refuses it, and it cannot reconnect.
 
+### The role of a person
+
+An invitation carries one of four roles, copied to the machine: admin, editor, colorist or camera (`PersonRole`). An admin changes it later on the page of the machine. The workstation hears of it at once, on the open connection (`ServerMessage::Person`), or in its next welcome, and a line of the journal keeps who changed it.
+
+**What a camera assistant may ask** is in `camera_may` (`banc_server::projects`), where every request is named: bring files, create a project, look, restore a revision. The server refuses to retire a file, to publish a version, to prepare an archive, and everything that happens in Resolve. It also refuses the password of the library, its tunnel, and asking for a render or making one. Archiving, erasing and signing never depended on this role: they take the session of the web admin or the admin key.
+
+**The way back to an editor loses nothing.** The other way, a Resolve that already has the library open keeps it until its connection ends: a project must not lose its database because of a click. A render already asked for goes on.
+
+**Versions before this role** read `editor`, with the true role beside it in `person_role_exact` (`banc_proto::machine::person`): an unknown role would make them refuse the enrollment once the invitation is used, or their own `agent.json` after an update that was put back. Reading an unknown role gives an editor, and never an error. A new role takes the same way.
+
 ### The page of an invitation
 
 `https://julesmellot.github.io/Banc/#u=…&k=…&a=…` holds the same values as `banc://join?u=…&k=…&a=…`. The page (`ui/src/invite`) recognizes the computer, gives the right installer, copies the invitation in the same click, and opens Banc with the `banc://` link. `banc_proto::invite` reads both links, in Rust, and `ui/src/lib/invite.ts` does on the page: `crates/banc-proto/tests/invitations.json` keeps them in agreement.
@@ -516,6 +526,7 @@ Errors are JSON, `{"error": "<code>", "message": "<English text>"}`. The web adm
 | `POST /api/v1/admin/diagnostics` | yes | Report an uncaught web interface error with only `rejection` (boolean), `line` and `column` (unsigned integers). |
 | `GET`, `PUT /api/v1/admin/admin-key` | yes | Team admin key and its fingerprint |
 | `GET`, `POST /api/v1/admin/invites` | yes | List, create (answer contains the link and the key, once; `page_missing` when the page of the invitations does not answer) |
+| `POST /api/v1/admin/machines/{id}/person` | yes | Change the role of the person of a workstation |
 | `POST /api/v1/admin/invites/{id}/revoke` | yes | Cancel a pending invitation |
 | `GET /api/v1/admin/machines` | yes | Machines, with `online`, the last inventory, and `older_resolve` while someone in the library has a newer Resolve |
 | `POST /api/v1/admin/machines/{id}/revoke` | yes | Revoke a machine and cut its connection |
@@ -560,7 +571,7 @@ An installer of Resolve weighs several GB. The web admin sends it in pieces, eac
 - **Memory** does not depend on the size: pieces go to the disk as they arrive, and the hash is computed along the way. An unfinished upload is forgotten after 24 hours.
 - **Workstations** fetch two installers of Resolve at the same time at most, in places of their own: the packages of the day never wait behind them. A download that was cut starts again from where it stopped (`from` in `Request::File`). An older server ignores that field and sends the whole file, which the agent accepts.
 
-Every change (admin created, admin key set, invitation created or revoked, machine enrolled or revoked, Resolve version changed) writes a row to the `events` table.
+Every change (admin created, admin key set, invitation created or revoked, machine enrolled or revoked, role of a person changed, Resolve version changed) writes a row to the `events` table.
 
 ## First start
 

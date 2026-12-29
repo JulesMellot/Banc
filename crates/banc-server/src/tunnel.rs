@@ -21,7 +21,8 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 
 use crate::collaborators::Board;
 use crate::state::AppState;
-use crate::{store, switchover};
+use crate::store::{self, MachineRow};
+use crate::switchover;
 
 #[derive(Clone)]
 pub struct TunnelProtocol {
@@ -55,16 +56,15 @@ impl TunnelProtocol {
         }
     }
 
-    /// The machine's identifier, if it is still in the team. A database
+    /// The machine, if it is still in the team. A database
     /// that does not answer opens nothing.
-    fn member(&self, key: &PublicKey) -> Option<i64> {
+    fn member(&self, key: &PublicKey) -> Option<MachineRow> {
         store::active_machine(&self.state.db(), key)
             .inspect_err(
                 |error| tracing::error!(name: "database_failed", "tunnel: database error: {error:#}"),
             )
             .ok()
             .flatten()
-            .map(|machine| machine.id)
     }
 
     /// Returns when the machine leaves the team.
@@ -93,6 +93,13 @@ impl ProtocolHandler for TunnelProtocol {
             connection.close(close::UNKNOWN_MACHINE.into(), b"unknown machine");
             return Ok(());
         };
+        // Only at the start: someone who gets this role while a project is
+        // open in their Resolve keeps its database until they close it.
+        if machine.is_camera() {
+            connection.close(close::PROTOCOL.into(), b"no library for this role");
+            return Ok(());
+        }
+        let machine = machine.id;
         tracing::info!(name: "tunnel_opened", machine, "tunnel opened");
         let unreachable = move |error: &std::io::Error| {
             tracing::warn!(name: "tunnel_failed", machine, fault = "database_unreachable", "PostgreSQL does not answer: {error}");

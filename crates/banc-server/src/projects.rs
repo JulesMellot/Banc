@@ -128,6 +128,7 @@ pub fn answer(
         }),
         Request::Present { resolve, .. } => present.report(db, machine, resolve.as_deref(), now),
         Request::Presence => present.list(db, machine, None, now),
+        _ if machine.is_camera() && !camera_may(&request) => Ok(refused(Refusal::NotAllowed)),
         // The depot stores, it does not take part in the projects.
         _ if machine.role == MachineRole::Depot => Ok(refused(Refusal::NotAllowed)),
         Request::Create {
@@ -238,6 +239,39 @@ pub fn answer(
             };
             versions::publish(db, machine, project, blob, base, comment.trim(), now)
         }
+    }
+}
+
+/// What a camera assistant may ask: to bring files, and to look. They retire
+/// nothing, prepare no archive, and have no part in the work in Resolve. Every
+/// request is named here, so that a new one gets an answer.
+fn camera_may(request: &Request) -> bool {
+    match request {
+        Request::List { .. }
+        | Request::Create { .. }
+        | Request::Files { .. }
+        | Request::Commit { .. }
+        | Request::Versions { .. }
+        | Request::Templates
+        | Request::Present { .. }
+        | Request::Presence
+        | Request::Browse { .. }
+        | Request::History { .. }
+        | Request::Restore { .. }
+        | Request::NotInResolve { .. }
+        | Request::ProxyClips { .. }
+        | Request::Reviews { .. }
+        | Request::ReviewComments { .. }
+        | Request::ClipFacts { .. }
+        | Request::ReadClips { .. } => true,
+        Request::Retire { .. }
+        | Request::PublishVersion { .. }
+        | Request::OpenInResolve { .. }
+        | Request::LinkResolve { .. }
+        | Request::VersionMatches { .. }
+        | Request::ImportTurn { .. }
+        | Request::InResolve { .. }
+        | Request::ProxiesReplaced { .. } => false,
     }
 }
 

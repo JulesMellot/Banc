@@ -1,12 +1,13 @@
 <!-- One machine: what it is, how it stands, and how to cut it off. -->
 <script lang="ts">
   import Row from '../app/Row.svelte';
-  import { api } from '../lib/api';
+  import { api, PERSON_ROLES, type PersonRole } from '../lib/api';
   import { systemText } from '../lib/format';
   import { presenceOf } from '../lib/home';
   import { t } from '../lib/i18n';
   import { wayText, whyKey } from '../lib/link';
   import { foundKey, stateKey } from '../lib/manifest';
+  import { usesResolve } from '../lib/software';
   import { revokeQuestion } from '../lib/revoke';
   import { hrefOf } from '../lib/routes';
   import { whenText } from '../lib/when';
@@ -27,6 +28,17 @@
     published !== null && report !== undefined && (report.manifest_version ?? 0) < published,
   );
   const packages = $derived(report?.packages ?? []);
+
+  // Nothing of Resolve is asked of a camera assistant.
+  const wantsResolve = $derived(machine !== undefined && usesResolve(machine));
+
+  async function changePerson(select: HTMLSelectElement) {
+    busy = true;
+    await team.change(() => api.changePerson(id, select.value as PersonRole));
+    // As it was, if the server said no.
+    select.value = machine?.person_role ?? '';
+    busy = false;
+  }
 
   async function revoke() {
     if (!machine) {
@@ -67,10 +79,27 @@
   <Row title={t('people.person')}>
     {machine.user_name}
     <small>
-      {t(`machine_role.${machine.role}`)}{#if machine.role === 'workstation'},
+      {t(`machine_role.${machine.role}`)}{#if !live && machine.role === 'workstation'},
         {t(`person_role.${machine.person_role}`)}
       {/if}
     </small>
+    {#if live && machine.role === 'workstation'}
+      <small>{t(`invites.role.${machine.person_role}`)}</small>
+    {/if}
+    {#snippet action()}
+      {#if live && machine.role === 'workstation'}
+        <select
+          aria-label={t('machines.person_role', { name: machine.user_name })}
+          value={machine.person_role}
+          disabled={busy}
+          onchange={(event) => changePerson(event.currentTarget)}
+        >
+          {#each PERSON_ROLES as one (one)}
+            <option value={one}>{t(`person_role.${one}`)}</option>
+          {/each}
+        </select>
+      {/if}
+    {/snippet}
   </Row>
   {#if live}
     <Row title={t('machines.disk')}>
@@ -103,7 +132,7 @@
       {/snippet}
     </Row>
   {/if}
-  {#if machine.role !== 'depot'}
+  {#if wantsResolve || machine.resolve}
     <Row title={t('machines.resolve')}>
       {#if machine.resolve}
         <span>

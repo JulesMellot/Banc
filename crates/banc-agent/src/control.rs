@@ -293,7 +293,9 @@ async fn session(
                 erasures,
                 collaborators,
                 discovery,
+                person,
             }))) => {
+                shared.person_is(person.as_deref());
                 tracing::info!(name: "connected", machine = machine_id, relayed = relayed(&connection), "connected to the server");
                 match direct::hosts(&discovery) {
                     Ok(hosts) => link.discovery.set_hosts(hosts),
@@ -479,6 +481,7 @@ async fn listen(recv: &mut RecvStream, shared: &Shared, link: &Link) {
                 link.server_outside.send_replace(outside);
             }
             Ok(Some(ServerMessage::CallsWanted)) => link.discovery.call(),
+            Ok(Some(ServerMessage::Person { role })) => shared.person_is(Some(&role)),
             Ok(Some(ServerMessage::NewsWaiting)) => shared.news_notices.any(),
             Ok(Some(_)) | Err(FrameError::Json(_)) => {}
             Ok(None) | Err(_) => return,
