@@ -45,6 +45,8 @@ Projects
                                or camera, as long as the team has nothing of it
   list-card <folder>           print the names, sizes and dates of a card, and
                                what Banc reads in them, to add its camera
+  read-clip <file>             print what the camera wrote in a clip, as Banc
+                               reads it
   send-rushes <project>        send the rushes that --rushes-later held back
   add <project> <path>...      sort files and folders, show where each would
                                go, then copy them: cards and rushes, sounds,
@@ -212,6 +214,9 @@ pub enum Command {
     ListCard {
         folder: PathBuf,
     },
+    ReadClip {
+        file: PathBuf,
+    },
     RefileExports {
         name: String,
     },
@@ -269,7 +274,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 26] = [
+const COMMANDS: [(&str, &[&str]); 27] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -288,6 +293,7 @@ const COMMANDS: [(&str, &[&str]); 26] = [
     ("send-rushes", &["volume"]),
     ("move-card", &["day", "camera", "volume"]),
     ("list-card", &[]),
+    ("read-clip", &[]),
     (
         "add",
         &[
@@ -498,6 +504,9 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
         },
         "list-card" => Command::ListCard {
             folder: needs("the folder of the card")?.into(),
+        },
+        "read-clip" => Command::ReadClip {
+            file: needs("the file of the clip")?.into(),
         },
         "add" => {
             let name = needs(project)?;

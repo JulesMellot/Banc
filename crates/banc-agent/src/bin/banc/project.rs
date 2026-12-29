@@ -642,6 +642,14 @@ pub fn list_card(folder: &Path) -> anyhow::Result<Exit> {
     Ok(Exit::Good)
 }
 
+pub fn read_clip(file: &Path) -> anyhow::Result<Exit> {
+    // The reader of facts says nothing of a file that it cannot open.
+    std::fs::File::open(file).with_context(|| format!("reading {}", file.display()))?;
+    let facts = banc_agent::project::facts::read(file);
+    out::line(&serde_json::to_string_pretty(&facts)?)?;
+    Ok(Exit::Good)
+}
+
 fn destination_text(destination: &Destination) -> String {
     if destination.again {
         format!(

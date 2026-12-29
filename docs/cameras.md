@@ -36,6 +36,34 @@ Nothing else of the card changes place. These stay where the camera put them, an
 
 The report of the card says where each file came from, so the card is still checked file by file, and copying it again works. The index that a camera writes on its card (`MEDIAPRO.XML`) still names the old place of the proxies.
 
+## What the camera wrote in its clips
+
+`banc_agent::project::facts` reads it, into the type `banc_proto::clip::ClipFacts`. It opens the first and the last pieces of a clip, and the document beside it, never the whole clip: 8 MB at most, whatever the file says of its own sizes. A clip that is damaged, or made to break its reader, only loses its facts. The copy never waits for them, and "Vous pouvez la formater" depends on none of them.
+
+- **A fact that is missing is not shown, and never guessed.** The settings are those of the first image.
+- **The position of the shoot (GPS) and the serial numbers are never kept.** The type has no field for them, and the readers do not open them.
+- Every reader was written from public documents and open source readers, and tried on files made for the tests. **No clip of any of these cameras was seen by us.** `banc read-clip <file>` prints what Banc reads in a clip: that is how to check a family.
+
+| Family | Read in | What it gives | Not confirmed, or left out |
+|---|---|---|---|
+| Any QuickTime or MP4 | the tables of the movie, the timecode track | size, codec, rate, length, start timecode | A clip whose recording was cut has no table, and gives nothing. |
+| Blackmagic RAW | the keys of the movie, the first image | camera, reel, clip, scene, take, good take, date, lens, focal length, iris, ISO, white balance and tint, shutter, ND, sensor rate, compression, gamma, gamut, LUT | The ProRes `.mov` of these cameras: the same keys are read, if they are there. The `.sidecar` is not read. |
+| Sony MP4 and MXF | the XML in the clip or beside it (`C0001M01.XML`), the metadata of the first image (RDD 18) | camera, lens, date, start timecode, sensor rate, gamma, gamut, ISO, white balance, shutter, iris, focal length, ND | When the ISO and the exposure index differ, the ISO is given. X-OCN (VENICE): the picture may be missing. |
+| Canon MP4 and Cinema RAW Light | the boxes of Canon in the movie | camera, scene, take, reel, log curve, and the Exif settings when they are there | The settings of each image of an XF-AVC S are left out. |
+| Canon XF-AVC (MXF) | the header, the packs of the first image | size, rate, length, timecode, ISO, white balance, shutter, iris, focal length | No public description of the `.XML` beside the clips: scene and take are not read. The ND is a number whose unit we do not know. |
+| Panasonic Lumix | the block of the maker in the movie | camera, and the Exif settings when they are there | V-Log and the lens of the recent models. |
+| Panasonic P2 | `CLIP/*.XML` | camera, name of the clip, scene, take, date, timecode, rate, length | The settings of the image. |
+| ARRI MXF | the frame header of an ALEXA Mini and Mini LF, the documents and the first image of an ALEXA 35 | camera, lens, reel, clip, ISO, white balance and tint, shutter, iris, focal length, ND, sensor rate | Scene, take and LUT. The ProRes `.mov` of the older ALEXA: only what any QuickTime gives. ARRIRAW in single images: nothing. |
+| RED `.R3D` | the header, the end of the file | camera, reel, clip, scene, take, date, timecode, size, rate, length, ISO, white balance and tint, shutter, iris, focal length, lens, ND, gamma, gamut, LUT, compression | The timecode is the one of the day, not the one that runs with the camera. The clips of a RED ONE: size and rate only. The `.RMD` is not read. |
+| Nikon `.MOV`, `.MP4`, `.NEV` | the block of the maker in the movie | camera, lens, date, shutter, iris, ISO, focal length | The codec of a `.NEV`. The `.R3D` of the ZR is read like one of RED, which nobody checked. |
+| GoPro | the keys in the movie | camera | The settings. |
+| Phones | the keys of the movie | maker, model, lens, date | |
+| DJI, Insta360, AVCHD | the tables of the movie, for the MP4 | what any MP4 gives | An `.MTS` gives nothing. |
+
+### Adding a reader
+
+One file per form of clip in `crates/banc-agent/src/project/facts/`, read through `Source`, which bounds what it costs. Give it a sample made in the test, not a real clip, and add it to `samples` in `tests.rs`: that one is cut at each byte, then damaged thousands of times. Say above where it comes from.
+
 ## Adding a camera
 
 1. With the card plugged in: `banc list-card /Volumes/CARD > samples/<id>.txt`. It prints the names, sizes and dates, and reads no content.
@@ -69,6 +97,15 @@ Say in `source` where the rule comes from, and in `unconfirmed` what nobody has 
 - **Phone**: Common names of phones.
 - **AVCHD**: The folders of the AVCHD format.
 - **Any camera with reels**: The usual form of a reel: a letter, three digits, then a clip.
+
+What the clips hold:
+
+- [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) (MIT or Apache 2.0), whose authors checked it on real clips: Blackmagic RAW, RDD 18 of Sony, ARRI, Canon, RED, Nikon.
+- [ExifTool](https://exiftool.org/TagNames/): RED, Nikon (NCTG), Panasonic (PANA), keys of Apple and Android.
+- [The keys that the SDK of Blackmagic RAW prints](https://github.com/SMPTE/ris-osvp-metadata-camdkit), published by SMPTE in `bmd/metadata.txt`.
+- [FFmpeg](https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/mxf.c): sets and codecs of MXF.
+- [MediaInfo](https://github.com/MediaArea/MediaInfoLib/blob/master/Source/MediaInfo/Multiple/File_P2_Clip.cpp): the XML of P2.
+- [CommandPost](https://github.com/CommandPost/CommandPost/blob/develop/src/plugins/finalcutpro/toolbox/sonytimecode/init.lua) and [FilmCan](https://github.com/qtld88/FilmCan): the XML of Sony and its timecode.
 
 Pages read on 2026-12-29:
 

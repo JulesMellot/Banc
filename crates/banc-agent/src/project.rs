@@ -42,6 +42,7 @@ pub mod bring;
 pub mod cameras;
 pub mod consolidate;
 pub mod existing;
+pub mod facts;
 pub mod free;
 pub mod hand_over;
 pub mod importable;

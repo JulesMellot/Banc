@@ -77,6 +77,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
             camera,
         } => project::move_card(options, &name, &card, (day, &camera)),
         Command::ListCard { folder } => project::list_card(&folder),
+        Command::ReadClip { file } => project::read_clip(&file),
         Command::SendRushes { name } => project::send_rushes(options, &name),
         Command::Keep { name, keep } => project::keep(options, &name, keep),
         Command::Free { name } => project::free(options, &name),
