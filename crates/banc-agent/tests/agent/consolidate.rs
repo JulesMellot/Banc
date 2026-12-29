@@ -2,7 +2,7 @@
 //! server and two workstations. The sources stay as they were in every test.
 
 use banc_agent::project::consolidate::{
-    consolidate, Delay, Found, Item, Options as Limits, Outcome, Skip,
+    consolidate, Delay, Found, Item, Options as Limits, Outcome, Render, Skip,
 };
 
 use super::*;
@@ -36,7 +36,7 @@ impl Studio {
         let item = |path: &&str| Item {
             path: (*path).to_owned(),
             agreed: false,
-            timeline: None,
+            render: Render::default(),
             folder: None,
         };
         let items: Vec<_> = paths.iter().map(item).collect();
@@ -180,7 +180,7 @@ async fn what_must_wait_or_stay_is_not_copied() {
     let item = |path: &str, agreed| Item {
         path: path.to_owned(),
         agreed,
-        timeline: None,
+        render: Render::default(),
         folder: None,
     };
     let options = Limits {
@@ -225,7 +225,7 @@ async fn nothing_is_copied_while_something_else_works_on_the_project() {
     let items = [Item {
         path,
         agreed: false,
-        timeline: None,
+        render: Render::default(),
         folder: None,
     }];
     for (file, code) in [

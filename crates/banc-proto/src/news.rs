@@ -72,6 +72,16 @@ pub enum Event {
     /// A person renders a timeline in which the drawings of a review show.
     /// Only said by the workstation that renders.
     ReviewShown { project: String, timeline: String },
+    /// A person renders a timeline that uses the proxies of a camera, whose
+    /// originals did not come. Only said by the workstation that renders.
+    RenderOnProxies {
+        project: String,
+        timeline: String,
+        count: u32,
+    },
+    /// A timeline was not as before once a clip had its original. Only said by
+    /// the workstation that did it.
+    OriginalsStopped { project: String },
     /// From a newer server.
     #[serde(other)]
     Unknown,
@@ -171,6 +181,8 @@ impl Event {
             Self::CardSafe { .. } => "notice.card_safe",
             Self::Comments { .. } => "notice.comments",
             Self::ReviewShown { .. } => "notice.review_shown",
+            Self::RenderOnProxies { .. } => "notice.render_on_proxies",
+            Self::OriginalsStopped { .. } => "notice.originals_stopped",
             Self::Unknown => return None,
         })
     }
@@ -245,6 +257,19 @@ impl Event {
                     ("count", &count.to_string()),
                 ],
             ),
+            Self::RenderOnProxies {
+                project,
+                timeline,
+                count,
+            } => fill(
+                &pattern,
+                &[
+                    ("project", &clean(project)),
+                    ("timeline", &clean(timeline)),
+                    ("count", &count.to_string()),
+                ],
+            ),
+            Self::OriginalsStopped { project } => fill(&pattern, &[("project", &clean(project))]),
             Self::Unknown => return None,
         };
         Some(Notice {
@@ -315,6 +340,14 @@ pub const KEYS: &[&str] = &[
     "notice.review_shown.text",
     "notice.review_shown.one",
     "notice.review_shown.many",
+    "notice.render_on_proxies",
+    "notice.render_on_proxies.text",
+    "notice.render_on_proxies.one",
+    "notice.render_on_proxies.many",
+    "notice.originals_stopped",
+    "notice.originals_stopped.text",
+    "notice.originals_stopped.one",
+    "notice.originals_stopped.many",
     "queue.failed",
 ];
 

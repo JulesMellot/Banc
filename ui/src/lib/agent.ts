@@ -844,7 +844,9 @@ export interface RushesState {
   stopping: boolean;
   /** Files are being put in bins, by a program of its own too. */
   importing: boolean;
-  /** A person stopped that. */
+  /** Clips on their proxies get their originals. Absent: an older helper. */
+  linking?: boolean;
+  /** A person stopped one of the two. */
   paused: boolean;
   /** The last import. */
   import: RushesImport | null;
@@ -869,7 +871,25 @@ export interface RushesImport {
   unread: ClipListing;
   /** Folders whose rushes are only on other machines. */
   elsewhere: string[];
+  /** Absent: written by an older helper. */
+  links?: OriginalLinks;
   end: { how: 'done' | 'stopped' } | { how: 'waiting'; reason: string; detail: string[] } | null;
+}
+
+/** The clips on their proxies, whose originals come later. */
+export interface OriginalLinks {
+  /** Clips, while it runs. */
+  total: number;
+  tried: number;
+  linked: number;
+  /** Originals that are not here. */
+  waiting: number;
+  /** By reason: the originals that are here, and stay out. */
+  kept: Partial<Record<string, ClipListing>>;
+  /** Graded on the picture of the proxy. */
+  graded: ClipListing;
+  /** A timeline was not as before: Banc links nothing else. */
+  stopped: boolean;
 }
 
 export interface ProxyRun {
@@ -900,7 +920,7 @@ export interface ProxyPlan {
 export type RushesAnswer =
   RushesState | ProxyPlan | { state: 'blocked'; reason: string; detail: string[] };
 
-export type RushesStep = 'import' | 'plan' | 'render' | 'stop' | 'resume';
+export type RushesStep = 'import' | 'link' | 'plan' | 'render' | 'stop' | 'resume';
 
 /** Why nothing goes on with the rushes, in words. */
 export function rushesBlock(reason: string, detail: string[] = []): Message {

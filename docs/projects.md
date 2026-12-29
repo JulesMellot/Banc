@@ -454,6 +454,8 @@ Someone renders in Resolve, to any folder. When the render ends, Banc copies the
 | Output in a `Proxy` folder of the Banc volume | Ignored: proxies [have their own path](ingest.md#into-resolve). It still pauses the uploads |
 | A job that Banc added for its proxies, known by the name of its timeline | Ignored, even the one that never starts and holds the settings of the person, with their folder |
 
+**From proxies.** A timeline can use clips [still on their proxies](ingest.md#clips-on-their-proxies), and Resolve renders them without a word. Banc counts them when the render starts, tells the person by a notification, soon enough to stop it, and publishes the count with the export (`project_file_revisions.on_proxies`). **Exports** shows it, in the window and in the web admin.
+
 Resolve names one file per job. Banc finds the others in the same folder: same extension, or sound, written since the start of the render, and not the file of another job. A file that another program writes there meanwhile makes it "several": it is listed, and a person copies it. To publish what Banc leaves, put it in `05_EXPORTS/` by hand.
 
 **Resolve closed right after a render.** If the end was seen, the file goes at once. If not, its file waits, and the queue tells at the next opening of the project.
@@ -648,6 +650,7 @@ The server looks at every content of the project: current files, old revisions, 
 | A content that a workstation has and the depot does not | Wait. The page names the files |
 | A current file that no machine has | Find it, or retire it first |
 | An old revision, a retired file or a version that no machine has | The admin ticks that the archive goes without it |
+| Clips [still on their proxies](ingest.md#clips-on-their-proxies) in Resolve | The admin ticks that the archive goes with them as they are. One more than what they read: asked again |
 | A render of the project in progress | Wait, or cancel it |
 | Someone has it open in Resolve | Wait until they close it |
 | Renders in the queue | [Cancelled](render-queue.md#when-something-goes-wrong) with the archive. The page says how many |

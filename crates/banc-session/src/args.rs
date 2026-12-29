@@ -36,8 +36,8 @@ Usage: banc-session [options]
        banc-session review [--export <n>] [--start <timecode> | --start timeline]
                            [--add] [--timeline <id>] [options] <name>
        banc-session review --remove [--timeline <id>] [options] <name>
-       banc-session rushes [--import | --automatic | --plan | --render |
-                         --stop | --resume]
+       banc-session rushes [--import | --automatic | --link | --plan |
+                         --render | --stop | --resume]
                          [options] <name>
        banc-session versions [--before <n>] [options] <name>
        banc-session versions --publish [--comment <text>] [options] <name>
@@ -102,7 +102,9 @@ timeline is open.
 rushes says what became of the rushes of a project in DaVinci Resolve, as a JSON
 state. --import adds the files of the open project that no one has imported to
 bins like its folders, and tries again what failed. --automatic does it when
-nobody asked, unless a person stopped it.
+nobody asked, unless a person stopped it. Both give the clips made from the
+proxies of a camera their originals. --link does it even if the framing of a
+timeline may change, or if Banc stopped because a timeline did.
 --plan says which proxies are missing, and changes nothing that a person made.
 --render makes them, one after the other: it prints its state, then works until
 the end, and Resolve cannot be used meanwhile. --stop ends it, or the import. --resume allows
@@ -315,6 +317,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
                 rushes = match option {
                     "import" => rushes::Step::Import,
                     "automatic" => rushes::Step::Automatic,
+                    "link" => rushes::Step::Link,
                     "plan" => rushes::Step::Plan,
                     "render" => rushes::Step::Render,
                     "stop" => rushes::Step::Stop,
@@ -763,6 +766,7 @@ mod tests {
             (&["rushes", "Film"][..], Step::Look),
             (&["rushes", "--import", "--", "Film"], Step::Import),
             (&["rushes", "--automatic", "Film"], Step::Automatic),
+            (&["rushes", "--link", "Film"], Step::Link),
             (&["rushes", "--plan", "Film"], Step::Plan),
             (&["rushes", "--render", "Film"], Step::Render),
             (&["rushes", "--stop", "Film"], Step::Stop),

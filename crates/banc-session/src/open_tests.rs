@@ -184,6 +184,7 @@ impl Fake {
             archived_at: None,
             erased: false,
             layout: Default::default(),
+            on_proxies: 0,
         }
     }
 

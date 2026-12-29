@@ -15,18 +15,21 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use banc_platform::volume::{UNIX_PATH, WINDOWS_PATH};
+use banc_proto::news::Event;
 use banc_proto::project::INDEX;
 use banc_resolve::bridge::Project;
 use banc_resolve::rushes::{Folder, ImportRushes, Importing, RushesImported};
 
+use super::link::{Kept, Links, Order};
 use super::*;
 use crate::consolidation::{folder_of, spacing};
 use crate::existing::{self, Claim};
+use crate::notify::Teller;
 
 /// Resolve answers nobody while it reads files.
-const SECONDS_PER_CALL: u64 = 10;
+pub(super) const SECONDS_PER_CALL: u64 = 10;
 /// Calls in a row that bring nothing, before trying again later.
-const VAIN_CALLS: u32 = 3;
+pub(super) const VAIN_CALLS: u32 = 3;
 /// Folders that cameras fill with their own small copies of the clips.
 const SMALL_COPIES: [&str; 2] = ["sub", "thmbnl"];
 /// What a person expects to see in Resolve. The rest is not worth a word.
@@ -44,6 +47,20 @@ pub struct Importable {
     pub elsewhere: Vec<String>,
     /// Something has to settle first.
     pub waiting: bool,
+    /// The clips on their proxies, for the whole team. An older agent knows
+    /// none.
+    #[serde(default)]
+    pub links: Vec<Link>,
+}
+
+/// A clip that was made from a proxy, and that waits for its original.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Link {
+    pub proxy: String,
+    /// The original, if it is here as the team has it.
+    pub original: Option<String>,
+    /// Seconds since the clip was made.
+    pub age: u32,
 }
 
 /// A folder of the project that goes into one bin.
@@ -75,6 +92,8 @@ pub struct Import {
     pub unread: Names,
     /// See [`Importable::elsewhere`].
     pub elsewhere: Vec<String>,
+    /// The clips on their proxies.
+    pub links: Links,
     /// `None` while a program works, or if it was cut.
     pub end: Option<Ended>,
 }
@@ -104,7 +123,7 @@ impl Ended {
 impl Import {
     /// Not one of an older version of Banc, which wrote no end.
     pub(super) fn is_begun(&self) -> bool {
-        self.end.is_none() && self.total > 0
+        self.end.is_none() && (self.total > 0 || self.links.total > 0)
     }
 }
 
@@ -112,10 +131,45 @@ impl Import {
 /// into Resolve. Another one may.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-struct Tried {
+pub(super) struct Tried {
     /// Of Resolve: another one is given its chance.
-    version: String,
-    files: BTreeSet<String>,
+    pub(super) version: String,
+    pub(super) files: BTreeSet<String>,
+    /// The clips that stay on these proxies.
+    pub(super) links: BTreeMap<String, Kept>,
+    /// A timeline was not as before once a clip had its original: no other
+    /// clip gets its own.
+    pub(super) stopped: bool,
+    /// The person was told that it is.
+    pub(super) told: bool,
+}
+
+impl Tried {
+    fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.links.is_empty() && !self.stopped
+    }
+
+    /// For another version of Resolve. One that was not known when the links
+    /// stopped may be the same.
+    fn renewed(self, version: &str) -> Self {
+        let stopped = self.stopped && self.version.is_empty();
+        Self {
+            version: version.to_owned(),
+            stopped,
+            told: stopped && self.told,
+            ..Self::default()
+        }
+    }
+}
+
+/// Who wants the files in Resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wish {
+    /// Nobody asked, and nobody reads the answer.
+    Automatic,
+    Import,
+    /// The originals too, whatever becomes of the framing.
+    Link,
 }
 
 impl Shelf {
@@ -123,11 +177,11 @@ impl Shelf {
         self.dir.join("tried.json")
     }
 
-    fn tried(&self) -> Tried {
+    pub(super) fn tried(&self) -> Tried {
         read_json(&self.tried_file())
     }
 
-    fn save_tried(&self, tried: &Tried) -> io::Result<()> {
+    pub(super) fn save_tried(&self, tried: &Tried) -> io::Result<()> {
         if !self.dir.is_dir() {
             return Err(io::ErrorKind::NotFound.into());
         }
@@ -144,9 +198,21 @@ fn is_expected(path: &str) -> bool {
     EXPECTED.contains(&extension) && !names.any(|name| SMALL_COPIES.contains(&name))
 }
 
+/// A path of the project, on this disk.
+pub(super) fn at(local: &Path, path: &str) -> PathBuf {
+    let names = path.split('/').filter(|name| !name.is_empty());
+    names.fold(local.to_owned(), |at, name| at.join(name))
+}
+
 /// Takes what a call settled out of the work. Says how many files.
 fn settle(folders: &mut Vec<Folder>, done: &RushesImported) -> usize {
-    let lists = [&done.there, &done.refused, &done.unread, &done.apart];
+    let lists = [
+        &done.there,
+        &done.proxied,
+        &done.refused,
+        &done.unread,
+        &done.apart,
+    ];
     let settled: BTreeSet<_> = lists.into_iter().flatten().collect();
     let count = |folders: &[Folder]| folders.iter().map(|one| one.fresh.len()).sum::<usize>();
     let before = count(folders);
@@ -159,18 +225,13 @@ fn settle(folders: &mut Vec<Folder>, done: &RushesImported) -> usize {
 }
 
 impl Scene<'_> {
-    /// `automatic`: nobody asked, and nobody reads the answer.
-    pub(super) fn import(
-        &mut self,
-        desk: &mut dyn Desk,
-        automatic: bool,
-    ) -> Result<Answer, Answer> {
-        if automatic && self.shelf.load().paused {
+    pub(super) fn import(&mut self, desk: &mut dyn Desk, wish: Wish) -> Result<Answer, Answer> {
+        if wish == Wish::Automatic && self.shelf.load().paused {
             return Ok(self.known(false));
         }
         let result = self
             .clean(desk, false)
-            .and_then(|_| self.take_turn(desk, automatic));
+            .and_then(|_| self.take_turn(desk, wish));
         let (end, answer) = match result {
             Ok(end) => (end, None),
             Err(Answer::Blocked { reason, detail }) => {
@@ -192,6 +253,13 @@ impl Scene<'_> {
         }
         // Of this one only.
         (import.total, import.done) = (0, 0);
+        if import.links.total > 0 {
+            (import.links.total, import.links.tried) = (0, 0);
+            let number = import.links.linked as i64;
+            if number > 0 {
+                tracing::info!(name: "originals_linked", number, "{number} clips on their proxies got their originals");
+            }
+        }
         state.import = Some(import);
         self.save(&state)?;
         let _ = fs::remove_file(self.shelf.stop_file());
@@ -199,42 +267,49 @@ impl Scene<'_> {
     }
 
     /// One machine at a time adds to the Media Pool, which is shared.
-    fn take_turn(&mut self, desk: &mut dyn Desk, automatic: bool) -> Result<Ended, Answer> {
+    fn take_turn(&mut self, desk: &mut dyn Desk, wish: Wish) -> Result<Ended, Answer> {
         let _ = fs::remove_file(self.shelf.stop_file());
-        if !automatic {
-            let mut state = self.shelf.load();
-            state.paused = false;
-            if let Some(import) = &mut state.import {
-                (import.refused, import.unread) = Default::default();
-            }
-            self.save(&state)?;
-            let tried = self.shelf.tried();
-            if !tried.files.is_empty() {
-                let files = BTreeSet::new();
-                let version = tried.version;
-                let saved = self.shelf.save_tried(&Tried { version, files });
-                saved.map_err(|_| error("project_disk"))?;
-            }
+        if wish != Wish::Automatic {
+            self.forgive(wish)?;
         }
         let number = desk.number(self.name).map_err(|code| error(&code))?;
         hold(desk, number)?;
-        let end = self.bring(desk, number, automatic);
+        let end = self.bring(desk, number, wish);
         // It would end by itself.
         let _ = desk.turn(number, false);
         end
     }
 
-    fn bring(
-        &mut self,
-        desk: &mut dyn Desk,
-        number: i64,
-        automatic: bool,
-    ) -> Result<Ended, Answer> {
+    /// A person asks: what failed is tried again.
+    fn forgive(&self, wish: Wish) -> Result<(), Answer> {
+        let mut state = self.shelf.load();
+        state.paused = false;
+        if let Some(import) = &mut state.import {
+            (import.refused, import.unread) = Default::default();
+            import.links.graded = Names::default();
+        }
+        self.save(&state)?;
+        let tried = self.shelf.tried();
+        if tried.is_empty() {
+            return Ok(());
+        }
+        // What may damage a timeline takes a click of its own.
+        let stopped = tried.stopped && wish != Wish::Link;
+        let saved = self.shelf.save_tried(&Tried {
+            version: tried.version,
+            stopped,
+            told: stopped && tried.told,
+            ..Tried::default()
+        });
+        saved.map_err(|_| error("project_disk"))
+    }
+
+    fn bring(&mut self, desk: &mut dyn Desk, number: i64, wish: Wish) -> Result<Ended, Answer> {
         let found = desk
             .importable(self.volume, self.name)
             .map_err(|code| error(&code))?;
         let mut tried = self.shelf.tried();
-        let mut order = self.order(found.units, &tried, automatic);
+        let mut order = self.order(found.units, &tried, wish);
         let mut state = self.shelf.load();
         let mut import = state.import.take().unwrap_or_default();
         import.elsewhere = found.elsewhere;
@@ -246,6 +321,7 @@ impl Scene<'_> {
                 refused: import.refused,
                 unread: import.unread,
                 elsewhere: import.elsewhere,
+                links: import.links,
                 ..Import::default()
             };
         }
@@ -286,8 +362,8 @@ impl Scene<'_> {
             state.import = Some(import.clone());
             self.save(&state)?;
             // Without it, the next look finds them in the Media Pool.
-            desk.note(number, &done.there)
-                .map_err(|code| error(&code))?;
+            let there = [done.there, done.proxied].concat();
+            desk.note(number, &there).map_err(|code| error(&code))?;
             let failed = [done.refused, done.unread, done.apart]
                 .into_iter()
                 .flatten();
@@ -305,6 +381,15 @@ impl Scene<'_> {
         }
         state.import = Some(import);
         self.save(&state)?;
+        let links = Order {
+            number,
+            links: &found.links,
+            by_person: wish != Wish::Automatic,
+            agreed: wish == Wish::Link,
+        };
+        if !self.link(desk, &links, &mut state)? {
+            return Ok(Ended::Stopped);
+        }
         Ok(if !later.is_empty() {
             let reason = "bins_held".to_owned();
             Ended::Waiting {
@@ -318,16 +403,12 @@ impl Scene<'_> {
         })
     }
 
-    fn order(&self, units: Vec<Unit>, tried: &Tried, automatic: bool) -> ImportRushes {
+    fn order(&self, units: Vec<Unit>, tried: &Tried, wish: Wish) -> ImportRushes {
         let local = self.volume.join(self.name);
-        let at = |path: &str| {
-            let names = path.split('/').filter(|name| !name.is_empty());
-            names.fold(local.clone(), |at, name| at.join(name))
-        };
         let folder = |mut unit: Unit| {
             unit.fresh.retain(|path| !tried.files.contains(path));
             Folder {
-                folder: at(&unit.folder),
+                folder: at(&local, &unit.folder),
                 deep: unit.deep,
                 bins: unit.bins,
                 files: unit.files,
@@ -343,13 +424,13 @@ impl Scene<'_> {
                 format!("{WINDOWS_PATH}{}", self.name),
             ],
             folders: folders.filter(|one| !one.fresh.is_empty()).collect(),
-            quiet: automatic,
+            quiet: wish == Wish::Automatic,
             seconds: SECONDS_PER_CALL,
         }
     }
 }
 
-fn hold(desk: &mut dyn Desk, number: i64) -> Result<(), Answer> {
+pub(super) fn hold(desk: &mut dyn Desk, number: i64) -> Result<(), Answer> {
     match desk.turn(number, true).map_err(|code| error(&code))? {
         None => Ok(()),
         Some(by) => Err(Answer::Blocked {
@@ -399,11 +480,37 @@ pub struct Importer {
     tries: u32,
     not_before: i64,
     running: Option<Child>,
+    teller: Option<Teller>,
 }
 
 type Mark = (Option<SystemTime>, u64);
 
 impl Importer {
+    pub fn telling(teller: Teller) -> Self {
+        Self {
+            teller: Some(teller),
+            ..Self::default()
+        }
+    }
+
+    /// Says once that no other clip gets its original. Written before it is
+    /// told.
+    fn tell_stop(&self, shelf: &Shelf, name: &str, tried: &mut Tried) {
+        let teller = self.teller.as_ref();
+        let Some(teller) = teller.filter(|_| tried.stopped && !tried.told) else {
+            return;
+        };
+        let Ok(Some(_lock)) = shelf.lock() else {
+            return;
+        };
+        *tried = shelf.tried();
+        let is_new = tried.stopped && !std::mem::replace(&mut tried.told, true);
+        if is_new && shelf.save_tried(tried).is_ok() {
+            let project = name.to_owned();
+            teller.tell(Event::OriginalsStopped { project });
+        }
+    }
+
     pub fn look(
         &mut self,
         volume: &Path,
@@ -425,8 +532,9 @@ impl Importer {
         let shelf = Shelf::of(folder);
         let index = fs::metadata(folder.join(LOCAL_DIR).join(INDEX)).ok();
         let mark = index.map(|file| (file.modified().ok(), file.len()));
-        let tried = shelf.tried();
-        let is_new = !tried.files.is_empty() && tried.version != moment.version;
+        let mut tried = shelf.tried();
+        self.tell_stop(&shelf, name, &mut tried);
+        let is_new = !tried.is_empty() && tried.version != moment.version;
         let changed = is_new || self.last.as_ref() != Some(&(folder.clone(), mark));
         let state = shelf.load();
         let end = state.import.as_ref().and_then(|import| import.end.as_ref());
@@ -441,9 +549,7 @@ impl Importer {
             return;
         }
         if is_new {
-            let version = moment.version.to_owned();
-            let files = BTreeSet::new();
-            let _ = shelf.save_tried(&Tried { version, files });
+            let _ = shelf.save_tried(&tried.renewed(moment.version));
         }
         self.tries = if changed { 0 } else { self.tries + 1 };
         self.not_before = moment.now + spacing(self.tries);

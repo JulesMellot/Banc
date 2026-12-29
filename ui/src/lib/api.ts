@@ -519,6 +519,9 @@ export interface Project {
   files: number;
   bytes: number;
   at_depot: number;
+  /** Clips in Resolve that wait for their originals. Absent: none, or an older
+   * server. */
+  on_proxies?: number;
   created_at: number;
   /** Put away by an admin: read only. Older servers never say it. */
   archived_at?: number | null;
@@ -552,6 +555,8 @@ export interface FileSummary {
   change: number;
   /** The timeline it was rendered from. An older server does not know it. */
   timeline?: string | null;
+  /** How many clips of it were on their proxies. Without it, nobody knows. */
+  on_proxies?: number | null;
 }
 
 /** The class of a file follows from its folder. */

@@ -70,6 +70,8 @@ pub struct Standing {
     /// Who has the project open in Resolve.
     pub open: Vec<String>,
     pub version: Final,
+    /// Clips that still use their proxies: the final version has them so.
+    pub on_proxies: u64,
     /// Renders that wait: archiving cancels them.
     pub queued: u64,
     /// Workstations that hold files of the project and are off: they may
@@ -85,6 +87,8 @@ pub struct Agreed {
     pub lost: u64,
     /// The last version may not be the project as it is in Resolve.
     pub without_version: bool,
+    /// This many clips stay on their proxies.
+    pub on_proxies: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +121,10 @@ pub fn may_archive(standing: &Standing, agreed: Agreed) -> Result<(), Refused> {
         return Err(Refused::Blocked);
     }
     let unsure = matches!(standing.version, Final::Unsure { .. });
-    if standing.lost.files > agreed.lost || (unsure && !agreed.without_version) {
+    if standing.lost.files > agreed.lost
+        || (unsure && !agreed.without_version)
+        || standing.on_proxies > agreed.on_proxies
+    {
         return Err(Refused::NotAgreed);
     }
     Ok(())
@@ -145,6 +152,7 @@ mod tests {
             rendering: 0,
             open: Vec::new(),
             version: Final::NotNeeded,
+            on_proxies: 0,
             queued: 3,
             away: vec!["Mac of Paul".to_owned()],
         }
@@ -176,6 +184,7 @@ mod tests {
         let all = Agreed {
             lost: u64::MAX,
             without_version: true,
+            on_proxies: u64::MAX,
         };
         let blocks: [fn(&mut Standing); 4] = [
             |s| s.waiting.files = 1,
@@ -201,10 +210,21 @@ mod tests {
                 Agreed {
                     lost,
                     without_version,
+                    on_proxies: 0,
                 },
             )
         };
         assert_eq!(agreed(2, true), Ok(()));
+        // One more clip on its proxy than what they read.
+        let mut small = ready();
+        small.on_proxies = 3;
+        for (on_proxies, may) in [(3, Ok(())), (2, Err(Refused::NotAgreed))] {
+            let agreed = Agreed {
+                on_proxies,
+                ..Agreed::default()
+            };
+            assert_eq!(may_archive(&small, agreed), may);
+        }
         for (lost, without_version) in [(1, true), (2, false), (0, false)] {
             assert_eq!(agreed(lost, without_version), Err(Refused::NotAgreed));
         }

@@ -26,6 +26,8 @@ export interface ArchiveStanding {
     | { state: 'not_needed' }
     | { state: 'matches'; number: number; published_at: number }
     | { state: 'unsure'; last: { number: number; published_at: number } | null };
+  /** Clips made from proxies, whose originals Resolve never got. */
+  on_proxies: number;
   /** Renders that archiving cancels. */
   queued: number;
   /** Workstations that are off and hold files of the project. */
@@ -36,6 +38,7 @@ export interface ArchiveStanding {
 export interface Agreed {
   lost: boolean;
   without_version: boolean;
+  on_proxies: boolean;
 }
 
 /** The same, as the server reads it. */
@@ -43,12 +46,15 @@ export interface Agreement {
   /** How many old contents were announced as lost: with one more, it refuses. */
   lost: number;
   without_version: boolean;
+  /** The same, of the clips on their proxies. */
+  on_proxies: number;
 }
 
 export function agreement(standing: ArchiveStanding, agreed: Agreed): Agreement {
   return {
     lost: agreed.lost ? standing.lost.files : 0,
     without_version: agreed.without_version,
+    on_proxies: agreed.on_proxies ? standing.on_proxies : 0,
   };
 }
 
@@ -102,6 +108,10 @@ export function toAgree(standing: ArchiveStanding): { what: keyof Agreed; note: 
         ? { key: 'archive.version_unsure', values: { number: last.number }, names: [] }
         : { key: 'archive.version_none', names: [] },
     });
+  }
+  if (standing.on_proxies > 0) {
+    const values = { n: standing.on_proxies };
+    asked.push({ what: 'on_proxies', note: { key: 'archive.on_proxies', values, names: [] } });
   }
   return asked;
 }

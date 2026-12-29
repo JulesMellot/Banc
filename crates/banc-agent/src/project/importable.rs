@@ -4,13 +4,18 @@
 //!
 //! A clip that Resolve would read wrong is worse than a clip that comes later:
 //! a card or an image sequence that is not whole stays out. Only looks.
+//!
+//! A proxy whose original is on no machine that could import it becomes the
+//! clip, one by one: on a shoot, the originals come days later. That clip
+//! gets its original as soon as one is here ([`Link`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use banc_blobs::Hash;
 use banc_proto::folders::Layout;
-use banc_proto::project::{self, Class, Project, Reply};
+use banc_proto::project::{self, Class, Project, ProxyClip, Reply};
+use banc_proto::proxies::{key_of_original, key_of_proxy};
 use banc_proto::review::is_picture;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +56,19 @@ pub struct Importable {
     pub elsewhere: Vec<String>,
     /// Something has to settle first: look again in a few minutes.
     pub waiting: bool,
+    /// The clips on their proxies, for the whole team.
+    #[serde(default)]
+    pub links: Vec<Link>,
+}
+
+/// A clip that was made from a proxy, and that waits for its original.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    pub proxy: String,
+    /// The original, if it is here as the team has it.
+    pub original: Option<String>,
+    /// Seconds since the clip was made.
+    pub age: u32,
 }
 
 /// A file of the team that Resolve may have.
@@ -76,6 +94,7 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
     let mut index = Index::of(project, &root)?;
     // Before the list: what is published meanwhile waits for the next look.
     let fresh = fresh(socket, project.id).await?;
+    let proxies = proxies(socket, project.id).await;
     index.refresh(socket, project.id).await?;
     if ingest::is_copying(&root)? {
         return Ok(Importable {
@@ -87,7 +106,7 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
     let verified = ingest::copied(&root);
     let team = index.team.iter().filter(|(path, remote)| {
         !remote.retired
-            && !matches!(project.layout.class_of(path), Class::Export | Class::Proxy)
+            && project.layout.class_of(path) != Class::Export
             // They come with their timeline, and only there.
             && !is_picture(path)
     });
@@ -104,11 +123,26 @@ pub async fn look(socket: &Path, volume: &Path, project: &Project) -> Result<Imp
         };
         (path.as_str(), candidate)
     });
-    Ok(sort(
-        &candidates.collect(),
-        &ingest::reported(&root, &index),
-        project.layout,
-    ))
+    let layout = project.layout;
+    let is_proxy = |path: &str| layout.class_of(path) == Class::Proxy;
+    let (small, files): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        candidates.partition(|(path, _)| is_proxy(path));
+    let reports = ingest::reported(&root, &index);
+    let mut found = sort(&files, &reports, layout);
+    let unpublished = here.keys().filter(|path| !index.team.contains_key(*path));
+    let unpublished = unpublished.filter_map(|path| key_of_original(layout, path));
+    let on_proxies = Proxies {
+        asked: &proxies,
+        here: small
+            .into_iter()
+            .filter(|(_, file)| file.here)
+            .map(|(path, _)| path)
+            .collect(),
+        originals: Originals::of(layout, &files),
+        unpublished: unpublished.collect(),
+    };
+    on_proxies.sort(&reports, layout, &mut found);
+    Ok(found)
 }
 
 /// The proxies that the team has and this workstation has not. Does not ask
@@ -143,6 +177,117 @@ async fn fresh(socket: &Path, project: i64) -> Result<BTreeMap<String, u32>> {
         }
         after = last.position;
         found.extend(files.into_iter().map(|file| (file.path, file.age)));
+    }
+}
+
+/// The proxies that are a clip, or may become one. None from a server that
+/// does not know them: nothing would keep an original from becoming a second
+/// clip.
+async fn proxies(socket: &Path, project: i64) -> Vec<ProxyClip> {
+    let mut found: Vec<ProxyClip> = Vec::new();
+    loop {
+        let after = found.last().map_or(0, |last| last.position);
+        let request = project::Request::ProxyClips { project, after };
+        let Ok(Reply::ProxyClips { proxies }) = ask_server(socket, request).await else {
+            return Vec::new();
+        };
+        if proxies.last().is_none_or(|last| last.position <= after) {
+            return found;
+        }
+        found.extend(proxies);
+    }
+}
+
+/// The originals of the team, by what they share with their proxies.
+struct Originals<'a>(BTreeMap<String, Vec<(&'a str, bool)>>);
+
+impl<'a> Originals<'a> {
+    fn of(layout: Layout, files: &BTreeMap<&'a str, Candidate>) -> Self {
+        let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (path, file) in files {
+            if let Some(key) = key_of_original(layout, path) {
+                found.entry(key).or_default().push((*path, file.here));
+            }
+        }
+        Self(found)
+    }
+
+    fn with(&self, key: &str) -> &[(&'a str, bool)] {
+        self.0.get(key).map_or(&[], Vec::as_slice)
+    }
+}
+
+struct Proxies<'a> {
+    asked: &'a [ProxyClip],
+    /// The proxies of this workstation, as the team has them.
+    here: BTreeSet<&'a str>,
+    originals: Originals<'a>,
+    /// Keys of the originals that are here, and that the team does not have yet.
+    unpublished: BTreeSet<String>,
+}
+
+impl Proxies<'_> {
+    fn sort(&self, reports: &BTreeMap<String, Report>, layout: Layout, found: &mut Importable) {
+        let mut asked: Vec<_> = self.asked.iter().collect();
+        asked.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut taken = BTreeSet::new();
+        let mut units: BTreeMap<&str, Unit> = BTreeMap::new();
+        for proxy in asked {
+            let Some(key) = key_of_proxy(layout, &proxy.path) else {
+                continue;
+            };
+            let originals = self.originals.with(&key);
+            if proxy.clip {
+                // With two of them, nobody knows which one the camera made it from.
+                let original = match originals {
+                    [(path, true)] => Some((*path).to_owned()),
+                    _ => None,
+                };
+                found.links.push(Link {
+                    proxy: proxy.path.clone(),
+                    original,
+                    age: proxy.age,
+                });
+                continue;
+            }
+            let Some((folder, name)) = proxy.path.rsplit_once('/') else {
+                continue;
+            };
+            let beside = folder.rsplit_once('/').map_or("", |(beside, _)| beside);
+            let beside = format!("{beside}/{name}");
+            let (card, _) = unit_of(layout, &beside);
+            if !self.here.contains(&*proxy.path) || reports.get(card) == Some(&Report::Held) {
+                continue;
+            }
+            match originals {
+                // Soon in the catalog, and it comes itself.
+                [] if self.unpublished.contains(&key) => {
+                    found.waiting = true;
+                    continue;
+                }
+                [] => {}
+                // Whoever has it may be about to import it.
+                [(_, false)] if proxy.age < SETTLED => {
+                    found.waiting = true;
+                    continue;
+                }
+                [(_, false)] => {}
+                _ => continue,
+            }
+            if !taken.insert(key) {
+                continue;
+            }
+            let unit = units.entry(folder).or_insert_with(|| Unit {
+                folder: folder.to_owned(),
+                bins: layout.bins(card),
+                deep: false,
+                files: Vec::new(),
+                fresh: Vec::new(),
+            });
+            unit.files.push(proxy.path.clone());
+            unit.fresh.push(proxy.path.clone());
+        }
+        found.units.extend(units.into_values());
     }
 }
 
@@ -452,5 +597,88 @@ mod tests {
         // Copied here: nothing else will come.
         assert_eq!(with(Report::Whole).units.len(), 1);
         assert_eq!(with(Report::Held), Importable::default());
+    }
+
+    const CARD: &str = "01_RUSHES/D01/CAM_A/CARD_01";
+
+    /// `clip` and `age` of the proxy `a.mp4`, and its originals by name.
+    fn of_proxy(clip: bool, age: u32, originals: &[(&str, bool)], report: &[Report]) -> Importable {
+        let proxy = format!("{CARD}/Proxy/a.mp4");
+        let asked = [ProxyClip {
+            path: proxy.clone(),
+            clip,
+            age,
+            position: 1,
+        }];
+        let paths: Vec<_> = originals
+            .iter()
+            .map(|(name, here)| (format!("{CARD}/{name}"), *here))
+            .collect();
+        let files = paths.iter().map(|(path, here)| {
+            let file = if *here { ONCE } else { AWAY };
+            (path.as_str(), file)
+        });
+        let mut found = Importable::default();
+        let proxies = Proxies {
+            asked: &asked,
+            here: BTreeSet::from([proxy.as_str()]),
+            originals: Originals::of(Layout::Numbered, &files.collect()),
+            unpublished: BTreeSet::new(),
+        };
+        let reports = report.iter().map(|one| (CARD.to_owned(), *one)).collect();
+        proxies.sort(&reports, Layout::Numbered, &mut found);
+        found
+    }
+
+    #[test]
+    fn a_proxy_without_its_original_becomes_the_clip() {
+        // On a shoot, at once: the original is not even published.
+        let found = of_proxy(false, 0, &[], &[]);
+        let unit = Unit {
+            folder: format!("{CARD}/Proxy"),
+            bins: CARD.split('/').map(str::to_owned).collect(),
+            deep: false,
+            files: vec![format!("{CARD}/Proxy/a.mp4")],
+            fresh: vec![format!("{CARD}/Proxy/a.mp4")],
+        };
+        assert_eq!(found.units, [unit]);
+        // What is only beside a clip is no original.
+        assert_eq!(of_proxy(false, 0, &[("a.wav", true)], &[]).units.len(), 1);
+        // Another machine has it: it may be about to import it.
+        let found = of_proxy(false, 10, &[("A.braw", false)], &[]);
+        assert!(found.units.is_empty() && found.waiting);
+        assert_eq!(
+            of_proxy(false, 3600, &[("A.braw", false)], &[]).units.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_proxy_stays_out_when_in_doubt() {
+        for originals in [
+            &[("a.braw", true)][..],
+            &[("a.braw", false), ("a.mov", false)],
+        ] {
+            let found = of_proxy(false, 3600, originals, &[]);
+            assert_eq!(found, Importable::default(), "{originals:?}");
+        }
+        let held = of_proxy(false, 3600, &[], &[Report::Held]);
+        assert_eq!(held, Importable::default());
+    }
+
+    #[test]
+    fn a_clip_on_its_proxy_gets_the_one_original_that_is_here() {
+        let original = |originals: &[(&str, bool)]| {
+            let found = of_proxy(true, 9, originals, &[Report::Held]);
+            assert!(found.units.is_empty() && found.links.len() == 1);
+            found.links[0].original.clone()
+        };
+        assert_eq!(
+            original(&[("a.braw", true)]),
+            Some(format!("{CARD}/a.braw"))
+        );
+        assert_eq!(original(&[("a.braw", false)]), None);
+        assert_eq!(original(&[("a.braw", true), ("a.mov", true)]), None);
+        assert_eq!(original(&[]), None);
     }
 }

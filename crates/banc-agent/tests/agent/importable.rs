@@ -66,3 +66,51 @@ async fn a_file_that_the_team_imported_is_fresh_nowhere() {
     assert_eq!(studio.fresh(0).await, [""; 0]);
     studio.close().await;
 }
+
+/// A shoot: the proxies of the camera first, the original days later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_clip_made_from_its_proxy_waits_for_its_original() {
+    const PROXY: &str = "Rushes/D01/CamA/Proxy/A001.mp4";
+    const ORIGINAL: &str = "Rushes/D01/CamA/A001.braw";
+    let studio = Studio::open().await;
+    studio.write(0, PROXY, b"proxy");
+    studio.sync(0, false).await;
+    studio.sync(1, false).await;
+    let unit = studio.importable(1).await.units.remove(0);
+    assert_eq!(unit.fresh, [PROXY]);
+    assert_eq!(unit.bins, ["D01", "CamA"]);
+
+    studio.note(1, PROXY).await;
+    let waiting = |original: Option<&str>| {
+        let original = original.map(str::to_owned);
+        move |found: Importable| {
+            assert!(found.units.is_empty(), "{:?}", found.units);
+            let links = found.links.into_iter().map(|one| (one.proxy, one.original));
+            assert_eq!(links.collect::<Vec<_>>(), [(PROXY.to_owned(), original)]);
+        }
+    };
+    waiting(None)(studio.importable(0).await);
+
+    studio.write(0, ORIGINAL, b"original");
+    studio.sync(0, false).await;
+    // It makes no second clip, there nor elsewhere.
+    waiting(Some(ORIGINAL))(studio.importable(0).await);
+    studio.sync(1, false).await;
+    let there = studio.importable(1).await;
+    assert!(there.elsewhere.is_empty());
+    waiting(None)(there);
+
+    let request = wire::Request::ProxiesReplaced {
+        project: studio.project.id,
+        paths: vec![PROXY.to_owned()],
+    };
+    let reply = studio.agents[0].ask(&Request::Project { request }).await;
+    assert!(matches!(
+        reply,
+        Response::Project {
+            reply: wire::Reply::Noted
+        }
+    ));
+    assert_eq!(studio.importable(0).await, Importable::default());
+    studio.close().await;
+}

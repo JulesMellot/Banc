@@ -1643,12 +1643,14 @@ impl Run<'_> {
                 return Ok(());
             }
         }
+        let render = consolidate::render_of(&self.root, self.index.layout, path, file.hash);
         let request = project::Request::Commit {
             project: self.project.id,
             path: path.to_owned(),
             hash: file.hash,
             base,
-            timeline: consolidate::timeline_of(&self.root, self.index.layout, path, file.hash),
+            timeline: render.timeline,
+            on_proxies: render.on_proxies,
             by_hand: self.options.by_hand,
             in_resolve: self.in_resolve.contains(&(path.to_owned(), file.hash)),
         };

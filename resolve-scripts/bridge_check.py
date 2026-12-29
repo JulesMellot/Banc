@@ -22,6 +22,7 @@ import zipfile
 import zlib
 
 import bridge
+import links
 import media
 import renders
 import review
@@ -1100,6 +1101,114 @@ def check_existing_media(bench):
     return verdict(facts, *needed, "file_found_again")
 
 
+def render_small(bench, facts):
+    """The first timeline that was rendered, in half its size: a proxy of it. None if not."""
+    project = bench.project
+    count = int(bridge.need(project, "GetTimelineCount"))
+    timelines = [bridge.need(project, "GetTimelineByIndex", n) for n in range(1, count + 1)]
+    still = next((one for one in timelines if bridge.need(one, "GetName") == "still"), None)
+    if still is None:
+        return None
+    output = os.path.dirname(bench.path("small", "file"))
+    bridge.call(project, "SetCurrentTimeline", still)
+    bridge.call(project, "SetCurrentRenderMode", 0)
+    settings = {"TargetDir": output, "CustomName": "small", "SelectAllFrames": True}
+    bridge.call(project, "SetRenderSettings", settings)
+    bridge.call(project, "SetRenderSettings", {"FormatWidth": 960, "FormatHeight": 540})
+    job = bench.add_job(facts)
+    if not job or not bridge.call(project, "StartRendering", [job]):
+        return None
+    wait_for_render(bench, job, facts)
+    files = [os.path.join(root, name) for root, _, names in os.walk(output) for name in names]
+    return files[0] if files else None
+
+
+class ByReplacing(links.Link):
+    """The other way to an original, for a Resolve without the function."""
+
+    def go(self):
+        bridge.call(self.clip, "ReplaceClip", self.order["original"])
+        bridge.call(self.clip, "LinkProxyMedia", self.order["proxy"])
+
+
+def check_link_originals(bench):
+    """A clip made from its proxy gets its original, larger, and no timeline changes.
+
+    Recorded: whether this Resolve has `LinkFullResolutionMedia`, and what is
+    left on the clip after it alone. Then the command of Banc and its way
+    back, and the same with `ReplaceClip` and `LinkProxyMedia`.
+    """
+    if bench.rendered is None:
+        return NOT_TRIED, {"reason": "needs the rendered file"}
+    facts = {}
+    small = render_small(bench, facts)
+    if small is None:
+        return NOT_TRIED, dict(facts, reason="needs a second render")
+    suffix = os.path.splitext(bench.rendered)[1]
+    orders, clips = [], []
+    for number in range(1, 4):
+        name = f"P00{number}{suffix}"
+        proxy, original = bench.path("shoot", "Proxy", name), bench.path("shoot", name)
+        shutil.copyfile(small, proxy)
+        clip = bench.import_file(proxy)
+        # After the import: Resolve must not see it before.
+        shutil.copyfile(bench.rendered, original)
+        clips.append(clip)
+        orders.append(
+            {
+                "id": bridge.need(clip, "GetMediaId"),
+                "from": bridge.clip_path(clip),
+                "original": original,
+                "proxy": proxy,
+            }
+        )
+    bench.timeline("shoot", clips[0])
+    bridge.call(bench.pool, "AppendToTimeline", clips[1:])
+    items = [item for *_, item in bridge.items_of(bench.project, {one["id"] for one in orders})]
+    facts["zoom_given"] = all([bool(links.read(one, "SetProperty", "ZoomX", 1.2)) for one in items])
+    facts["color_given"] = all([bool(bridge.call(one, "SetClipColor", "Orange")) for one in clips])
+    facts["item_read"] = sorted(links.read(items[0], "GetProperty") or {}) if items else []
+    session = BenchSession(bench)
+    known = {one["id"]: clip for one, clip in zip(orders, clips)}
+    folder = rushes.bin_of(session, [links.TAG])
+    try:
+        fresh = [
+            links.look_at(session, folder, orders[0][name], known, clips[0])
+            for name in ("proxy", "original")
+        ]
+    finally:
+        media.clean(session, links.TAG, [orders[0][name] for name in ("proxy", "original")])
+    facts["same_frames"] = fresh[0][1] and fresh[1][1]
+    # Recorded, for the framing.
+    facts["sizes"] = [one and one.size for one, _ in fresh]
+    facts["sounds"] = [one and one.sound for one, _ in fresh]
+    timelines = bridge.Timelines(bench.project, set(known), links.look_of)
+    look = {name: one for name, (one, _) in zip(("small", "large"), fresh)}
+
+    alone = clips[0]
+    facts["has_the_function"] = bridge.has(alone, "LinkFullResolutionMedia")
+    if facts["has_the_function"]:
+        answer = links.read(alone, "LinkFullResolutionMedia", orders[0]["original"])
+        change = links.Link(alone, orders[0], **look)
+        facts["alone"] = {
+            "answer": repr(answer),
+            "on_original": change.is_on_original(),
+            "proxy_linked": change.has_proxy(orders[0]["proxy"]),
+            "timelines_unchanged": not timelines.moved(),
+            "name": bridge.need(alone, "GetName"),
+            "start": bridge.call(alone, "GetClipProperty", "Start TC"),
+            "size": bridge.call(alone, "GetClipProperty", "Resolution"),
+        }
+    for name, how, number in (("command", links.Link, 1), ("by_replacing", ByReplacing, 2)):
+        change = how(clips[number], orders[number], **look)
+        facts[name] = bridge.replace_together([change], lambda: True, timelines)[0]
+        facts[name + "_linked"] = facts[name] == "replaced"
+        change.go_back()
+        facts[name + "_back"] = change.is_as_before() and not timelines.moved()
+    needed = ("same_frames", "color_given", "command_linked", "command_back")
+    return verdict(facts, *needed, "by_replacing_linked", "by_replacing_back")
+
+
 def check_drp_version(bench):
     """The version of Resolve that a .drp says it comes from: Banc reads it before it
     imports one, and goes on without it."""
@@ -1330,6 +1439,7 @@ CHECKS = (
     ("render_command", check_render_command),
     ("review", check_review),
     ("existing_media", check_existing_media),
+    ("link_originals", check_link_originals),
     ("drp_version", check_drp_version),
     ("current_database", check_current_database),
     ("settings_with_a_timeline", check_settings_with_a_timeline),
