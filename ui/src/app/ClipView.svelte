@@ -1,7 +1,5 @@
 <!-- One clip: its picture, which plays, and what the camera wrote. -->
 <script lang="ts">
-  import { convertFileSrc } from '@tauri-apps/api/core';
-
   import type { Commands } from '../lib/agent';
   import { notReceived } from '../lib/agent';
   import type { Project } from '../lib/api';
@@ -11,6 +9,7 @@
   import { locale } from '../lib/i18n/current.svelte';
   import { fileSize } from '../lib/manifest';
   import ClipNote from './ClipNote.svelte';
+  import { clipAddress } from './frames';
   import type { Said } from './noting.svelte';
   import type { Projects } from './projects.svelte';
 
@@ -27,11 +26,6 @@
     clip: Clip;
     onNoted: (path: string, said: Said) => void;
   } = $props();
-
-  /** `ui/src-tauri/src/clips.rs` answers there. The time makes the first
-   * image appear before one plays. */
-  const address = (path: string) =>
-    `${convertFileSrc(`${project.name}/${path}`, 'banc-clip')}#t=0.001`;
 
   /** The web view could not read them. */
   let failed = $state.raw<string[]>([]);
@@ -72,7 +66,7 @@
       {#key picture}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video
-          src={address(picture)}
+          src={clipAddress(project.name, picture)}
           controls
           preload="metadata"
           onerror={() => (failed = [...failed, picture])}

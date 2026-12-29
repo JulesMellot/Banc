@@ -20,6 +20,7 @@
     rate,
     fresh,
     onSend,
+    onShots,
   }: {
     desk: CardDesk;
     card: Ingest;
@@ -30,6 +31,7 @@
     /** It has just become safe. */
     fresh: boolean;
     onSend: () => void;
+    onShots: () => void;
   } = $props();
 
   const id = $props.id();
@@ -70,6 +72,9 @@
         <button class="link" onclick={() => (unfolded = !unfolded)} aria-expanded={told}>
           {t(told ? 'common.close' : 'today.details')}
         </button>
+      {/if}
+      {#if (card.clips ?? 0) > 0 && card.state !== 'copying'}
+        <button class="link" onclick={onShots}>{t('shots.of_card')}</button>
       {/if}
     </p>
     {#if lanes.length > 0}

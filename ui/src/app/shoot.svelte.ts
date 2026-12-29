@@ -7,6 +7,7 @@ import { nowSeconds } from '../lib/format';
 import { recall, remember } from '../lib/remember';
 import { shootProject, type LastShoot } from '../lib/shoot';
 import { ring } from './bell';
+import { Clips } from './clips.svelte';
 import { CardDesk } from './desk.svelte';
 import type { Projects } from './projects.svelte';
 
@@ -22,6 +23,7 @@ export class Shoot {
   };
   private last = $state(recall<LastShoot | null>('shoot', null));
   private readonly desks: Record<number, CardDesk> = {};
+  private readonly lists: Record<number, Clips> = {};
 
   readonly project = $derived.by(() => shootProject(this.projects.active, this.last));
   fresh = $state<string[]>([]);
@@ -54,6 +56,11 @@ export class Shoot {
     });
     this.desks[project.id] = desk;
     return desk;
+  }
+
+  /** The clips of the shoot, for the pages that show them. */
+  clipsOf(project: Project): Clips {
+    return (this.lists[project.id] ??= new Clips(this.banc, project.name));
   }
 
   private tell(cards: Ingest[]) {
