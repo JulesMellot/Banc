@@ -102,5 +102,13 @@
   }}
 />
 {#if here}
-  <Rushes {banc} project={project.name} {resolveOpen} now={projects.now} {shown} {copies} />
+  <Rushes
+    {banc}
+    project={project.name}
+    onProxies={project.on_proxies}
+    {resolveOpen}
+    now={projects.now}
+    {shown}
+    {copies}
+  />
 {/if}

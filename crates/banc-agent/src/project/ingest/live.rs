@@ -142,6 +142,7 @@ impl Sender {
             timeline: None,
             by_hand: true,
             in_resolve: false,
+            on_proxies: None,
         };
         let reply = ask_server(&self.socket, request).await?;
         Ok(matches!(reply, Reply::Committed { path, .. } if path == file.path))

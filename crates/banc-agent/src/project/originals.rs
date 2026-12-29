@@ -10,7 +10,9 @@ use std::path::Path;
 
 use anyhow::Context;
 use banc_platform::volume::{UNIX_PATH, WINDOWS_PATH};
+use banc_proto::folders::Layout;
 use banc_proto::project::{valid_path, Project};
+use banc_proto::proxies::{key_of_original, key_of_proxy};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::Serialize;
 
@@ -36,6 +38,9 @@ pub struct Plan {
     pub retired: Vec<String>,
     /// Outside the project's folder: Banc does not fetch them.
     pub outside: Vec<String>,
+    /// Clips still on their proxies, as paths of the project. Their originals
+    /// are counted above, when the team has them.
+    pub on_proxies: Vec<String>,
     /// Free space on the volume.
     pub available: u64,
     /// Whether the files fit there, counting the second copy that a file
@@ -72,6 +77,7 @@ pub async fn plan(
         paths,
         &[&volume_text],
         &project.name,
+        project.layout,
         &team,
         &retired,
         &here,
@@ -97,6 +103,7 @@ fn sort(
     paths: &[String],
     volumes: &[&str],
     project: &str,
+    layout: Layout,
     team: &BTreeMap<&str, u64>,
     retired: &BTreeSet<&str>,
     here: &BTreeSet<&str>,
@@ -117,6 +124,19 @@ fn sort(
             plan.unpublished.push(raw.clone());
         }
         found.extend(files);
+    }
+    // Fetched, the original gets under its clip by itself.
+    let keys = found
+        .iter()
+        .filter_map(|path| Some((key_of_proxy(layout, path)?, *path)));
+    let on_proxies: BTreeMap<_, _> = keys.collect();
+    if !on_proxies.is_empty() {
+        let originals = team.keys().filter(|path| {
+            let key = key_of_original(layout, path);
+            !retired.contains(*path) && key.is_some_and(|key| on_proxies.contains_key(&key))
+        });
+        found.extend(originals);
+        plan.on_proxies = on_proxies.into_values().map(str::to_owned).collect();
     }
     for path in found {
         if here.contains(path) {
@@ -300,6 +320,7 @@ mod tests {
             &paths,
             &["/tmp/volume"],
             "Film",
+            Layout::Classic,
             &team,
             &BTreeSet::new(),
             &here,
@@ -323,12 +344,28 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_on_its_proxy_brings_its_original() {
+        let proxy = "Rushes/D01/CamA/Proxy/A001.mp4";
+        let raw = format!("/Volumes/Banc/Film/{proxy}");
+        let team = [(RUSH, 7), (proxy, 1), ("Rushes/D01/CamA/A002.mov", 9)];
+        let plan = sorted(&[&raw], &team, &[proxy]);
+        assert_eq!(plan.files, [RUSH]);
+        assert_eq!(plan.on_proxies, [proxy]);
+        // Nobody published it yet.
+        let plan = sorted(&[&raw], &team[1..], &[proxy]);
+        assert!(plan.files.is_empty() && plan.on_proxies == [proxy]);
+        // A clip on its original has nothing to tell.
+        let raw = format!("/Volumes/Banc/Film/{RUSH}");
+        assert!(sorted(&[&raw], &team, &[proxy]).on_proxies.is_empty());
+    }
+
+    #[test]
     fn a_retired_file_is_named_unless_it_is_here() {
         let paths = ["a.png", "b.png"].map(|name| format!("/Volumes/Banc/Film/{name}"));
         let team = BTreeMap::from([("a.png", 1), ("b.png", 2)]);
         let retired = BTreeSet::from(["a.png", "b.png"]);
         let here = BTreeSet::from(["b.png"]);
-        let plan = sort(&paths, &[], "Film", &team, &retired, &here);
+        let plan = sort(&paths, &[], "Film", Layout::Classic, &team, &retired, &here);
         assert_eq!(plan.retired, ["a.png"]);
         assert_eq!((plan.files.len(), plan.bytes, plan.here), (0, 0, 1));
         assert!(plan.unpublished.is_empty());

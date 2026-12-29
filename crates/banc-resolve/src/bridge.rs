@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::links::{LinkOriginals, Linking};
 use crate::media::{Compare, Comparing, Pool};
 use crate::renders::{Look, Looked, Quitting, RemoveProject, Removing, RenderStart, StartRender};
 use crate::review::{AddReview, Adding, Clearing, RemoveReview, ReviewLook};
@@ -99,6 +100,11 @@ pub trait Bridge: Send {
 
     /// Compares files with the clips they are the proxies of, and links them.
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
+
+    /// Gives clips that were made from their proxies the originals of the
+    /// camera, with the proxies linked. Every timeline is compared before and
+    /// after, and a clip that would not be the same goes back. Saves nothing.
+    fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError>;
 
     /// Everything in the Media Pool, with what Resolve knows of each file,
     /// even of one that is gone. Changes nothing.
@@ -436,6 +442,9 @@ pub struct Watch<'a> {
     /// The render queue. The jobs given here are known to be finished, and
     /// are not described again.
     pub renders: Option<&'a BTreeSet<String>>,
+    /// With the renders: the jobs whose timeline was read already, to know how
+    /// many of its clips are on their proxies. `None`: do not look.
+    pub counted: Option<&'a BTreeSet<String>>,
     /// Also describe a project of a local database. Banc only looks at the
     /// projects of the shared one: leave this off outside a self-test.
     pub local_projects: bool,
@@ -506,6 +515,10 @@ pub struct RenderJob {
     pub failed: bool,
     /// How long the render lasted, in milliseconds, once it is over.
     pub took_ms: Option<u64>,
+    /// How many clips of its timeline are on their proxies, read once it
+    /// renders. `None`: not asked for ([`Watch::counted`]), or unknown.
+    #[serde(default)]
+    pub on_proxies: Option<u32>,
 }
 
 impl RenderJob {

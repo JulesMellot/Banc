@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use banc_proto::folders::may_hold_rushes;
+use banc_proto::proxies::is_movie;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -84,6 +85,12 @@ pub struct Media {
     /// The input LUT that a person gave to its clip.
     #[serde(default)]
     pub lut: String,
+    /// Tracks. 0: Resolve does not tell.
+    #[serde(default)]
+    pub sound: u32,
+    /// The input color space that Resolve reads in the file.
+    #[serde(default)]
+    pub color_space: String,
 }
 
 impl Default for Media {
@@ -96,6 +103,8 @@ impl Default for Media {
             width: 3840,
             height: 2160,
             lut: String::new(),
+            sound: 0,
+            color_space: String::new(),
         }
     }
 }
@@ -108,11 +117,11 @@ impl Media {
         fs::write(path, serde_json::to_vec(self)?)
     }
 
-    fn read(path: &str) -> Option<Self> {
+    pub(super) fn read(path: &str) -> Option<Self> {
         serde_json::from_slice(&fs::read(path).ok()?).ok()
     }
 
-    fn is_like(&self, other: &Self) -> bool {
+    pub(super) fn is_like(&self, other: &Self) -> bool {
         (self.frames, self.fps, &self.start) == (other.frames, other.fps, &other.start)
     }
 }
@@ -188,6 +197,29 @@ fn group<'a>(files: &'a [String], stills: &[String]) -> Vec<(String, Vec<&'a Str
     entries
 }
 
+/// Whether the file of a clip is a proxy, whatever system wrote the path.
+pub(super) fn is_on_proxy(path: &str) -> bool {
+    let plain = path.replace('\\', "/").to_lowercase();
+    let mut folders = plain.rsplit('/').skip(1);
+    folders.next() == Some("proxy") && folders.any(may_hold_rushes)
+}
+
+/// The file of a clip that is this one in its other size.
+fn beside(known: &[String], entry: &str, is_proxy: bool) -> Option<String> {
+    let (at, name) = entry.rsplit_once('/')?;
+    let at = match at.rsplit_once('/') {
+        Some((above, _)) if is_proxy => above.to_owned(),
+        _ => format!("{at}/proxy"),
+    };
+    let stem = |name: &str| name.rsplit_once('.').map(|(stem, _)| stem.to_owned());
+    let is_it = |one: &&String| {
+        let split = one.rsplit_once('/');
+        split.is_some_and(|(folder, file)| folder == at && stem(file) == stem(name))
+    };
+    let movies = known.iter().filter(|one| is_movie(one));
+    movies.filter(|_| is_movie(entry)).find(is_it).cloned()
+}
+
 /// A sequence that grew, or lost images, is the same one.
 fn is_known(entry: &str, known: &[String]) -> bool {
     fn span(entry: &str) -> Option<(&str, u32, u32, &str)> {
@@ -251,9 +283,17 @@ impl Bin {
             if fresh.is_empty() {
                 continue;
             }
-            if is_known(&entry.to_lowercase(), known) {
+            let lower = entry.to_lowercase();
+            let is_proxy = is_on_proxy(&lower);
+            let other = beside(known, &lower, is_proxy);
+            if is_known(&lower, known) {
                 done.already += 1;
                 done.there.extend(fresh);
+            } else if is_proxy && other.is_some() {
+                done.apart.extend(fresh);
+            } else if let Some(proxy) = other {
+                done.proxied.extend(fresh);
+                done.there.push(proxy);
             } else if fresh.len() == count {
                 wanted.push((entry, fresh));
             } else {

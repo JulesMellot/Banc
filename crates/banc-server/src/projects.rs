@@ -22,7 +22,9 @@ const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), to
     count(f.id) FILTER (WHERE EXISTS (
         SELECT 1 FROM blob_locations l JOIN machines m ON m.id = l.machine_id
         WHERE l.blob_id = f.blob_id AND m.role = 'depot' AND m.revoked_at IS NULL)), p.title,
-    p.archived_at, p.erased_at IS NOT NULL, p.layout
+    p.archived_at, p.erased_at IS NOT NULL, p.layout,
+    (SELECT count(*) FROM project_files c WHERE c.project_id = p.id
+        AND c.proxy_clip_at IS NOT NULL AND c.proxy_replaced_at IS NULL)
     FROM projects p LEFT JOIN project_files f ON f.project_id = p.id AND f.retired_at IS NULL
     LEFT JOIN blobs b ON b.id = f.blob_id";
 
@@ -39,6 +41,7 @@ fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
         archived_at: row.get(8)?,
         erased: row.get(9)?,
         layout: parse(row, 10)?,
+        on_proxies: row.get::<_, i64>(11)?.unsigned_abs(),
     })
 }
 
@@ -148,6 +151,10 @@ pub fn answer(
         Request::ImportTurn { project, hold } => in_resolve::turn(db, machine, project, hold, now),
         Request::NotInResolve { project, after } => in_resolve::missing(db, project, after, now),
         Request::InResolve { project, paths } => in_resolve::note(db, project, &paths, now),
+        Request::ProxyClips { project, after } => in_resolve::proxies(db, project, after, now),
+        Request::ProxiesReplaced { project, paths } => {
+            in_resolve::replaced(db, project, &paths, now)
+        }
         Request::Reviews { project, after } => shared::reviews(db, project, after),
         Request::ReviewComments {
             project,
@@ -164,6 +171,7 @@ pub fn answer(
             hash,
             base,
             timeline,
+            on_proxies,
             by_hand,
             in_resolve,
         } => {
@@ -187,6 +195,8 @@ pub fn answer(
                 timeline: timeline
                     .as_deref()
                     .filter(|name| layout.class_of(&path) == Class::Export && valid_timeline(name)),
+                on_proxies: on_proxies
+                    .filter(|count| *count > 0 && layout.class_of(&path) == Class::Export),
                 by_hand,
                 in_resolve,
             };
@@ -398,6 +408,8 @@ pub(crate) struct Commit<'a> {
     pub restored_from: Option<u32>,
     /// The timeline an export was rendered from.
     pub timeline: Option<&'a str>,
+    /// Clips of that timeline that were on their proxies.
+    pub on_proxies: Option<u32>,
     /// Its author sees at this moment what becomes of the file.
     pub by_hand: bool,
     /// The project of Resolve has a clip with this file.
@@ -422,6 +434,7 @@ pub(crate) fn commit(
         base,
         restored_from,
         timeline,
+        on_proxies,
         by_hand,
         in_resolve,
     } = *asked;
@@ -499,8 +512,8 @@ pub(crate) fn commit(
     };
     tx.execute(
         "INSERT INTO project_file_revisions
-         (file_id, revision, blob_id, machine_id, published_at, restored_from, timeline)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+         (file_id, revision, blob_id, machine_id, published_at, restored_from, timeline, on_proxies)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             file,
             revision,
@@ -508,7 +521,8 @@ pub(crate) fn commit(
             machine.id,
             now,
             restored_from,
-            timeline
+            timeline,
+            on_proxies
         ],
     )?;
     if in_resolve {
@@ -699,6 +713,7 @@ pub(crate) mod tests {
                     hash,
                     base,
                     timeline: None,
+                    on_proxies: None,
                     by_hand: false,
                     in_resolve: false,
                 },
@@ -798,6 +813,7 @@ pub(crate) mod tests {
             hash,
             base: 0,
             timeline: None,
+            on_proxies: None,
             by_hand: false,
             in_resolve: false,
         };
@@ -809,6 +825,7 @@ pub(crate) mod tests {
             hash,
             base: 0,
             timeline: None,
+            on_proxies: None,
             by_hand: false,
             in_resolve: false,
         };
@@ -912,6 +929,7 @@ pub(crate) mod tests {
                 hash,
                 base: 0,
                 timeline: None,
+                on_proxies: None,
                 by_hand: false,
                 in_resolve: false,
             },
@@ -951,6 +969,7 @@ pub(crate) mod tests {
             hash,
             base: 0,
             timeline: None,
+            on_proxies: None,
             by_hand: false,
             in_resolve: false,
         };

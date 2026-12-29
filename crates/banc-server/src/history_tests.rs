@@ -314,6 +314,7 @@ fn an_export_keeps_its_timeline() {
             hash,
             base: 0,
             timeline: timeline.map(str::to_owned),
+            on_proxies: None,
             by_hand: false,
             in_resolve: false,
         };

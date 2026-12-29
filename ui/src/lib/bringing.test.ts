@@ -44,6 +44,7 @@ describe('the files that Banc puts in Resolve', () => {
     }
     expect(bringing(null, true)).toBeNull();
     expect(bringing(known(null, { importing: true }), true)).toBeNull();
+    expect(bringing(known(null, { linking: true }), true)).toBeNull();
   });
 
   it('goes on only when the person who stopped it says so', () => {

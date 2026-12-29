@@ -228,6 +228,8 @@ pub enum Code {
     RollingBack,
     RushesCopied,
     RushesImported,
+    OriginalsLinked,
+    OriginalsStopped,
     RushesNotCopied,
     SecondFactorDisabled,
     SecondFactorEnabled,

@@ -14,6 +14,7 @@ mod existing;
 mod logs;
 mod out;
 mod project;
+mod proxies;
 mod report;
 mod resolve;
 mod review;
@@ -86,6 +87,7 @@ fn run(options: &args::Options, command: Command) -> anyhow::Result<Exit> {
             export,
             start,
         } => review::run(options, &name, what, export, start.as_deref()),
+        Command::Proxies { name, link } => proxies::run(options, &name, link),
         Command::BridgeCheck => resolve::bridge_check(options),
         Command::Enroll { invite, name } => service::enroll(options, invite, name),
         Command::Update => update::run(options),
