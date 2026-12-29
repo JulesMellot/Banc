@@ -72,6 +72,17 @@ export function dateText(at: number, timeZone?: string): string {
   return unbroken(new Intl.DateTimeFormat(locale(), options).format(new Date(at * 1000)));
 }
 
+const clockText = ({ hour, minute }: Local): string =>
+  unbroken(
+    minute === 0
+      ? t('time.hour', { h: hour })
+      : t('time.hour_minutes', { h: hour, m: String(minute).padStart(2, '0') }),
+  );
+
+/** "mardi 29 décembre à 14 h 32", for what is read another day. */
+export const momentText = (at: number, timeZone?: string): string =>
+  t('time.day_at', { day: dateText(at, timeZone), time: clockText(local(at, timeZone)) });
+
 /** "il y a 5 min", "hier à 18 h 40", "ce soir à 21 h". `null`: never. */
 export function whenText(at: number | null, now: number, timeZone?: string): string {
   if (at === null) {
@@ -85,14 +96,10 @@ export function whenText(at: number | null, now: number, timeZone?: string): str
     const n = Math.floor(ago / 60);
     return t('time.minutes', { n }).replace(`${n} `, `${n}\u00a0`);
   }
-  const { day, hour, minute } = local(at, timeZone);
-  const tonight = ago < 0 && hour >= EVENING && day === local(now, timeZone).day;
+  const then = local(at, timeZone);
+  const tonight = ago < 0 && then.hour >= EVENING && then.day === local(now, timeZone).day;
   return t('time.day_at', {
     day: tonight ? t('time.tonight') : dayText(at, now, timeZone),
-    time: unbroken(
-      minute === 0
-        ? t('time.hour', { h: hour })
-        : t('time.hour_minutes', { h: hour, m: String(minute).padStart(2, '0') }),
-    ),
+    time: clockText(then),
   });
 }

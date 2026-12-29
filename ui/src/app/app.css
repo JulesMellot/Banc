@@ -8,6 +8,19 @@ body,
 body {
   overflow: hidden;
 }
+/* The sheet behind the page is white too, whatever the theme. */
+@media print {
+  html[data-theme] {
+    color-scheme: light;
+  }
+  html,
+  body,
+  #app {
+    height: auto;
+    overflow: visible;
+    background: none;
+  }
+}
 
 /* The top of a screen: its name, one line, and its main action. */
 .head {

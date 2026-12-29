@@ -622,7 +622,7 @@ The invitation and export pages ship only their own texts. The guides stay in Fr
   - Find a clip and look at it (8.28), mark it as good and write a note that the editor gets with the clip in Resolve.
   - The report of the day: cards, clips, lengths, sizes, copies, notes. To print or to send as a file.
   - Free the space of a card once the NAS has proved it, with the rule of [freeing space](projects.md#freeing-space).
-- **Built so far**: [the role](server.md#the-role-of-a-person), and [the page of the day](ingest.md#on-the-workstation-of-a-camera-assistant), with the button that finds the cards by itself, the speed and the time left, the room counted in cards, the sound and the theme for full sun. [Good takes and notes](ingest.md#good-takes-and-notes) reach the team and the clip in Resolve. The report and the clips by day come next.
+- **Built so far**: [the role](server.md#the-role-of-a-person), and [the page of the day](ingest.md#on-the-workstation-of-a-camera-assistant), with the button that finds the cards by itself, the speed and the time left, the room counted in cards, the sound and the theme for full sun. [Good takes and notes](ingest.md#good-takes-and-notes) reach the team and the clip in Resolve. [The report of the day](ingest.md#on-the-workstation-of-a-camera-assistant) is printed or saved as a table. The clips by day come next.
 - **Rules**: "Vous pouvez la formater" keeps its rule. The role limits what is shown and what the server accepts from this person: it archives, erases, retires and signs nothing.
 - **By hand**: session 9, by someone who has never seen Banc.
 
@@ -841,6 +841,7 @@ Edit for one day on a copy of a real project, with Banc and without thinking abo
 | 12 | Press **Montrer le fichier**, on each system. | The folder opens with the file selected. |
 | 13 | Let a new card come into Resolve, and open the metadata of a clip. Do it again with a clip whose scene you typed. | The empty fields have what the camera wrote. What you typed stays, and the picture looks the same as before. |
 | 14 | On the laptop, find a clip, press **Bonne prise** and write a note, once online and once without a connection. Open the project in Resolve on another workstation, with a flag and a comment of your own on a second clip that also gets a note. | Within 5 minutes the first clip has a green flag and the note in its comments. The second keeps what you typed. |
+| 15 | Open **Rapport**, press **Imprimer ou PDF** and make a PDF, then **Tableau CSV** and open it in a spreadsheet. On a Mac, a PC and a Linux workstation. | The sheet is white, without the side bar, and its figures are those of the cards. The table opens in columns, with its accents. |
 
 ### Decisions
 

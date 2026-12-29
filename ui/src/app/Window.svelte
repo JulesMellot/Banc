@@ -39,6 +39,7 @@
   import ProjectView, { type Tab } from './ProjectView.svelte';
   import { Projects } from './projects.svelte';
   import RenderQueue from './RenderQueue.svelte';
+  import Report from './Report.svelte';
   import Replay from './Replay.svelte';
   import { Renders } from './renders.svelte';
   import { Shoot } from './shoot.svelte';
@@ -438,7 +439,7 @@
   });
   // Something may have been copied on the page of the project.
   $effect(() => {
-    if (now.name === 'today') {
+    if (now.name === 'today' || now.name === 'report') {
       untrack(() => desk?.looked && void desk.look());
     }
   });
@@ -587,21 +588,25 @@
               {/if}
             {/each}
           {/if}
-          {#if now.name === 'today' && camera}
+          {#if (now.name === 'today' || now.name === 'report') && camera}
             {#if day && desk}
               {#key day.id}
-                <Today
-                  {banc}
-                  {projects}
-                  project={day}
-                  {desk}
-                  {online}
-                  rate={status?.to_depot ?? null}
-                  fresh={shoot.fresh}
-                  bind:freeing
-                  onChoose={shoot.choose}
-                  onSort={(source) => sortElsewhere(day, source)}
-                />
+                {#if now.name === 'report'}
+                  <Report {banc} project={day} {desk} machine={enrollment.name} />
+                {:else}
+                  <Today
+                    {banc}
+                    {projects}
+                    project={day}
+                    {desk}
+                    {online}
+                    rate={status?.to_depot ?? null}
+                    fresh={shoot.fresh}
+                    bind:freeing
+                    onChoose={shoot.choose}
+                    onSort={(source) => sortElsewhere(day, source)}
+                  />
+                {/if}
               {/key}
             {:else if projects.list !== null}
               <h1>{t('today.title')}</h1>
@@ -754,5 +759,26 @@
   }
   footer {
     margin-top: 40px;
+  }
+  /* On paper there is only the page, as long as it is. */
+  @media print {
+    .window {
+      display: block;
+      height: auto;
+    }
+    .window > :global(nav),
+    .side > :global(:not(main)) {
+      display: none;
+    }
+    .side {
+      display: block;
+    }
+    main {
+      padding: 0;
+      overflow: visible;
+    }
+    .page {
+      max-width: none;
+    }
   }
 </style>

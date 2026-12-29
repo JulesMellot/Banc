@@ -75,6 +75,29 @@ export function isSound(folder: string): boolean {
   return Object.values(FOLDERS).some((names) => names.audio.toLowerCase() === first);
 }
 
+/** Where a rush was put: `null` out of the days of the shoot. */
+export interface Place {
+  day: number;
+  /** `null`: right under the day. */
+  camera: string | null;
+  card: string | null;
+  /** Of the card, or else of what is known. */
+  folder: string;
+}
+
+export function placeOf(layout: Layout, path: string): Place | null {
+  const [first = '', ...rest] = path.split('/').slice(0, -1);
+  const day = Number(/^d(\d{1,3})$/i.exec(rest[0] ?? '')?.[1] ?? NaN);
+  if (first.toLowerCase() !== FOLDERS[layout].rushes.toLowerCase() || Number.isNaN(day)) {
+    return null;
+  }
+  const start = layout === 'classic' ? /^cam(.+)$/i : /^cam_(.+)$/i;
+  const camera = start.exec(rest[1] ?? '')?.[1]?.toUpperCase() ?? null;
+  const at = (depth: number) => [first, ...rest.slice(0, depth)].join('/');
+  const card = camera === null ? null : cardNumber(at(3));
+  return { day, camera, card, folder: at(camera === null ? 1 : card === null ? 2 : 3) };
+}
+
 /** `02` for the folder `CamA/Carte02` or `CAM_A/CARD_02`. */
 export const cardNumber = (folder: string): string | null =>
   /\/(?:Carte|CARD_)(\d+)$/i.exec(folder)?.[1] ?? null;

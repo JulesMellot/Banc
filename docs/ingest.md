@@ -45,6 +45,13 @@ With [this role](server.md#the-role-of-a-person), the window opens on the shoot 
 - **Room** is counted in cards like those of the day. **Libérer de la place** shows there below two cards, and always in **Ce poste**. It only offers the files of cards in the state `safe`, among those that `project free --look` has proven, and says to format these cards first.
 - **A card that becomes safe** gives the usual [notification](notifications.md), and a short sound while the window is open. The sound follows the same answer as the words, so never before the proof of the depot.
 
+**The report of a day** (`ui/src/app/Report.svelte`, rules in `ui/src/lib/report.ts`) asks for nothing. It puts together the reports of the cards copied here, the clips of the team and [their notes](#good-takes-and-notes).
+
+- **Copies**: "verified" only for a card in the state `safe`. The cards that another workstation copied are there too, by their clips, and the report says that it does not know their copies.
+- **Lengths** are those that the cameras wrote. When one is missing, the report says "au moins".
+- **Imprimer ou PDF** opens the window of the system. On paper, the styles of `@media print` leave the sheet alone. **Tableau CSV** has one line per clip, with the separators that the spreadsheets of the language expect. A note that starts like a formula is made harmless. The window writes the file where the person says, and nowhere else.
+- Both look at the cards again first, since nobody checks a sheet that has left.
+
 ## Dropping anything
 
 Drop files and folders on a project in the window, or press **Choisir des dossiers** or **Choisir des fichiers** under **Ajouter des fichiers**. Banc sorts them, shows where each group goes, and copies nothing before **Copier ces fichiers**.

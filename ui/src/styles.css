@@ -20,7 +20,8 @@
   unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1EFF;
 }
 
-/* Light, for the web admin by day. */
+/* Light, for the web admin by day. Also for a sheet of paper in the window. */
+[data-theme='light'],
 :root {
   color-scheme: light;
   --bg: oklch(0.995 0 0);

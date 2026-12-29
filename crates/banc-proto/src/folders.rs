@@ -350,6 +350,7 @@ mod tests {
     #[derive(Deserialize)]
     struct Cases {
         folders: Vec<Names>,
+        places: Vec<Placed>,
         paths: Vec<Case>,
     }
 
@@ -361,6 +362,15 @@ mod tests {
         graphics: String,
         media: String,
         exports: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Placed {
+        layout: Layout,
+        path: String,
+        day: Option<u16>,
+        camera: Option<String>,
+        card: Option<u32>,
     }
 
     #[derive(Deserialize)]
@@ -384,6 +394,20 @@ mod tests {
                 (Folder::Exports, one.exports),
             ] {
                 assert_eq!(one.layout.folder(folder), name);
+            }
+        }
+        for case in cases.places {
+            let Placed { layout, path, .. } = &case;
+            assert_eq!(layout.day_of(path), case.day, "{path}");
+            let Some(day) = case.day else { continue };
+            let mut parts = path.split('/').skip(2);
+            let camera = parts.next().unwrap();
+            assert_eq!(layout.is_camera(camera), case.camera.is_some(), "{path}");
+            if let Some(name) = &case.camera {
+                let folder = layout.camera(day, name).unwrap();
+                assert!(folder.to_lowercase().ends_with(&camera.to_lowercase()));
+                let card = parts.next().and_then(|name| layout.card_number(name));
+                assert_eq!(card, case.card, "{path}");
             }
         }
         for case in cases.paths {

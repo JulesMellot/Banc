@@ -4,7 +4,7 @@ Pour l'assistant caméra. Un texte en gras est un bouton ou un message de l'écr
 
 Banc copie vos cartes sur ce poste, vérifie chaque fichier, puis l'envoie au NAS de l'équipe. Pour chaque carte, il répond à une question : peut-on la formater ? Il n'a pas encore servi en conditions réelles : au début, gardez aussi vos habitudes, et signalez ce qui vous étonne.
 
-[Avant le tournage](#avant-le-tournage) · [Copier une carte](#copier-une-carte) · [Formater](#quand-formater) · [Suivre l'envoi](#suivre-lenvoi) · [Faire de la place](#faire-de-la-place) · [Revoir un plan](#revoir-un-plan-et-laisser-une-note) · [En cas de souci](#en-cas-de-souci)
+[Avant le tournage](#avant-le-tournage) · [Copier une carte](#copier-une-carte) · [Formater](#quand-formater) · [Suivre l'envoi](#suivre-lenvoi) · [Faire de la place](#faire-de-la-place) · [Revoir un plan](#revoir-un-plan-et-laisser-une-note) · [Rapport du jour](#donner-le-rapport-du-jour) · [En cas de souci](#en-cas-de-souci)
 
 ## Avant le tournage
 
@@ -66,6 +66,13 @@ Avant chaque suppression, le NAS prouve qu'il a le fichier. Banc ne propose jama
 Ouvrez le projet, puis **Médias**, et écrivez dans **Retrouver un rush** : une carte, un jour, un nom ou un timecode. Cliquez sur le plan pour le regarder.
 
 Cliquez sur **Bonne prise** si c'est la bonne, et écrivez deux mots dans **Note pour le montage**. Rien à enregistrer : Banc le fait tout seul. Le montage retrouve les deux sur le plan, dans Resolve. Sans connexion, la note part dès que possible.
+
+## Donner le rapport du jour
+
+Ouvrez **Rapport**. Il est déjà rempli : les cartes, les plans, leur durée, leur taille, où sont les copies, et vos bonnes prises et notes. Cliquez sur **Imprimer ou PDF**, ou sur **Tableau CSV** pour l'ouvrir dans un tableur. Pour un autre jour, cliquez dessus en haut.
+
+- _« Au moins » devant une durée_ : des caméras n'écrivent pas la durée de leurs plans, ou des plans arrivent encore.
+- _Une carte copiée sur un autre poste_ y est aussi. Banc n'y dit pas où sont ses copies : regardez sur ce poste-là.
 
 ## En cas de souci
 
