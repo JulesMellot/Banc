@@ -18,7 +18,11 @@
 
   let { team, project }: { team: Team; project: AdminProject } = $props();
 
-  const nothing = (): Agreed => ({ lost: false, without_version: false });
+  const nothing = (): Agreed => ({
+    lost: false,
+    without_version: false,
+    on_proxies: false,
+  });
   let standing = $state<ArchiveStanding | null>(null);
   let agreed = $state<Agreed>(nothing());
   let busy = $state(false);

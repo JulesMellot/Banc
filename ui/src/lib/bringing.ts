@@ -22,7 +22,7 @@ const QUIET = [
 ];
 
 export function bringing(known: RushesState | null, resolveOpen: boolean): Bringing | null {
-  if (known === null || known.importing || known.running) {
+  if (known === null || known.importing || known.linking || known.running) {
     return null;
   }
   if (known.paused) {

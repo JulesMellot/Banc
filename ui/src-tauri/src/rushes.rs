@@ -11,6 +11,7 @@ use crate::preferences::session_with;
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     Import,
+    Link,
     Plan,
     Render,
     Stop,
@@ -26,6 +27,7 @@ pub async fn project_rushes(name: String, step: Option<Step>) -> CommandResult<V
 fn arguments(name: String, step: Option<Step>) -> Vec<String> {
     let option = step.map(|step| match step {
         Step::Import => "--import",
+        Step::Link => "--link",
         Step::Plan => "--plan",
         Step::Render => "--render",
         Step::Stop => "--stop",
