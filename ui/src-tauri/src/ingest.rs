@@ -28,6 +28,12 @@ pub async fn ingest_choose(app: tauri::AppHandle) -> CommandResult<Option<String
     let path = folder
         .into_path()
         .map_err(|error| CommandError::new("ingest_source", error))?;
+    // As the agent writes the cards that are plugged in, and those that were
+    // copied: one card has one name in the window. A folder that is gone is
+    // for the agent to tell.
+    let path = path
+        .canonicalize()
+        .map_or(path, banc_platform::fs::plain_path);
     // The rest of the way is text.
     match path.into_os_string().into_string() {
         Ok(path) => Ok(Some(path)),

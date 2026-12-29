@@ -64,6 +64,20 @@ describe('the cards that are plugged in', () => {
     expect([desk.copying, desk.queue.length]).toEqual([false, 0]);
   });
 
+  it('are never asked for twice', async () => {
+    const { desk, copies, chooseSource } = table([plugged('A'), plugged('B')]);
+    void desk.start();
+    await settle();
+    // Again before the first one has a report, then the same ones by hand.
+    void desk.start();
+    await settle();
+    for (const source of ['/media/A', '/media/B']) {
+      chooseSource.mockResolvedValueOnce(source);
+      await desk.choose();
+    }
+    expect([copies.length, desk.queue.map((one) => one.name)]).toEqual([1, ['B']]);
+  });
+
   it('wait for the answer to a question', async () => {
     const { desk, copies } = table([plugged('A'), plugged('B')]);
     void desk.start();

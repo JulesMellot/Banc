@@ -613,7 +613,11 @@ async fn a_card_copied_in_one_go_without_resolve() {
     let [found] = &plugged()[..] else {
         panic!("one card expected");
     };
-    assert_eq!((found.source.clone(), found.copied), (studio.card(), true));
+    // In the only spelling that the reports of the copies have: the folder of
+    // a test is behind a link on macOS, and has a short name on Windows.
+    let card = banc_platform::fs::plain_path(studio.card().canonicalize().unwrap());
+    assert_eq!((&found.source, found.copied), (&card, true));
+    assert_eq!(safe.source, card);
 
     // The same card goes on in its folder. Another one with the same names may
     // be of a second camera: one question, with the first one filled in.

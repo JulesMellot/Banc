@@ -69,6 +69,8 @@ export class CardDesk {
   /** The card that changes place. */
   moving = $state('');
   /** The first and the last figure of this copy. */
+  /** The card being copied, before it has a report. */
+  private source = '';
   private from = $state<Mark | null>(null);
   private last = $state<Mark | null>(null);
   private looking = false;
@@ -165,6 +167,7 @@ export class CardDesk {
     this.reading = false;
     const copied = this.cards.filter((card) => card.state === 'copying');
     const asked = [...this.queue, ...copied].map((card) => card.source);
+    if (this.copying) asked.push(this.source);
     const found = toCopy(plugged, asked);
     if (found.what === 'copy') {
       this.around.withDisk(() => {
@@ -207,7 +210,10 @@ export class CardDesk {
   };
 
   private add(source: string) {
-    this.queue = [...this.queue, { source, name: nameOf(source), copied: false }];
+    // Already asked for: the card is not copied a second time for nothing.
+    const isAsked =
+      (this.copying && this.source === source) || this.queue.some((one) => one.source === source);
+    if (!isAsked) this.queue = [...this.queue, { source, name: nameOf(source), copied: false }];
     this.goOn();
   }
 
@@ -225,6 +231,7 @@ export class CardDesk {
     this.clear();
     this.copying = true;
     this.current = nameOf(source);
+    this.source = source;
     this.progress = null;
     this.from = null;
     this.last = null;
