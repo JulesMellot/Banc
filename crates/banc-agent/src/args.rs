@@ -41,6 +41,7 @@ Usage:
                                            them, once a depot proves that it
                                            holds them
   banc-agent project media [--volume <dir>] <name>
+  banc-agent project clips [--volume <dir>] <name> [<word>...]
                                            what the project holds and what is
                                            here, by folder; changes nothing
   banc-agent project originals [--volume <dir>] <name>
@@ -182,6 +183,12 @@ pub enum ProjectAction {
     },
     Media {
         name: String,
+        volume: Option<PathBuf>,
+    },
+    Clips {
+        name: String,
+        /// All of them, without any.
+        words: String,
         volume: Option<PathBuf>,
     },
     Originals {
@@ -419,6 +426,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
         "sync",
         "originals",
         "media",
+        "clips",
         "free",
         "keep",
         "consolidate",
@@ -540,6 +548,16 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command, lexopt::Error> {
             },
             socket,
         }),
+        (Some("project"), [action, name, words @ ..]) if action == "clips" => {
+            Ok(Command::Project {
+                action: ProjectAction::Clips {
+                    name: name.clone(),
+                    words: words.join(" "),
+                    volume,
+                },
+                socket,
+            })
+        }
         (Some("project"), [action, name]) if action == "originals" => Ok(Command::Project {
             action: ProjectAction::Originals {
                 name: name.clone(),
@@ -762,6 +780,16 @@ mod tests {
 
     #[test]
     fn the_media_of_a_project_take_a_folder() {
+        let args = ["project", "clips", "--", "Film", "--iso", "d3"];
+        let expected = Command::Project {
+            action: ProjectAction::Clips {
+                name: "Film".to_owned(),
+                words: "--iso d3".to_owned(),
+                volume: None,
+            },
+            socket: None,
+        };
+        assert_eq!(parse_args(&args).unwrap(), expected);
         let args = ["project", "media", "--volume", "/v", "--", "Film"];
         let expected = Command::Project {
             action: ProjectAction::Media {

@@ -33,6 +33,9 @@ Projects
                                fetches rushes and exports, --freed what was
                                deleted here to free some space
   media <project>              what it holds, and what is on this machine
+  find <project> <words>       the clips that have all these words: a name, a
+                               day (D03, 15/08), a camera, a card, a time code
+                               (10:12:05), or what the camera wrote (iso800)
   ingest <project> <folder>    copy a card into its rushes, and send each clip
                                once it is verified, the proxies of the camera
                                first; Banc works out the day and the camera
@@ -190,6 +193,10 @@ pub enum Command {
     Media {
         name: String,
     },
+    Find {
+        name: String,
+        words: String,
+    },
     Ingest {
         name: String,
         card: Card,
@@ -274,7 +281,7 @@ pub enum Command {
 const LINES: usize = 100;
 
 /// The options of each command, besides --json and --socket.
-const COMMANDS: [(&str, &[&str]); 27] = [
+const COMMANDS: [(&str, &[&str]); 28] = [
     ("status", &[]),
     ("doctor", &[]),
     ("update", &["yes"]),
@@ -286,6 +293,7 @@ const COMMANDS: [(&str, &[&str]); 27] = [
     ("new", &[]),
     ("sync", &["originals", "freed", "volume", "yes"]),
     ("media", &["volume"]),
+    ("find", &["volume"]),
     (
         "ingest",
         &["day", "camera", "plan", "rushes-later", "volume", "yes"],
@@ -477,6 +485,15 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<(Options, Command), lexopt::E
         "media" => Command::Media {
             name: needs(project)?,
         },
+        "find" => {
+            let name = needs(project)?;
+            let first = needs("what to look for")?;
+            let words: Vec<_> = [first].into_iter().chain(words.by_ref()).collect();
+            Command::Find {
+                name,
+                words: words.join(" "),
+            }
+        }
         "ingest" => {
             let place = match (day, camera) {
                 (Some(day), Some(camera)) => Some((day, camera)),
@@ -655,6 +672,13 @@ mod tests {
             (vec!["who"], Command::Who),
             (vec!["new", "Film"], Command::New { name: film() }),
             (vec!["media", "Film"], Command::Media { name: film() }),
+            (
+                vec!["find", "Film", "d3", "iso800"],
+                Command::Find {
+                    name: film(),
+                    words: "d3 iso800".to_owned(),
+                },
+            ),
             (vec!["cards", "Film"], Command::Cards { name: film() }),
             (
                 vec!["send-rushes", "Film"],

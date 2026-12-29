@@ -9,6 +9,7 @@
 
 mod admin;
 mod agent;
+mod clips;
 mod consolidation;
 mod drop;
 mod erase;
@@ -52,6 +53,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(clips::SCHEME, clips::serve)
         .manage(admin::PendingKey::default())
         .manage(admin::PendingManifest::default())
         .manage(erase::PendingErasure::default())
@@ -106,6 +108,8 @@ fn main() {
             ingest::ingest_move,
             ingest::ingest_copy,
             ingest::ingest_check,
+            clips::project_clips,
+            clips::clip_show,
             consolidation::consolidation,
             consolidation::consolidation_answer,
             consolidation::consolidation_replace,

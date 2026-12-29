@@ -6,6 +6,7 @@
   import { tracks, type Media, type Track } from '../lib/project';
   import Arrivals from './Arrivals.svelte';
   import Cards from './Cards.svelte';
+  import Find from './Find.svelte';
   import Originals from './Originals.svelte';
   import type { Projects } from './projects.svelte';
   import Rushes from './Rushes.svelte';
@@ -44,6 +45,9 @@
       ? 'original'
       : null,
   );
+  /** Shot images, here or not: there is something to look for. */
+  const filmed = $derived(all.some(({ name }) => name === 'original' || name === 'proxy'));
+  let finding = $state(false);
   let originals = $state(0);
   /** Files were copied: the cards and Resolve have something new. */
   let copies = $state(0);
@@ -63,64 +67,71 @@
   </button>
 {/snippet}
 
-{#if error}
-  <p role="alert">{t('media.failed', { reason: error })}</p>
-  {@render fetchOriginals()}
-{:else if media === null}
-  <p class="muted">{t('common.loading')}</p>
-{:else if all.length === 0}
-  <p class="muted">{t('media.empty')}</p>
-{:else}
-  <Tracks tracks={all} {offered} offer={fetchOriginals} />
-{/if}
-{#if originals > 0}
-  {#key originals}
-    <Originals
-      {banc}
-      project={project.name}
-      disabled={projects.busy}
-      onFetch={(files) => projects.fetchFiles(project, files)}
-      onClose={() => (originals = 0)}
-    />
+{#if filmed}
+  {#key project.id}
+    <Find {banc} {projects} {project} changed={projects.synced} bind:finding />
   {/key}
 {/if}
+<div hidden={finding}>
+  {#if error}
+    <p role="alert">{t('media.failed', { reason: error })}</p>
+    {@render fetchOriginals()}
+  {:else if media === null}
+    <p class="muted">{t('common.loading')}</p>
+  {:else if all.length === 0}
+    <p class="muted">{t('media.empty')}</p>
+  {:else}
+    <Tracks tracks={all} {offered} offer={fetchOriginals} />
+  {/if}
+  {#if originals > 0}
+    {#key originals}
+      <Originals
+        {banc}
+        project={project.name}
+        disabled={projects.busy}
+        onFetch={(files) => projects.fetchFiles(project, files)}
+        onClose={() => (originals = 0)}
+      />
+    {/key}
+  {/if}
 
-<Cards
-  {banc}
-  project={project.name}
-  now={projects.now}
-  {shown}
-  {copies}
-  main={!resolveHere}
-  onSort={(source) => (given = { paths: [source] })}
-  withDisk={(then) => projects.withDisk(project, then)}
-  onSend={() => void projects.sync(project)}
-  onPublished={() => {
-    copies += 1;
-    refresh();
-  }}
-/>
-<Arrivals
-  {banc}
-  project={project.name}
-  dropped={given}
-  {shown}
-  withDisk={(then) => projects.withDisk(project, then)}
-  onCopied={() => {
-    copies += 1;
-    refresh();
-  }}
-  onSend={() => void projects.sync(project)}
-/>
-<!-- Nothing to do there without it, as on the laptop of a shoot. -->
-{#if here && resolveHere}
-  <Rushes
+  <Cards
     {banc}
     project={project.name}
-    onProxies={project.on_proxies}
-    {resolveOpen}
     now={projects.now}
     {shown}
     {copies}
+    main={!resolveHere}
+    onSort={(source) => (given = { paths: [source] })}
+    withDisk={(then) => projects.withDisk(project, then)}
+    onSend={() => void projects.sync(project)}
+    onPublished={() => {
+      copies += 1;
+      refresh();
+    }}
   />
-{/if}
+  <Arrivals
+    {banc}
+    project={project.name}
+    dropped={given}
+    {shown}
+    withDisk={(then) => projects.withDisk(project, then)}
+    onCopied={() => {
+      copies += 1;
+      refresh();
+    }}
+    onSend={() => void projects.sync(project)}
+  />
+  <!-- Nothing to do there without it, as on the laptop of a shoot. -->
+  {#if here && resolveHere}
+    <Rushes
+      {banc}
+      project={project.name}
+      onProxies={project.on_proxies}
+      {resolveOpen}
+      now={projects.now}
+      {shown}
+      {copies}
+    />
+  {/if}
+</div>

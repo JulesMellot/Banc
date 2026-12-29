@@ -81,6 +81,10 @@ compared: codes, paths, hashes.
   frame), `.stack`, `.actions`.
 - `app/Keep.svelte`: what this workstation keeps of a project, on one line under
   its name. Choosing says what it deletes or brings, and asks once.
+- `app/Find.svelte`: one field at the top of **Médias**. As soon as something is
+  typed, the clips found take the place of the rest of the tab, one line each. A
+  click opens the clip under its line (`app/ClipView.svelte`): its picture, then
+  what the camera wrote. A fact that is missing has no line.
 - `app/Row.svelte`: a line of "Ce poste": what, how it stands, what can be
   done. `app/Fold.svelte`: folded away, starts its content once opened.
   `app/Help.svelte`: a longer explanation, behind the question it answers.

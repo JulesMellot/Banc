@@ -44,6 +44,7 @@ mod clips;
 pub mod consolidate;
 pub mod existing;
 pub mod facts;
+pub mod find;
 pub mod free;
 pub mod hand_over;
 pub mod importable;

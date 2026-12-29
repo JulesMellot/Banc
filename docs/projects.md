@@ -161,6 +161,25 @@ Both lists go through standard input as a JSON array: a timeline can use more cl
 
 Limits: what a cut download already took on the disk is not deducted if the window was closed since, so a nearly full disk may be refused although the rest would fit. The other files of a camera folder (Sony, Canon) are not fetched with the clip.
 
+## Finding a clip
+
+**Retrouver un rush**, at the top of **Médias**, finds a clip by its name, its day, its camera, its card, a time code, or [what the camera wrote](cameras.md#what-the-camera-wrote-in-its-clips). A clip has to have every word, in any order. In a terminal: `banc find <project> <words>`.
+
+| Typed | Finds |
+|---|---|
+| `a003c012`, `cam_a card_02`, `cama card2` | the name of the file and of its folders |
+| `d3`, `15/08`, `15/8/2026` | the day of the shoot, or the date of the camera |
+| `10:12`, `10:12:05` | the clips that were running in that minute, or at that second |
+| `fx6`, `iso800`, `35mm`, `f2,8`, `100fps`, `12/3` | the camera, its settings, the scene and the take |
+
+`banc-agent project clips` gives the whole list once, each clip with the text that it is found by (`banc_agent::project::find`). The window compares the words itself (`ui/src/lib/find.ts`), so that the answer comes while one types. The terminal compares them in Rust, and `crates/banc-agent/tests/find.json` holds both to the same answers. The list has every rush of the team, here or not, those that are only here, and the proxies whose rush did not come yet.
+
+**Looking at it.** The clip opens under its line: the first image, then the clip plays. The window tries the proxy, then the rush. It never converts, and ships no decoder: what the web view of the system cannot read is not shown. It then says why, offers **Montrer le fichier**, and to fetch the proxy when the team has one.
+
+**The door of the web view** (`ui/src-tauri/src/clips.rs`): the page asks the address `banc-clip:` for `<project>/<path in the project>`. Only the rushes and the proxies of a project go through, opened with `banc_platform::volume::open_file`, which follows no link. Everything else is "not found", without saying more. The file goes by pieces of 1 MB, so a rush of 200 GB takes no memory. The asset protocol of Tauri stays off: it would take paths of the disk.
+
+**Not sure yet**: on Linux, the web view may refuse to play from an address like this one. The window then says that it cannot play the clip, and **Montrer le fichier** stays.
+
 ## History, restoring, retired files
 
 **Tous les fichiers**, under **Fichiers** in each project of the window, finds a file by a part of its path and lists its revisions: who published each one, from which machine, when, and whether somebody still holds it. The web admin shows the same lists, to read only. Both come from the server by pages of 32.

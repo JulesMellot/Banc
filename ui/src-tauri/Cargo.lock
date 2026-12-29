@@ -245,6 +245,7 @@ dependencies = [
  "anyhow",
  "banc-platform",
  "banc-proto",
+ "percent-encoding",
  "reqwest",
  "rustls",
  "serde",

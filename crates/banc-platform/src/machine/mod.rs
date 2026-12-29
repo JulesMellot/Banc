@@ -106,6 +106,12 @@ pub fn open_installer(path: &std::path::Path) -> std::io::Result<()> {
     os::open_installer(path)
 }
 
+/// Shows a file in the Finder, the Explorer or the file manager of the
+/// desktop, selected when it knows how to. The path is absolute.
+pub fn show_file(path: &std::path::Path) -> std::io::Result<()> {
+    os::show_file(path)
+}
+
 /// The Python 3 interpreters found on this machine, the preferred one first.
 /// None was run: one of them may be broken.
 pub fn python_interpreters() -> Vec<PathBuf> {

@@ -1,0 +1,63 @@
+{
+  "clips": {
+    "drone": {
+      "path": "Rushes/Drône/DJI_0012.MP4",
+      "text": "rushes/drone/dji_0012.mp4 drone",
+      "time": null
+    },
+    "interview": {
+      "path": "01_RUSHES/D03/CAM_A/CARD_02/A003C012.MXF",
+      "facts": {
+        "make": "Sony",
+        "model": "ILME-FX6V",
+        "scene": "12",
+        "take": "3",
+        "recorded": "2026-08-15T10:12:00",
+        "timecode": "10:12:05:00",
+        "frames": 750,
+        "rate": { "num": 25, "den": 1 },
+        "width": 3840,
+        "height": 2160,
+        "iso": 800,
+        "white_balance": 5600,
+        "shutter": { "angle": 180.0 },
+        "f_stop": 2.8,
+        "focal_length": 35.0,
+        "gamma": "S-Log3"
+      },
+      "text": "01_rushes/d03/cam_a/card_02/a003c012.mxf d3 cama card2 sony ilme-fx6v 12 3 2026-08-15t10:12:00 10:12:05:00 s-log3 12/3 3840x2160 25fps iso800 800iso 5600k f2.8 f/2.8 35mm 180°",
+      "time": [36725, 36755]
+    },
+    "night": {
+      "path": "01_RUSHES/D03/CAM_B/CARD_01/B001C001.braw",
+      "facts": {
+        "timecode": "23:59:50:00",
+        "frames": 1440,
+        "rate": { "num": 24, "den": 1 }
+      },
+      "text": "01_rushes/d03/cam_b/card_01/b001c001.braw d3 camb card1 23:59:50:00 24fps",
+      "time": [86390, 86450]
+    }
+  },
+  "queries": [
+    { "typed": "", "finds": ["drone", "interview", "night"] },
+    { "typed": "  DRÔNE ", "finds": ["drone"] },
+    { "typed": "drone 12", "finds": ["drone"] },
+    { "typed": "d3 camA", "finds": ["interview"] },
+    { "typed": "CARD_02 fx6", "finds": ["interview"] },
+    { "typed": "f2,8 iso800 35mm", "finds": ["interview"] },
+    { "typed": "12/3", "finds": ["interview"] },
+    { "typed": "15/08", "finds": ["interview"] },
+    { "typed": "15/8/2026", "finds": ["interview"] },
+    { "typed": "16/8/2026", "finds": [] },
+    { "typed": "10:12", "finds": ["interview"] },
+    { "typed": "10:12:20", "finds": ["interview"] },
+    { "typed": "10:12:34:24", "finds": ["interview"] },
+    { "typed": "10:12:35", "finds": [] },
+    { "typed": "10:11", "finds": [] },
+    { "typed": "00:00", "finds": ["night"] },
+    { "typed": "0:00:49", "finds": ["night"] },
+    { "typed": "0:00:50", "finds": [] },
+    { "typed": "d3 nothing", "finds": [] }
+  ]
+}

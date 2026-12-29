@@ -68,7 +68,7 @@ impl Clips {
 
     /// What the team learned since. Returns the reader of the server, and
     /// whether something changed.
-    async fn refresh(&mut self, socket: &Path, project: i64) -> Result<(u32, bool)> {
+    pub async fn refresh(&mut self, socket: &Path, project: i64) -> Result<(u32, bool)> {
         let mut changed = false;
         loop {
             let request = project::Request::ClipFacts {

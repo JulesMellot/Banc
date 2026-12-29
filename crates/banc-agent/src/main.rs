@@ -15,7 +15,7 @@ use anyhow::Context;
 use banc_agent::package;
 use banc_agent::project::shoot::Decision;
 use banc_agent::project::{
-    self, bring, consolidate, existing, free, hand_over, ingest, media, originals,
+    self, bring, consolidate, existing, find, free, hand_over, ingest, media, originals,
 };
 use banc_agent::update::{self, apply};
 use banc_platform::command::{self, Placed};
@@ -545,6 +545,17 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|media| serde_json::json!({ "type": "media", "media": media }))
         }
+        args::ProjectAction::Clips {
+            name,
+            words,
+            volume,
+        } => {
+            // Only looks: does not create the volume.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            look_for_clips(socket, &name, &volume, &words)
+                .await
+                .map(|clips| serde_json::json!({ "type": "clips", "clips": clips }))
+        }
         args::ProjectAction::Originals { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -708,6 +719,16 @@ async fn look_at_media(
 ) -> Result<media::Media, project::ProjectError> {
     let found = project::find(socket, name).await?;
     media::look(socket, volume, &found).await
+}
+
+async fn look_for_clips(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+    words: &str,
+) -> Result<Vec<find::Clip>, project::ProjectError> {
+    let found = project::find(socket, name).await?;
+    find::look(socket, volume, &found, words).await
 }
 
 async fn plan_originals(

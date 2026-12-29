@@ -142,6 +142,16 @@ Certaines caméras font leurs propres proxys, qui arrivent souvent bien avant le
 
 **Faire les proxys** fait ceux qui manquent. Cette fois, Resolve est inutilisable pendant ce temps.
 
+## Retrouver un rush
+
+Dans le projet, sous **Médias**, écrivez ce dont vous vous souvenez dans **Retrouver un rush** : un nom, un jour (`D03` ou `15/08`), une caméra, une carte, un timecode, ou un réglage comme `iso800` ou `35mm`. Avec plusieurs mots, Banc montre les plans qui les ont tous.
+
+Cliquez sur un plan pour le voir et le lire, avec ce que la caméra a écrit dedans : optique, diaphragme, sensibilité, scène et prise.
+
+- _Le plan n'est pas sur votre poste ?_ Cliquez sur **Récupérer le proxy**.
+- _La fenêtre ne sait pas le lire ?_ C'est le cas de beaucoup de rushes sans proxy. **Montrer le fichier** ouvre son dossier.
+- _Un réglage manque ?_ Toutes les caméras ne l'écrivent pas. Banc ne montre que ce qu'il a lu.
+
 ## Ce qui est envoyé à l'équipe, et quand
 
 _Tant que Resolve est ouvert_, Banc met à jour tous les projets présents sur votre poste au moins toutes les 5 minutes, puis quand Resolve se ferme. _Resolve fermé_, ce que les autres envoient arrive quand même. Ce que vous ajoutez à la main dans le dossier attend la prochaine mise à jour : le projet le dit et propose **Mettre à jour maintenant**.

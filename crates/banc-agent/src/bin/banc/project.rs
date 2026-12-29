@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Context as _;
+use banc_agent::project::find::Clip;
 use banc_agent::project::free::{Freed, Kept, Plan, Reason};
 use banc_agent::project::ingest::{Destination, Problem, ProblemKind, State, Summary};
 use banc_agent::project::keep::Offload;
@@ -410,6 +411,52 @@ pub fn media(options: &Options, name: &str) -> anyhow::Result<Exit> {
         out::line(&media_text(&part(&answer, "media")?))?;
     }
     Ok(Exit::Good)
+}
+
+/// The clips that have all these words.
+pub fn find(options: &Options, name: &str, words: &str) -> anyhow::Result<Exit> {
+    let call = agent(options, &["project", "clips"])
+        .volume(options)
+        .args(&["--", name, words]);
+    let Some(answer) = finish(options, call)? else {
+        return Ok(Exit::Failed);
+    };
+    if !options.json {
+        let clips: Vec<Clip> = part(&answer, "clips")?;
+        out::line(&found_text(&clips))?;
+    }
+    Ok(Exit::Good)
+}
+
+/// Enough for a screen or two: one word more finds better.
+const MAX_FOUND: usize = 100;
+
+fn found_text(clips: &[Clip]) -> String {
+    if clips.is_empty() {
+        return "No clip has all these words.".to_owned();
+    }
+    let mut rows = vec![["CLIP", "TIME CODE", "CAMERA", "HERE"]
+        .map(str::to_owned)
+        .to_vec()];
+    for clip in clips.iter().take(MAX_FOUND) {
+        let here = match (clip.here, clip.proxy_here) {
+            (true, _) => "yes",
+            (false, true) => "its proxy",
+            (false, false) => "no",
+        };
+        rows.push(vec![
+            clip.path.clone(),
+            clip.facts.timecode.clone().unwrap_or_default(),
+            clip.facts.model.clone().unwrap_or_default(),
+            here.to_owned(),
+        ]);
+    }
+    let mut text = out::table(&rows);
+    if clips.len() > MAX_FOUND {
+        let left = clips.len() - MAX_FOUND;
+        text.push_str(&format!("\nAnd {}: add a word.", count(left, "other clip")));
+    }
+    text
 }
 
 fn keep_name(keep: Keep) -> &'static str {
@@ -1060,6 +1107,26 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+    }
+
+    #[test]
+    fn the_clips_found() {
+        let clip = |here: bool, proxy_here: bool| -> Clip {
+            serde_json::from_value(json!({
+                "path": "01_RUSHES/D01/CAM_A/A001.mov", "size": 1, "here": here,
+                "proxy": null, "proxy_here": proxy_here, "text": "", "time": null,
+                "facts": { "timecode": "10:12:05:00", "model": "FX6" }
+            }))
+            .unwrap()
+        };
+        assert!(found_text(&[]).starts_with("No clip"));
+        let text = found_text(&[clip(false, true)]);
+        assert!(
+            text.contains("A001.mov  10:12:05:00  FX6     its proxy"),
+            "{text}"
+        );
+        let text = found_text(&vec![clip(true, false); MAX_FOUND + 2]);
+        assert!(text.ends_with("And 2 other clips: add a word."), "{text}");
     }
 
     #[test]
