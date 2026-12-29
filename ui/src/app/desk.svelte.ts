@@ -68,9 +68,9 @@ export class CardDesk {
   later = $state(recall('rushes_later', false));
   /** The card that changes place. */
   moving = $state('');
-  /** The first and the last figure of this copy. */
   /** The card being copied, before it has a report. */
   private source = '';
+  /** The first and the last figure of this copy. */
   private from = $state<Mark | null>(null);
   private last = $state<Mark | null>(null);
   private looking = false;

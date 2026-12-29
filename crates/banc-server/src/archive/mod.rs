@@ -43,12 +43,15 @@ pub(crate) fn target(request: &Request) -> Option<(i64, bool)> {
         | Request::InResolve { project, .. }
         | Request::ProxiesReplaced { project, .. }
         | Request::ReadClips { project, .. }
+        | Request::NoteClip { project, .. }
+        | Request::NotesPlaced { project, .. }
         | Request::LinkResolve { project, .. } => Some((*project, true)),
         Request::Files { project, .. }
         | Request::NotInResolve { project, .. }
         | Request::ProxyClips { project, .. }
         | Request::Reviews { project, .. }
         | Request::ClipFacts { project, .. }
+        | Request::ClipNotes { project, .. }
         | Request::ReviewComments { project, .. }
         | Request::Browse { project, .. }
         | Request::History { project, .. }

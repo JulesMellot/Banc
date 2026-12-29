@@ -8,6 +8,7 @@ import {
   find,
   folderName,
   noPicture,
+  noted,
   pictures,
   toFetch,
   type Clip,
@@ -20,6 +21,8 @@ const clip = (more: Partial<Clip> = {}): Clip => ({
   here: false,
   proxy: null,
   proxy_here: false,
+  good: false,
+  note: '',
   facts: {},
   text: '',
   time: null,
@@ -125,5 +128,14 @@ describe('the lines of a clip', () => {
       { key: 'find.rate', values: { rate: '25' } },
       { key: 'find.filmed_at', values: { rate: '100' } },
     ]);
+  });
+});
+
+describe('what a person says of a clip', () => {
+  it('is found at once, and what they said before is not', () => {
+    const first = noted(clip({ text: 'a001.mov ' }), { good: true, note: 'Son à refaire' });
+    expect([first.good, find([first], 'REFAIRE').length]).toEqual([true, 1]);
+    const then = noted(first, { good: false, note: '' });
+    expect([then.text, find([then], 'refaire').length]).toEqual(['a001.mov ', 0]);
   });
 });

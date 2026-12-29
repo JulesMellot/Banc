@@ -431,11 +431,18 @@ pub fn find(options: &Options, name: &str, words: &str) -> anyhow::Result<Exit> 
 /// Enough for a screen or two: one word more finds better.
 const MAX_FOUND: usize = 100;
 
+fn note_text(clip: &Clip) -> String {
+    let good = clip.good.then_some("good take");
+    let said = [good.unwrap_or_default(), &clip.note];
+    let said: Vec<_> = said.into_iter().filter(|one| !one.is_empty()).collect();
+    said.join(", ")
+}
+
 fn found_text(clips: &[Clip]) -> String {
     if clips.is_empty() {
         return "No clip has all these words.".to_owned();
     }
-    let mut rows = vec![["CLIP", "TIME CODE", "CAMERA", "HERE"]
+    let mut rows = vec![["CLIP", "TIME CODE", "CAMERA", "HERE", "NOTE"]
         .map(str::to_owned)
         .to_vec()];
     for clip in clips.iter().take(MAX_FOUND) {
@@ -449,6 +456,7 @@ fn found_text(clips: &[Clip]) -> String {
             clip.facts.timecode.clone().unwrap_or_default(),
             clip.facts.model.clone().unwrap_or_default(),
             here.to_owned(),
+            note_text(clip),
         ]);
     }
     let mut text = out::table(&rows);
@@ -1125,6 +1133,12 @@ mod tests {
             text.contains("A001.mov  10:12:05:00  FX6     its proxy"),
             "{text}"
         );
+        let noted = Clip {
+            good: true,
+            note: "Soft at the end.".into(),
+            ..clip(true, false)
+        };
+        assert!(found_text(&[noted]).contains("good take, Soft at the end."));
         let text = found_text(&vec![clip(true, false); MAX_FOUND + 2]);
         assert!(text.ends_with("And 2 other clips: add a word."), "{text}");
     }

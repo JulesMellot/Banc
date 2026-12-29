@@ -257,6 +257,19 @@ class Clip(Remote):
         changed("SetClipColor")
         return True
 
+    def GetFlagList(self):
+        return list(self.data.get("flags", []))
+
+    def AddFlag(self, color):
+        self.data["flags"] = [*self.data.get("flags", []), color]
+        changed("AddFlag")
+        return True
+
+    def ClearFlags(self, color):
+        self.data["flags"] = [flag for flag in self.data.get("flags", []) if flag != color]
+        changed("ClearFlags")
+        return True
+
     def GetMarkers(self):
         return self.data.get("markers", {})
 

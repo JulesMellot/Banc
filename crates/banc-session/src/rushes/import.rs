@@ -17,12 +17,13 @@ use std::{fs, io};
 use banc_platform::volume::{UNIX_PATH, WINDOWS_PATH};
 use banc_proto::clip::ClipFacts;
 use banc_proto::news::Event;
-use banc_proto::project::INDEX;
+use banc_proto::project::{INDEX, NOTES};
 use banc_resolve::bridge::Project;
 use banc_resolve::metadata::metadata_of;
 use banc_resolve::rushes::{Folder, ImportRushes, Importing, RushesImported};
 
 use super::link::{Kept, Links, Order};
+use super::note::ToPlace;
 use super::*;
 use crate::consolidation::{folder_of, spacing};
 use crate::existing::{self, Claim};
@@ -53,6 +54,9 @@ pub struct Importable {
     /// none.
     #[serde(default)]
     pub links: Vec<Link>,
+    /// Of an older agent, none.
+    #[serde(default)]
+    pub notes: Vec<ToPlace>,
 }
 
 /// A clip that was made from a proxy, and that waits for its original.
@@ -395,6 +399,7 @@ impl Scene<'_> {
         if !self.link(desk, &links, &mut state)? {
             return Ok(Ended::Stopped);
         }
+        self.note(desk, number, &found.notes)?;
         Ok(if !later.is_empty() {
             let reason = "bins_held".to_owned();
             Ended::Waiting {
@@ -482,9 +487,9 @@ fn is_time(signs: Signs) -> bool {
 /// Resolve.
 #[derive(Debug, Default)]
 pub struct Importer {
-    /// The project open, and its index at the last try: a synchronization
-    /// that brings or sends something writes it.
-    last: Option<(PathBuf, Option<Mark>)>,
+    /// The project open, with its index and its notes at the last try: a
+    /// synchronization that brings or sends something writes them.
+    last: Option<(PathBuf, [Option<Mark>; 2])>,
     tries: u32,
     not_before: i64,
     running: Option<Child>,
@@ -538,8 +543,10 @@ impl Importer {
             return;
         };
         let shelf = Shelf::of(folder);
-        let index = fs::metadata(folder.join(LOCAL_DIR).join(INDEX)).ok();
-        let mark = index.map(|file| (file.modified().ok(), file.len()));
+        let mark = [INDEX, NOTES].map(|file| {
+            let file = fs::metadata(folder.join(LOCAL_DIR).join(file)).ok()?;
+            Some((file.modified().ok(), file.len()))
+        });
         let mut tried = shelf.tried();
         self.tell_stop(&shelf, name, &mut tried);
         let is_new = !tried.is_empty() && tried.version != moment.version;

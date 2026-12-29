@@ -1453,6 +1453,8 @@ mod free;
 mod keep;
 #[path = "agent/media.rs"]
 mod media;
+#[path = "agent/notes.rs"]
+mod notes;
 #[path = "agent/renders.rs"]
 mod renders;
 

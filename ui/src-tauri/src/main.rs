@@ -110,6 +110,7 @@ fn main() {
             ingest::ingest_check,
             clips::project_clips,
             clips::clip_show,
+            clips::clip_note,
             ingest::ingest_cards,
             consolidation::consolidation,
             consolidation::consolidation_answer,

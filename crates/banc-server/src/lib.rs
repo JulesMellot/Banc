@@ -11,6 +11,7 @@ pub mod cache;
 pub mod catalog;
 pub mod client_address;
 mod clip_facts;
+mod clip_notes;
 pub mod collaborators;
 pub mod config;
 pub mod control;

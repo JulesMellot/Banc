@@ -26,6 +26,7 @@ pub mod local;
 pub mod machine;
 pub mod manifest;
 pub mod news;
+pub mod note;
 pub mod packages;
 pub mod project;
 pub mod proxies;

@@ -556,6 +556,13 @@ async fn run_project(socket: &Path, action: args::ProjectAction) -> anyhow::Resu
                 .await
                 .map(|clips| serde_json::json!({ "type": "clips", "clips": clips }))
         }
+        args::ProjectAction::Note { name, volume } => {
+            // Does not create the volume: a note goes without it too.
+            let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
+            note_clip(socket, &name, &volume)
+                .await
+                .map(|sent| serde_json::json!({ "type": "noted", "noted": { "sent": sent } }))
+        }
         args::ProjectAction::Originals { name, volume } => {
             // Only looks: does not create the volume.
             let volume = volume.unwrap_or_else(|| banc_platform::volume::path().into());
@@ -727,8 +734,24 @@ async fn look_for_clips(
     volume: &Path,
     words: &str,
 ) -> Result<Vec<find::Clip>, project::ProjectError> {
-    let found = project::find(socket, name).await?;
+    let found = project::find_or_here(socket, volume, name).await?;
     find::look(socket, volume, &found, words).await
+}
+
+async fn note_clip(
+    socket: &Path,
+    name: &str,
+    volume: &Path,
+) -> Result<bool, project::ProjectError> {
+    #[derive(serde::Deserialize)]
+    struct Said {
+        path: String,
+        #[serde(flatten)]
+        note: banc_proto::note::ClipNote,
+    }
+    let said: Said = read_input()?;
+    let found = project::find_or_here(socket, volume, name).await?;
+    project::notes::write(socket, volume, &found, said.path, said.note).await
 }
 
 async fn plan_originals(

@@ -25,6 +25,7 @@ pub trait Bridge: Send {
     fn sweep_proxy(&mut self, order: &SweepProxy) -> Result<Sweeping, BridgeError>;
     fn attach_proxies(&mut self, order: &AttachProxies) -> Result<Attaching, BridgeError>;
     fn link_originals(&mut self, order: &LinkOriginals) -> Result<Linking, BridgeError>;
+    fn place_notes(&mut self, order: &PlaceNotes) -> Result<Noting, BridgeError>;
     fn look_at_review(&mut self, place: &Place) -> Result<ReviewLook, BridgeError>;
     fn add_review(&mut self, order: &AddReview) -> Result<Adding, BridgeError>;
     fn remove_review(&mut self, order: &RemoveReview) -> Result<Clearing, BridgeError>;
@@ -202,6 +203,16 @@ The outcomes can be fewer than the clips: after 60 seconds, or a difference, the
 5. One difference: the clip goes back on its proxy, and is compared again.
 
 Groups grow as in `replace`, up to 10, the first clip alone. `graded` names the clips whose items have a grade. The outcomes are those of `Swap`, with `Linked`, `Different`, `Doubt` and `Unreadable`; `Undone` and `NotUndone` stop the rest. `link_originals` in the self-test tells how a real Resolve behaves.
+
+### What the team says of a clip
+
+`place_notes` (`notes.py`, `banc_resolve::notes`) puts the [good takes and the notes](ingest.md#good-takes-and-notes) on their clips: the flag `Green`, and the field `Comments` of the metadata. Each order says what Banc put there before:
+
+- a flag is added only if there was none, and taken away only if it was Banc's;
+- the comments are written only if they are empty and Banc never wrote any, or if they are still the words of Banc;
+- both are read again. `Refused` says what is Banc's after all, when this version of Resolve did only a part of it.
+
+The field `Good Take` is left alone: nobody published its form. `clip_notes` in the self-test records it.
 
 ### All the media of a project
 

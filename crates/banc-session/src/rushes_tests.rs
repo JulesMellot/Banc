@@ -21,6 +21,8 @@ pub(super) struct Fake {
     pub(super) noted: Vec<String>,
     /// The proxies that it was told to have been replaced.
     pub(super) replaced: Vec<String>,
+    /// The notes that it was told to be on their clips.
+    pub(super) placed: Vec<Placed>,
     pub(super) offline: bool,
     pub(super) available: u64,
     pub(super) present: bool,
@@ -75,6 +77,11 @@ impl Desk for Fake {
             return Err("offline".to_owned());
         }
         self.noted.extend_from_slice(paths);
+        Ok(())
+    }
+
+    fn noted(&mut self, _: i64, notes: &[Placed]) -> Result<(), String> {
+        self.placed.extend_from_slice(notes);
         Ok(())
     }
 
@@ -141,6 +148,7 @@ impl Fake {
             held: false,
             noted: Vec::new(),
             replaced: Vec::new(),
+            placed: Vec::new(),
             offline: false,
             available: 1 << 40,
             present: true,

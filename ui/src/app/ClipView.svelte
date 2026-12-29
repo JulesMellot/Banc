@@ -10,6 +10,8 @@
   import { t } from '../lib/i18n';
   import { locale } from '../lib/i18n/current.svelte';
   import { fileSize } from '../lib/manifest';
+  import ClipNote from './ClipNote.svelte';
+  import type { Said } from './noting.svelte';
   import type { Projects } from './projects.svelte';
 
   let {
@@ -17,7 +19,14 @@
     projects,
     project,
     clip,
-  }: { banc: Commands; projects: Projects; project: Project; clip: Clip } = $props();
+    onNoted,
+  }: {
+    banc: Commands;
+    projects: Projects;
+    project: Project;
+    clip: Clip;
+    onNoted: (path: string, said: Said) => void;
+  } = $props();
 
   /** `ui/src-tauri/src/clips.rs` answers there. The time makes the first
    * image appear before one plays. */
@@ -92,20 +101,31 @@
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
   </div>
-  {#if facts.length === 0}
-    <p class="muted">{t('find.no_facts')}</p>
-  {:else}
-    <dl>
-      {#each facts as fact (fact.label)}
-        <dt>{t(fact.label)}</dt>
-        <dd>
-          {fact.parts
-            .map((part) => (typeof part === 'string' ? part : t(part.key, part.values)))
-            .join(', ')}
-        </dd>
-      {/each}
-    </dl>
-  {/if}
+  <div>
+    {#key clip.path}
+      <ClipNote
+        {banc}
+        project={project.name}
+        {clip}
+        disabled={project.archived_at != null}
+        onSaved={onNoted}
+      />
+    {/key}
+    {#if facts.length === 0}
+      <p class="muted">{t('find.no_facts')}</p>
+    {:else}
+      <dl>
+        {#each facts as fact (fact.label)}
+          <dt>{t(fact.label)}</dt>
+          <dd>
+            {fact.parts
+              .map((part) => (typeof part === 'string' ? part : t(part.key, part.values)))
+              .join(', ')}
+          </dd>
+        {/each}
+      </dl>
+    {/if}
+  </div>
 </div>
 
 <style>

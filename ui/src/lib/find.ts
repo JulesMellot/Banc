@@ -52,6 +52,10 @@ export interface Clip {
   proxy: string | null;
   proxy_here: boolean;
   facts: ClipFacts;
+  /** A good take: a person said so, or else the camera did. */
+  good: boolean;
+  /** What a person wrote of it. */
+  note: string;
   text: string;
   time: Span | null;
 }
@@ -71,6 +75,16 @@ const folded = (text: string): string =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+
+/** The clip once a person said this of it. The agent ends its text with the
+ * note (`banc_agent::project::find`). */
+export function noted(clip: Clip, said: { good: boolean; note: string }): Clip {
+  const old = folded(clip.note);
+  const text = clip.text.endsWith(old)
+    ? clip.text.slice(0, clip.text.length - old.length)
+    : `${clip.text} `;
+  return { ...clip, ...said, text: text + folded(said.note) };
+}
 
 /** `15/8` or `15/08/2026`, as the facts write it. */
 function date(word: string): string[] {

@@ -24,6 +24,7 @@ import zlib
 import bridge
 import links
 import media
+import notes
 import renders
 import review
 import rushes
@@ -937,6 +938,33 @@ def check_clip_metadata(bench):
     return verdict(facts, "typed_stays", "nothing_else_changed", "written")
 
 
+def check_clip_notes(bench):
+    """A good take and a few words go on a clip and off again, and change nothing else."""
+    path = bench.path("notes", "image.png")
+    write_image(path, 64, 64)
+    clip = bench.import_file(path)
+    session = BenchSession(bench)
+    before = bridge.given_to(clip)
+    order = {"path": bridge.clip_path(clip), "good": True, "text": "good, to the end"}
+    order.update(our_flag=False, our_text="")
+    done = notes.place_note(session, clip, order)
+    during = bridge.given_to(clip)
+    nothing = {"path": order["path"], "good": False, "text": ""}
+    nothing.update(our_flag=done["flag"], our_text=done["text"])
+    undone = notes.place_note(session, clip, nothing)
+    facts = {
+        "placed": done["state"] == "placed",
+        "taken_away": undone["state"] == "placed",
+        "nothing_else_changed": before == bridge.given_to(clip)
+        and before["properties"] == during["properties"]
+        and before["name"] == during["name"],
+    }
+    # Recorded: how Resolve writes its own mark of a good take.
+    if bridge.call(clip, "SetMetadata", "Good Take", "1"):
+        facts["good_take_reads"] = str((bridge.call(clip, "GetMetadata") or {}).get("Good Take"))
+    return verdict(facts, "placed", "taken_away", "nothing_else_changed")
+
+
 def render_as_banc_does(bench, session, request, facts):
     """Prepares, starts and follows the job of a proxy. False if Resolve does
     not answer again after it: then nothing more is changed."""
@@ -1484,6 +1512,7 @@ CHECKS = (
     ("asset_bins", check_asset_bins),
     ("import_beside", check_import_beside),
     ("clip_metadata", check_clip_metadata),
+    ("clip_notes", check_clip_notes),
     ("proxy_command", check_proxy_command),
     ("render_command", check_render_command),
     ("review", check_review),

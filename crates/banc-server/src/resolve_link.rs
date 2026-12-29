@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::projects::refused;
 use crate::store::{log_event, Actor, MachineRow, Result};
-use crate::{in_resolve, versions};
+use crate::{clip_notes, in_resolve, versions};
 
 /// How long a machine may take to create the project. Longer than
 /// `banc-session` waits for Resolve to do it.
@@ -217,6 +217,7 @@ pub fn forget(db: &mut Connection, admin: i64, project: i64, now: i64) -> Result
         // what came in later has to come in again.
         let kept = last_version(&tx, project)?.map_or(0, |version| version.published_at);
         in_resolve::clear(&tx, project, kept)?;
+        clip_notes::clear(&tx, project)?;
         let detail = json!({ "project": project });
         let kind = "resolve_project_forgotten";
         log_event(&tx, now, Actor::Admin(admin), kind, None, &detail)?;

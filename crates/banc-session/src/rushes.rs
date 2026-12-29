@@ -10,6 +10,7 @@
 
 pub mod import;
 pub mod link;
+pub mod note;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
@@ -20,6 +21,7 @@ use std::time::{Duration, SystemTime};
 use banc_platform::fs::rename_new;
 use banc_proto::folders::Layout;
 use banc_proto::local::VolumeState;
+use banc_proto::note::Placed;
 use banc_proto::project::{self, valid_name, valid_path, LOCAL_DIR, PROXIES};
 use banc_proto::services::PAGE;
 use banc_proto::template::ProxyFormat;
@@ -72,6 +74,8 @@ pub trait Desk {
     fn note(&mut self, project: i64, paths: &[String]) -> Result<(), String>;
     /// The clips of these proxies are not on them any more.
     fn replaced(&mut self, project: i64, proxies: &[String]) -> Result<(), String>;
+    /// What Banc put on these clips in Resolve, for the whole team to know.
+    fn noted(&mut self, project: i64, notes: &[Placed]) -> Result<(), String>;
     /// The proxies that the team has and this workstation has not.
     fn away(&mut self, volume: &Path, name: &str) -> Result<Vec<String>, String>;
     /// That of the project's template.
@@ -1296,6 +1300,19 @@ impl Desk for versions::Workstation {
             let paths = paths.to_vec();
             let request = project::Request::ProxiesReplaced { project, paths };
             versions::Desk::server(self, request)?;
+        }
+        Ok(())
+    }
+
+    fn noted(&mut self, project: i64, notes: &[Placed]) -> Result<(), String> {
+        for notes in notes.chunks(PAGE) {
+            let mut left = notes.to_vec();
+            while !left.is_empty() {
+                let (notes, _) = banc_proto::review::page(left.clone());
+                left.drain(..notes.len().max(1));
+                let request = project::Request::NotesPlaced { project, notes };
+                versions::Desk::server(self, request)?;
+            }
         }
         Ok(())
     }

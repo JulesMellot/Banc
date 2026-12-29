@@ -1343,6 +1343,9 @@ export function commands(call: Invoke = invoke) {
     media: (name: string) => run<Media>('project_media', { name }),
     /** Every clip of the project, with what it is found by. Only looks. */
     clips: (name: string) => run<Clip[]>('project_clips', { name }),
+    /** A good take, and a few words. Not `sent`: they leave with the network. */
+    noteClip: (name: string, path: string, good: boolean, text: string) =>
+      run<{ sent: boolean }>('clip_note', { name, path, good, text }),
     showClip: (name: string, path: string) => run<void>('clip_show', { name, path }),
     /** Chooses what this workstation keeps, and follows it. */
     keepProject: (name: string, keep: Keep) => run<SyncReport>('project_keep', { name, keep }),

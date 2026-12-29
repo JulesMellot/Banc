@@ -16,7 +16,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use crate::presence::Present;
 use crate::review::shared;
 use crate::store::{log_event, parse, Actor, MachineRow, Result};
-use crate::{archive, clip_facts, history, in_resolve, news, resolve_link, templates, versions};
+use crate::{
+    archive, clip_facts, clip_notes, history, in_resolve, news, resolve_link, templates, versions,
+};
 
 const PROJECT: &str = "SELECT p.id, p.uid, p.name, p.created_at, count(f.id), total(b.size),
     count(f.id) FILTER (WHERE EXISTS (
@@ -164,6 +166,14 @@ pub fn answer(
         } => shared::comments(db, project, review, after),
         Request::ClipFacts { project, after } => clip_facts::list(db, project, after),
         Request::ReadClips { project, clips } => clip_facts::note(db, machine, project, clips),
+        Request::ClipNotes { project, after } => clip_notes::list(db, project, after),
+        Request::NoteClip {
+            project,
+            path,
+            note,
+            before,
+        } => clip_notes::write(db, machine, project, &path, note, &before, now),
+        Request::NotesPlaced { project, notes } => clip_notes::placed(db, project, &notes),
         Request::OpenInResolve { project } => resolve_link::open(db, machine, project, now),
         Request::LinkResolve { project, resolve } => {
             resolve_link::record(db, machine, project, resolve, now)
@@ -263,7 +273,9 @@ fn camera_may(request: &Request) -> bool {
         | Request::Reviews { .. }
         | Request::ReviewComments { .. }
         | Request::ClipFacts { .. }
-        | Request::ReadClips { .. } => true,
+        | Request::ReadClips { .. }
+        | Request::ClipNotes { .. }
+        | Request::NoteClip { .. } => true,
         Request::Retire { .. }
         | Request::PublishVersion { .. }
         | Request::OpenInResolve { .. }
@@ -271,7 +283,8 @@ fn camera_may(request: &Request) -> bool {
         | Request::VersionMatches { .. }
         | Request::ImportTurn { .. }
         | Request::InResolve { .. }
-        | Request::ProxiesReplaced { .. } => false,
+        | Request::ProxiesReplaced { .. }
+        | Request::NotesPlaced { .. } => false,
     }
 }
 

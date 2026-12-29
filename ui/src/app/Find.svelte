@@ -4,7 +4,7 @@
 
   import type { Commands } from '../lib/agent';
   import type { Project } from '../lib/api';
-  import { fileName, find, folderName, type Clip } from '../lib/find';
+  import { fileName, find, folderName, noted, type Clip } from '../lib/find';
   import { errorMessage } from '../lib/format';
   import { t } from '../lib/i18n';
   import ClipView from './ClipView.svelte';
@@ -115,15 +115,29 @@
           aria-expanded={open === clip.path}
           onclick={() => (open = open === clip.path ? null : clip.path)}
         >
-          <strong>{fileName(clip.path)}</strong>
-          <span class="muted">{folderName(clip.path)}</span>
+          <strong>
+            {fileName(clip.path)}
+            {#if clip.good}
+              <svg class="good" viewBox="0 0 16 16" role="img" aria-label={t('find.good')}>
+                <path d="M3 8.5 6.5 12 13 4.5" />
+              </svg>
+            {/if}
+          </strong>
+          <span class="muted">{clip.note || folderName(clip.path)}</span>
           <span class="code">{clip.facts.timecode ?? ''}</span>
           <small class="muted">
             {#if !clip.here}{t(clip.proxy_here ? 'find.proxy_only' : 'find.away')}{/if}
           </small>
         </button>
         {#if open === clip.path}
-          <ClipView {banc} {projects} {project} {clip} />
+          <ClipView
+            {banc}
+            {projects}
+            {project}
+            {clip}
+            onNoted={(path, said) =>
+              (clips = (clips ?? []).map((one) => (one.path === path ? noted(one, said) : one)))}
+          />
         {/if}
       </li>
     {/each}
@@ -171,6 +185,16 @@
     background: none;
     border: 0;
     border-radius: 0;
+  }
+  .good {
+    width: 13px;
+    margin-left: 5px;
+    vertical-align: -1px;
+    fill: none;
+    stroke: var(--ok);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .row:hover,
   .row[aria-expanded='true'] {
