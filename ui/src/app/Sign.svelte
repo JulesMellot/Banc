@@ -77,7 +77,7 @@
     </p>
     {#if manifest.resolve}{@render installers(manifest.resolve)}{/if}
     {#if manifest.resolve_next}
-      {@const { at, resolve } = manifest.resolve_next}
+      {const { at, resolve } = $derived(manifest.resolve_next)}
       <h3>{t('publish.next', { version: resolve.version, when: whenText(at, nowSeconds()) })}</h3>
       <p>{t('publish.next_hint')}</p>
       {#if at <= nowSeconds()}<p class="warn">{t('publish.next_past')}</p>{/if}
@@ -122,7 +122,7 @@
                         <p>{t('publish.detect')}</p>
                         <ul>
                           {#each build.detect as rule, at (at)}
-                            {@const text = ruleText(rule)}
+                            {const text = $derived(ruleText(rule))}
                             <li>{t(text.key, text.values)}</li>
                           {/each}
                         </ul>

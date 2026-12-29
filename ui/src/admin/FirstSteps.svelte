@@ -26,7 +26,7 @@
 <Head title={t('first.title')} intro={t('first.intro')} />
 <ol class="plain">
   {#each steps as step, index (step.name)}
-    {@const invited = step.state !== 'done' && isInvited(step.name, team.invites)}
+    {const invited = $derived(step.state !== 'done' && isInvited(step.name, team.invites))}
     <li class={step.state} aria-current={step.state === 'now' ? 'step' : undefined}>
       <span class="number" aria-hidden="true">{index + 1}</span>
       <div class="stack">
@@ -44,8 +44,7 @@
             </ol>
           {:else if step.name !== 'key' && team.hasKey}
             <a
-              class="button"
-              class:primary={step.state === 'now' && !invited}
+              class={['button', { primary: step.state === 'now' && !invited }]}
               href={hrefOf({ page: step.name === 'nas' ? 'invite_nas' : 'invite' })}
             >
               {t(step.name === 'nas' ? 'home.invite_nas' : 'people.invite')}

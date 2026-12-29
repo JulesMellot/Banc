@@ -99,22 +99,26 @@
     </thead>
     <tbody>
       {#each list as row (row.key)}
-        {@const { person_role, user_name } = row.of === 'machine' ? row.machine : row.invite}
+        {const { person_role, user_name } = $derived(
+          row.of === 'machine' ? row.machine : row.invite,
+        )}
         <tr>
           <td class="first">
-            <strong class:sr={row.again}>{user_name}</strong>
+            <strong class={{ sr: row.again }}>{user_name}</strong>
           </td>
           <td class="second">
             {#if !row.again}{t(`person_role.${person_role}`)}{/if}
           </td>
           {#if row.of === 'machine'}
-            {@const { machine } = row}
-            {@const presence = presenceOf(machine, team.now)}
-            {@const found = troubles(
-              machine,
-              team.grid.find((one) => one.machine_id === machine.id),
-              team.safety?.machines.find((one) => one.id === machine.id),
-              team.manifest?.published?.version ?? null,
+            {const { machine } = $derived(row)}
+            {const presence = $derived(presenceOf(machine, team.now))}
+            {const found = $derived(
+              troubles(
+                machine,
+                team.grid.find((one) => one.machine_id === machine.id),
+                team.safety?.machines.find((one) => one.id === machine.id),
+                team.manifest?.published?.version ?? null,
+              ),
             )}
             <td class="machine">
               <a href={hrefOf({ page: 'machine', id: machine.id })}>{machine.name}</a>
@@ -183,20 +187,20 @@
       {#each rows.shared as row (row.key)}
         <tr>
           {#if row.of === 'machine'}
-            {@const { machine } = row}
+            {const { machine } = $derived(row)}
             <td class="shared">
               <a href={hrefOf({ page: 'machine', id: machine.id })}>{machine.name}</a>
               {#if machine.role === 'render'}<small>{t('machine_role.render')}</small>{/if}
               {#if machine.role === 'depot' && updates && !unavailable}
-                {@const depot = updates.depots.find((d) => d.machine === machine.id)}
+                {const depot = $derived(updates.depots.find((d) => d.machine === machine.id))}
                 {#if depot}
-                  {@const latest = depot.history[0]}
+                  {const latest = $derived(depot.history[0])}
                   <div class="update">
                     <span class="muted">{t('nas.version', { version: depot.installed })}</span>
                     {#if !depot.managed || depot.installed === '0.0.0'}
                       <span class="muted">{t('nas.manual')}</span>
                     {:else if latest && (latest.finished_at === null || latest.phase === 'rolled_back' || latest.phase === 'failed')}
-                      <span class:warn={latest.finished_at !== null}>
+                      <span class={{ warn: latest.finished_at !== null }}>
                         {t(`nas.${latest.phase}`, { target: latest.target })}
                       </span>
                     {:else if depot.installed === updates.target}

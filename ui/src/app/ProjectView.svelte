@@ -149,7 +149,7 @@
 
 <header class="head">
   <div>
-    <h1 class:long={name.length > 32} title={name}>{name}</h1>
+    <h1 class={{ long: name.length > 32 }} title={name}>{name}</h1>
     <p>
       {#if archived}
         {t(project.erased ? 'projects.erased_here' : 'projects.archived_note')}

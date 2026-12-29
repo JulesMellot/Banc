@@ -7,7 +7,7 @@
 </script>
 
 {#if asking.question}
-  {@const question = asking.question}
+  {const question = $derived(asking.question)}
   <dialog
     aria-labelledby="ask-title"
     oncancel={(event) => (event.preventDefault(), asking.answer(false))}
@@ -16,7 +16,7 @@
     <h2 id="ask-title">{question.title}</h2>
     {#each question.text as paragraph, index (index)}<p>{paragraph}</p>{/each}
     <div class="actions">
-      <button class:danger={question.danger} onclick={() => asking.answer(true)}>
+      <button class={{ danger: question.danger }} onclick={() => asking.answer(true)}>
         {t(question.yes)}
       </button>
       <!-- svelte-ignore a11y_autofocus -->

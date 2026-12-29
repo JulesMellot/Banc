@@ -221,7 +221,7 @@
       {t(route.search ? 'nas.not_found' : route.absent ? 'nas.none_absent' : 'nas.empty')}
     </p>
   {:else if page.totals}
-    {@const line = route.absent ? null : lack(page.totals, depot)}
+    {const line = $derived(route.absent ? null : lack(page.totals, depot))}
     <p class="muted">
       {t('nas.files', { n: page.totals.files, size: fileSize(page.totals.bytes) })}{#if line},
         <span class={line.tone}>{line.text}</span>{/if}
@@ -260,7 +260,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <tbody bind:this={lines} onkeydown={move}>
       {#each page.entries as entry (entry)}
-        {@const one = show(entry)}
+        {const one = $derived(show(entry))}
         <tr>
           <td class="name">
             <div>
@@ -272,7 +272,7 @@
               {/if}
               <span class="of">
                 <a
-                  class:file={!one.isFolder}
+                  class={{ file: !one.isFolder }}
                   data-line={one.id}
                   href={hrefOf(one.to)}
                   onclick={(event) => follow(event, one)}

@@ -36,7 +36,7 @@
     {#if connecting}
       <p class="muted">{t('library.connecting')}</p>
     {:else}
-      {@const why = `library.unverified.${value.reason}`}
+      {const why = $derived(`library.unverified.${value.reason}`)}
       <p class="warn">{t('library.unverified')}</p>
       {#if hasMessage(why)}<p>{t(why)}</p>{/if}
     {/if}

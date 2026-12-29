@@ -105,7 +105,7 @@
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if message}
-    <p class:ok={succeeded} role={succeeded ? undefined : 'alert'}>
+    <p class={{ ok: succeeded }} role={succeeded ? undefined : 'alert'}>
       {t(message.key, message.values)}
     </p>
   {/if}

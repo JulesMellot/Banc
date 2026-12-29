@@ -159,7 +159,9 @@
       </Row>
     {/if}
     <Row title={t('projects.column.resolve')}>
-      <span class:muted={!project.resolve}>{project.resolve ?? t('projects.never_opened')}</span>
+      <span class={{ muted: !project.resolve }}>
+        {project.resolve ?? t('projects.never_opened')}
+      </span>
       {#snippet action()}
         {#if project.resolve}
           <button class="link" onclick={forget} disabled={busy}>{t('projects.forget')}</button>

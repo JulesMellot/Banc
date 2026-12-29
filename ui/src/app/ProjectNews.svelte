@@ -48,10 +48,10 @@
 
 <div class="news" aria-live="polite">
   {#if opening}
-    {@const step = openProgress(projects.opening)}
+    {const step = $derived(openProgress(projects.opening))}
     <p>{t(step.key, step.values)}</p>
   {:else if result?.state === 'opened'}
-    {@const notes = openNotes(result, project)}
+    {const notes = $derived(openNotes(result, project))}
     {#if notes.length === 0 && result.refused.length === 0}
       <p class="ok">{t('open.done')}</p>
     {:else}
@@ -72,7 +72,7 @@
       </div>
     {/if}
   {:else if result}
-    {@const why = openBlock(result)}
+    {const why = $derived(openBlock(result))}
     <div class="note" role="alert">
       <p>{t(why.key, why.values)}</p>
       <div class="actions">

@@ -55,7 +55,7 @@
 
 {#if part === 'questions'}
   {#if listed?.stopped}
-    {@const { why, clip, project: where } = listed.stopped}
+    {const { why, clip, project: where } = $derived(listed.stopped)}
     <div class="note apart">
       <p role="alert">{t(`consolidation.stopped.${why}`, { clip, project: where })}</p>
       <div class="actions">

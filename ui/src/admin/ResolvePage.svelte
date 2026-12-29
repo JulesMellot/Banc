@@ -69,7 +69,7 @@
 
 <Stations machines={stations(team.machines)}>
   {#snippet state(machine)}
-    {@const report = team.grid.find((one) => one.machine_id === machine.id)?.report}
+    {const report = $derived(team.grid.find((one) => one.machine_id === machine.id)?.report)}
     {#if machine.resolve}
       <span class={report?.resolve_mismatch ? 'bad' : ''}>{machine.resolve.version}</span>
     {:else}

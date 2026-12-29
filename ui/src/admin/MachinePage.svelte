@@ -52,8 +52,8 @@
   <Head title={t('common.gone')} back={{ page: 'team', text: t('nav.team') }} />
   <p>{t('machines.unknown')}</p>
 {:else}
-  {@const presence = presenceOf(machine, team.now)}
-  {@const live = machine.revoked_at === null}
+  {const presence = $derived(presenceOf(machine, team.now))}
+  {const live = $derived(machine.revoked_at === null)}
   <Head
     title={machine.name}
     intro={live
@@ -133,7 +133,7 @@
     </Row>
   {/if}
   {#if live && machine.way}
-    {@const why = whyKey(machine.way, 'server')}
+    {const why = $derived(whyKey(machine.way, 'server'))}
     <Row title={t('machines.link')}>
       {wayText(machine.way)}
       {#if why}<small>{t(why)}</small>{/if}
@@ -160,7 +160,7 @@
         <table class="lines">
           <tbody>
             {#each packages as item (item.id)}
-              {@const found = foundKey(item.found)}
+              {const found = $derived(foundKey(item.found))}
               <tr>
                 <td>
                   <a href={hrefOf({ page: 'package', id: item.id })} translate="no">{item.id}</a>

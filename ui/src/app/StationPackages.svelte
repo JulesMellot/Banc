@@ -67,7 +67,7 @@
       <table>
         <tbody>
           {#each listed as item (item.id)}
-            {@const found = foundKey(item.found)}
+            {const found = $derived(foundKey(item.found))}
             <tr>
               <td>
                 <strong>{item.id}</strong>

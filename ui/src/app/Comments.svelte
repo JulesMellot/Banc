@@ -101,11 +101,11 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if blocked}<p role="alert">{t(blocked.key, blocked.values)}</p>{/if}
   {#each done as line, index (line.key)}
-    <p class:ok={index === 0}>{t(line.key, line.values)}</p>
+    <p class={{ ok: index === 0 }}>{t(line.key, line.values)}</p>
   {/each}
 </div>
 {#if found}
-  {@const shown = found}
+  {const shown = $derived(found)}
   <div class="note">
     <h3>{t('originals.title', { timeline: shown.timeline })}</h3>
     {#if shown.exports.length === 0}
@@ -128,7 +128,9 @@
       </label>
       {#if shown.chosen === null}<p>{t('timeline.blocked.no_export')}</p>{/if}
       {#if shown.refused}
-        {@const why = timelineBlock({ state: 'blocked', reason: shown.refused, detail: [] })}
+        {const why = $derived(
+          timelineBlock({ state: 'blocked', reason: shown.refused, detail: [] }),
+        )}
         <p role={shown.refused === 'start_needed' ? undefined : 'alert'}>
           {t(why.key, why.values)}
         </p>
@@ -161,7 +163,7 @@
         </p>
       {/if}
       {#each timelineLines(shown) as line (line.key)}
-        <p class:warn={line.key.startsWith('timeline.doubt.')}>{t(line.key, line.values)}</p>
+        <p class={{ warn: line.key.startsWith('timeline.doubt.') }}>{t(line.key, line.values)}</p>
       {/each}
       {#if something && more && more.drawings > 0}
         <p class="muted">{t('timeline.how')}</p>

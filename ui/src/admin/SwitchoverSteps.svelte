@@ -147,7 +147,7 @@
     </thead>
     <tbody>
       {#each status.machines as machine (machine.id)}
-        {@const state = machineState(change, machine)}
+        {const state = $derived(machineState(change, machine))}
         <tr>
           <td><strong>{machine.name}</strong> <span class="muted">{machine.user}</span></td>
           <td>

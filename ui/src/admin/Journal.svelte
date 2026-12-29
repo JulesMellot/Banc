@@ -180,7 +180,7 @@
 
 <div class="stack muted foot">
   {#if journal}
-    {@const storage = journal.storage}
+    {const storage = $derived(journal.storage)}
     <p>
       {t('diagnostics.files', {
         n: storage.files,

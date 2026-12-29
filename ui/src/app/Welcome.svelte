@@ -206,7 +206,7 @@
   const point = (event: PointerEvent) => [event.offsetX, event.offsetY] as const;
 </script>
 
-<main class="welcome" class:leaving class:joined={scene === 'joined'} bind:this={root}>
+<main class={['welcome', { leaving, joined: scene === 'joined' }]} bind:this={root}>
   <canvas
     bind:this={canvas}
     aria-hidden="true"
@@ -222,7 +222,7 @@
     <button class="corner skip" onclick={() => go('welcome')}>{t('welcome.skip')}</button>
   {:else if !leaving}
     {#key scene}
-      <div class="scene" class:late={scene === 'joined' || scene === 'card'}>
+      <div class={['scene', { late: scene === 'joined' || scene === 'card' }]}>
         {#if scene === 'welcome'}
           <h1 class="large" tabindex="-1">{t('welcome.title')}</h1>
           <p>{t('welcome.text')}</p>

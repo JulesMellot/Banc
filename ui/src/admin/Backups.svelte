@@ -76,7 +76,7 @@
   {/if}
 
   {#if status.last_good}
-    {@const { made_at, library } = status.last_good}
+    {const { made_at, library } = $derived(status.last_good)}
     <p>
       <strong>{t('backup.last_good', { when: when(made_at) })}</strong>
       {#if library.state === 'included'}

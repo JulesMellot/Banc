@@ -180,8 +180,8 @@
   {#if id !== null}
     <Stations machines={list.map(({ machine }) => machine)}>
       {#snippet state(machine)}
-        {@const report = list.find((one) => one.machine.id === machine.id)?.item}
-        {@const found = foundKey(report?.found)}
+        {const report = $derived(list.find((one) => one.machine.id === machine.id)?.item)}
+        {const found = $derived(foundKey(report?.found))}
         {#if report}
           <span class={toneOf(report.state)}>{t(stateKey(report.state, report.found))}</span>
           {#if report.version && report.version !== item.version}

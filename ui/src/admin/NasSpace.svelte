@@ -90,7 +90,7 @@
       </a>
     </div>
   {:else}
-    {@const line = completeness(space.expected, depot)}
+    {const line = $derived(completeness(space.expected, depot))}
     <p class="gap {line.tone}">{line.text}</p>
   {/if}
 
@@ -110,7 +110,7 @@
     </p>
     <div class="disk" aria-hidden="true">
       {#each OWNERS as owner (owner)}
-        {@const bytes = owned(parts, owner)}
+        {const bytes = $derived(owned(parts, owner))}
         {#if bytes > 0}<span class={owner} style:flex-basis="{(bytes / disk.total) * 100}%"
           ></span>{/if}
       {/each}
@@ -154,7 +154,9 @@
       </thead>
       <tbody>
         {#each bySize(space.projects) as project (project.id)}
-          {@const line = lack({ absent: absentCount(project), unsure: project.unsure }, depot)}
+          {const line = $derived(
+            lack({ absent: absentCount(project), unsure: project.unsure }, depot),
+          )}
           <tr>
             <td class="name">
               <a href={hrefOf({ ...route, project: project.id })}>{project.name}</a>

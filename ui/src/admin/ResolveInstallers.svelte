@@ -57,7 +57,7 @@
   <p class="muted wide">{t('packages.resolve_installers_hint')}</p>
 </div>
 {#each SYSTEMS as os (os)}
-  {@const build = installerOf(installers, os)}
+  {const build = $derived(installerOf(installers, os))}
   <div class="installer">
     <label>
       {t(`os.${os}`)}

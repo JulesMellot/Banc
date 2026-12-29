@@ -193,7 +193,7 @@
       {:else if route.page === 'software'}
         <Software {team} {uploads} />
       {:else if route.page === 'package' || route.page === 'package_new'}
-        {@const id = route.page === 'package' ? route.id : null}
+        {const id = $derived(route.page === 'package' ? route.id : null)}
         {#key id}<PackagePage {team} {uploads} {id} />{/key}
       {:else if route.page === 'resolve'}
         <ResolvePage {team} {uploads} />

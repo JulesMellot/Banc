@@ -103,7 +103,7 @@
   {:else}
     <ul class="plain lines">
       {#each links as link (link.id)}
-        {@const state = stateOf(link, team.now)}
+        {const state = $derived(stateOf(link, team.now))}
         <li>
           <div>
             <strong>{link.title}</strong>

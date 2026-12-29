@@ -49,7 +49,7 @@
   <div class="secret">
     <strong>{t(`invites.${field}`)}</strong>
     <code translate="no">{value}</code>
-    <button class:primary={field === 'link'} onclick={() => copy(field, value)}>
+    <button class={{ primary: field === 'link' }} onclick={() => copy(field, value)}>
       {t(copied === field ? 'common.copied' : field === 'link' ? 'invites.copy' : 'common.copy')}
     </button>
   </div>
