@@ -55,6 +55,9 @@ const AUDIO: &[&str] = &["aac", "aif", "aiff", "flac", "m4a", "mp3", "wav"];
 pub struct Item {
     pub path: String,
     pub timeline: Option<String>,
+    /// How many of its clips were on their proxies. `None`: nobody knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_proxies: Option<u32>,
 }
 
 /// What this needs from the workstation, replaced in tests.
@@ -164,6 +167,9 @@ struct Entry {
     /// The drawings of a review show in it, and the person was told.
     #[serde(default)]
     drawings: bool,
+    /// How many clips of its timeline were on their proxies when it rendered.
+    #[serde(default)]
+    on_proxies: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,6 +332,11 @@ impl State {
         let mark = Mark::of(Path::new(&path));
         let before = self.jobs.get(&job.id).filter(|entry| entry.path == path);
         let begun = before.map_or(now, |entry| entry.begun);
+        // Of this render, not of the one before it in the same job. What was
+        // read first counts: a clip may have its original since.
+        let is_same = |entry: &&Entry| !entry.is_over() && job.percent.is_some_and(|p| p > 0);
+        let first = before.filter(is_same).and_then(|entry| entry.on_proxies);
+        let on_proxies = first.or(job.on_proxies);
         let stage = if !job.is_finished() {
             Stage::Unfinished
         } else if before.is_some_and(|entry| {
@@ -346,6 +357,7 @@ impl State {
             tries: 0,
             not_before: 0,
             drawings: before.is_some_and(|entry| entry.drawings && !entry.is_over()),
+            on_proxies,
         };
         self.jobs.insert(job.id.clone(), entry);
     }
@@ -401,6 +413,29 @@ impl State {
             }
         }
         found
+    }
+
+    /// The timelines of the renders that use proxies of a camera, which was
+    /// not known before, and how many clips.
+    fn new_on_proxies(&self, before: &Self) -> Vec<(String, u32)> {
+        let count = |entry: &Entry| entry.on_proxies.filter(|&count| count > 0);
+        let news = self.jobs.iter().filter_map(|(id, entry)| {
+            // One that ended before Banc saw it, long ago, is of no interest.
+            let count = count(entry).filter(|_| entry.stage != Stage::Old)?;
+            let known = before.jobs.get(id).filter(|one| one.path == entry.path);
+            let is_told = known.is_some_and(|one| one.on_proxies.is_some() && !one.is_over());
+            (!is_told).then(|| (entry.timeline.clone(), count))
+        });
+        news.collect()
+    }
+
+    /// The jobs whose timeline was read since they render. One that is
+    /// finished is only asked about again if its file changed: it rendered
+    /// again.
+    fn counted(&self) -> BTreeSet<String> {
+        let counted = self.jobs.iter();
+        let counted = counted.filter(|(_, entry)| entry.on_proxies.is_some() && !entry.is_over());
+        counted.map(|(id, _)| id.clone()).collect()
     }
 
     fn paths(&self) -> BTreeSet<PathBuf> {
@@ -504,6 +539,7 @@ pub struct Follower {
     /// jobs were not read: they are not old ones once they can be.
     unplaced: Option<i64>,
     settled: BTreeSet<String>,
+    counted: BTreeSet<String>,
     job: Option<Job>,
     failures: u32,
     not_before: i64,
@@ -518,6 +554,7 @@ impl Default for Follower {
             scene: None,
             unplaced: None,
             settled: BTreeSet::new(),
+            counted: BTreeSet::new(),
             job: None,
             failures: 0,
             not_before: 0,
@@ -536,14 +573,17 @@ impl Follower {
     }
 
     /// For the observation of each minute. Resolve lists its whole queue in
-    /// one call, but is only asked about the jobs that are not settled.
-    pub fn settled(&mut self) -> &BTreeSet<String> {
-        self.settled = self
+    /// one call, but is only asked about the jobs that are not settled, and
+    /// the timeline of each is only read once: the second list has those that
+    /// were.
+    pub fn known(&mut self) -> (&BTreeSet<String>, &BTreeSet<String>) {
+        let state: State = self
             .scene
             .as_ref()
-            .map(|scene| read_json::<State>(&state_file(&scene.folder)).settled())
+            .map(|scene| read_json(&state_file(&scene.folder)))
             .unwrap_or_default();
-        &self.settled
+        (self.settled, self.counted) = (state.settled(), state.counted());
+        (&self.settled, &self.counted)
     }
 
     /// After an observation of Resolve, on the team's library, or during a
@@ -577,6 +617,7 @@ impl Follower {
         let before = state.clone();
         state.looked = state.looked.or(unplaced);
         state.take(renders, volume, desk.now());
+        let small = state.new_on_proxies(&before);
         let drawn = seen.review_shown.as_ref();
         let drawn = drawn.filter(|timeline| state.shows_drawings(renders, timeline));
         if save(&scene.folder, &before, &state).is_err() {
@@ -588,6 +629,15 @@ impl Follower {
                 project: scene.name.clone(),
                 timeline: timeline.clone(),
             });
+        }
+        if let Some(teller) = &self.teller {
+            for (timeline, count) in small {
+                teller.tell(Event::RenderOnProxies {
+                    project: scene.name.clone(),
+                    timeline,
+                    count,
+                });
+            }
         }
         self.scene = Some(scene.clone());
         self.bring(desk, &scene, state, false);
@@ -609,13 +659,15 @@ impl Follower {
         if self.job.is_none() && (closing || now >= self.not_before) {
             let sent = state.due(&scene.queue, now, closing);
             if !sent.is_empty() {
-                let item = |(path, ids): (&String, &Vec<String>)| Item {
-                    path: path.clone(),
-                    timeline: ids
-                        .last()
-                        .and_then(|id| state.jobs.get(id))
-                        .map(|entry| entry.timeline.clone())
-                        .filter(|name| !name.is_empty()),
+                let item = |(path, ids): (&String, &Vec<String>)| {
+                    let entry = ids.last().and_then(|id| state.jobs.get(id));
+                    Item {
+                        path: path.clone(),
+                        timeline: entry
+                            .map(|entry| entry.timeline.clone())
+                            .filter(|name| !name.is_empty()),
+                        on_proxies: entry.and_then(|entry| entry.on_proxies),
+                    }
                 };
                 let items = sent.iter().map(item).collect();
                 self.job = Some(Job {

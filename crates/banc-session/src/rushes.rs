@@ -9,6 +9,7 @@
 //! next run can remove it. See `docs/ingest.md`.
 
 pub mod import;
+pub mod link;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
@@ -34,7 +35,7 @@ use crate::folders;
 use crate::originals::run_listed;
 use crate::presence::team_library;
 use crate::versions::{self, is_synchronized, linked, reason};
-use import::{Ended, Import, Importable};
+use import::{Ended, Import, Importable, Wish};
 
 /// Between two looks at a render. Each one starts a Python.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -69,6 +70,8 @@ pub trait Desk {
     fn importable(&mut self, volume: &Path, name: &str) -> Result<Importable, String>;
     /// These files are in the Media Pool, for the whole team to know.
     fn note(&mut self, project: i64, paths: &[String]) -> Result<(), String>;
+    /// The clips of these proxies are not on them any more.
+    fn replaced(&mut self, project: i64, proxies: &[String]) -> Result<(), String>;
     /// The proxies that the team has and this workstation has not.
     fn away(&mut self, volume: &Path, name: &str) -> Result<Vec<String>, String>;
     /// That of the project's template.
@@ -89,6 +92,9 @@ pub enum Step {
     Import,
     /// The same, when nobody asked.
     Automatic,
+    /// The clips on their proxies get their originals too, even if the framing
+    /// of a timeline may change, or if another change went wrong.
+    Link,
     /// What there is to render, and what it takes.
     Plan,
     Render,
@@ -118,6 +124,8 @@ pub struct Known {
     pub stopping: bool,
     /// Another program imports now.
     pub importing: bool,
+    /// Another program gives clips their originals now.
+    pub linking: bool,
     /// A person stopped the import: it only goes on when they say so.
     pub paused: bool,
     pub import: Option<Import>,
@@ -609,8 +617,9 @@ pub fn answer(
         shelf,
     };
     let done = match step {
-        Step::Import => scene.import(desk, false),
-        Step::Automatic => scene.import(desk, true),
+        Step::Import => scene.import(desk, Wish::Import),
+        Step::Automatic => scene.import(desk, Wish::Automatic),
+        Step::Link => scene.import(desk, Wish::Link),
         Step::Plan => scene.plan(desk).map(|(_, plan)| Answer::Plan(plan)),
         Step::Render => return scene.render(desk, say),
         _ => scene.clean(desk, true),
@@ -625,11 +634,13 @@ fn known(shelf: &Shelf, settings: &Path, running: bool) -> Known {
     let settings: Settings = read_json(settings);
     let is_going = running && state.run.as_ref().is_some_and(|run| run.end.is_none());
     let is_begun = state.import.as_ref().is_some_and(Import::is_begun);
-    let importing = running && !is_going && is_begun;
+    let is_linking = state.import.as_ref().is_some_and(|one| one.links.total > 0);
+    let working = running && !is_going && is_begun;
     Known {
         running: is_going,
-        stopping: (is_going || importing) && shelf.stop_file().exists(),
-        importing,
+        stopping: (is_going || working) && shelf.stop_file().exists(),
+        importing: working && !is_linking,
+        linking: working && is_linking,
         paused: state.paused,
         import: state.import,
         run: state.run,
@@ -1275,6 +1286,15 @@ impl Desk for versions::Workstation {
         for paths in paths.chunks(PAGE) {
             let paths = paths.to_vec();
             let request = project::Request::InResolve { project, paths };
+            versions::Desk::server(self, request)?;
+        }
+        Ok(())
+    }
+
+    fn replaced(&mut self, project: i64, proxies: &[String]) -> Result<(), String> {
+        for paths in proxies.chunks(PAGE) {
+            let paths = paths.to_vec();
+            let request = project::Request::ProxiesReplaced { project, paths };
             versions::Desk::server(self, request)?;
         }
         Ok(())

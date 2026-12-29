@@ -83,6 +83,8 @@ pub struct Originals {
     pub only_here: Vec<String>,
     pub retired: Vec<String>,
     pub outside: Vec<String>,
+    /// Proxies of a camera that the timeline uses instead of their originals.
+    pub on_proxies: Vec<String>,
     pub fits: bool,
 }
 
@@ -555,6 +557,9 @@ fn look(here: &mut dyn Station, place: &Place, timeline: &str) -> Result<Content
 /// Fetches the originals that are not here. `true` if some came.
 fn bring(here: &mut dyn Station, name: &str, sources: &[String]) -> Result<bool, Stop> {
     let plan = patiently(here, |here| here.originals(name, sources))?;
+    if !plan.on_proxies.is_empty() {
+        return Err(Stop::missing(Failure::OnProxies, plan.on_proxies));
+    }
     let missing = plan.missing();
     if !missing.is_empty() {
         return Err(Stop::missing(Failure::OriginalsMissing, missing));
@@ -1140,6 +1145,8 @@ impl Station for Here {
         let item = crate::renders::Item {
             path: file.to_string_lossy().into_owned(),
             timeline: Some(timeline.to_owned()),
+            // See `bring`.
+            on_proxies: Some(0),
         };
         let found: Vec<Found> = self.listed("export", name, serde_json::json!([item]), "files")?;
         let first = found.into_iter().next();

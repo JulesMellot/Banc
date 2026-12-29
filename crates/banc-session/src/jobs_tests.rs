@@ -462,6 +462,10 @@ fn what_is_missing_is_said_by_its_name_and_nothing_renders() {
     check(&mut fake, Failure::OriginalsMissing, &missing);
 
     let mut fake = Fake::with_job();
+    fake.originals.on_proxies = vec!["Rushes/D01/Proxy/A001.mp4".to_owned()];
+    check(&mut fake, Failure::OnProxies, &["A001.mp4"]);
+
+    let mut fake = Fake::with_job();
     let detail = vec!["Neat Video".to_owned()];
     let reason = "packages".to_owned();
     fake.ready = Err(Blocked { reason, detail });

@@ -212,7 +212,7 @@ impl Here {
                     station,
                     keeper: Keeper::default(),
                     consolidator: Consolidator::new(self.settings.clone()),
-                    importer: Importer::default(),
+                    importer: Importer::telling(self.teller.clone()),
                     follower: Follower::telling(self.teller.clone()),
                 }
             }
@@ -256,9 +256,11 @@ impl Station for Here {
 
     async fn observe(&mut self, told: Option<String>) -> Result<Observation, BridgeError> {
         self.work(move |kept, _| {
+            let (settled, counted) = kept.follower.known();
             let watch = Watch {
                 clips: kept.consolidator.watched(),
-                renders: Some(kept.follower.settled()),
+                renders: Some(settled),
+                counted: Some(counted),
                 team_project: told.as_deref(),
                 ..Watch::default()
             };
